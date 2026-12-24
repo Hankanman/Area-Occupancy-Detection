@@ -9,7 +9,7 @@ export const planStyle = sheet(`
    one place at the right. It's as high as the window leaves, so the page doesn't
    scroll, and the plan fits what it's given: nothing in the frame moves it. */
 :host { display: flex; flex-direction: column; gap: var(--ha-space-3, 12px);
-  height: calc(100dvh - var(--aod-plan-chrome, 179px)); min-height: 420px; }
+  height: calc(100dvh - var(--aod-plan-chrome, 126px)); min-height: 420px; }
 .part { display: contents; }
 .bar { flex: none; display: flex; align-items: center; gap: var(--ha-space-4, 16px); height: 40px; overflow: auto hidden; white-space: nowrap; }
 ::slotted([slot="actions"]) { display: flex; align-items: center; gap: var(--ha-space-1, 4px); flex: none; }
@@ -35,9 +35,10 @@ export const planStyle = sheet(`
 :host([nobar]) .bar { display: none; }
 :host([stacked]) .work { flex-direction: column; }
 /* The picked thing's controls stay at the foot of the screen, as the device
-   placing bar does, while the plan is pressed. */
+   placing bar does, while the plan is pressed. Over the zoom buttons, which
+   would lie on its words. */
 :host([stacked]) .side { display: contents; }
-:host([stacked]) .picked { display: block; position: sticky; inset-block-end: 0; z-index: 3;
+:host([stacked]) .picked { display: block; position: sticky; inset-block-end: 0; z-index: 7;
   max-height: 45vh; overflow-y: auto; background: var(--card-background-color, #fff); }
 .help { margin: 0; font-size: var(--ha-font-size-s, 12px); color: var(--secondary-text-color); }
 .drawn .osm-guide { fill: none; stroke: var(--secondary-text-color); stroke-width: 2px; stroke-dasharray: 8 5; opacity: 0.6; pointer-events: none; }
@@ -116,9 +117,7 @@ export const planStyle = sheet(`
 .scroller { direction: ltr; }
 :host([short]) .bar { min-height: 0; }
 /* Only its buttons take a press: the plan under the rest is the plan's. */
-.zoomer { grid-area: 1 / 1; place-self: end; z-index: 6; display: none; flex-direction: column; gap: 2px; margin: 2px; pointer-events: none; }
-:host([stacked]) .zoomer, :host([zoomed]) .zoomer { display: flex; }
-@media (pointer: coarse) { .zoomer { display: flex; } }
+.zoomer { grid-area: 1 / 1; place-self: end; z-index: 6; display: flex; flex-direction: column; gap: 2px; margin: 2px; pointer-events: none; }
 .zoomer button { pointer-events: auto; width: 44px; height: 44px; display: flex; align-items: center; justify-content: center; padding: 0; cursor: pointer;
   border: 1px solid var(--divider-color); border-radius: 50%; background: var(--card-background-color, #fff); color: var(--primary-text-color); }
 .zoomer button[hidden] { display: none; }
@@ -175,6 +174,7 @@ svg.pulses { z-index: 3; }
 .tile .stairs { font-size: var(--ha-font-size-xs, 10px); color: var(--secondary-text-color);
   display: flex; align-items: center; gap: 2px; overflow: hidden; white-space: nowrap; flex: none; }
 .tile .stairs span { min-width: 0; }
+.tile .stairs.wrap { align-items: flex-start; }
 .tile .stairs.wrap span { white-space: normal; }
 .tile .stairs ha-icon { --mdc-icon-size: 12px; }
 /* Open ground: tinted green, no walls of its own. Before the states, so
@@ -280,7 +280,7 @@ svg.names { position: absolute; inset: 0; overflow: visible; pointer-events: non
   stroke: var(--card-background-color, #fff); stroke-width: calc(5px * var(--unzoom, 1)); stroke-linejoin: round; }
 .names .untracked text { font-weight: normal; fill: var(--secondary-text-color);
   stroke: color-mix(in srgb, var(--secondary-text-color, #5e5e5e) 8%, var(--card-background-color, #fff)); }
-.names .outdoor text { stroke: color-mix(in srgb, var(--green-color, #4caf50) 13%, var(--card-background-color, #fff)); }
+.names .outdoor text { fill: var(--primary-text-color); stroke: color-mix(in srgb, var(--ground, var(--green-color, #4caf50)) var(--tint, 13%), var(--card-background-color, #fff)); }
 .names .s-active text { stroke: color-mix(in srgb, ${OCCUPIED} 65%, var(--card-background-color, #fff)); }
 .names .s-still text, .names .s-occupied text { stroke: color-mix(in srgb, ${OCCUPIED} 20%, var(--card-background-color, #fff)); }
 /* The floor below, while shapes are edited: well under the walls being edited. */
@@ -325,9 +325,19 @@ svg.names { position: absolute; inset: 0; overflow: visible; pointer-events: non
 .room.untracked .name { font-weight: normal; fill: var(--secondary-text-color); }
 /* Open ground: quiet, thin-edged and without walls. Green like the sketch's,
    never the occupancy colour; before the states, so someone there still shows. */
-.room.outdoor path { fill: color-mix(in srgb, var(--green-color, #4caf50) 13%, var(--card-background-color, #fff));
-  stroke: color-mix(in srgb, var(--green-color, #4caf50) 55%, var(--card-background-color, #fff)); stroke-width: 1; }
-.room.untracked.outdoor path { fill: color-mix(in srgb, var(--green-color, #4caf50) 13%, var(--card-background-color, #fff)); }
+.room.outdoor path { fill: color-mix(in srgb, var(--ground, var(--green-color, #4caf50)) var(--tint, 13%), var(--card-background-color, #fff));
+  stroke: color-mix(in srgb, var(--ground, var(--green-color, #4caf50)) 55%, var(--card-background-color, #fff)); stroke-width: 1; }
+.room.untracked.outdoor path { fill: color-mix(in srgb, var(--ground, var(--green-color, #4caf50)) var(--tint, 13%), var(--card-background-color, #fff)); }
+.room.outdoor .name, .room.outdoor .detail { fill: var(--primary-text-color); }
+/* What the ground is, when the plan says: earth's colours, not the theme's,
+   and none near the occupancy colour. */
+.g-lawn, .g-wild, .g-terrace, .g-path, .g-driveway, .g-pool, .g-bed, .g-balcony { --tint: 30%; }
+.g-lawn { --ground: #5f9e4e; }
+.g-wild { --ground: #6f8a3c; }
+.g-terrace, .g-path, .g-balcony { --ground: #d8c9a0; }
+.g-driveway { --ground: #8c8c8c; }
+.g-bed { --ground: #8a5a3c; }
+.g-pool { --ground: #3aa6d8; }
 .room.outdoor:focus-visible path { stroke: var(--primary-color); stroke-width: 3; }
 .room.s-active path { fill: color-mix(in srgb, ${OCCUPIED} 65%, var(--card-background-color, #fff)); }
 .room.s-still path, .room.s-occupied path { fill: color-mix(in srgb, ${OCCUPIED} 20%, var(--card-background-color, #fff)); }
@@ -373,6 +383,7 @@ svg.names { position: absolute; inset: 0; overflow: visible; pointer-events: non
 .room-controls.confirm { align-items: center; color: var(--primary-text-color); }
 .editor label.check { flex-direction: row; align-items: center; gap: var(--ha-space-2, 8px); min-height: 36px;
   font-size: var(--ha-font-size-m, 14px); color: var(--primary-text-color); }
+.add-rooms { display: flex; flex-direction: column; gap: var(--ha-space-4, 16px); }
 .offplan { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ha-space-2, 8px); font-size: var(--ha-font-size-s, 12px); color: var(--secondary-text-color); }
 .offplan .chip { font: inherit; display: inline-flex; gap: 6px; align-items: center; cursor: pointer;
   padding: 4px 10px; border-radius: 999px; border: 1px solid var(--divider-color);
@@ -447,7 +458,7 @@ svg.picture { pointer-events: none; }
   border-inline: calc(5px * var(--unzoom, 1)) solid transparent; border-block-start: calc(7px * var(--unzoom, 1)) solid var(--state-icon-color, #44739e); }
 /* A guessed position (auto-place) until somebody moves it or says it's right. */
 .device.estimated { border-style: dashed; }
-.device.gone { border-style: dashed; border-color: var(--warning-color, #ffa600); }
+.device.gone, .device.warn { border-style: dashed; border-color: var(--warning-color, #ffa600); }
 .device.gone .device-icon { color: var(--warning-color, #ffa600); }
 .devices.placing .device { cursor: grab; touch-action: none; }
 /* A finger's worth round each. */

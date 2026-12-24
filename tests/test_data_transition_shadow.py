@@ -14,10 +14,6 @@ from custom_components.area_occupancy.data.transition_shadow import (
     TransitionShadowState,
     _hour_of_week,
 )
-from custom_components.area_occupancy.db.transitions import (
-    _AreaEvent,
-    _detect_transitions,
-)
 
 T = datetime(2026, 10, 7, 12, tzinfo=UTC)
 ADJACENCY = {
@@ -76,14 +72,6 @@ class TestDetection:
             ]
         )
 
-    def test_matches_the_database_detector(self) -> None:
-        """The same event stream through db.transitions gives the same set."""
-        events = [
-            _AreaEvent(timestamp=_t(s), area_name=a, is_start=occ)
-            for s, a, occ in STEPS
-        ]
-        assert sorted(_detect_transitions(events, ADJACENCY)) == _flatten(_live())
-
     def test_non_adjacent_rooms_are_not_counted(self) -> None:
         shadow = TransitionShadow()
         shadow.observe(now=_t(0), labels={"Bedroom": True}, adjacency=ADJACENCY)
@@ -103,6 +91,140 @@ class TestDetection:
         assert shadow.state.counts["Bedroom|"][hour]["Hall"] == pytest.approx(
             0.5, abs=1e-3
         )
+
+
+def _walked(
+    *steps: tuple[float, str, bool], adjacency: dict[str, set[str]] = ADJACENCY
+) -> dict[str, dict[str, float]]:
+    """The counts after these steps, over all hours: chain -> to -> count."""
+    shadow = TransitionShadow()
+    labels: dict[str, bool] = {}
+    for seconds, area, occupied in steps:
+        labels[area] = occupied
+        shadow.observe(now=_t(seconds), labels=dict(labels), adjacency=adjacency)
+    return _over_hours(shadow)
+
+
+def _over_hours(shadow: TransitionShadow) -> dict[str, dict[str, float]]:
+    totals: dict[str, dict[str, float]] = {}
+    for chain, by_hour in shadow.state.counts.items():
+        for tos in by_hour.values():
+            for to_area, n in tos.items():
+                row = totals.setdefault(chain, {})
+                row[to_area] = round(row.get(to_area, 0.0) + n, 2)
+    return totals
+
+
+class TestDetectTransitions:
+    """Which walks count, and which are too slow or not walks at all."""
+
+    @pytest.mark.parametrize(("gap", "counted"), [(60, True), (61, False)])
+    def test_transition_outside_window_skipped(self, gap: int, counted: bool) -> None:
+        counts = _walked(
+            (0, "Hall", True), (100, "Hall", False), (100 + gap, "Kitchen", True)
+        )
+        assert counts == ({"Hall|": {"Kitchen": 1.0}} if counted else {})
+
+    def test_two_hop_chain_emitted_alongside_one_hop(self) -> None:
+        assert _walked(
+            (0, "Bedroom", True),
+            (60, "Bedroom", False),
+            (90, "Hall", True),
+            (120, "Hall", False),
+            (150, "Kitchen", True),
+        ) == {
+            "Bedroom|": {"Hall": 1.0},
+            "Hall|": {"Kitchen": 1.0},
+            "Bedroom|Hall": {"Kitchen": 1.0},
+        }
+
+    def test_two_hop_skipped_when_the_first_pair_is_not_adjacent(self) -> None:
+        assert _walked(
+            (0, "Lounge", True),
+            (60, "Lounge", False),
+            (90, "Hall", True),
+            (120, "Hall", False),
+            (150, "Bedroom", True),
+        ) == {"Hall|": {"Bedroom": 1.0}}
+
+    def test_self_transition_never_recorded(self) -> None:
+        """Even if the area is set as its own neighbour."""
+        assert (
+            _walked(
+                (0, "Lounge", True),
+                (60, "Lounge", False),
+                (90, "Lounge", True),
+                adjacency={"Lounge": {"Lounge"}},
+            )
+            == {}
+        )
+
+    @pytest.mark.parametrize("order", [("Hall", "Kitchen"), ("Kitchen", "Hall")])
+    def test_leaving_and_arriving_in_one_tick_counts(
+        self, order: tuple[str, str]
+    ) -> None:
+        """Whichever area is looked at first."""
+        shadow = TransitionShadow()
+        for seconds, occupied in ((0, "Hall"), (60, "Kitchen")):
+            shadow.observe(
+                now=_t(seconds),
+                labels={name: name == occupied for name in order},
+                adjacency=ADJACENCY,
+            )
+        assert _over_hours(shadow) == {"Hall|": {"Kitchen": 1.0}}
+
+    def test_a_flicker_in_the_middle_room_keeps_the_two_hop_chain(self) -> None:
+        """The hall's ends in a row are one, so the bedroom is still before it."""
+        counts = _walked(
+            (0, "Bedroom", True),
+            (60, "Bedroom", False),
+            (90, "Hall", True),
+            (120, "Hall", False),
+            (130, "Hall", True),
+            (140, "Hall", False),
+            (150, "Kitchen", True),
+        )
+        assert counts["Bedroom|Hall"] == {"Kitchen": 1.0}
+
+    @pytest.mark.parametrize(("arrives", "chained"), [(360, True), (361, False)])
+    def test_a_two_hop_chain_starts_within_five_minutes(
+        self, arrives: int, chained: bool
+    ) -> None:
+        """Bedroom left at 60 s; only the arrival in the kitchen is later."""
+        counts = _walked(
+            (0, "Bedroom", True),
+            (60, "Bedroom", False),
+            (90, "Hall", True),
+            (340, "Hall", False),
+            (arrives, "Kitchen", True),
+        )
+        assert counts["Hall|"] == {"Kitchen": 1.0}
+        assert ("Bedroom|Hall" in counts) is chained
+
+    @pytest.mark.parametrize(("left", "chained"), [(300, True), (301, False)])
+    def test_the_two_ends_of_a_chain_are_within_five_minutes(
+        self, left: int, chained: bool
+    ) -> None:
+        """Also after a clock went back.
+
+        The end recorded under the wrong, later time comes first, so the
+        old ones behind it aren't dropped before the kitchen fills.
+        """
+        shadow = TransitionShadow(
+            TransitionShadowState(
+                occupied={"Hall": True},
+                recent_ends=[("Lounge", _t(7200)), ("Bedroom", _t(0))],
+            )
+        )
+        for seconds, kitchen in ((left, False), (left + 10, True)):
+            shadow.observe(
+                now=_t(seconds),
+                labels={"Hall": False, "Kitchen": kitchen},
+                adjacency=ADJACENCY,
+            )
+        counts = _over_hours(shadow)
+        assert counts["Hall|"] == {"Kitchen": 1.0}
+        assert ("Bedroom|Hall" in counts) is chained
 
 
 class TestRobustness:
@@ -184,36 +306,9 @@ class TestRobustness:
         assert state.counts == {"Hall|": {12: {"Kitchen": 2.0}}}
         assert state.occupied == {"Hall": True}
 
-    def test_a_streak_reaching_the_first_date_stops_there(self) -> None:
-        shadow = TransitionShadow(
-            TransitionShadowState(
-                diff_history=[
-                    {"date": "0001-01-01", "max_diff": 0.0},
-                    {"date": "0001-01-02", "max_diff": 0.0},
-                ]
-            )
-        )
-        assert shadow.days_within_tolerance(0.05) == 2
-
     @pytest.mark.parametrize("data", [None, [], "x", 3])
     def test_a_non_mapping_restores_empty(self, data: object) -> None:
         assert TransitionShadowState.from_dict(data) == TransitionShadowState()
-
-
-class TestCompare:
-    def test_next_room_shares(self) -> None:
-        """Live Hall -> Kitchen 4, Bedroom 1 (0.8/0.2); DB 3/2 (0.6/0.4): 0.2."""
-        shadow = TransitionShadow(
-            TransitionShadowState(counts={"Hall|": {12: {"Kitchen": 4, "Bedroom": 1}}})
-        )
-        result = shadow.compare({"Hall|": {12: {"Kitchen": 3, "Bedroom": 2}}})
-        assert result["max_diff"] == pytest.approx(0.2)
-
-    def test_thin_chains_are_not_compared(self) -> None:
-        shadow = TransitionShadow(
-            TransitionShadowState(counts={"Hall|": {12: {"Kitchen": 2}}})
-        )
-        assert shadow.compare({"Hall|": {12: {"Bedroom": 9}}})["max_diff"] is None
 
     def test_round_trip(self) -> None:
         shadow = _live()
@@ -230,7 +325,7 @@ class TestCoordinatorWiring:
 
 
 class TestSeedAndSwitch:
-    """The live counts take over from the database's once seeded (#500)."""
+    """The live counts carry on from the recorder's history (#500)."""
 
     def test_seed_replaces_the_counts_and_decays_from_then(self) -> None:
         shadow = _live()
@@ -241,6 +336,19 @@ class TestSeedAndSwitch:
         assert shadow.state.counts["Hall|"][12]["Kitchen"] == pytest.approx(4.0)
         restored = TransitionShadowState.from_dict(shadow.state.to_dict())
         assert restored.seeded
+
+    def test_live_counts_that_go_back_further_are_kept(self) -> None:
+        """A month of live counts isn't swapped for ten days of history."""
+        shadow = TransitionShadow(
+            TransitionShadowState(
+                counts={"Hall|": {12: {"Kitchen": 40.0}}}, last_decay=T
+            )
+        )
+        shadow.seed({"Hall|": {12: {"Kitchen": 8.0}}}, T + timedelta(days=30))
+        assert shadow.state.seeded
+        # Decayed by one half-life to the time of the seed: 20 > 8.
+        assert shadow.state.counts["Hall|"][12]["Kitchen"] == pytest.approx(20.0)
+        assert shadow.state.last_decay == T + timedelta(days=30)
 
     def test_forget_area_drops_its_chains(self) -> None:
         shadow = _live()
@@ -256,8 +364,8 @@ class TestSeedAndSwitch:
     async def test_coordinator_seeds_once_and_the_snapshot_uses_live_counts(
         self, coordinator: AreaOccupancyCoordinator
     ) -> None:
-        database = {"A|": {5: {"B": 3.0}}}
-        seed = AsyncMock(return_value=database)
+        history = {"A|": {5: {"B": 3.0}}}
+        seed = AsyncMock(return_value=history)
         with patch.object(
             coordinator, "seed_source", return_value=Mock(async_transitions=seed)
         ):

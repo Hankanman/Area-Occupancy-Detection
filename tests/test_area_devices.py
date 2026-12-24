@@ -17,6 +17,7 @@ from custom_components.area_occupancy.config_flow import get_include_entities
 from custom_components.area_occupancy.const import (
     ALL_AREAS_IDENTIFIER,
     CONF_AREA_ID,
+    CONF_CARRIED_DEVICES,
     CONF_CLOSED_DOOR_HOLD,
     CONF_DOOR_SENSORS,
     CONF_MOTION_SENSORS,
@@ -72,13 +73,14 @@ def entry(
         minor_version=CONF_VERSION_MINOR,
         data={},
         options={
+            CONF_CARRIED_DEVICES: ["phone"],
             CONF_PEOPLE: [
                 {
                     CONF_PERSON_ENTITY: "person.alex",
                     CONF_PERSON_SLEEP_SENSORS: ["sensor.alex_sleep_confidence"],
                     CONF_PERSON_SLEEP_AREA: living,
                 }
-            ]
+            ],
         },
         subentries_data=[
             ConfigSubentryData(
@@ -110,6 +112,7 @@ async def _add_platforms(
             platform_name=DOMAIN,
             platform=module,
         )
+        await platform.platform_data.async_load_translations()
         assert await platform.async_setup_entry(entry)
     await hass.async_block_till_done()
 
@@ -381,7 +384,7 @@ async def test_unique_ids_are_a_promise(
         },
     }
     room = {
-        "binary_sensor": {"occupancy_status", "wasp_in_box"},
+        "binary_sensor": {"carried_devices", "occupancy_status", "wasp_in_box"},
         "number": {"occupancy_threshold"},
         "sensor": zone["sensor"]
         | {
@@ -418,7 +421,8 @@ async def test_own_entities_are_never_offered_as_inputs(
     await async_place_area_devices(hass, entry, running)
     own = {e.entity_id for e in _own_entities(hass)}
     keys = {e.translation_key for e in _own_entities(hass)}
-    assert {"occupancy_status", "sleeping", "wasp_in_box", "threshold"} <= keys
+    made = {"carried_devices", "occupancy_status", "sleeping", "wasp_in_box"}
+    assert made | {"threshold"} <= keys
 
     offered = {i for found in get_include_entities(hass).values() for i in found}
     offered |= {i for found in field_candidates(hass).values() for i in found}
@@ -458,3 +462,50 @@ async def test_an_area_wide_action_reaches_nothing_controllable(
     reached = selected.referenced | selected.indirectly_referenced
     assert "binary_sensor.kitchen_occupancy_status" in reached
     assert {i.split(".")[0] for i in reached} <= {"binary_sensor", "sensor"}
+
+
+@pytest.mark.parametrize(
+    ("main", "forecast"),
+    [
+        pytest.param(
+            "kitchen_occupancy_probability",
+            "sensor.kitchen_occupancy_forecast",
+            id="as the others",
+        ),
+        pytest.param(
+            "kitchen_kitchen_occupancy_probability",
+            "sensor.kitchen_kitchen_occupancy_forecast",
+            id="the others repeat the room",
+        ),
+        pytest.param(
+            "cooking_chance",
+            "sensor.kitchen_kitchen_occupancy_forecast",
+            id="the user's own id",
+        ),
+    ],
+)
+async def test_a_later_entity_is_named_as_the_others(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    running: AreaOccupancyCoordinator,
+    main: str,
+    forecast: str,
+) -> None:
+    """The forecast sensor comes to a home whose devices are placed (#1065)."""
+    registry = er.async_get(hass)
+    await async_place_area_devices(hass, entry, running)
+    late = registry.async_get("sensor.kitchen_occupancy_forecast")
+    assert late is not None
+    if main != "kitchen_occupancy_probability":
+        _ = registry.async_update_entity(
+            "sensor.kitchen_occupancy_probability", new_entity_id=f"sensor.{main}"
+        )
+    registry.async_remove(late.entity_id)
+    # As in a home that never had it: a removed entity gets its old id back.
+    registry.deleted_entities.clear()
+    others = {e.entity_id for e in _own_entities(hass)}
+
+    await _add_platforms(hass, entry, sensor)
+
+    assert registry.async_get_entity_id("sensor", DOMAIN, late.unique_id) == forecast
+    assert {e.entity_id for e in _own_entities(hass)} == others | {forecast}

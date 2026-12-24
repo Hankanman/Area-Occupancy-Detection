@@ -1,6 +1,6 @@
 ---
 name: aod-math-reference
-description: Load when you need the actual math behind Area Occupancy Detection's probability engine — logit-space evidence combination, prior composition (global/time/purpose-floor), exponential decay half-lives, the sleep awake/asleep half-life switch, wasp-in-box state logic, adjacent-areas Bayesian boost/decay-modifier, or the transition-lookup smoothing fallback. Use before touching utils.py, data/prior.py, data/decay.py, data/purpose.py, data/adjacency.py, data/trajectory.py, db/transitions.py, or db/correlation.py, or before answering "why does this area's probability say X" / "why is decay too fast/slow" / "why is the prior pinned near 0.99" questions. Also use when you are about to touch, review, or debug any probability/statistics math in Area Occupancy Detection (priors, likelihoods, decay half-lives, logit-space boosts, correlation confidence, timezone/interval bucketing) and need to hand-verify the numbers BEFORE trusting a PR, a bug report, or your own patch. Trigger on tasks like "does this prior look right", "is this decay curve correct", "why did the prior pin at 0.99", "check this ratio/denominator", "audit this new coupling between areas for feedback loops", or any request to prove a calculation from first principles rather than just running the test suite.
+description: Load when you need the actual math behind Area Occupancy Detection's probability engine — logit-space evidence combination, prior composition (global/time/purpose-floor), exponential decay half-lives, the sleep awake/asleep half-life switch, wasp-in-box state logic, adjacent-areas Bayesian boost/decay-modifier, or the transition-lookup smoothing fallback. Use before touching utils.py, data/prior.py, data/decay.py, data/purpose.py, data/adjacency.py, data/trajectory.py, data/occupancy_statistics.py, or data/likelihood_statistics.py, or before answering "why does this area's probability say X" / "why is decay too fast/slow" / "why is the prior pinned near 0.99" questions. Also use when you are about to touch, review, or debug any probability/statistics math in Area Occupancy Detection (priors, likelihoods, decay half-lives, logit-space boosts, correlation confidence, timezone/interval bucketing) and need to hand-verify the numbers BEFORE trusting a PR, a bug report, or your own patch. Trigger on tasks like "does this prior look right", "is this decay curve correct", "why did the prior pin at 0.99", "check this ratio/denominator", "audit this new coupling between areas for feedback loops", or any request to prove a calculation from first principles rather than just running the test suite.
 ---
 
 # AOD Math Reference
@@ -86,8 +86,8 @@ Term definitions (define once):
 - `prior` — the area's current `Prior.value` (see §2) or 0.5 default.
 - `evidence_i` — `1.0` if the sensor is currently active, `entity.decay_factor` (∈[0,1]) if
   decaying-but-inactive, `0.0` if inactive and not decaying (utils.py:177-182).
-- `correlation_i` — learned per-entity correlation multiplier from `db/correlation.py`
-  (`get_entity_correlations`), defaults to `1.0` if not yet learned.
+- `correlation_i` — learned per-entity correlation multiplier from `data/learned_state.py`
+  (`correlation_strength`), defaults to `1.0` if not yet learned.
 - `prob_given_true_i` — "signal strength": how strongly this sensor type indicates occupancy when
   active (per-`InputType` default, see table in §4).
 - `strength_multiplier_i` — a per-type logit-space amplifier: `3.0` for `MOTION` and `SLEEP`
@@ -116,7 +116,7 @@ Two composition layers sit on top of `sigmoid_probability()`, both also in logit
   × prob_given_true 0.09 × strength_multiplier 2.0`), so supporting environmental data *lowered*
   the probability — one motion sensor gave 94.5%, adding a CO2 sensor at a normal 450 ppm dropped
   it to 90.8%. Environmental contributions are non-negative by construction (evidence ∈ [0,1],
-  weights ≥ 0, learned correlations clamped to [0,1] at `db/correlation.py:1537,1548`), so
+  weights ≥ 0, learned correlations clamped to [0,1]), so
   `environmental_confidence()` ≥ 0.5 always and the additive form can only raise or hold.
 
 After `_base_probability()`, `Area.probability()` (`area/area.py:245-274`) applies, in order:
@@ -150,33 +150,26 @@ Three layers, combined in `data/prior.py::Prior._compute_value_and_floor()` (lin
 
 #### 2a. Global prior — `occupied_seconds / period_seconds`
 
-Computed once per analysis cycle in `data/analysis.py` (`PriorAnalyzer`, ~line 400-620):
+Computed by each analysis in `data/occupancy_statistics.py` (`priors_from_hours`), over the last 60 days:
 
 ```
-global_prior = clamp(occupied_duration / actual_period_duration, 0.01, 0.99)
+global_prior = clamp(occupied_seconds / observed_seconds, 0.01, 0.99)
 ```
 
-- `occupied_duration` = sum of merged occupied-interval durations over the period.
-- `actual_period_duration` = `actual_period_end − first_interval_start`.
-- **`actual_period_end` — SETTLED, PR #491 merged 2026-07-06 (main HEAD `17b71d2`).**
-  `actual_period_end` is now **always** `now` (bar the existing clock-skew/invalid-bounds
-  fallbacks) — `data/analysis.py:518`, comment there cites the historical bug as `#483`. Before the
-  fix, `actual_period_end` fell back to `last_interval_end` whenever the area had been quiet >1h,
-  which dropped known-quiet time from the denominator so every overnight recalculation re-inflated
-  `global_prior` until it pinned at `MAX_PRIOR = 0.99` — one of the maintainer's three costliest
-  historical bugs (issue #483, now closed). See `aod-debugging-and-history` for the full saga; this
-  section only tracks the live formula.
-- Fallback: invalid bounds, clock skew, or non-positive duration → `global_prior = 0.01` (hardcoded
-  literal, same value as but independent of `MIN_PRIOR` — `data/analysis.py:472,494,541,565`).
+- `occupied_seconds` = time the area's live ground-truth label was on, summed from hourly statistics.
+- `observed_seconds` = time a motion sensor was reporting or the area was occupied, less away-mode time.
+- **The window always ends at now.** Before PR #491 (issue #483) it ended at the last visit once the
+  area had been quiet for an hour, which dropped known-empty time and pinned the prior at 0.99. See
+  `aod-debugging-and-history` for the full saga.
+- Nothing is learned (`global_prior` stays `None`) before 25 observed hours (`PRIOR_WARMUP_MIN_SPAN_HOURS`).
 
-**Worked example**: an area has 5 hours occupied over the last 2 days (172,800 s), and the last
-interval ended <1h ago so both old and new code agree `actual_period_end = now`:
+**Worked example**: an area has 5 hours occupied over 2 observed days (172,800 s):
 `global_prior = 5×3600 / 172800 = 18000/172800 ≈ 0.1042`.
 
 #### 2b. Time prior — 168 day-hour buckets, LOCAL time
 
 `Prior.time_prior` (`data/prior.py:162-174`) looks up `(day_of_week, time_slot)` in a cache of all
-168 buckets loaded via `db.get_all_time_priors()`. `day_of_week` is `to_local(dt_util.utcnow()).weekday()`
+168 buckets, published by each analysis. `day_of_week` is `to_local(dt_util.utcnow()).weekday()`
 (0=Monday..6=Sunday); `time_slot = (hour*60+minute) // 60` i.e. plain hour-of-day 0-23
 (`DEFAULT_SLOT_MINUTES = 60`, `data/prior.py:38,181-185`). **Local time, not UTC** — deliberate:
 bucketing by UTC hour would silently shift every learned bucket by 1 hour across a DST transition,
@@ -318,21 +311,20 @@ read the file for all ~20 types, including the environmental sub-types' `active_
 | environmental sub-types (temperature, humidity, illuminance, co2, co, ...) | 0.1 | 0.09 | 0.01 | 2.0 |
 | UNKNOWN | 0.85 | 0.15 | 0.03 | 2.0 |
 
-**Learning** (replacing these defaults with data): `db/correlation.py::analyze_binary_likelihoods()`
-(lines 324-620) computes duration-weighted likelihoods directly from occupied-interval overlap:
+**Learning** (replacing these defaults with data): `data/likelihood_statistics.py::binary_likelihood()`
+computes duration-weighted likelihoods from 30 days of hourly sums:
 
 ```
 prob_given_true  = seconds_active_while_occupied / total_seconds_occupied
 prob_given_false = seconds_active_while_unoccupied / total_seconds_unoccupied
 ```
 
-then clamps both to `[0.05, 0.95]` (`db/correlation.py:583-588` — deliberately avoids "black hole"
+then clamps both to `[0.05, 0.95]` (deliberately avoids "black hole"
 values of exactly 0 or 1 that would dominate the logit sum with `±∞`-adjacent contributions). If
 the sensor was never active during any occupied interval, the function returns `analysis_error`
 instead of a clamped near-zero value, so the entity falls back to the `EntityType` default rather
-than learning a spuriously tiny likelihood from limited data (`db/correlation.py:547-560`).
-Continuous/numeric sensors instead use Pearson correlation (`calculate_pearson_correlation()`,
-`db/correlation.py:82`) gated by `MIN_CORRELATION_SAMPLES = 50` (const.py:323) — below 50 samples,
+than learning a spuriously tiny likelihood from limited data.
+Continuous/numeric sensors instead use Pearson correlation (`numeric_likelihood()`) gated by `MIN_CORRELATION_SAMPLES = 50` (const.py:323) — below 50 samples,
 analysis is skipped and type defaults are used.
 
 ### 5. Wasp-in-box state logic
@@ -362,7 +354,7 @@ state, for rooms (typically bathrooms) where a single motion sensor can't see th
 ### 6. Adjacent-areas math — Bayesian boost + decay modifier
 
 **MERGED to `main` 2026-07-06 (PR #454, main HEAD `17b71d2`).** `feat/adjacent-areas` is complete
-and live: `data/adjacency.py`, `data/trajectory.py`, `db/transitions.py` all exist on `main`, and
+and live: `data/adjacency.py`, `data/trajectory.py`, `data/transition_shadow.py` all exist on `main`, and
 `Area.probability()` (`area/area.py`) calls `apply_logit_boost()` unconditionally as step 2 after
 the activity boost — no feature flag or unmerged-branch caveat remains. Adjacency itself is still
 labeled a **candidate**, not validated against real households, pending real-data tuning of the
@@ -445,7 +437,7 @@ comment): `ADJACENCY_TRANSITION_WINDOW_S=60`, `ADJACENCY_RECENCY_HALF_LIFE_DAYS=
 
 ### 7. Six-level smoothing fallback for transition lookups
 
-`AdjacencySnapshot.lookup()` (`db/transitions.py`; reads the in-memory snapshot from `load_adjacency_snapshot()`) answers "`P(to_area | from_area,
+`AdjacencySnapshot.lookup()` (`data/adjacency.py`; reads a snapshot of the live counts) answers "`P(to_area | from_area,
 mid_area, hour_of_week)`" by walking progressively wider (less-specific, more-populated) scopes
 until one has enough observations to trust. The threshold is on **total observations at that
 level**, not the specific `to_area` count — once trusted, an unobserved destination is a real
@@ -458,30 +450,29 @@ learned zero, not "no data yet."
 | 3 | `LEVEL_2HOP_UNBUCKETED` | same chain, all time collapsed | `ADJACENCY_N_CHAIN` | 50 |
 | 4 | `LEVEL_1HOP_HOUR_OF_WEEK` | fallback to 1-hop `X→Y` at exact (weekday,hour) | `ADJACENCY_N_SPECIFIC` | 5 |
 | 5 | `LEVEL_1HOP_UNBUCKETED` | 1-hop `X→Y`, all time collapsed | `ADJACENCY_N_PAIR` | 20 |
-| 6 | `LEVEL_STATIC_DEFAULT` | no threshold — always available | — | `DEFAULT_INFLUENCE_WEIGHTS["adjacent"] = 0.3` (`db/relationships.py:35`) |
+| 6 | `LEVEL_STATIC_DEFAULT` | no threshold — always available | — | `ADJACENT_INFLUENCE = 0.3` (`data/adjacency.py`) |
 
 If `mid_area=""` is passed (no 2-hop trajectory known yet), levels 1-3 are skipped entirely and the
-lookup starts at level 4 (`db/transitions.py:606-608`).
+lookup starts at level 4.
 
 **Worked example**: querying a specific 2-hop chain at the exact hour-of-week finds only 3 total
 observations (below the level-1 threshold of 5) → falls through to level 2 (hour-of-day collapsed
 across weekdays), which finds `observed=10` out of `total=25` (≥ 20, trusted):
 `probability = 10/25 = 0.4`, `level = "2hop_hour_of_day"`, `observed_count=10`, `total_count=25`.
 
-Storage convention (`db/transitions.py` docstring, lines 1-26): chain `W → X → Y` stores
-`from_area=W` (oldest hop), `mid_area=X`, `to_area=Y` (target) — `mid_area=""` marks a 1-hop row.
-Counts decay exponentially each cycle by `0.5 ^ (hours_since_last_run / (24 × ADJACENCY_RECENCY_HALF_LIFE_DAYS))`
-(`_apply_recency_decay_in_session`, `db/transitions.py:240-267` — same half-life mechanic as §3
+Storage convention: chain `W → X → Y` stores
+`from_area=W` (oldest hop), `mid_area=X`, `to_area=Y` (target) — `mid_area=""` marks a 1-hop chain.
+Counts decay exponentially by `0.5 ^ (hours_since_last_run / (24 × ADJACENCY_RECENCY_HALF_LIFE_DAYS))`
+(`data/transition_shadow.py` — same half-life mechanic as §3
 but on transition *counts*), so the model adapts as household patterns change instead of
 accumulating forever.
 
 ### 8. Correlation analysis — basics
 
-`db/correlation.py::analyze_correlation()` (line 633) computes Pearson correlation
-(`calculate_pearson_correlation()`, line 82) between a numeric sensor's value stream and occupancy,
+`data/likelihood_statistics.py::numeric_likelihood()` computes the Pearson correlation between a numeric sensor's value stream and occupancy,
 requiring `MIN_CORRELATION_SAMPLES = 50` (const.py:323) or the analysis is skipped
 (`too_few_samples`). Binary sensors instead use the duration-overlap method in §4
-(`analyze_binary_likelihoods()`) — a direct likelihood estimate, not a correlation coefficient.
+(`binary_likelihood()`) — a direct likelihood estimate, not a correlation coefficient.
 Results bucket into `CorrelationType` (`STRONG_POSITIVE`, `POSITIVE`, `STRONG_NEGATIVE`,
 `NEGATIVE`, `NONE`, `BINARY_LIKELIHOOD` — `data/entity_type.py:20-28`). For statistical
 methodology and how this feeds accuracy work, see `aod-change-and-validation` and
@@ -588,7 +579,7 @@ print(occupied_duration / buggy_period, occupied_duration / correct_period)
 
 **When to run this**: before trusting any prior-related bug report ("prior stuck at 0.99/0.01",
 "prior doesn't match how often I'm actually in the room"); before merging any change to
-`PriorAnalyzer.calculate_and_update_prior()`; whenever a test asserts a specific prior value —
+`priors_from_hours()`; whenever a test asserts a specific prior value —
 recompute it by hand first, because a test can encode the bug it's meant to catch (this is
 exactly what happened here: `test_valid_calculation_sets_correct_prior` asserted `0.99` for
 years before anyone hand-checked it).
@@ -738,7 +729,6 @@ priors that look shifted) is caused by mixing timezone-aware and naive/local dat
 
 **Policy this repo commits to** (`custom_components/area_occupancy/time_utils.py:1-8`):
 - Runtime arithmetic/comparisons: timezone-aware **UTC**.
-- Database persistence (SQLite): naive **UTC** (`tzinfo=None`, interpreted as UTC).
 - Wall-clock bucketing (time priors, daily/weekly/monthly grouping): **HA local timezone**.
 
 Any code path that accidentally does arithmetic between a naive-assumed-local value and an
@@ -773,7 +763,7 @@ from datetime import timedelta
 aware_now = dt_util.utcnow()
 naive_stored = aware_now.replace(tzinfo=None) - timedelta(
     hours=3
-)  # e.g. read from SQLite as naive-local
+)  # e.g. read from storage as naive-local
 # If code does `aware_now - naive_stored` it raises TypeError (good — caught fast).
 # If code does `aware_now - naive_stored.replace(tzinfo=dt_util.UTC)` when naive_stored
 # was actually local (not UTC), you get a silent 3h-shaped error instead of a crash — this is the
@@ -782,23 +772,22 @@ naive_stored = aware_now.replace(tzinfo=None) - timedelta(
 ```
 
 **Checklist for any new datetime-touching code**:
-- [ ] Every persisted timestamp read from the DB passes through `from_db_utc()` before use.
-- [ ] Every timestamp written to the DB passes through `to_db_utc()`.
+- [ ] Every stored timestamp is written as aware UTC and read back through `to_utc()`.
 - [ ] Every runtime comparison/subtraction operates on values that went through `to_utc()`.
 - [ ] Bucketing (day-of-week, hour-of-day, daily/weekly rollups) explicitly calls `to_local()`
       — never buckets on raw UTC hour, or DST transitions shift every bucket by an hour twice a
       year.
 - [ ] If you must iterate hour-by-hour across a DST boundary, iterate in UTC (fixed 3600s steps,
       no ambiguity) and derive the local bucket key only at the end — this is exactly what
-      `PriorAnalyzer.calculate_time_priors()` does (`data/analysis.py:675-803`, comment at
-      :702-704) specifically to avoid the repeated-local-hour ambiguity during fall-back DST.
+      the weekly slots do (`data/analysis.py::compute_slot_priors`; the live path keeps UTC
+      half-hours) specifically to avoid the repeated-local-hour ambiguity during fall-back DST.
 - [ ] Any new duration/period calculation: sanity-check the result isn't a suspiciously round
       number of hours away from what you'd expect — that's the smoking gun.
 
 **When to run this**: any bug report mentioning wrong times, negative/huge durations,
 "prior looks shifted by X hours", "aggregation happens at the wrong hour", or anything that
 reproduces differently for users in different timezones; before merging any new code that reads
-raw datetimes from the DB or does datetime arithmetic outside `time_utils.py`'s existing helpers.
+stored datetimes or does datetime arithmetic outside `time_utils.py`'s existing helpers.
 
 ---
 
@@ -812,8 +801,8 @@ roughly as `1/√n`, so somewhere below a project-specific floor the noise swamp
 you should fall back to a wider/coarser default rather than trust the specific number. This
 integration hard-codes that floor in **two structurally identical places**:
 
-**A. Correlation analysis — `MIN_CORRELATION_SAMPLES = 50`** (`const.py:323`,
-`db/correlation.py:99,1056,1541`):
+**A. Correlation analysis — `MIN_CORRELATION_SAMPLES = 50`** (`const.py`,
+`data/likelihood_statistics.py::numeric_likelihood`):
 - Below 50 samples: correlation isn't even computed (`return (0.0, 1.0)` — zero strength, p=1).
 - At/above 50: `confidence = min(1.0, abs_correlation × (1 − 50/sample_count))`. At exactly 50
   samples, confidence is forced to 0 regardless of the raw correlation coefficient; it only
@@ -832,7 +821,7 @@ integration hard-codes that floor in **two structurally identical places**:
   ```
 
 **B. Adjacency transition smoothing — the same idea, four thresholds gating six fallback levels**
-(`custom_components/area_occupancy/db/transitions.py`, constants at `const.py:216-221`
+(`custom_components/area_occupancy/data/adjacency.py`, constants at `const.py:216-221`
 — **PR #454, merged to `main` 2026-07-06**): `AdjacencySnapshot.lookup()` walks from most-specific to least-specific,
 using the first level whose **total observation count** clears its threshold:
 
@@ -863,14 +852,11 @@ level left to catch an error.
 3. **Variance/spread check**: for numeric (Gaussian) correlations, look at
    `std_occupied`/`std_unoccupied` relative to the gap between `mean_occupied` and
    `mean_unoccupied` — if the two distributions overlap heavily (means within ~1 std of each
-   other), no sample count fixes that; use `scripts/visualize_distributions.py` to plot it
+   other), no sample count fixes that; plot the recorder history
    directly rather than trusting `correlation_strength` blind.
-4. **Time-coverage check** (priors specifically): `calculate_time_priors()` tracks
-   `slot_weeks_total` (distinct ISO weeks contributing to each of the 168 day-of-week × hour-of-day
-   buckets) as a diagnostic, but as of 2026-07-06 this is **not** used to gate whether a slot's
-   prior is trusted — no minimum-weeks threshold is enforced before a slot prior is written. If
-   you're investigating a noisy time-prior, check `data_points_per_slot` yourself; the code
-   won't stop you from trusting a slot backed by a single week's data.
+4. **Time-coverage check** (weekly slots specifically): each slot's data points are the distinct
+   weeks behind it. `shrink_slot_prior` (`data/forecast.py`) mixes a thin slot with the global
+   prior, so one week's data can't dominate; no minimum is enforced beyond that.
 
 **When to run this**: whenever a bug report or PR claims "the learned prior/correlation/adjacency
 influence is wrong" — first ask how many samples/observations back it, using the table above,
@@ -931,7 +917,7 @@ must be from the *same* tick).
 independently-sourced quantities; whenever a learned value looks systematically biased in one
 direction (inflated, deflated, always saturating) rather than just noisy — systematic bias is the
 tell of a window mismatch, not randomness; as a mandatory step when reviewing any PR touching
-`data/analysis.py`'s period/window calculations or `db/correlation.py`'s confidence math.
+`data/analysis.py`'s period/window calculations or `data/likelihood_statistics.py`'s confidence math.
 
 ---
 
@@ -1040,6 +1026,6 @@ Re-verification commands for this skill's volatile facts:
 | PR #491 (prior fix) merge confirmation | `gh pr view 491 --json state,mergeable` |
 | PR #493 (bedroom half-life) merge confirmation | `gh pr view 493 --json state,mergeable` |
 | Timezone policy doc | `sed -n '1,10p' custom_components/area_occupancy/time_utils.py` |
-| Six-level transition fallback | `sed -n '573,652p' custom_components/area_occupancy/db/transitions.py` |
+| Six-level transition fallback | `grep -n "LEVEL_" custom_components/area_occupancy/data/adjacency.py` |
 | Issue #301 (timezone precedent) | `gh issue view 301 --json state,comments` |
 </content>

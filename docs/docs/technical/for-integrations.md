@@ -26,9 +26,10 @@ An entity's unique ID is `<config entry id>_<device key>_<suffix>`, and [it won'
 | `sensor` | `occupancy_forecast` | `occupancy_forecast` | none | % for the next hour, from habit alone |
 | `binary_sensor` | `sleeping` | `sleeping` | `occupancy` | `on` / `off` |
 | `binary_sensor` | `wasp_in_box` | `wasp_in_box` | `occupancy` | `on` / `off` |
+| `binary_sensor` | `carried_devices` | `carried_devices` | `occupancy` | `on` / `off` |
 | `number` | `threshold` | `occupancy_threshold` | none | 1 to 100 % |
 
-All Areas and floor devices have the first two. `sleeping` exists only for areas with people assigned, and `wasp_in_box` only where Wasp in Box is on. The other sensors are [diagnostics](../features/entities.md#diagnostic-entities), disabled by default.
+All Areas and floor devices have the first two. `sleeping` exists only for areas with people assigned, `wasp_in_box` only where Wasp in Box is on, and `carried_devices` only once a carried device is ticked. The other sensors are [diagnostics](../features/entities.md#diagnostic-entities), disabled by default.
 
 To ask "is someone there?", read `occupancy_status` rather than comparing the probability with the threshold. A room using its [room tracker](../features/room-tracker.md) can switch on at a learned level, and stays on until the probability falls below a lower one.
 
@@ -54,6 +55,7 @@ These are meant for automations and templates:
 | `detected_activity` | `confidence` (0 to 100, not recorded), `matching_indicators` |
 | `sleeping` | `people_sleeping` |
 | `wasp_in_box` | `door_state`, `held_since`, `max_duration` |
+| `carried_devices` | `devices_here`, `people_here`: person entity ids [probably there](../features/entities.md#primary-entities) (not recorded) |
 
 Treat the rest as diagnostics that may change: all attributes of `occupancy_probability` and of the diagnostic sensors, and `people` on `sleeping`. Some are fractions from 0 to 1 while the states are percentages.
 

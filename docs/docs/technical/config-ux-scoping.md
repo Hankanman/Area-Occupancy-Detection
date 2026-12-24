@@ -1,7 +1,8 @@
 # Configuration UX: native flow vs. a custom panel
 
 Scoping document, 2026-09-02. Not in the mkdocs nav; it is a working document
-for maintainers, like `ha-config-flow-ui-reference.md`.
+for maintainers, like `ha-config-flow-ui-reference.md`. It records the thinking
+of the time: the SQLite database it mentions was removed in 2027.1.1 (#721).
 
 ## Status (2026-09-03)
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 # Standard library imports
 from collections import deque
-from collections.abc import Awaitable, Callable, Iterable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 import contextlib
 from datetime import UTC, date, datetime, timedelta
 import logging
@@ -46,10 +46,9 @@ from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 
-from . import database_seed, recorder_seed
-
 # Local imports
 from .area import AllAreas, Area, AreaDeviceHandle, FloorAreas
+from .carried_sensor import register_known_sensors
 from .config_helpers import iter_area_subentries
 from .const import (
     ACCURACY_HISTORY_DAYS,
@@ -99,15 +98,10 @@ from .data.entity_type import (
     InputType,
 )
 from .data.fusion import FusionLearner, FusionState, FusionTick
-from .data.ground_truth import LabelerState, LiveLabeler
+from .data.ground_truth import LabelerState, LiveLabeler, holds_like_presence
 from .data.health import SensorHealthRepairs
 from .data.house_context import HOUSE_STATISTICS_KEY, HouseContext
-from .data.learned_state import (
-    LearnedState,
-    correlation_strength,
-    database_correlations,
-    restore_entity_from_database,
-)
+from .data.learned_state import LearnedState, correlation_strength
 from .data.likelihood_statistics import SensorHours, rekey
 from .data.metrics import AccuracyMetrics, AccuracyTally, TickSample
 from .data.occupancy_statistics import HourlyTotals, HourTotals
@@ -120,7 +114,7 @@ from .data.prior_statistics import (
     zone_statistics_key,
 )
 from .data.purpose import AreaPurpose
-from .data.removal import async_sweep_removed
+from .data.removal import async_statistic_ids, async_sweep_removed
 from .data.room_tracker import (
     GROUP_BATHROOM,
     GROUP_OTHER,
@@ -132,11 +126,12 @@ from .data.room_tracker import (
     STEP_SECONDS,
     RoomTracker,
     TrackerState,
+    any_reading,
     is_night,
     run_adapt,
 )
 from .data.room_tracker_backfill import RoomInputs, Series, replay
-from .data.sensor_kind import sensor_kind
+from .data.sensor_kind import sensor_kind, with_behaviour
 from .data.sensor_statistics import (
     LearnableSensors,
     SensorStatistics,
@@ -149,7 +144,8 @@ from .data.transition_shadow import (
     TransitionShadow,
     TransitionShadowState,
 )
-from .db.transitions import load_adjacency_snapshot
+from .old_database import delete_files, old_database_path, seed_copy_files
+from .recorder_seed import RecorderSeed
 from .time_utils import to_local
 from .utils import evidence_value, format_area_names, fusion_logit, logit, sigmoid
 
@@ -199,8 +195,8 @@ def _motion_active(area: Area) -> bool:
 def _ground_truth_present(area: Area, *, include_stuck: bool = False) -> bool:
     """Return whether any of the area's ground-truth sensors is active.
 
-    Motion, media and sleep: the evidence ``db.queries.get_occupied_intervals``
-    builds the learned priors and area transitions from.
+    Motion, media and sleep: the evidence the learned
+    priors and area transitions are built from.
 
     Args:
         area: The area.
@@ -216,26 +212,37 @@ def _ground_truth_present(area: Area, *, include_stuck: bool = False) -> bool:
     )
 
 
-def _channel_on(entity: Any) -> bool:
-    """A room tracker channel's raw state: in one of its configured active states.
-
-    Raw, without the motion timeout, as the defaults were fitted. A media
-    player counts in any state configured active (playing and paused by
-    default), as it did in the weighted sum. A sensor flagged stuck active
-    is off: a repair, not evidence.
-    """
-    if getattr(entity, "is_stuck", False) is True:
-        return False
-    return entity.evidence is True
-
-
 #: Recorded states that read as unreadable, as ``Entity.state`` treats them.
 _UNREADABLE_STATES = frozenset({STATE_UNKNOWN, STATE_UNAVAILABLE, "", "NaN", "nan"})
 
 
-def _raw_activity(area: Area) -> bool:
-    """Whether any of an area's tracker channels is on (a neighbour's view)."""
-    return any(
+def _channel_reading(entity: Any, state: Any) -> bool | None:
+    """Read a room-tracker channel, treating unavailable media as off."""
+    if state is None or state in _UNREADABLE_STATES:
+        return False if entity.type.input_type == InputType.MEDIA else None
+    return entity.evidence_for(state) is True
+
+
+def _channel_on(entity: Any) -> bool | None:
+    """A room tracker channel's raw state, without the motion timeout.
+
+    An unreadable entity stays unknown; unavailable media is off, and a
+    sensor flagged stuck active is off.
+    """
+    if getattr(entity, "is_stuck", False) is True:
+        return False
+    reading = entity.evidence
+    if reading is None and entity.type.input_type == InputType.MEDIA:
+        return False
+    return reading
+
+
+def _raw_activity(area: Area) -> bool | None:
+    """Whether a neighbour's sensors are on; None when none can be read.
+
+    One dead sensor doesn't hide what the room's others say.
+    """
+    return any_reading(
         _channel_on(entity)
         for entity in area.entities.entities.values()
         if entity.type.input_type in (InputType.MOTION, InputType.MEDIA)
@@ -243,11 +250,17 @@ def _raw_activity(area: Area) -> bool:
 
 
 # Presence types whose "active" state is a standing condition (a door left open,
-# a lock or window in its usual state, a cover raised) rather than a sign of
-# someone being there right now. They can sit active all day, so they don't
-# count as explaining why an area is on.
+# a lock or window in its usual state, a cover raised, a phone left on a desk)
+# rather than a sign of someone being there right now. They can sit active all
+# day, so they don't count as explaining why an area is on.
 _STANDING_STATE_INPUT_TYPES = frozenset(
-    {InputType.DOOR, InputType.LOCK, InputType.WINDOW, InputType.COVER}
+    {
+        InputType.DOOR,
+        InputType.LOCK,
+        InputType.WINDOW,
+        InputType.COVER,
+        InputType.CARRIED_DEVICES,
+    }
 )
 
 
@@ -346,17 +359,11 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         self.config_entry = config_entry
         self.entry_id = config_entry.entry_id
-        # What was learned, restored at startup until the analysis has run
-        # (#721). The old database is only ever read to fill it, once.
+        # What was learned, restored at startup until the analysis has run (#721).
         self.learned_state: LearnedState = LearnedState(hass, self.entry_id)
         # Where statistics that have never been counted start from: the
-        # recorder's history (recorder_seed) or, on the upgrade, a copy of
-        # the old database (database_seed). None when nothing needs seeding.
-        self._seed_source: (
-            database_seed.SeedSource | recorder_seed.RecorderSeed | None
-        ) = None
-        # Whether this start read the old database.
-        self._old_database_read: bool = False
+        # recorder's history, kept while an analysis needs it.
+        self._seed_source: RecorderSeed | None = None
 
         # Integration-level configuration (global settings for entire integration)
         self.integration_config = IntegrationConfig(self, config_entry)
@@ -391,8 +398,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # in-flight analysis pipeline (and the sync correlation work it
         # dispatches to the executor) can bail at the next loop boundary
         # instead of riding through HA's "final writes shutdown stage".
-        # Read by data.analysis.run_full_analysis and the per-area /
-        # per-entity loops in db.correlation.
+        # Read by data.analysis.run_full_analysis and its loops.
         self._stop_requested: bool = False
         # Cancels the startup deferral of the first analysis (#881).
         self._at_started_remove: CALLBACK_TYPE | None = None
@@ -406,10 +412,9 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._trajectory_tracker = TrajectoryTracker()
         self._ground_truth_presence: dict[str, bool] = {}
         # In-memory adjacency index + transition counts. ``update`` runs on
-        # every sensor state change, so it must not query SQLite; this is
-        # reloaded by ``async_load_adjacency_snapshot`` whenever the
-        # underlying tables can change (setup, options update, area purge,
-        # hourly analysis).
+        # every sensor state change, so it is kept ready here;
+        # ``async_load_adjacency_snapshot`` rebuilds it whenever it can
+        # change (setup, options update, area purge, hourly analysis).
         self._adjacency_snapshot = AdjacencySnapshot()
         # Trust-score epic (#499), shadow mode: rolling per-area tick
         # observations scored hourly against motion-confirmed ground
@@ -446,8 +451,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # time (gaps up to OBSERVED_GAP_TOLERANCE_SECONDS are bridged).
         self._motion_reported_at: dict[str, datetime] = {}
         # Live ground-truth labellers (#603): label each tick by the same
-        # rule the database applies after the fact, so learners don't need
-        # the database to know the truth.
+        # rule the recorder seed applies after the fact.
         self._labelers: dict[str, LiveLabeler] = {}
         # Each motion sensor's kind (PIR or presence) and why, read from the
         # device (data.sensor_kind); cleared when the entity registry changes.
@@ -488,12 +492,6 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Each area's observed flag this tick, for the zones' statistics.
         self._latest_observed: dict[str, bool] = {}
         self._transition_shadow = TransitionShadow()
-        # The old database's counts, read at startup on the upgrade, in use
-        # until the first analysis seeds the live learner (as they were
-        # before that analysis ran in the old database).
-        self._upgrade_counts: (
-            dict[tuple[str, str], dict[int, dict[str, float]]] | None
-        ) = None
         self._transition_shadow_store: Store[dict[str, Any]] = Store(
             hass,
             TRANSITION_SHADOW_STORE_VERSION,
@@ -618,10 +616,16 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             }
 
             def name_now(old: str) -> str:
+                if old.startswith(UNCONFIGURED):
+                    return name_of(old)
                 area_id = ids_then.get(old)
                 # An area with no recorded name goes by its current one.
                 if area_id is None and ids.get(old) not in names_then:
                     area_id = ids.get(old)
+                # 2026.12.x, gone back to, saves the ids it finds here as if
+                # they were names, beside its own (#1065).
+                if area_id is None and old in names:
+                    area_id = old
                 # No area known by it: "?" can't be in an area id.
                 return name_of(f"?{old}" if area_id is None else area_id)
 
@@ -631,33 +635,10 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def _async_restore_learned_state(self) -> None:
         """Put back what was learned before this start (#721).
 
-        From the learned-state Store, which every save keeps current. On the
-        first start after the upgrade it is empty, so the old database's
-        saved state is read once from a throwaway copy, exactly as its
-        ``load_data`` restored it, and the copy is kept for the first
-        analysis to seed the statistics from. A new install has nothing to
-        restore and no old database: it seeds from the recorder instead.
-        The Store itself was loaded at the start of ``setup``.
+        From the learned-state Store, which every save keeps current and
+        which was loaded at the start of ``setup``. Whatever it lacks is
+        learned from the statistics, seeded from the recorder.
         """
-        if not self.learned_state.migrated:
-            if await self.hass.async_add_executor_job(
-                database_seed.real_database_path(self).is_file
-            ):
-                await self._async_restore_from_database()
-            else:
-                # Nothing to migrate: a new install (or the file is gone).
-                self.learned_state.migrated = True
-        else:
-            # A copy left behind by a crash: nothing else opens it any more.
-            leftover = database_seed.SeedSource(self).path
-            try:
-                await self.hass.async_add_executor_job(
-                    database_seed.remove_seed_files, leftover
-                )
-            except OSError as err:
-                _LOGGER.warning(
-                    "Could not delete the leftover seed database %s: %s", leftover, err
-                )
         restored = 0
         for area in self.areas.values():
             if self.learned_state.restore(area):
@@ -667,130 +648,63 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 )
         _LOGGER.debug("Restored learned state for %d area(s)", restored)
 
-    async def _async_restore_from_database(self) -> None:
-        """Restore what the old database saved, from a copy of it (the upgrade)."""
-        source = database_seed.SeedSource(self, frozenset(self.learned_state.forgotten))
-        self._seed_source = source
-        try:
-            db = await source.async_open()
-            if not source.copied:
-                return
-            saved = await self.hass.async_add_executor_job(
-                database_seed.read_saved_state, db
-            )
-            snapshot = await self.hass.async_add_executor_job(
-                load_adjacency_snapshot, db, self.entry_id
-            )
-            if snapshot is not None:
-                self._upgrade_counts = snapshot.counts
-        except (SQLAlchemyError, HomeAssistantError, OSError, RuntimeError) as err:
-            _LOGGER.warning(
-                "Could not read the old database's saved state; learning "
-                "starts from the recorder instead: %s",
-                err,
-            )
-            await self.async_close_seed_source()
-            self._upgrade_counts = None
-            self.learned_state.not_imported = True
-            self._seed_source = recorder_seed.RecorderSeed(self)
-            return
-        self._old_database_read = True
-        # Learned since the read failed: newer than what the old database has.
-        # Either half counts: the restart may have come between the two.
-        learned = {name for name in self.areas if any(self._halves_seeded(name))}
-        if not learned:
-            self.learned_state.not_imported = False
-        self.apply_saved_state({n: s for n, s in saved.items() if n not in learned})
+    async def _async_delete_seed_copies(self) -> None:
+        """Delete a copy of the old database that 2026.12's upgrade left (#721)."""
+        _, errors = await self.hass.async_add_executor_job(
+            delete_files, seed_copy_files(self.hass)
+        )
+        for err in errors:
+            _LOGGER.warning("Could not delete a leftover seed database: %s", err)
 
-    def apply_saved_state(self, saved: dict[str, dict[str, Any]]) -> None:
-        """Put the old database's saved state back, as its ``load_data`` did.
+    def _nothing_learned(self) -> bool:
+        """Whether no Store holds what an area learned.
 
-        Args:
-            saved: ``database_seed.read_saved_state``'s result, per area name.
+        So for a new install, an upgrade from a release that learned in the
+        old database, or a home whose Stores were lost.
         """
-        for area_name, area in self.areas.items():
-            state = saved.get(area_name)
-            if not state:
-                continue
-            prior_row = state.get("global_prior")
-            if prior_row and prior_row.get("prior_value") is not None:
-                area.prior.set_global_prior(
-                    prior_row["prior_value"],
-                    calculation_date=prior_row.get("calculation_date"),
-                )
-                area.prior.source = "database"
-            slots: dict[tuple[int, int], tuple[float, int]] | None = state.get(
-                "time_priors"
-            )
-            if slots is not None:
-                _ = area.prior.publish_time_priors(slots)
-            correlations: dict[str, dict[str, Any]] = state.get("correlations") or {}
-            rows: dict[str, dict[str, Any]] = state.get("entities") or {}
-            for entity_id, row in rows.items():
-                entity = area.entities.entities.get(entity_id)
-                if entity is not None:
-                    restore_entity_from_database(
-                        entity, row, correlations.get(entity_id)
-                    )
-            strengths = database_correlations(area.entities.entities, correlations)
-            self._cached_correlations[area_name] = strengths
-            self.learned_state.capture(
-                area, strengths, created_at=state.get("created_at")
-            )
-        _LOGGER.info(
-            "Carried the old database's learned state over for areas: %s",
-            ", ".join(name for name in self.areas if name in saved) or "none",
+        return not self.learned_state.loaded and not any(
+            any(self._halves_seeded(name)) for name in self.areas
         )
 
-    def seed_source(self) -> database_seed.SeedSource | recorder_seed.RecorderSeed:
-        """Where seeds come from, opened on first use.
+    async def _async_explain_old_database(self) -> None:
+        """Say why learning starts again beside an old database.
 
-        A copy of the old database until the upgrade has finished seeding;
-        afterwards the recorder's own history.
+        For a home that skipped 2026.12, the only release that read it. A
+        home with statistics didn't, and learns on from them without its
+        Stores; if they can't be read, nothing is said.
         """
+        path = old_database_path(self.hass)
+        if not await self.hass.async_add_executor_job(path.is_file):
+            return
+        try:
+            # One small read, and no wait: this is part of the start.
+            if await async_statistic_ids(self.hass, settle=False):
+                return
+        except (HomeAssistantError, SQLAlchemyError, OSError, RuntimeError) as err:
+            _LOGGER.debug("Could not look for earlier statistics: %s", err)
+            return
+        _LOGGER.warning(
+            "This version can't read what Area Occupancy Detection learned "
+            "before 2026.12, kept in %s. Learning starts again from the "
+            "history in Home Assistant's recorder; your areas and settings "
+            "are unchanged, and the file is left as it is. To keep the old "
+            "learning instead, restore a backup made before this update, "
+            "install 2026.12.3, leave it running for a few hours, then "
+            "update again",
+            path,
+        )
+
+    def seed_source(self) -> RecorderSeed:
+        """Where seeds come from, opened on first use."""
         if self._seed_source is None:
-            self._seed_source = (
-                recorder_seed.RecorderSeed(self)
-                if self.learned_state.migrated
-                else database_seed.SeedSource(
-                    self, frozenset(self.learned_state.forgotten)
-                )
-            )
+            self._seed_source = RecorderSeed(self)
         return self._seed_source
 
     async def async_close_seed_source(self) -> None:
-        """Drop what seeding read, and delete the upgrade's copy if one was made."""
+        """Drop what seeding read, once an analysis is done with it."""
         source, self._seed_source = self._seed_source, None
-        if source is None:
-            return
-        try:
+        if source is not None:
             await source.async_close()
-        except OSError as err:
-            _LOGGER.warning("Could not delete the seed database: %s", err)
-
-    async def async_forget_seed_history(self, area_name: str) -> None:
-        """Keep a purged area from being seeded with its old history.
-
-        Before the upgrade has finished seeding, the seed is a copy of the
-        old database; the area's rows are deleted from each copy before it
-        is read, so its sensors are backfilled from the recorder instead,
-        as the old database did after a purge. Any copy already made, or
-        being made, is dropped so the next one starts clean.
-        """
-        if self.learned_state.migrated:
-            return
-        if self._upgrade_counts is not None:
-            self._upgrade_counts = {
-                chain: {
-                    hour: {to: n for to, n in counts.items() if to != area_name}
-                    for hour, counts in by_hour.items()
-                }
-                for chain, by_hour in self._upgrade_counts.items()
-                if area_name not in chain
-            }
-        source = self._seed_source
-        if isinstance(source, database_seed.SeedSource):
-            await self.async_close_seed_source()
 
     def set_correlations(self, area_name: str, correlations: dict[str, float]) -> None:
         """Replace an area's correlation multipliers (from the statistics)."""
@@ -1009,7 +923,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         Setting the flag is enough for the analysis pipeline (which polls
         it inside long-running sync work). Cancelling timers here too
-        prevents a fresh callback from kicking off DB / decay work after
+        prevents a fresh callback from kicking off save / decay work after
         HA has already entered shutdown but before ``async_shutdown``
         runs. The ``_handle_*_timer`` handlers also poll the flag — that
         catches the race where a callback is already in-flight when this
@@ -1089,6 +1003,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._prune_learned_state()
 
             self._validate_areas_configured()
+            register_known_sensors(self.hass, self.config_entry, self.areas.values())
 
             await self.sensor_health_repairs.async_load()
 
@@ -1169,6 +1084,8 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
 
             # Priors, likelihoods, decay and evidence as they were (#721).
+            await self._async_delete_seed_copies()
+            nothing_learned = self._nothing_learned()
             await self._async_restore_learned_state()
             # Reconcile restored entity state with current HA reality: the
             # saved decay and evidence date from before the restart.
@@ -1210,9 +1127,8 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
 
             # Every Store has been read: from here they may be saved. Save now,
-            # so a crash before the first periodic save doesn't lose the
-            # upgrade's carried-over state. A failed save isn't fatal: the
-            # periodic save tries again.
+            # so a crash before the first periodic save loses nothing. A
+            # failed save isn't fatal: the periodic save tries again.
             self._stores_loaded = True
             try:
                 await self.async_save_transition_shadow()
@@ -1225,6 +1141,10 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 await self.learned_state.async_save()
             except (HomeAssistantError, OSError) as err:
                 _LOGGER.warning("Could not save the learned state: %s", err)
+            else:
+                # Once: the next start finds the Store just written.
+                if nothing_learned:
+                    await self._async_explain_old_database()
 
             # Mark setup as complete before initial refresh to prevent debouncer conflicts
             self._setup_complete = True
@@ -1487,7 +1407,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         Motion sensors are tracked one by one (for the PIR-or-presence
         call); media and sleep count as present while active. Sensors
-        flagged stuck active don't count, as in the database path.
+        flagged stuck active don't count.
         """
         motion: dict[str, bool] = {}
         other_present = False
@@ -1545,8 +1465,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     numeric[entity_id] = float(entity.state)
                 except TypeError, ValueError:
                     continue
-        # The learnable sensors only,
-        # labelled as the database labels them (away time included).
+        # The learnable sensors only, labelled with away time included.
         learnable = learnable_sensors(area.entities.entities)
         entities = area.entities.entities
         self.sensor_statistics.observe(
@@ -1586,14 +1505,21 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             keyed_store_data(shadow.state.to_dict())
         )
 
-    def pulse_classification(self, area_name: str) -> dict[str, bool]:
-        """The live labeller's PIR-like classification for an area's sensors.
+    def learn_activations(
+        self, area_name: str, recorded: Mapping[str, Sequence[float]]
+    ) -> set[str]:
+        """Take the recorder seed's activations, and say which sensors are PIRs.
 
-        The database path uses it too, so both apply the motion timeout to
-        the same sensors (#603).
+        The seed and the live labeller so judge a sensor by one history and
+        one rule, and apply the motion timeout to the same sensors (#1055).
+
+        Args:
+            area_name: The area being seeded.
+            recorded: entity_id -> lengths in seconds of its finished "on"
+                stretches, oldest first.
         """
-        labeler = self._labelers.get(area_name)
-        return dict(labeler.state.pulse) if labeler is not None else {}
+        self._labelers.setdefault(area_name, LiveLabeler()).adopt(recorded)
+        return {e for e in recorded if self.sensor_kind(e)[0] == KIND_PIR}
 
     async def async_save_ground_truth(self) -> None:
         """Persist the live labellers via the HA storage helper."""
@@ -1809,15 +1735,12 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         }
 
         def active(entity: Any, entity_id: str) -> Series[bool | None]:
-            # Unreadable stays None (unseen), as Entity.state makes it live.
             return Series[bool | None].from_changes(
                 (
-                    at,
-                    None
-                    if state in _UNREADABLE_STATES
-                    else entity.evidence_for(state) is True,
-                )
-                for at, state in changes[entity_id]
+                    (at, _channel_reading(entity, state))
+                    for at, state in changes[entity_id]
+                ),
+                before=_channel_reading(entity, None),
             )
 
         inputs = RoomInputs(
@@ -1980,7 +1903,26 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if found is None:
             found = sensor_kind(self.hass, entity_id)
             self._sensor_kinds[entity_id] = found
-        return found
+        # Not cached: behaviour changes as the sensor is used (#1055).
+        return with_behaviour(found, self._holds_like_presence(entity_id))
+
+    def _holds_like_presence(self, entity_id: str) -> bool:
+        """Whether the sensor's recent activations are a presence sensor's.
+
+        Read from the area that has seen the most of them, so a sensor shared
+        between areas has one kind.
+        """
+        seen = [
+            labeler.state
+            for labeler in self._labelers.values()
+            if entity_id in labeler.state.durations
+        ]
+        if not seen:
+            return False
+        state = max(seen, key=lambda s: len(s.durations[entity_id]))
+        return holds_like_presence(
+            state.durations[entity_id], state.pulse.get(entity_id) is False
+        )
 
     @callback
     def _clear_sensor_kinds(self, _event: Event[Any]) -> None:
@@ -2055,9 +1997,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Motion that can't be read is unseen, not quiet. Media players are
         # often unavailable when off, so they don't count here.
         motion = [e for e in entities if e.type.input_type == InputType.MOTION]
-        observed = not motion or any(
-            e.state not in (None, "unknown", "unavailable") for e in motion
-        )
+        observed = not motion or any(e.evidence is not None for e in motion)
         # While the household reads away, a media player left playing is not
         # someone in the room (#831): it reads off, as it does when it stops.
         # The room isn't seen quiet, though, so the player reading on again
@@ -2181,9 +2121,9 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Whether the area is watched: a motion sensor reporting (#574).
 
         Any state but ``unknown``/``unavailable`` counts, as it does for the
-        database's observed intervals, and a gap of up to
+        recorder seed, and a gap of up to
         ``OBSERVED_GAP_TOLERANCE_SECONDS`` since one last reported is
-        bridged, as the database merges its intervals.
+        bridged, as the seed merges its spans.
         """
         if any(
             entity.type.input_type is InputType.MOTION and entity.available
@@ -2202,8 +2142,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         Reads the running sums back from the recorder after a restart and,
         the first time, seeds the history so far (#500, #721). Runs after
-        the away spans are refreshed, so the seed leaves out away time
-        exactly as the database's prior did.
+        the away spans are refreshed, so the seed leaves out away time.
         """
         now = dt_util.utcnow()
         for area_name, area in self.areas.items():
@@ -2250,7 +2189,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         statistics aren't ready (the recorder is still starting) keeps the
         likelihoods it has: the last ones learned, restored at startup.
         The correlation multipliers the live calculation uses come from the
-        same results, by the database's rule (``correlation_strength``).
+        same results (``correlation_strength``).
         """
         now = dt_util.utcnow()
         for area_name, area in self.areas.items():
@@ -2315,38 +2254,6 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if zone is None or not zone.seeded:
                 return False
         return True
-
-    async def async_finish_seeding(self) -> None:
-        """Let go of the seed source once an analysis is done with it.
-
-        The upgrade is complete once everything has been seeded from the
-        old database's copy; from then on, anything new seeds from the
-        recorder, and the old file is never needed again. Until then (the
-        recorder wasn't ready for an area, say), the next analysis copies
-        it afresh, so it is caught up to that analysis's time. A seed the
-        recorder was slow to write is only found there by a later analysis,
-        which may not have needed a source itself. If the old database
-        couldn't be read, it isn't complete: the next start tries again.
-        """
-        if (
-            not self.learned_state.migrated
-            and self._old_database_read
-            and self.statistics_seeded()
-        ):
-            self.learned_state.migrated = True
-            try:
-                await self.learned_state.async_save()
-            except (HomeAssistantError, OSError) as err:
-                # Still migrated in memory: the periodic save keeps it. The
-                # copy is deleted all the same.
-                _LOGGER.warning("Could not save the learned state: %s", err)
-            _LOGGER.info(
-                "Statistics seeded from the old database for areas: %s. "
-                "Learning now runs on statistics alone; the database file "
-                "is left as it was",
-                format_area_names(self),
-            )
-        await self.async_close_seed_source()
 
     def away_entity_on(self) -> bool:
         """Whether the configured away-mode entity reads ``on`` (#573)."""
@@ -2729,22 +2636,18 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         (#500). Called at setup, after an area purge and after each
         analysis.
         """
-        counts = (
-            self._transition_shadow.snapshot_counts()
-            if self._transition_shadow.state.seeded or self._upgrade_counts is None
-            else self._upgrade_counts
-        )
         self._adjacency_snapshot = AdjacencySnapshot(
-            adjacency_index=self.adjacency_index(), counts=counts
+            adjacency_index=self.adjacency_index(),
+            counts=self._transition_shadow.snapshot_counts(),
         )
 
     async def async_seed_transitions(self) -> None:
         """Seed the live transition learner's counts, once (#500, #721).
 
-        From the recorder's history or, on the upgrade, the old database's
-        copy, whose catch-up ran its own transition step: either way the
-        counts are current to now. The snapshot picks them up when it is
-        rebuilt at the end of the analysis.
+        From the recorder's history, current to now, unless the live counts
+        already hold more: an upgrade from 2026.12 that never finished has
+        weeks of them, and the recorder usually keeps ten days. The snapshot
+        picks them up when it is rebuilt at the end of the analysis.
         """
         if self._transition_shadow.state.seeded:
             return
@@ -2757,14 +2660,17 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return
         self._transition_shadow.seed(counts, dt_util.utcnow())
         await self.async_save_transition_shadow()
-        _LOGGER.info("Area transitions seeded: %d chains", len(counts))
+        _LOGGER.info(
+            "Area transitions seeded: %d chains",
+            len(self._transition_shadow.state.counts),
+        )
 
     def trajectory_for(self, target_area: str, *, now: datetime) -> Trajectory:
         """Return the trajectory describing recent ends excluding target.
 
         Hour-of-week is computed from ``now`` in the user's local
         timezone — matches the bucketing convention in
-        ``db.transitions._hour_of_week``.
+        ``data.transition_shadow``.
         """
         local = to_local(now)
         hour_of_week = local.weekday() * 24 + local.hour
@@ -2849,7 +2755,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         2. Save final state
         3. Clean up areas (which clears their internal caches and references)
         4. Reset aggregators
-        5. Dispose database engine (after all areas are cleaned up)
+        5. Drop what seeding read
         6. Call parent shutdown
         """
         _LOGGER.info(
@@ -2887,7 +2793,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._all_areas = None
         self._floor_aggregators.clear()
 
-        # Step 9: Delete the upgrade's throwaway database, if one is open
+        # Step 9: Drop what seeding read
         await self.async_close_seed_source()
 
         # Step 10: Clear areas dict to release all area references
@@ -2904,7 +2810,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         When a user deletes an area from Home Assistant, the AOD config still
         references it. This method removes the orphaned config entries and
-        cleans up associated devices, entities, and database records.
+        cleans up associated devices, entities, and learned history.
 
         Args:
             orphaned_area_ids: List of area_ids no longer in the HA registry.
@@ -3152,11 +3058,24 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._room_tracker_saved = None
             labeler = self._labelers.get(area_name)
             if labeler is not None:
-                state = labeler.state
-                rekey(state.on_since, old, new)
-                rekey(state.last_off, old, new)
-                rekey(state.durations, old, new)
-                rekey(state.pulse, old, new)
+                labeler.rename(old, new)
+            # Its learned weight, and the ticks still to be learned from: an
+            # old id left in either reads as a sensor that left the room,
+            # which also clears the room's scores (#1083).
+            learner = self._fusion_learners.get(area_name)
+            if learner is not None:
+                rekey(learner.state.weights, old, new)
+                rekey(learner.state.entity_samples, old, new)
+                rekey(learner.state.signatures, old, new)
+            for tick in self._fusion_ticks.get(area_name, ()):
+                rekey(tick.features, old, new)
+            hold = self._door_holds.get(area_name)
+            if hold is not None and hold.state.motion_active:
+                # Or a sensor that is on would read as having just come on.
+                hold.state.motion_active = sorted(
+                    new if e == old else e for e in hold.state.motion_active
+                )
+            area.health_monitor.rename_entity(old, new)
             try:
                 await self.sensor_statistics.async_rename_entity(
                     area_name, area.statistics_key, old, new
@@ -3165,6 +3084,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 _LOGGER.warning(
                     "Could not move the statistics of %s to %s: %s", old, new, err
                 )
+        self.sensor_health_repairs.rename_entity(old, new)
         self.learned_state.rename_entity(old, new)
         # The config first: if Home Assistant stops before the Stores are
         # saved, the learned state saved under the old id is still found
@@ -3187,7 +3107,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     # --- Save Timer Handling ---
     def _start_save_timer(self) -> None:
-        """Start the periodic database save timer (runs every 10 minutes)."""
+        """Start the periodic save timer (runs every 10 minutes)."""
         if self._save_timer is not None or not self.hass:
             return
 

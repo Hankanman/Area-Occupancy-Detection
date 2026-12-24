@@ -27,6 +27,7 @@ import { layoutHandles } from "./floor-plan-coverage.js";
 import { ended, kept, recheck, stop } from "./floor-plan-trace.js";
 import { drawnEvent, drawnStates, drawnUpdate, renderDrawn } from "./floor-plan-drawn.js";
 import { focusedHandle } from "./floor-plan-outline.js";
+import { unwatchPositions } from "./floor-plan-position.js";
 import { startMoving } from "./floor-plan-osm-move.js";
 import { GAP, PX_PER_M, centre, roomState } from "./floor-plan-shared.js";
 import { NARROW, floorClick, floorKey, goToFloor, showFloor } from "./floor-plan-floors.js";
@@ -127,6 +128,7 @@ class AodFloorPlan extends HTMLElement {
 
   disconnectedCallback() {
     this._resize.disconnect();
+    unwatchPositions(this);
     globalThis.removeEventListener?.("resize", this._onResize);
     // Taken off the page, it's never told the pointer went: let go here.
     this._cancelDrag?.();

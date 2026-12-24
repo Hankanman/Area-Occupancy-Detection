@@ -26,6 +26,7 @@ from homeassistant.core import CoreState, HomeAssistant
 from homeassistant.helpers import (
     area_registry as ar,
     config_validation as cv,
+    device_registry as dr,
     floor_registry as fr,
 )
 from homeassistant.helpers.dispatcher import async_dispatcher_send
@@ -34,10 +35,17 @@ from homeassistant.helpers.typing import VolDictType
 
 from .const import (
     ALL_AREAS_IDENTIFIER,
+    CONF_CARRIED_DEVICES,
     DOMAIN,
     FLOOR_PLAN_STORE_KEY,
     FLOOR_PLAN_STORE_VERSION,
     SIGNAL_PLAN_SAVED,
+)
+from .data.bermuda import (
+    bermuda_receivers,
+    carried_device_candidates,
+    distance_sensors,
+    placed_receivers,
 )
 from .data.external_plan import (
     TOOLS,
@@ -45,6 +53,7 @@ from .data.external_plan import (
     PlanRead,
     PlanReason,
     Tool,
+    has_own_name,
     parse_plan,
 )
 from .data.floor_plan import (
@@ -89,7 +98,9 @@ from .data.plan_placements import (
     remove_placement,
     set_placement,
 )
+from .data.plan_position import MIN_RECEIVERS
 from .panel_devices import (
+    Registry,
     placements_view,
     refreshed,
     resolve_tap,
@@ -401,6 +412,128 @@ def floor_plan(
     }
 
 
+def _carried(
+    hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
+) -> list[dict[str, Any]]:
+    """The ticked carried devices, for the page to follow by their states (#1076).
+
+    Only what any user of the page can read already: each device's name, its
+    "Area" sensor and whose tracker it uses. Where it is now stays in that
+    sensor's state. Empty without a tick or without Bermuda.
+    """
+    ticked: list[str] = coordinator.config_entry.options.get(CONF_CARRIED_DEVICES, [])
+    if not ticked or not (candidates := carried_device_candidates(hass)):
+        return []
+    found = {device.device_id: device for device in candidates}
+    registry = dr.async_get(hass)
+    rows: list[dict[str, Any]] = []
+    for device_id in ticked:
+        if device := found.get(device_id):
+            name, sensor, people = device.name, device.area_sensor, list(device.people)
+        else:
+            # Bermuda no longer has it: listed as not found.
+            entry = registry.async_get(device_id)
+            name = (entry and (entry.name_by_user or entry.name)) or ""
+            sensor, people = None, []
+        rows.append(
+            {
+                "device_id": device_id,
+                "name": name,
+                "area_sensor": sensor,
+                "people": people,
+            }
+        )
+    return sorted(rows, key=lambda row: (row["name"].casefold(), row["device_id"]))
+
+
+def _add_receivers(hass: HomeAssistant, result: dict[str, Any]) -> None:
+    """Add Bermuda's receivers, and what's wrong with a placed one (#1076).
+
+    Without any, the reply is left as it is.
+    """
+    registry = Registry(hass)
+    receivers = {
+        r.device_id: r
+        for r in bermuda_receivers(hass, registry.proxies, registry.shadows)
+    }
+    if not receivers:
+        return
+    rows: list[dict[str, Any]] = []
+    for device_id, receiver in receivers.items():
+        device = registry.devices.async_get(device_id)
+        name = registry.describe(device)[2] if device else None
+        rows.append(
+            {
+                "device_id": device_id,
+                "name": name or "Bluetooth proxy",
+                "area_id": receiver.area_id,
+            }
+        )
+    result["receivers"] = sorted(
+        rows, key=lambda row: (row["name"].casefold(), row["device_id"])
+    )
+    areas = ar.async_get(hass)
+    for placement, receiver_id in placed_receivers(
+        result["placements"], receivers, registry.shadows, result["source"]
+    ):
+        receiver = receivers[receiver_id]
+        placement["receiver"] = receiver_id
+        drawn = areas.async_get_area(placement["area_id"] or "")
+        given = areas.async_get_area(receiver.area_id or "")
+        if given is None:
+            placement["bermuda_problem"] = (
+                "It has no area, so Bermuda can't use it to tell the room."
+            )
+        elif drawn is not None and drawn.id != given.id:
+            placement["bermuda_problem"] = (
+                f"Drawn in the {drawn.name}, but its area is {given.name}. "
+                "Bermuda goes by the area."
+            )
+
+
+def _add_positions(hass: HomeAssistant, result: dict[str, Any], admin: bool) -> None:
+    """Say that rough positions can be drawn, and what an admin must turn on (#1077).
+
+    Only with a carried device and enough receivers placed on one floor;
+    otherwise the reply is left as it is. Turning a sensor on is the user's to
+    do: nothing here changes an entity.
+    """
+    if not (carried := result.get("carried")):
+        return
+    registry = Registry(hass)
+    receivers = {
+        r.device_id for r in bermuda_receivers(hass, registry.proxies, registry.shadows)
+    }
+    floors: dict[str, set[str]] = {}
+    for placement, receiver in placed_receivers(
+        result["placements"], receivers, registry.shadows, result["source"]
+    ):
+        floors.setdefault(placement["floor_id"], set()).add(receiver)
+    useful = [found for found in floors.values() if len(found) >= MIN_RECEIVERS]
+    if not useful:
+        return
+    result["positions"] = True
+    if not admin:
+        return
+    wanted = set[str]().union(*useful)
+    rows: list[dict[str, Any]] = []
+    for device in carried:
+        sensors = distance_sensors(
+            hass, device["device_id"], registry.proxies, registry.shadows
+        )
+        # Named as its device page names it.
+        off = sorted(
+            entry.name or entry.original_name or entry.entity_id
+            for receiver, entry in sensors.items()
+            if receiver in wanted and entry.disabled
+        )
+        if off:
+            row = {key: device[key] for key in ("device_id", "name")}
+            rows.append(row | {"sensors": off})
+    if rows:
+        result["distance_sensors"] = rows
+
+
 def _other_areas(
     hass: HomeAssistant,
     coordinator: AreaOccupancyCoordinator,
@@ -433,10 +566,15 @@ _FLOOR_PLAN_SCHEMA: VolDictType = {vol.Required("type"): f"{DOMAIN}/floor_plan"}
 
 
 def _named_by_ha(hass: HomeAssistant, plan: dict[str, Any]) -> dict[str, Any]:
-    """The page's copy of a plan, its areas' rooms under HA's current names."""
+    """The page's copy of a plan, its areas' rooms under HA's current names.
+
+    Open ground keeps the name another tool's plan gives it (#1068).
+    """
     area_reg = ar.async_get(hass)
     for floor in plan["floors"]:
         for room in floor["rooms"]:
+            if has_own_name(room):
+                continue
             if room["area_id"] and (area := area_reg.async_get_area(room["area_id"])):
                 room["name"] = area.name
     return plan
@@ -484,6 +622,8 @@ async def ws_floor_plan(
     if external.tool is not None and external.building is not None:
         source = external.tool.source
         result = floor_plan(hass, coordinator, {}, []) | reasons
+        if carried := _carried(hass, coordinator):
+            result["carried"] = carried
         result["building"] = _named_by_ha(hass, for_page(external.building))
         result["placements"] = placements_view(hass, external.building, source=source)
         result["source"] = source
@@ -492,6 +632,9 @@ async def ws_floor_plan(
         if connection.user.is_admin and OSM_OUTLINE_KEY in building:
             result["location_held"] = True
         result["revision"] = external.revision
+        if connection.user.is_admin:
+            _add_receivers(hass, result)
+        _add_positions(hass, result, connection.user.is_admin)
         result["neighbour_suggestions"] = neighbour_suggestions(
             external.building, neighbours, skip
         )
@@ -509,6 +652,8 @@ async def ws_floor_plan(
         result["areas_removed"] = True
     result["placements"] = placements_view(hass, building)
     result["source"] = "aod"
+    if carried := _carried(hass, coordinator):
+        result["carried"] = carried
     # Where the sketch must draw no door: a person has settled it (#1013).
     if decided := decided_doors(building):
         result["decided_doors"] = decided
@@ -516,6 +661,10 @@ async def ws_floor_plan(
     if connection.user.is_admin:
         result["other_areas"] = _other_areas(hass, coordinator, building)
         with_pictures(result["building"], building)
+        # With no room there's only the sketch, which holds no devices.
+        if any(floor["rooms"] for floor in building["floors"]):
+            _add_receivers(hass, result)
+    _add_positions(hass, result, connection.user.is_admin)
     result |= reasons
     connection.send_result(msg["id"], result)
 

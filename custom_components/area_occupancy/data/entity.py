@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 import logging
 import math
 from typing import TYPE_CHECKING, Any
@@ -153,8 +153,8 @@ class Entity:
     correlation_type: str | None = None
     correlation_coefficient: float | None = None
     # Where the learned likelihoods came from: "statistics" once an analysis
-    # has learned them, "database" while they are still the old database's
-    # carried over by the upgrade (#721), "none" before anything.
+    # has learned them, "none" before anything ("database" may still be
+    # restored for a home whose upgrade to 2026.12 never finished).
     likelihood_source: str = "none"
     # Set by the health check when this sensor is flagged stuck active and
     # the user hasn't ignored the repair: the start of the stuck stretch.
@@ -610,7 +610,14 @@ class Entity:
         self.press_recorded_at = to_utc(pressed_at)
         self.last_updated = self.press_recorded_at
         self.previous_evidence = False
+        # A press during a running fade restarts the pulse: keeping the
+        # old decay start would fade the new press early. The pulse counts
+        # from the press, which may be an old one read again.
+        self.decay.stop_decay()
         self.decay.start_decay(delay=self.button_pulse_duration)
+        self.decay.decay_start = self.press_recorded_at + timedelta(
+            seconds=self.button_pulse_duration
+        )
 
     @property
     def active(self) -> bool:
@@ -888,8 +895,10 @@ class Entity:
             if current_evidence and not press_recorded:
                 # FALSE→TRUE transition.
                 self.decay.stop_decay()
-            elif not was_stuck:  # TRUE→FALSE transition
-                # Evidence lost - start decay (after the PIR timeout, if any)
+            elif not was_stuck and self.type.input_type != InputType.BUTTON:
+                # TRUE→FALSE transition: evidence lost - start decay (after
+                # the PIR timeout, if any). A button's fade was scheduled by
+                # its press; the pulse's end may only be noticed long after.
                 self.decay.start_decay(delay=self.decay_delay)
         elif (
             current_evidence
@@ -1124,6 +1133,11 @@ class EntityFactory:
         sleep_sensors = self.config.sensors.get_sleep_sensors(self.coordinator)
         for entity_id in sleep_sensors:
             specs[entity_id] = InputType.SLEEP.value
+
+        # AOD's own carried-devices sensor, once it has registered (#1075).
+        area = self.coordinator.areas.get(self.area_name)
+        if carried := getattr(area, "carried_entity_id", None):
+            specs[carried] = InputType.CARRIED_DEVICES.value
 
         return specs
 

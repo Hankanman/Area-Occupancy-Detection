@@ -1,15 +1,5 @@
 # Sensor Correlation Analysis Chain
 
-!!! warning "Since 2026.12.1, from statistics"
-    The hourly analysis no longer syncs, prunes or analyses a database. It
-    reads each sensor's hourly totals back from long-term statistics and
-    computes the same likelihoods from them (see
-    [Where learning is kept](learning-storage.md)); the steps are now:
-    sensor health, priors, likelihoods, transition seeding, shadow metrics,
-    pipeline health, refresh, save. The arithmetic below (binary overlap
-    durations, numeric Gaussians and Pearson's r) is unchanged and is what
-    the seed reproduces; the database steps around it are historical.
-
 This document provides a comprehensive breakdown of the sensor analysis chain, from data collection through likelihood calculation. It details how numeric sensors use correlation analysis with Gaussian PDFs, while binary sensors use duration-based static probability calculation.
 
 ## Table of Contents
@@ -23,7 +13,7 @@ This document provides a comprehensive breakdown of the sensor analysis chain, f
 
 The analysis chain consists of four main phases:
 
-1. **Data Collection** (Continuous) - Raw sensor data is continuously synced from Home Assistant
+1. **Data Collection** (Continuous) - Each tick adds to the hour in progress; completed hours go to long-term statistics
 2. **Hourly Analysis Cycle** (Scheduled) - Periodic analysis runs every hour
 3. **Sensor Analysis** (Within Analysis Cycle) - Analyses sensors using appropriate method:
    - **Numeric Sensors**: Correlation analysis with Gaussian PDFs
@@ -32,37 +22,31 @@ The analysis chain consists of four main phases:
 
 ```mermaid
 flowchart TD
-    Start([Hourly Timer Fires]) --> Sync[Sync States from Recorder]
-    Sync --> HealthCheck[Database Health Check]
-    HealthCheck --> Prune[Prune Old Intervals]
-    Prune --> SensorHealth[Sensor Health Check]
-    SensorHealth --> Cache[Populate OccupiedIntervalsCache]
-    Cache --> Aggregate[Interval Aggregation]
-    Aggregate --> Prior[Prior Analysis]
-    Prior --> CorrAnalysis[Correlation Analysis]
-    CorrAnalysis --> Refresh[Refresh Coordinator]
-    Refresh --> Save[Save to Database]
+    Start([Hourly Timer Fires]) --> SensorHealth[Sensor Health Check]
+    SensorHealth --> Prior[Priors for Areas and Zones]
+    Prior --> CorrAnalysis[Likelihoods]
+    CorrAnalysis --> Transitions[Transition Seeding, Once]
+    Transitions --> Shadow[Accuracy Metrics]
+    Shadow --> Activities[Activity Learning]
+    Activities --> Pipeline[Pipeline Health Check]
+    Pipeline --> Refresh[Refresh Coordinator]
+    Refresh --> Save[Save the Learned State]
     Save --> End([Complete])
 
-    CorrAnalysis --> SensorDetail[For Each Entity]
+    CorrAnalysis --> SensorDetail[For Each Sensor]
     SensorDetail --> CheckType{Is Binary?}
 
     CheckType -- Yes --> BinaryAnalysis[Binary Likelihood Analysis]
     CheckType -- No --> NumericAnalysis[Numeric Correlation Analysis]
 
-    BinaryAnalysis --> GetBinaryIntervals[Get Binary Intervals]
-    GetBinaryIntervals --> GetOccIntervals[Get OccupiedIntervalsCache]
-    GetOccIntervals --> CalcOverlap[Calculate Interval Overlaps]
-    CalcOverlap --> CalcProbs[Calculate Static Probabilities]
+    BinaryAnalysis --> SumBinary[Sum 30 Days of Active Seconds]
+    SumBinary --> CalcProbs[Calculate Static Probabilities]
     CalcProbs --> UpdateBinary[Update Entity with Static Probs]
 
-    NumericAnalysis --> GetSamples[Get NumericSamples]
-    GetSamples --> GetOccIntervals2[Get OccupiedIntervalsCache]
-    GetOccIntervals2 --> MapOccupancy[Map Samples to Occupancy]
-    MapOccupancy --> CalcCorr[Calculate Pearson Correlation]
+    NumericAnalysis --> SumNumeric[Sum 30 Days of Counts, Sums and Squares]
+    SumNumeric --> CalcCorr[Calculate Pearson Correlation]
     CalcCorr --> CalcStats[Calculate Mean/Std]
-    CalcStats --> SaveCorr[Save to Correlations]
-    SaveCorr --> UpdateNumeric[Update Entity with Gaussian Params]
+    CalcStats --> UpdateNumeric[Update Entity with Gaussian Params]
 
     UpdateBinary --> Runtime[Runtime Likelihood Calculation]
     UpdateNumeric --> Runtime
@@ -78,141 +62,69 @@ flowchart TD
 
 ### Phase 1: Data Collection (Continuous)
 
-#### Step 1.1: Sync States from Recorder
+On every coordinator tick, `data/sensor_statistics.py` credits the time since
+the last one to the hour in progress, split by whether the area was occupied:
 
-**What Happens**:
+- **Binary sensors**: seconds active while occupied, seconds active while
+  empty, and seconds reporting at all.
+- **Numeric sensors**: the count, sum and sum of squares of the samples (one
+  per value change), while occupied and while empty.
 
-- Fetches recent state changes from Home Assistant recorder
-- Converts numeric sensor states to `NumericSamples` records
-- Converts binary sensor states to `Intervals` records
-- Stores in database tables
-
-**Data Stored**:
-
-- `NumericSamples` table: Raw numeric sensor values with timestamps
-- `Intervals` table: Binary sensor state intervals (on/off periods)
+Occupied is the area's live ground-truth label (motion, media and sleep), time
+away included. Each completed hour is written to long-term statistics. A
+sensor seen for the first time is seeded from the recorder's history. See
+[Where learning is kept](learning-storage.md).
 
 ---
 
 ### Phase 2: Hourly Analysis Cycle (Scheduled)
 
-**Trigger**: Scheduled timer fires every hour
+`run_full_analysis()` in `data/analysis.py` runs every hour, and when the
+`run_analysis` service is called:
 
-**Note**: The analysis cycle orchestrates the complete analysis chain for all configured areas.
+| Step | What it does |
+| --- | --- |
+| 1. `sensor_health_check` | Per-sensor anomalies, raised as repair issues |
+| 2. `recalculate_priors` | [Global](global-prior-flow.md) and [time](time-prior-flow.md) priors for every area and zone |
+| 3. `learn_likelihoods` | Every learnable sensor's likelihoods (Phase 3) |
+| 4. `seed_transitions` | Once: [area transitions](transition-learning.md) from the recorder's history |
+| 5. `shadow_metrics` | Accuracy against the ground truth, and learned fusion weights |
+| 6. `learn_activities` | Fits the detected-activity model |
+| 7. `pipeline_health_check` | Per-area anomalies, raised as repair issues |
+| 8. `refresh_coordinator` | Recalculates every area's probability |
+| 9. `save_learned_state` | Saves the results to the learned-state Store |
 
-#### Step 2.1: Sync States
-
-Imports latest data from Home Assistant recorder into local database.
-
-#### Step 2.2: Database Health Check & Pruning
-
-Ensures database integrity and removes old data beyond retention period.
-
-#### Step 2.3: Populate OccupiedIntervalsCache
-
-Calculates occupied intervals from motion sensors (ground truth) and caches them for efficient access during analysis.
-
-#### Step 2.4: Interval Aggregation
-
-Aggregates raw intervals into daily/weekly/monthly aggregates for trend analysis and long-term storage.
-
-#### Step 2.5: Prior Analysis
-
-Calculates global prior probability and time-based priors for each area from historical occupancy data.
-
-#### Step 2.6: Correlation Analysis
-
-Runs correlation analysis for all configured sensors (excluding motion sensors) to learn how each sensor correlates with occupancy.
-
-#### Step 2.7: Refresh & Save
-
-Updates coordinator state and persists all changes to database.
+A step that fails is logged and the rest still run. The analysis is then tried
+again after 15 minutes instead of an hour.
 
 ---
 
-### Phase 3: Correlation Analysis (Step 6 Detail)
+### Phase 3: Likelihoods (Step 3)
 
-#### Step 3.1: Get Correlatable Entities
+Every sensor that can be learned is analysed over the last 30 days, or since
+its history begins if that is later. Motion and sleep sensors are left out, as
+they decide what counts as occupied.
 
-**What Happens**:
+#### Binary Sensors
 
-- Returns all configured sensors for the area (excluding motion sensors).
-- Identifies if each entity is binary or numeric.
+`binary_likelihood()` in `data/likelihood_statistics.py`:
 
-#### Step 3.2: Analyze Each Entity
+- `prob_given_true = seconds active while occupied / occupied seconds`
+- `prob_given_false = seconds active while empty / empty seconds`
 
-For each entity:
+Both are clamped between 0.05 and 0.95.
 
-1. **Route by Type**:
+#### Numeric Sensors
 
-   - **Binary Sensors**: Performs duration-based analysis to calculate static probabilities.
-   - **Numeric Sensors**: Performs correlation analysis to learn Gaussian parameters.
+`numeric_likelihood()` in the same file works out, from the sums, each
+class's mean and standard deviation and the Pearson correlation of the value
+with occupancy. It needs at least 50 samples (`MIN_CORRELATION_SAMPLES`).
 
-2. **Update Live Entity**:
+#### Results
 
-   - **Binary Sensors**: Updates entity with learned `prob_given_true` and `prob_given_false` values.
-   - **Numeric Sensors**: Updates entity with learned Gaussian parameters (mean, standard deviation) for occupied and unoccupied states.
-
-3. **Persist Results**:
-   - **Binary Sensors**: Saves binary likelihood results (including `analysis_error` if present) to the database.
-   - **Numeric Sensors**: Saves correlation results (including `analysis_error` if present) to the database.
-
-#### Step 3.3a: Binary Sensor Analysis
-
-**Process**:
-
-1. **Get Occupied Intervals**:
-
-   - Retrieves occupied intervals from `OccupiedIntervalsCache` for the analysis period.
-
-2. **Get Binary Sensor Intervals**:
-
-   - Queries `Intervals` table for the binary sensor's state changes.
-
-3. **Calculate Overlaps**:
-
-   - For each binary sensor interval, calculates overlap duration with occupied periods.
-   - Calculates overlap duration with unoccupied periods.
-
-4. **Calculate Probabilities**:
-
-   - `prob_given_true = active_duration_occupied / total_occupied_duration`
-   - `prob_given_false = active_duration_unoccupied / total_unoccupied_duration`
-
-5. **Clamp and Return**:
-
-   - Clamps probabilities between 0.05 and 0.95.
-   - Returns static probability values.
-
-6. **Save to Database**:
-   - Results (including `analysis_error` if analysis failed) are persisted to the `Correlations` table with `correlation_type="binary_likelihood"`.
-   - This ensures that `analysis_error` values are preserved across entity reloads.
-
-#### Step 3.3b: Numeric Sensor Analysis
-
-**Process**:
-
-1. **Data Retrieval**:
-
-   - Queries `NumericSamples` directly for the analysis period.
-
-2. **Map to Occupancy**:
-
-   - Checks each sample timestamp against `OccupiedIntervalsCache`.
-   - Creates parallel arrays of values and occupancy flags (0/1).
-
-3. **Calculate Pearson Correlation**:
-
-   - Determines relationship between value and occupancy.
-
-4. **Calculate Statistics**:
-
-   - Learns Mean/Std for Occupied state.
-   - Learns Mean/Std for Unoccupied state.
-
-5. **Save Result**:
-   - Persists parameters to `Correlations` table, including `analysis_error` if analysis failed.
-   - This ensures that `analysis_error` values are preserved across entity reloads.
+The entity gets its probabilities or Gaussian parameters at once, and the
+learned-state Store keeps them for the next start. If a sensor couldn't be
+learned, `analysis_error` says why and it uses its type's defaults.
 
 ---
 
@@ -250,13 +162,11 @@ This section provides a quick reference to the key operations in the analysis ch
 
 ### Data Collection Operations
 
-- **State Synchronization**: Syncs state changes from Home Assistant recorder to local database
+- **Hourly totals**: Adds each tick to the hour in progress and writes completed hours to long-term statistics
 
 ### Analysis Operations
 
 - **Full Analysis Orchestration**: Orchestrates the complete analysis chain for all areas
-- **Occupied Intervals Cache Population**: Populates occupied intervals cache from motion sensors
-- **Interval Aggregation**: Aggregates raw intervals into daily/weekly/monthly summaries
 - **Correlation Analysis**: Main correlation analysis entry point for all sensors
 - **Entity Identification**: Identifies entities eligible for correlation analysis
 - **Binary Likelihood Calculation**: Calculates duration-based probabilities for binary sensors
@@ -272,7 +182,7 @@ The analysis chain follows a unified architecture that separates concerns by sen
 
 ### Data Flow Architecture
 
-1. **Continuous Data Collection**: Raw sensor data flows from Home Assistant recorder into local database tables
+1. **Continuous Data Collection**: Raw sensor data is counted live into hourly totals in long-term statistics
 2. **Scheduled Analysis**: Hourly analysis cycle processes collected data through multiple stages
 3. **Type-Specific Analysis**: Sensors are routed to appropriate analysis methods based on their type
 4. **Runtime Calculation**: Learned parameters are used for real-time likelihood calculation
@@ -282,20 +192,18 @@ The analysis chain follows a unified architecture that separates concerns by sen
 The system uses a **dual-path architecture** for sensor analysis:
 
 - **Binary Path**: Duration-based static probability calculation
-  - Suitable for: motion, media, appliances, doors, windows
+  - Suitable for: media, appliances, doors, windows
   - Output: Static `prob_given_true` and `prob_given_false` values
-  - Storage: `Correlations` table with `correlation_type="binary_likelihood"`
 
 - **Numeric Path**: Correlation analysis with Gaussian PDFs
   - Suitable for: temperature, humidity, illuminance, CO2, sound pressure, etc.
   - Output: Gaussian parameters (mean, std_dev) for occupied/unoccupied states
-  - Storage: `Correlations` table with correlation coefficients and statistics
 
 ### Component Architecture
 
 The architecture consists of four main layers:
 
-1. **Database Layer**: Handles data storage, syncing, and correlation analysis
+1. **Statistics Layer**: Counts the hourly totals, and writes and reads long-term statistics
 2. **Analysis Layer**: Orchestrates analysis cycles and prior calculations
 3. **Entity Layer**: Manages entity state and runtime likelihood calculation
 4. **Coordinator Layer**: Coordinates all components and schedules analysis

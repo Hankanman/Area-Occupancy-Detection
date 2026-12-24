@@ -248,8 +248,6 @@ class TestDiagnosticsExport:
         entry_with_runtime_data,
     ) -> None:
         """The storage section says where learning lives and how seeding went."""
-        coordinator.learned_state.migrated = True
-
         result = await async_get_config_entry_diagnostics(hass, entry_with_runtime_data)
 
         storage = result["storage"]

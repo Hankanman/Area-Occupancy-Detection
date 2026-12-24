@@ -32,6 +32,7 @@
 import { panelStyles } from "./styles.js";
 import { accuracyHtml, accuracyStyle, toggleRow } from "./accuracy.js";
 import { factHtml, fitTiles, overviewStyle, summaryHtml } from "./overview.js";
+import { peopleHtml, peopleText, updatePeople } from "./people.js";
 import { healthStyle, problemsHtml } from "./health.js";
 import {
   areaLayoutHtml,
@@ -70,6 +71,7 @@ import { connectionLost, errorText } from "./errors.js";
 import { neighbourHtml, neighbourRequest, neighbourRooms, neighbourStyle } from "./neighbours.js";
 import { NeighbourHistory } from "./neighbour-history.js";
 import "./floor-plan.js";
+import { receiverNote } from "./placement-edit.js";
 import { lost, unsaved } from "./floor-plan-trace.js";
 import { coverageOn, sighted, toggleCoverage } from "./floor-plan-coverage.js";
 import { DEVICES_SLOT, holdFocus, onPlanDevice, planState, syncDevices } from "./device-tray.js";
@@ -163,6 +165,7 @@ const TYPE_ICONS = {
   button: "mdi:gesture-tap-button",
   power: "mdi:flash",
   wifi_clients: "mdi:wifi",
+  carried_devices: "mdi:cellphone-marker",
 };
 
 // Localised short weekday names, Monday first (AOD's day 0 is Monday).
@@ -188,7 +191,11 @@ const escape = (text) =>
 
 const percent = (value) => Math.round((Number(value) || 0) * 100);
 
+// The sensor is already called "Carried devices"; say where it's from instead.
+const TYPE_NAMES = { carried_devices: "Bermuda" };
+
 const typeLabel = (inputType) =>
+  TYPE_NAMES[inputType] ||
   String(inputType || "sensor")
     .replace(/_/g, " ")
     .replace(/^./, (c) => c.toUpperCase());
@@ -238,7 +245,7 @@ const headerHtml = (title, help, extra = "") =>
   `<div class="card-header"><h2 class="card-title">${escape(title)}</h2><span class="header-end">${extra}${help}</span></div>`;
 
 // Why a sensor's likelihoods weren't learned, in plain words (the codes are
-// db/correlation.py's and data/likelihood_statistics.py's).
+// data/likelihood_statistics.py's).
 const ANALYSIS_REASONS = {
   no_occupied_intervals: "no occupied time recorded yet",
   no_occupied_time: "no occupied time recorded yet",
@@ -1224,8 +1231,7 @@ class AreaOccupancyPanel extends HTMLElement {
   _renderFrame() {
     this.shadowRoot.innerHTML = `
       <ha-top-app-bar-fixed>
-        <div slot="title">Occupancy</div>
-        <ha-tab-group slot="subRow" class="page-tabs">
+        <ha-tab-group slot="title" class="page-tabs">
           <ha-tab-group-tab slot="nav" panel="overview" active>Overview</ha-tab-group-tab>
           <ha-tab-group-tab slot="nav" panel="plan">Floor plan</ha-tab-group-tab>
           <ha-tab-group-tab slot="nav" panel="area">Area</ha-tab-group-tab>
@@ -1898,7 +1904,8 @@ class AreaOccupancyPanel extends HTMLElement {
     const whyTitle = [...held.map(([, title]) => title), drivers.map((d) => d.name).join(", ")].filter(Boolean).join(". ");
     return `
       <ha-card class="area-tile${occupied ? " occupied" : ""}" data-area="${escape(area.area_name)}" role="button" tabindex="0"
-        aria-label="${escape(area.area_name)}: ${occupied ? "occupied" : "clear"}, ${probability}%${held.map(([text]) => `, ${text.toLowerCase()}`).join("")}">
+        aria-label="${escape(area.area_name)}: ${occupied ? "occupied" : "clear"}, ${probability}%${held.map(([text]) => `, ${text.toLowerCase()}`).join("")}"
+        aria-description="${escape(peopleText(this._hass?.states, area.carried_entity_id))}">
         <div class="tile-head">
           <span class="tile-name" title="${escape(area.area_name)}">${escape(area.area_name)}</span>
           ${status}
@@ -1906,7 +1913,7 @@ class AreaOccupancyPanel extends HTMLElement {
         <span class="probability-value">${probability}<span class="unit">%</span></span>
         <div class="tile-about">${doing ? `<div class="tile-doing"><ha-icon icon="mdi:run"></ha-icon><span>${escape(doing)}</span></div>` : ""}${
           why ? `<div class="caption tile-why${held.length ? " held" : ""}" title="${escape(whyTitle)}">${why}</div>` : ""
-        }</div>
+        }${peopleHtml(this._hass?.states, area.carried_entity_id)}</div>
         <div class="meter${occupied ? " occupied" : ""}" role="meter" title="Occupied above ${percent(onLevel)}%"
              aria-label="Occupancy probability" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${probability}"
              style="--value: ${Number(area.probability) || 0}; --threshold: ${Number(onLevel) || 0}">
@@ -1980,6 +1987,7 @@ class AreaOccupancyPanel extends HTMLElement {
           ${hiddenTitle}
           <div class="summary">
             <div class="probability-value">${probability}<span class="unit">%</span></div>
+            ${peopleHtml(this._hass?.states, area.carried_entity_id)}
             <span>${held}${holding}${status}</span>
           </div>
           ${activity}
@@ -3144,7 +3152,7 @@ class AreaOccupancyPanel extends HTMLElement {
     const state = this._plan;
     const data = state.data;
     if (!data) return "";
-    return JSON.stringify([data.source, data.drawn, Boolean(data.location_held), !state.outlines && this._sketchHidden(), state.saveError, state.suggestError, data.neighbour_suggestions ?? [], state.asking && this._arrangeLosses()]);
+    return JSON.stringify([data.source, data.drawn, Boolean(data.location_held), !state.outlines && this._sketchHidden(), state.saveError, state.suggestError, data.neighbour_suggestions ?? [], state.asking && this._arrangeLosses(), drawnBy(data) ? receiverNote(data) : ""]);
   }
 
   /**
@@ -3271,6 +3279,7 @@ class AreaOccupancyPanel extends HTMLElement {
                 ${noNeighbours ? `<ha-alert alert-type="info">No neighbours set, so rooms stand apart: add them in each area's Adjacent Areas.</ha-alert>` : ""}
               </div>
               ${tool ? `<p class="secondary" slot="side">To change the plan, edit it in ${tool}.</p>` : ""}
+              ${tool && admin ? receiverNote(state.data) : ""}
               ${state.outlines ? `<p class="secondary" slot="side">Changes save for everyone at once, with no undo.</p>` : ""}
               ${admin && (state.outlines || (tool && state.data.location_held)) ? `<div data-osm-slot slot="side"></div>` : ""}
               ${state.devices ? DEVICES_SLOT : ""}
@@ -3542,6 +3551,7 @@ class AreaOccupancyPanel extends HTMLElement {
     if (!this._hass || !this._content) return;
     const plan = this._planElement();
     if (plan) plan.hass = this._hass;
+    updatePeople(this._content, this._hass.states);
     for (const icon of this._content.querySelectorAll("ha-state-icon[data-entity]")) {
       const stateObj = this._hass.states[icon.dataset.entity];
       if (stateObj) {

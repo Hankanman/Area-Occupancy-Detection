@@ -22,7 +22,11 @@ PIR = "binary_sensor.room_motion_1"
 
 
 def _steps(
-    on: list[list[int]], edge: list[int], neighbour: list[int] | None = None
+    on: list[list[int]],
+    edge: list[int],
+    neighbour: list[int] | None = None,
+    known: list[list[int]] | None = None,
+    neighbour_known: list[int] | None = None,
 ) -> rt.Steps:
     total = len(edge)
     return rt.Steps(
@@ -31,6 +35,10 @@ def _steps(
         neighbour=np.array(neighbour or [0] * total, dtype=np.int8),
         night=np.zeros(total, dtype=np.int8),
         observed=np.ones(total, dtype=np.int8),
+        known=None if known is None else np.array(known, dtype=bool),
+        neighbour_known=(
+            None if neighbour_known is None else np.array(neighbour_known, dtype=bool)
+        ),
     )
 
 
@@ -193,6 +201,17 @@ class TestEmptyLabels:
         labels = rt.empty_labels(_steps([pir], edge), [0], sleeping=False)
         assert labels[phantom] == 1
         assert labels[arrival] == -1
+
+    def test_an_unreadable_channel_does_not_make_a_quiet_label(self) -> None:
+        quiet = round(5 * 3600 / STEP)
+        total = quiet + 20
+        pir = [1] * 10 + [0] * quiet + [1] * 10
+        known = [[1] * total]
+        known[0][10 + quiet // 2] = 0
+        labels = rt.empty_labels(
+            _steps([pir], [0] * total, known=known), [0], sleeping=False
+        )
+        assert not (labels == 1).any()
 
 
 class TestBehaviour:
@@ -399,14 +418,74 @@ class TestHistory:
         assert steps.edge.tolist() == [0, 0, 0, 1]
         assert steps.neighbour.tolist() == [0, 0, 0, 1]
 
+    def test_readability_round_trips_and_legacy_records_are_readable(self) -> None:
+        history = rt.History()
+        history.append(
+            rt._record([False], False, False),  # noqa: SLF001
+            T0,
+            readability=rt._readability_record([False], False),  # noqa: SLF001
+        )
+        restored = rt.History.from_dict(history.to_dict())
+        steps = restored.steps(1, None, None)
+        assert steps.known is not None
+        assert not steps.known[0, 0]
+        assert steps.neighbour_known is not None
+        assert not steps.neighbour_known[0]
+
+        legacy = rt.History(start=T0, runs=[[rt._record([False], False, False), 1]])  # noqa: SLF001
+        legacy_steps = legacy.steps(1, None, None)
+        assert legacy_steps.known is not None
+        assert legacy_steps.known[0, 0]
+        assert legacy_steps.neighbour_known is not None
+        assert legacy_steps.neighbour_known[0]
+
+    def test_readability_storage_keeps_legacy_records_int64_compatible(self) -> None:
+        """Store readability separately so older readers can unpack the step."""
+        channels = 30
+        history = rt.History()
+        history.append(
+            rt._record([False] * channels, False, True),  # noqa: SLF001
+            T0,
+            readability=rt._readability_record(  # noqa: SLF001
+                [index == channels - 1 for index in range(channels)], True
+            ),
+        )
+        stored = history.to_dict()
+        assert stored["runs"] == [[1 << (channels + 1), 1]]
+        assert stored["readability_runs"]
+        assert np.asarray(
+            [record for record, _ in stored["runs"]], dtype=np.int64
+        ).tolist() == [1 << (channels + 1)]
+        steps = rt.History.from_dict(stored).steps(channels, None, None)
+        assert steps.known is not None
+        assert not steps.known[:-1, 0].any()
+        assert steps.known[-1, 0]
+        assert steps.neighbour_known is not None and steps.neighbour_known[0]
+
+    def test_appending_readability_after_legacy_steps_preserves_alignment(self) -> None:
+        """Seed the sidecar with legacy-readable steps before new masks."""
+        legacy = rt._record([False], False, False)  # noqa: SLF001
+        history = rt.History(start=T0, runs=[[legacy, 2]])
+        history.append(
+            legacy,
+            T0 + timedelta(seconds=2 * STEP),
+            readability=rt._readability_record([False], False),  # noqa: SLF001
+        )
+        steps = history.steps(1, None, None)
+        assert steps.known is not None
+        assert steps.known[:, :2].all()
+        assert not steps.known[0, 2]
+
     def test_only_the_last_fortnight_is_kept(self) -> None:
         history = rt.History()
         limit = round(rt.HISTORY_DAYS * 86400 / STEP)
         history.runs = [[0, limit]]
+        history.readability_runs = [(None, limit)]
         history.start = T0
-        history.append(1, T0 + timedelta(seconds=limit * STEP))
+        history.append(1, T0 + timedelta(seconds=limit * STEP), readability=0)
         assert history.length == limit
         assert history.start == T0 + timedelta(seconds=STEP)
+        assert history.readability_runs == [(None, limit - 1), (0, 1)]
 
     def test_round_trip(self) -> None:
         history = rt.History(start=T0, runs=[[3, 10], [rt._BREAK, 2]])  # noqa: SLF001
@@ -414,6 +493,137 @@ class TestHistory:
 
 
 class TestTracker:
+    def test_unreadable_channel_is_not_recorded_as_off(self) -> None:
+        tracker = rt.RoomTracker()
+        tracker.configure([PIR], [rt.KIND_PIR], rt.GROUP_OTHER)
+        tracker.observe(
+            T0,
+            channel_on={PIR: None},
+            doors_open=False,
+            neighbour_present={},
+            night=False,
+            observed=True,
+        )
+        steps = tracker.state.history.steps(1, None, None)
+        assert steps.observed[-1]
+        assert steps.known is not None and not steps.known[0, -1]
+
+    @pytest.mark.parametrize("second_look_seconds", [3, 12])
+    def test_held_pir_remains_known_if_it_goes_unavailable_in_the_step(
+        self, second_look_seconds: int
+    ) -> None:
+        """Keep held motion evidence known when its current read is missing."""
+        other_pir = "binary_sensor.room_motion_2"
+        tracker = rt.RoomTracker()
+        tracker.configure([PIR, other_pir], [rt.KIND_PIR, rt.KIND_PIR], rt.GROUP_OTHER)
+        look = {"doors_open": False, "neighbour_present": {}, "night": False}
+        tracker.observe(
+            T0,
+            channel_on={PIR: True, other_pir: False},
+            **look,
+        )
+        tracker.observe(
+            T0 + timedelta(seconds=second_look_seconds),
+            channel_on={PIR: None, other_pir: False},
+            **look,
+        )
+        steps = tracker.state.history.steps(2, None, None)
+        assert steps.on[0, -1]
+        assert steps.known is not None and steps.known[0, -1]
+        params = rt.default_params(rt.GROUP_OTHER, [rt.KIND_PIR, rt.KIND_PIR])
+        emissions = rt._emission_matrix(  # noqa: SLF001
+            params, steps, kinds=[rt.KIND_PIR, rt.KIND_PIR]
+        )
+        steps.known[0, -1] = False
+        without_held_evidence = rt._emission_matrix(  # noqa: SLF001
+            params, steps, kinds=[rt.KIND_PIR, rt.KIND_PIR]
+        )
+        assert not np.allclose(emissions[-1], without_held_evidence[-1])
+
+    def test_unknown_neighbour_baseline_is_not_an_onset(self) -> None:
+        """A direct unknown-to-active neighbour read is not a rising edge."""
+        tracker = rt.RoomTracker()
+        tracker.configure([PIR], [rt.KIND_PIR], rt.GROUP_OTHER)
+        for index, neighbour in enumerate((None, True)):
+            tracker.observe(
+                T0 + timedelta(seconds=index * STEP),
+                channel_on={PIR: False},
+                doors_open=False,
+                neighbour_present={"Hall": neighbour},
+                night=False,
+            )
+        steps = tracker.state.history.steps(1, None, None)
+        assert steps.edge.tolist() == [0, 0]
+        assert steps.neighbour_known is not None
+        assert steps.neighbour_known.tolist() == [False, True]
+
+    def test_readable_neighbour_recovery_within_step_is_an_onset(self) -> None:
+        """Use an earlier readable off look after an unknown step baseline."""
+        tracker = rt.RoomTracker()
+        tracker.configure([PIR], [rt.KIND_PIR], rt.GROUP_OTHER)
+        for seconds, neighbour in ((0, None), (1, False), (2, None), (3, True)):
+            tracker.observe(
+                T0 + timedelta(seconds=seconds),
+                channel_on={PIR: False},
+                doors_open=False,
+                neighbour_present={"Hall": neighbour},
+                night=False,
+            )
+        steps = tracker.state.history.steps(1, None, None)
+        assert steps.edge.tolist() == [1]
+
+    def test_neighbour_flicker_does_not_override_readable_step_baseline(self) -> None:
+        """Do not count a false-to-true flicker after a step started active."""
+        tracker = rt.RoomTracker()
+        tracker.configure([PIR], [rt.KIND_PIR], rt.GROUP_OTHER)
+        for seconds, neighbour in (
+            (0, True),
+            (STEP, True),
+            (STEP + 1, False),
+            (STEP + 2, True),
+        ):
+            tracker.observe(
+                T0 + timedelta(seconds=seconds),
+                channel_on={PIR: False},
+                doors_open=False,
+                neighbour_present={"Hall": neighbour},
+                night=False,
+            )
+        steps = tracker.state.history.steps(1, None, None)
+        assert steps.edge.tolist() == [0, 0]
+
+    def test_a_reading_after_an_unknown_one_counts_but_is_not_learned_from(
+        self,
+    ) -> None:
+        params = rt.TrackerParams(rt.initial_transitions(), [rt.initial_emissions()])
+        steps = _steps([[0, 1]], [0, 0], known=[[0, 1]])
+        emissions = rt._emission_matrix(params, steps)  # noqa: SLF001
+        assert np.allclose(emissions[0], 1.0)
+        assert not np.allclose(emissions[1], 1.0)
+
+        fitted, _ = rt.fit(params, steps, None, iterations=1, emission_prior=100)
+        assert np.array_equal(fitted.emissions[0], params.emissions[0])
+
+    def test_backfill_keeps_missing_channel_readings_unknown(self) -> None:
+        inputs = RoomInputs(
+            channels=[PIR],
+            kinds=[rt.KIND_PIR],
+            group=rt.GROUP_OTHER,
+            channel_on={PIR: Series()},
+            motion=[Series.from_changes([(T0, False)])],
+        )
+        tracker = replay(
+            inputs,
+            T0,
+            T0,
+            doors_open=lambda _: False,
+            sleep_start=None,
+            sleep_end=None,
+        )
+        steps = tracker.state.history.steps(1, None, None)
+        assert steps.observed[-1]
+        assert steps.known is not None and not steps.known[0, -1]
+
     def test_new_channels_start_the_room_over(self) -> None:
         room = Room()
         room.quiet(5)
@@ -890,29 +1100,78 @@ class TestNoDoorOnset:
         assert room.tracker.state.history.steps(1, None, None).edge.tolist()[-1] == 0
 
     @pytest.mark.parametrize("masked", [False, True])
-    def test_a_channel_held_off_then_released_is_not_an_entry(
+    def test_media_activity_after_quiet_is_not_a_doorless_entry(
         self, masked: bool
     ) -> None:
-        # #831: media held off while away reads on again when away ends.
+        media = "media_player.room_tv"
         tracker = rt.RoomTracker()
-        tracker.configure([PIR], [rt.KIND_MEDIA], rt.GROUP_OTHER)
+        tracker.configure([media], [rt.KIND_MEDIA], rt.GROUP_OTHER)
         look = {"doors_open": False, "neighbour_present": {}, "night": False}
         for i in range(12):
             tracker.observe(
                 T0 + timedelta(seconds=i * STEP),
-                channel_on={PIR: False},
+                channel_on={media: False},
                 has_doors=False,
                 masked=masked,
                 **look,
             )
         tracker.observe(
             T0 + timedelta(seconds=12 * STEP),
-            channel_on={PIR: True},
+            channel_on={media: True},
             has_doors=False,
             **look,
         )
         edges = tracker.state.history.steps(1, None, None).edge.tolist()
-        assert edges[-1] == (0 if masked else 1)
+        assert edges[-1] == 0
+
+    def test_active_media_does_not_reset_motion_quiet(self) -> None:
+        media = "media_player.room_tv"
+        tracker = rt.RoomTracker()
+        tracker.configure([PIR, media], [rt.KIND_PIR, rt.KIND_MEDIA], rt.GROUP_OTHER)
+        look = {"doors_open": False, "neighbour_present": {}, "night": False}
+        for i in range(12):
+            tracker.observe(
+                T0 + timedelta(seconds=i * STEP),
+                channel_on={PIR: False, media: True},
+                has_doors=False,
+                **look,
+            )
+        tracker.observe(
+            T0 + timedelta(seconds=12 * STEP),
+            channel_on={PIR: True, media: True},
+            has_doors=False,
+            **look,
+        )
+        edges = tracker.state.history.steps(2, None, None).edge.tolist()
+        assert edges[-1] == 1
+
+    def test_media_activity_in_a_revised_step_is_not_a_doorless_entry(self) -> None:
+        media = "media_player.room_tv"
+        tracker = rt.RoomTracker()
+        tracker.configure([PIR, media], [rt.KIND_PIR, rt.KIND_MEDIA], rt.GROUP_OTHER)
+        look = {"doors_open": False, "neighbour_present": {}, "night": False}
+        for i in range(12):
+            tracker.observe(
+                T0 + timedelta(seconds=i * STEP),
+                channel_on={PIR: False, media: False},
+                has_doors=False,
+                **look,
+            )
+        start = T0 + timedelta(seconds=12 * STEP)
+        tracker.observe(
+            start,
+            channel_on={PIR: False, media: False},
+            has_doors=False,
+            **look,
+        )
+        tracker.observe(
+            start + timedelta(seconds=3),
+            channel_on={PIR: False, media: True},
+            has_doors=False,
+            **look,
+        )
+        edges = tracker.state.history.steps(2, None, None).edge.tolist()
+        assert edges[-1] == 0
 
     def test_a_player_held_off_then_released_in_the_same_step_is_not_an_entry(
         self,
@@ -1477,3 +1736,146 @@ class TestFitCoastsAcrossGaps:
         signal = rt.signal_series(steps)
         assert signal[0] == 1
         assert signal[2:].tolist() == [0, 0, 0]
+
+
+OTHER = "binary_sensor.room_motion_2"
+
+
+class TestOneDeadSensor:
+    """A sensor that can't be read adds nothing, and hides nothing either (#1036)."""
+
+    @staticmethod
+    def _run(
+        looks: list[tuple[bool | None, bool | None]],
+        neighbour: list[bool | None] | None = None,
+        *,
+        has_doors: bool = False,
+    ) -> rt.RoomTracker:
+        tracker = rt.RoomTracker()
+        tracker.configure([PIR, OTHER], [rt.KIND_PIR, rt.KIND_PIR], rt.GROUP_OTHER)
+        for i, (first, second) in enumerate(looks):
+            tracker.observe(
+                T0 + timedelta(seconds=i * STEP),
+                channel_on={PIR: first, OTHER: second},
+                doors_open=False,
+                neighbour_present={} if neighbour is None else {"Hall": neighbour[i]},
+                night=False,
+                has_doors=has_doors,
+            )
+        return tracker
+
+    def test_the_fit_is_told_what_could_not_be_read(self) -> None:
+        tracker = self._run([(False, None)] * 3)
+        job = tracker.snapshot()
+        steps = job.history.steps(2, None, None)
+        assert steps.known is not None
+        assert steps.known.tolist() == [[True] * 3, [False] * 3]
+        # A copy: live steps go on without changing the job.
+        before = list(job.history.readability_runs)
+        tracker.state.history.append(0, T0 + timedelta(seconds=3 * STEP))
+        assert job.history.readability_runs == before
+
+    @pytest.mark.parametrize("dead", [False, None])
+    def test_the_others_silence_still_labels_the_room_empty(
+        self, dead: bool | None
+    ) -> None:
+        quiet = round(6 * 3600 / STEP)
+        looks = [(True, dead)] * 3 + [(False, dead)] * quiet + [(True, dead)] * 3
+        steps = self._run(looks).state.history.steps(2, None, None)
+        assert (rt.empty_labels(steps, [0, 1], sleeping=False) == 1).sum() > quiet / 2
+        assert rt.long_silences(steps, sleeping=False).sum() > quiet / 2
+
+    @pytest.mark.parametrize("dead", [False, None])
+    def test_an_arrival_is_still_noticed_without_a_door(
+        self, dead: bool | None
+    ) -> None:
+        looks = [(False, dead)] * 12 + [(True, dead)]
+        edges = self._run(looks).state.history.steps(2, None, None).edge.tolist()
+        assert edges[-1] == 1
+
+    def test_leaving_registers_as_fast(self) -> None:
+        def clears_after(dead: bool | None) -> int:
+            here = [(True, dead)] * 30
+            tracker = self._run(
+                here + [(False, dead)] * 60,
+                [False] * 31 + [True] * 3 + [False] * 56,
+            )
+            steps = tracker.state.history.steps(2, None, None)
+            return int(rt.signal_series(steps).sum())
+
+        assert clears_after(None) == clears_after(False) > 0
+
+    def test_the_first_reading_after_an_outage_counts(self) -> None:
+        def seen(before: bool | None) -> float:
+            return self._run(
+                [(before, False)] * 12 + [(True, False)], has_doors=True
+            ).probability
+
+        assert seen(None) == pytest.approx(seen(False), abs=0.1)
+
+    def test_a_sensor_that_drops_out_while_on_lets_go(self) -> None:
+        minute = round(60 / STEP)
+
+        def after(second: bool | None) -> rt.RoomTracker:
+            looks = [(False, True)] * 5 * minute + [(False, second)] * 20 * minute
+            tracker = rt.RoomTracker()
+            tracker.configure(
+                [PIR, OTHER], [rt.KIND_PIR, rt.KIND_PRESENCE], rt.GROUP_OTHER
+            )
+            for i, (first, held) in enumerate(looks):
+                tracker.observe(
+                    T0 + timedelta(seconds=i * STEP),
+                    channel_on={PIR: first, OTHER: held},
+                    doors_open=False,
+                    neighbour_present={},
+                    night=False,
+                )
+            return tracker
+
+        steps = after(None).state.history.steps(2, None, None)
+        assert steps.known is not None
+        # Off for ten minutes, then unknown.
+        assert steps.known[1].tolist() == [True] * 15 * minute + [False] * 10 * minute
+        assert after(None).probability < 0.5
+        assert after(None).probability == pytest.approx(
+            after(False).probability, abs=0.1
+        )
+
+    def test_an_unreadable_sensor_did_not_go_quiet(self) -> None:
+        # Too long ago to count by itself, but near enough to a leaving.
+        recent = rt._SIGNAL_STEPS  # noqa: SLF001
+        edge = np.array([True] + [False] * (recent + 1))
+        on = np.array([[True] * (recent - 1) + [False] * 3])
+        assert rt.signal_at(on, edge)
+        assert not rt.signal_at(on, edge, on)
+
+    def test_a_silence_is_not_carried_past_an_unreadable_neighbour(self) -> None:
+        quiet = round(5 * 3600 / STEP)
+        pir = [1] * 3 + [0] * quiet + [1] * 5
+        total = len(pir)
+        readable = [1] * total
+        labels = rt.empty_labels(
+            _steps([pir], [0] * total, neighbour_known=readable), [0], sleeping=False
+        )
+        assert labels[-1] == 1
+        readable[-5:] = [0] * 5
+        labels = rt.empty_labels(
+            _steps([pir], [0] * total, neighbour_known=readable), [0], sleeping=False
+        )
+        assert labels[-1] == -1
+        assert (labels == 1).any()
+
+    @pytest.mark.parametrize(
+        ("readings", "expected"),
+        [
+            ([], None),
+            ([None], None),
+            ([None, False], False),
+            ([None, True], True),
+            ([False, True], True),
+        ],
+    )
+    def test_any_reading(
+        self, readings: list[bool | None], expected: bool | None
+    ) -> None:
+        assert rt.any_reading(readings) is expected

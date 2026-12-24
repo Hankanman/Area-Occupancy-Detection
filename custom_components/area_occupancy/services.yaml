@@ -9,9 +9,9 @@ export_config:
 purge_area_history:
   name: Purge Area History
   description: >-
-    Delete all learned history (priors, correlations, intervals, aggregates,
-    cached occupied intervals) for a single configured area, without removing
-    the area from the integration. Use this when a room's learned behavior is
+    Delete all learned history (priors, sensor likelihoods, area transitions,
+    room tracker and long-term statistics) for a single configured area, without
+    removing the area from the integration. Use this when a room's learned behavior is
     no longer accurate and you want the integration to re-learn from scratch.
   fields:
     area_id:

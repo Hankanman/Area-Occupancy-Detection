@@ -234,24 +234,6 @@ class TestAdjacencyIndexFromConfig:
             "Hallway": {name},
         }
 
-    async def test_the_old_databases_counts_bridge_to_the_first_analysis(
-        self, coordinator: AreaOccupancyCoordinator
-    ) -> None:
-        """On the upgrade, the database's counts are used until seeding.
-
-        As before the upgrade, when they were read at startup, until the
-        first analysis ran.
-        """
-        name = coordinator.get_area_names()[0]
-        counts = {("Hallway", ""): {0: {name: 3.0}}}
-        coordinator._upgrade_counts = counts
-        await coordinator.async_load_adjacency_snapshot()
-        assert coordinator._adjacency_snapshot.counts == counts
-
-        coordinator.transition_shadow.seed({}, dt_util.utcnow())
-        await coordinator.async_load_adjacency_snapshot()
-        assert coordinator._adjacency_snapshot.counts == {}
-
 
 class TestHouse:
     """A small house driven through the real tick, as the decay timer does.

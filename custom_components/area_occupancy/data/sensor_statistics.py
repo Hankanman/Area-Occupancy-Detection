@@ -17,8 +17,7 @@ Series per area, ``area_occupancy:<area>_...``:
 
 Rows are written only where a value is non-zero, so a quiet sensor costs
 little. As with the prior, the first analysis seeds the history from the
-caller's seed (:mod:`..recorder_seed`, or :mod:`..database_seed` on the
-upgrade); running sums are read back from the recorder; only the hour in
+caller's seed (:mod:`..recorder_seed`); running sums are read back from the recorder; only the hour in
 progress and hours the recorder doesn't hold yet are kept in a Store. A
 sensor whose rows are gone is seeded again on its own.
 """
@@ -26,7 +25,7 @@ sensor whose rows are gone is seeded again on its own.
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 import logging
 from typing import TYPE_CHECKING, Any, Final, cast, override
@@ -36,7 +35,7 @@ from homeassistant.helpers.storage import Store
 
 from ..const import DOMAIN
 from ..time_utils import ensure_utc_datetime
-from .entity_type import BINARY_INPUT_TYPES, NUMERIC_INPUT_TYPES
+from .entity_type import BINARY_INPUT_TYPES, NUMERIC_INPUT_TYPES, InputType
 from .likelihood_statistics import (
     LIKELIHOOD_WINDOW_DAYS,
     BinaryHour,
@@ -46,7 +45,7 @@ from .likelihood_statistics import (
     binary_likelihood,
     merge_sensor_hours,
     numeric_likelihood,
-    window_seconds,
+    watched_seconds,
     window_totals,
 )
 from .occupancy_statistics import hour_start, seed_cutoff
@@ -107,6 +106,20 @@ class LearnableSensors:
     # entity id -> active states
     binary: Mapping[str, Sequence[str]]
     numeric: Sequence[str]
+    # Those of ``binary`` that may be unavailable because they're off.
+    unavailable_when_off: frozenset[str] = frozenset()
+
+
+# Often unavailable just because they're off or nobody is there: a TV or an
+# appliance off the network, a PC "in use", phones that are all out.
+_UNAVAILABLE_WHEN_OFF: Final = frozenset(
+    {
+        InputType.MEDIA,
+        InputType.APPLIANCE,
+        InputType.CARRIED_DEVICES,
+        InputType.CUSTOM_BINARY,
+    }
+)
 
 
 def learnable_sensors(entities: Mapping[str, Any]) -> LearnableSensors:
@@ -118,6 +131,7 @@ def learnable_sensors(entities: Mapping[str, Any]) -> LearnableSensors:
     """
     binary: dict[str, Sequence[str]] = {}
     numeric: list[str] = []
+    unavailable_when_off: set[str] = set()
     for entity_id, entity in entities.items():
         entity_type = getattr(entity, "type", None)
         input_type = getattr(entity_type, "input_type", None)
@@ -125,9 +139,11 @@ def learnable_sensors(entities: Mapping[str, Any]) -> LearnableSensors:
             states = getattr(entity_type, "active_states", None)
             if states:
                 binary[entity_id] = list(states)
+                if input_type in _UNAVAILABLE_WHEN_OFF:
+                    unavailable_when_off.add(entity_id)
         elif input_type in NUMERIC_INPUT_TYPES:
             numeric.append(entity_id)
-    return LearnableSensors(binary, numeric)
+    return LearnableSensors(binary, numeric, frozenset(unavailable_when_off))
 
 
 def get_correlatable_entities_by_area(
@@ -244,27 +260,35 @@ def likelihoods_from_hours(
         now: End of the window.
     """
     window_start = now - timedelta(days=LIKELIHOOD_WINDOW_DAYS)
-    area_occupied = {h: (v.occupied,) for h, v in hours.items()}
     results: dict[str, dict[str, Any]] = {}
+
+    def watched(row: SensorHours, entity_id: str) -> tuple[float, ...] | None:
+        sensor = row.binary.get(entity_id)
+        if sensor is None:
+            return None
+        return (*sensor, *watched_seconds(sensor, row.occupied))
+
+    area_occupied = {h: (v.occupied,) for h, v in hours.items()}
     for entity_id in sensors.binary:
-        sensor_hours = {
-            h: v.binary[entity_id] for h, v in hours.items() if entity_id in v.binary
-        }
-        # The window starts where the sensor's history does: a home (or a
-        # sensor) younger than the window has had less empty time than the
-        # window's clock time, and dividing by the window made
-        # p(active | empty) several times too small.
-        first = min(
-            (ensure_utc_datetime(h) for h in sensor_hours), default=hour_start(now)
-        )
-        start = max(ensure_utc_datetime(window_start), first)
-        sums = window_totals(sensor_hours, start, now, current.binary.get(entity_id))
-        occupied = window_totals(area_occupied, start, now, (current.occupied,))
-        result = binary_likelihood(
-            BinaryHour(*sums) if sums else None,
-            occupied[0] if occupied else 0.0,
-            window_seconds(start, now),
-        )
+        # Only the time the sensor was watched counts: an hour it has no row
+        # for (before its history starts, or while Home Assistant was off)
+        # says nothing about it, and counting it as empty and off made
+        # p(active | empty) too small (#1053).
+        rows = {h: w for h, v in hours.items() if (w := watched(v, entity_id))}
+        sums = window_totals(rows, window_start, now, watched(current, entity_id))
+        *row, occupied, empty = sums or (0.0,) * 5
+        total = occupied + empty
+        if entity_id in sensors.unavailable_when_off:
+            # Unavailable is off here, and rows can't tell it from Home
+            # Assistant being off. So all of the clock time since the
+            # sensor's first row counts: without that, a TV only seen while
+            # it's on would look on all the time, in an empty room too.
+            first = min(map(ensure_utc_datetime, rows), default=hour_start(now))
+            start = max(ensure_utc_datetime(window_start), first)
+            whole = window_totals(area_occupied, start, now, (current.occupied,))
+            occupied = whole[0] if whole else 0.0
+            total = (ensure_utc_datetime(now) - start).total_seconds()
+        result = binary_likelihood(BinaryHour(*row) if sums else None, occupied, total)
         results[entity_id] = {
             "prob_given_true": result.prob_given_true,
             "prob_given_false": result.prob_given_false,
@@ -333,13 +357,32 @@ class AreaSensors(HourBook[Key, SensorHours]):
     # before this was kept (those with rows count as seeded then). A sensor
     # new to a seeded area isn't written until it is seeded on its own.
     sensors: set[str] | None = None
-    # Sensors whose seed was started and not seen to finish, less any
-    # renamed meanwhile (WHOLE_AREA: all of the area's): whatever rows they
-    # have get replaced.
+    # Sensors whose seed was started and not seen to finish, under their
+    # current ids (WHOLE_AREA: all of the area's): whatever rows they have
+    # get replaced.
     unfinished: set[str] = field(default_factory=set)
+    # What the last seed covers (not saved): what is noted as seeded once it
+    # lands. A sensor renamed meanwhile isn't: its rows moved half-way.
+    covered: set[str] = field(default_factory=set)
+    # Goes up as a rename starts and as it ends (not saved), so an analysis
+    # can tell that its list of sensors is out of date.
+    renames: int = 0
     # While new sensors are seeded (not saved): the hours the live totals
     # completed, whose new sensors' share the seed then writes.
     rolled: dict[datetime, SensorHours] | None = None
+
+    def start_seed(self, ids: set[str]) -> None:
+        """Mark what a seed is about to cover, beside any others marked.
+
+        Those are sensors renamed since the analysis began, or out of the
+        area for now.
+        """
+        self.covered = ids
+        if WHOLE_AREA in ids:
+            self.unfinished = (self.unfinished - ids) | {WHOLE_AREA}
+        else:
+            self.unfinished = self.unfinished | ids
+        self.awaited: dict[Key, tuple[datetime, float]] | None = None
 
     @override
     def measure(self, key: Key) -> Key:
@@ -495,8 +538,7 @@ class SensorStatistics:
         """Make an area's statistics ready: read the rows, seed if need be, flush.
 
         A learnable sensor the area didn't have when it was seeded (added
-        since) is seeded on its own, so it learns from its history, as the
-        old database backfilled a sensor it hadn't seen before. So is one
+        since) is seeded on its own, so it learns from its history. So is one
         whose rows were there and are gone.
         """
         if not recorder_ready(self.hass):
@@ -504,12 +546,24 @@ class SensorStatistics:
         state = self._area(area_name, stat_key)
         learnable = {*sensors.binary, *sensors.numeric}
         series = _series_of(state, stat_key, area_name, sensors)
+        renames = state.renames
+
+        def outdated() -> bool:
+            # Removed, purged, or a sensor renamed: ``sensors`` has its old
+            # id, so the next analysis carries on.
+            return self._areas.get(area_name) is not state or state.renames != renames
+
         found = await state.async_read_back(self.hass, series)
-        if found is None or self._areas.get(area_name) is not state:
+        if found is None or outdated():
             return
         if state.unfinished and state.landed(series, found):
-            await self._async_seeded(state, area_name, stat_key, state.unfinished)
-            if self._areas.get(area_name) is not state:
+            # Only what was looked for was seen to land. A sensor out of the
+            # area is still to be seeded if it comes back.
+            away = state.covered - learnable - {WHOLE_AREA}
+            state.covered = state.covered - away
+            state.unfinished = state.unfinished | away
+            await self._async_seeded(state, area_name, stat_key)
+            if outdated():
                 return
         lost = {e for e, _kind in state.lost(series, found)}
         replace = state.unfinished | lost
@@ -537,6 +591,8 @@ class SensorStatistics:
             state.accumulator.hour,
             skip_zero=True,
         )
+        if outdated():
+            return
         if new := learnable - state.sensors:
             await self._async_seed_sensors(
                 state, area_name, stat_key, now, sensors, new, seed
@@ -555,7 +611,8 @@ class SensorStatistics:
         """Seed sensors new to a seeded area, each into its own series."""
 
         def subset_of(ids: set[str]) -> LearnableSensors:
-            return LearnableSensors(
+            return replace(
+                sensors,
                 binary={e: s for e, s in sensors.binary.items() if e in ids},
                 numeric=[e for e in sensors.numeric if e in ids],
             )
@@ -575,18 +632,19 @@ class SensorStatistics:
         # The live totals at the seed's cut-off, and the hours they complete
         # while it loads: the area writes those without the new sensors.
         before = state.accumulator.snapshot()
-        state.unfinished = set(new)
+        state.start_seed(set(new))
         state.rolled = {}
         try:
             hours, current = await seed(now, subset_of(new))
             # Saved before anything is written, as for the prior's seed.
             await self.async_save()
+            area = {_AREA_KEY: series_for(stat_key, area_name, [], [])[_AREA_KEY]}
+            counted = await async_read_series(
+                self.hass, area, datetime.fromtimestamp(0, tz=UTC)
+            )
         finally:
+            # After the last wait: an hour can end during any of them.
             rolled, state.rolled = state.rolled or {}, None
-        area = {_AREA_KEY: series_for(stat_key, area_name, [], [])[_AREA_KEY]}
-        counted = await async_read_series(
-            self.hass, area, datetime.fromtimestamp(0, tz=UTC)
-        )
         if self._areas.get(area_name) is not state:
             return
         first = min(counted, default=current_hour)
@@ -604,7 +662,7 @@ class SensorStatistics:
             return
         # A sensor renamed while its history loaded is left out: its new id
         # is seeded on its own at the next analysis.
-        new &= state.unfinished
+        new &= state.covered
         if not new:
             return
         series = sensor_series(new)
@@ -619,20 +677,21 @@ class SensorStatistics:
         if not await state.async_replace(self.hass, series, values, skip_zero=True):
             _warn_not_landed(area_name)
             return
-        # Less any renamed while it was written.
-        await self._async_seeded(state, area_name, stat_key, new & state.unfinished)
+        await self._async_seeded(state, area_name, stat_key)
 
     async def _async_seeded(
-        self, state: AreaSensors, area_name: str, stat_key: str, seeded: set[str]
+        self, state: AreaSensors, area_name: str, stat_key: str
     ) -> None:
         """Note that a seed is complete, once it's in the recorder."""
         if self._areas.get(area_name) is not state:
             return
+        # Any renamed meanwhile is still to be seeded, under its new id.
+        seeded = state.covered
         if WHOLE_AREA in seeded:
             state.seeded = True
             self._removed.discard(stat_key)
         state.sensors = (state.sensors or set()) | (seeded - {WHOLE_AREA})
-        state.unfinished = set()
+        state.unfinished = state.unfinished - seeded
         await self.async_save()
         _LOGGER.info(
             "Sensor statistics for area %s seeded: %s",
@@ -650,7 +709,13 @@ class SensorStatistics:
         seed: SensorSeed,
     ) -> None:
         """Seed the whole area, in place of any rows there."""
-        state.seeded, state.unfinished = False, {WHOLE_AREA}
+        state.seeded = False
+        learnable = {*sensors.binary, *sensors.numeric}
+        # Sensors out of the area for now: this doesn't replace their rows,
+        # which may be a part of an interrupted seed.
+        away = (state.sensors or set()) - learnable
+        state.start_seed({WHOLE_AREA, *learnable})
+        state.unfinished = state.unfinished | away
         now = seed_cutoff(state.accumulator.last_tick, now)
         current_hour = hour_start(now)
         # The live totals at the seed's cut-off: ticks counted while it
@@ -670,7 +735,7 @@ class SensorStatistics:
         completed.update(
             state.accumulator.hand_over(current_hour, current, before, rolled)
         )
-        state.sensors = {*sensors.binary, *sensors.numeric}
+        state.sensors = state.covered - {WHOLE_AREA}
         state.pending = {}
         if not await state.async_replace(
             self.hass,
@@ -680,7 +745,7 @@ class SensorStatistics:
         ):
             _warn_not_landed(area_name)
             return
-        await self._async_seeded(state, area_name, stat_key, {WHOLE_AREA})
+        await self._async_seeded(state, area_name, stat_key)
 
     async def async_likelihoods(
         self,
@@ -692,7 +757,7 @@ class SensorStatistics:
         """Each learnable sensor's likelihood results, or ``None`` if not ready.
 
         Binary sensors get ``prob_given_true``, ``prob_given_false`` and
-        ``analysis_error``; numeric sensors the database's correlation
+        ``analysis_error``; numeric sensors the correlation
         result fields. Both are what ``Entity.update_binary_likelihoods``
         and ``Entity.update_correlation`` take.
         """
@@ -701,7 +766,8 @@ class SensorStatistics:
             return None
         if state.sensors is not None:
             # A sensor not seeded yet keeps what it has until it is.
-            sensors = LearnableSensors(
+            sensors = replace(
+                sensors,
                 binary={e: s for e, s in sensors.binary.items() if e in state.sensors},
                 numeric=[e for e in sensors.numeric if e in state.sensors],
             )
@@ -737,8 +803,15 @@ class SensorStatistics:
         being taken as seeded with no history behind it.
         """
         if (pending := self._areas.get(area_name)) is not None:
-            # A seed in flight for the old id writes nothing for it.
-            pending.unfinished.discard(old)
+            pending.renames += 1
+            if pending.unfinished:
+                # The rows moved may be part of a seed, so they're not taken
+                # for all of it at the next analysis (#721).
+                pending.awaited = None
+            # A seed in flight covers neither id any more.
+            pending.covered = pending.covered - {old, new}
+            if {old, WHOLE_AREA} & pending.unfinished:
+                pending.unfinished = (pending.unfinished - {old}) | {new}
         if not recorder_ready(self.hass):
             return
         old_series = series_for(stat_key, area_name, [old], [old])
@@ -768,6 +841,7 @@ class SensorStatistics:
             # Removed or purged while they moved.
             clear_series(self.hass, [spec.statistic_id for spec in moves.values()])
         elif state is not None:
+            state.renames += 1
             state.accumulator.rename(old, new)
             if state.sums is not None:
                 state.sums = {
@@ -789,6 +863,9 @@ class SensorStatistics:
                 if old in numeric:
                     numeric[new] = numeric.pop(old)
                 state.pending[hour] = SensorHours(row.occupied, binary, numeric)
+            if new in state.unfinished:
+                # The rows are under the new id now, and so must the mark be.
+                await self.async_save()
 
     def remove(self, area_name: str, stat_key: str, entity_ids: Sequence[str]) -> None:
         """Forget an area and delete its sensor statistics."""

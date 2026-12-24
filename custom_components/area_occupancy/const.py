@@ -45,32 +45,15 @@ FRONTEND_REGISTERED_KEY: Final = f"{DOMAIN}_frontend_registered"
 # Device information
 DEVICE_MANUFACTURER: Final = "Hankanman"
 DEVICE_MODEL: Final = "Area Occupancy Detector"
-DEVICE_SW_VERSION: Final = "2027.1.1-pre1"
+DEVICE_SW_VERSION: Final = "2027.1.1-pre2"
 # Oldest Home Assistant this release runs on; keep in step with hacs.json.
 # The Marketplace enforces that file, but a manual install doesn't, so the
 # package checks it on import (_ha_version.py) and the migration checks too.
 MIN_HA_VERSION: Final = "2026.11.0"
 # Config entry format. v19 moves each area out of the legacy CONF_AREAS list
-# into its own config subentry (see migrations.py). Bumping this no longer
-# costs anyone their learned history -- that is what DB_SCHEMA_VERSION below
-# is for.
+# into its own config subentry (see migrations.py).
 CONF_VERSION: Final = 21
 CONF_VERSION_MINOR: Final = 0
-# Version stamp of the SQLite schema, stored in the ``metadata`` table as
-# ``db_version``. Deliberately independent of ``CONF_VERSION`` (the config
-# entry format version): a config-entry migration must never cost users their
-# learned history. Bump this ONLY for an incompatible SQLite schema change --
-# ``db/maintenance.py::_ensure_schema_up_to_date`` deletes and recreates the
-# whole database on mismatch.
-#
-# 18 -> 19: widened the aggregation/interval/numeric-sample unique constraints
-# and grouping keys to include entry_id (#533) -- two config entries sharing a
-# physical entity_id no longer collide. A genuine constraint change, not
-# additive, so it does need the destructive recreate; an in-place ALTER isn't
-# possible since the old constraint is narrower than the new one. This bump
-# used to ride on CONF_VERSION, which is why decoupling the two mattered:
-# without it this schema change would have silently not applied.
-DB_SCHEMA_VERSION: Final = 19
 HA_RECORDER_DAYS: Final = 10  # days
 
 # Multi-area architecture constants
@@ -160,6 +143,8 @@ CONF_AWAY_MODE_ENTITY: Final = "away_mode_entity"
 
 # People configuration constants
 CONF_PEOPLE: Final = "people"
+# Device registry ids of the Bermuda devices people carry (#1075).
+CONF_CARRIED_DEVICES: Final = "carried_devices"
 CONF_PERSON_ENTITY: Final = "person_entity"
 CONF_PERSON_SLEEP_SENSOR: Final = "sleep_confidence_sensor"
 CONF_PERSON_SLEEP_SENSORS: Final = "sleep_sensors"
@@ -224,12 +209,6 @@ DEFAULT_SLEEP_CONFIDENCE_THRESHOLD: Final = 75
 SLEEP_PRESENCE_HALF_LIFE: Final = (
     7200  # 2 hour half-life for sleep (persistent presence)
 )
-
-# Database recovery defaults
-DEFAULT_ENABLE_AUTO_RECOVERY: Final = True
-DEFAULT_MAX_RECOVERY_ATTEMPTS: Final = 3
-DEFAULT_ENABLE_PERIODIC_BACKUPS: Final = True
-DEFAULT_BACKUP_INTERVAL_HOURS: Final = 24
 
 # Default weights. These are authoritative: config Weights always pass
 # them as config_weight, so the "weight" values in DEFAULT_TYPES
@@ -311,7 +290,6 @@ AWAY_MODE_ENTITY_DOMAINS: Final[tuple[str, ...]] = (
 
 MIN_PRIOR: Final[float] = 0.01
 MAX_PRIOR: Final[float] = 0.99
-MIN_WEIGHT: Final[float] = 0.01
 MAX_WEIGHT: Final[float] = 0.99
 
 # Margin kept between a prior *floor* (purpose min_prior, min_prior_override)
@@ -386,58 +364,32 @@ DEFAULT_LOOKBACK_DAYS: Final = 60  # Days of interval data to load for analysis
 # as observed when learning priors (#574): restarts and dropped sub-5 s rows
 # leave seconds-to-minutes gaps that aren't outages.
 OBSERVED_GAP_TOLERANCE_SECONDS: Final = 600
-DEFAULT_CACHE_TTL_SECONDS: Final = 3600  # Cache TTL for occupied intervals (1 hour)
-RETENTION_DAYS: Final = 365  # Days to retain interval data before pruning
 
-# Database interval filtering
+# Intervals learned from
 MIN_INTERVAL_SECONDS: Final = 5  # Exclude intervals shorter than 5 seconds
 MAX_INTERVAL_SECONDS: Final = (
     46800  # Exclude intervals longer than 13 hours (13 * 3600)
 )
 
-# Database retention and aggregation constants
-# Raw data retention (before aggregation)
-RETENTION_RAW_INTERVALS_DAYS: Final = 28  # Days to keep raw intervals
-RETENTION_RAW_NUMERIC_SAMPLES_DAYS: Final = 7  # Days to keep raw numeric samples
-
-# Aggregation retention periods
-RETENTION_DAILY_AGGREGATES_DAYS: Final = 28  # Days to keep daily aggregates
-RETENTION_WEEKLY_AGGREGATES_DAYS: Final = 56  # Days to keep weekly aggregates
-RETENTION_MONTHLY_AGGREGATES_YEARS: Final = (
-    5  # Years to keep monthly aggregates (indefinite for trends)
-)
-RETENTION_HOURLY_NUMERIC_DAYS: Final = 30  # Days to keep hourly numeric aggregates
-RETENTION_WEEKLY_NUMERIC_YEARS: Final = (
-    3  # Years to keep weekly numeric aggregates for seasonal analysis
+RETENTION_RAW_NUMERIC_SAMPLES_DAYS: Final = (
+    7  # Days of raw samples a seed averages; older ones go by hour
 )
 
-# ────────────────────────────────────── Database Constants ───────────────────────────
+# ────────────────────────────────────── The old database ─────────────────────────────
 
-# Database filename
+# The SQLite file AOD learned in before 2026.12, in .storage. Never opened;
+# deleted only with the integration (old_database.py, #721).
 DB_NAME: Final = "area_occupancy.db"
-# The throwaway copy the upgrade seeds the statistics from, beside it in .storage
-# (database_seed, #721).
+# The throwaway copy of it that 2026.12's upgrade made; deleted at startup.
 SEED_DB_NAME: Final = "area_occupancy.seed.db"
 
 # States to exclude from intervals
 INVALID_STATES: Final = {"unknown", "unavailable", None, "", "NaN"}
 
-# Database default values
+# What an area rests at before it has learned a prior
 DEFAULT_AREA_PRIOR: Final = 0.15
-DEFAULT_ENTITY_WEIGHT: Final = 0.85
-DEFAULT_ENTITY_PROB_GIVEN_TRUE: Final = 0.8
-DEFAULT_ENTITY_PROB_GIVEN_FALSE: Final = 0.05
 
-# Aggregation period types
-AGGREGATION_PERIOD_HOURLY: Final = "hourly"
-AGGREGATION_PERIOD_DAILY: Final = "daily"
-AGGREGATION_PERIOD_WEEKLY: Final = "weekly"
-AGGREGATION_PERIOD_MONTHLY: Final = "monthly"
-AGGREGATION_PERIOD_YEARLY: Final = "yearly"
-AGGREGATION_LEVEL_RAW: Final = "raw"
 
-# Correlation analysis constants
-# Minimum samples needed for reliable correlation
 # --- Trust score (#499, shadow mode) ---
 # Rolling tick-buffer depth per area: 8640 = ~24h *if* ticks landed
 # exactly on the 10s decay cadence. In practice evidence-triggered
@@ -494,11 +446,9 @@ DEVICE_AREA_STORE_KEY_PREFIX: Final = f"{DOMAIN}.device_areas"
 DOOR_HOLD_STORE_VERSION: Final = 1
 DOOR_HOLD_STORE_KEY_PREFIX: Final = f"{DOMAIN}.door_hold"
 
-# --- Shadow area transitions without the database (#603) ---
+# --- Area transitions (#603) ---
 TRANSITION_SHADOW_STORE_VERSION: Final = 1
 TRANSITION_SHADOW_STORE_KEY_PREFIX: Final = f"{DOMAIN}.transition_shadow"
-# Largest gap in any next-room share that counts as agreeing.
-TRANSITION_DIFF_TOLERANCE: Final = 0.1
 
 # --- The Occupancy page's floor plan ---
 # The home's plan in NeonPlan 3D's building format (#929, data/floor_plan.py):
@@ -598,27 +548,15 @@ FUSION_GATE_MIN_SECONDS: Final = 7 * 86400.0
 FUSION_GATE_ECE_TOLERANCE: Final = 0.01
 
 MIN_CORRELATION_SAMPLES: Final = 50
-# Minimum confidence for correlation to be considered significant
-CORRELATION_CONFIDENCE_THRESHOLD: Final = 0.7
-# Strong correlation threshold (absolute value)
-CORRELATION_STRONG_THRESHOLD: Final = 0.7
 # Moderate correlation threshold (absolute value)
 CORRELATION_MODERATE_THRESHOLD: Final = 0.4
 # Weak correlation threshold (absolute value)
 CORRELATION_WEAK_THRESHOLD: Final = 0.15
 
-# Global prior retention
-# Number of historical global prior calculations to keep
-GLOBAL_PRIOR_HISTORY_COUNT: Final = 15
-
-# Correlation retention
-# Number of months of correlation history to keep per sensor
-CORRELATION_MONTHS_TO_KEEP: Final = 24
-
 # Coordinator timer intervals
 DECAY_INTERVAL: Final = 10  # seconds
 ANALYSIS_INTERVAL: Final = 3600  # seconds (1 hour)
-SAVE_INTERVAL: Final = 600  # seconds (10 minutes) - periodic database save interval
+SAVE_INTERVAL: Final = 600  # seconds (10 minutes) - periodic save interval
 
 
 ########################################################
@@ -628,6 +566,14 @@ SAVE_INTERVAL: Final = 600  # seconds (10 minutes) - periodic database save inte
 # Entity naming
 NAME_WASP_IN_BOX: Final = "Wasp in Box"
 NAME_SLEEP_PRESENCE: Final = "Sleeping"
+NAME_CARRIED_DEVICES: Final = "Carried devices"
+
+# How long Bermuda must keep a carried device in a room before it counts (#1075).
+CARRIED_SETTLE_SECONDS: Final = 10
+# Back in the same room within this, it never left: its signal dropped (#503).
+CARRIED_RETURN_SECONDS: Final = 300
+ATTR_DEVICES_HERE: Final = "devices_here"
+ATTR_PEOPLE_HERE: Final = "people_here"
 
 # Configuration keys. Wasp in Box 2.0 (#705): ``closed_door_hold`` is the
 # switch (shown as Wasp in Box) and ``wasp_max_duration`` the hold's limit.

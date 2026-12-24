@@ -505,7 +505,7 @@
             "motion_required": "At least one motion sensor is required.",
             "prob_true_must_exceed_false": "P(Active | Occupied) must be greater than P(Active | Not Occupied).",
             "coverage_in_both": "A sensor can't cover both part of the room and the whole room.",
-            "coverage_not_motion": "Coverage settings can only name this area's own motion/presence sensors.",
+            "coverage_not_motion": "Every sensor covering part of the room or the whole room must also be in Motion/Presence Sensors. Add it there too, or remove it here.",
             "invalid_threshold": "Threshold must be between 1 and 100.",
             "invalid_weight": "Weight must be between 0 and 1.",
             "invalid_decay_half_life": "Decay half-life must be 0 (use purpose default) or between 10 seconds and 1 hour.",
@@ -1024,7 +1024,7 @@
             },
             "reset_learning": {
                 "title": "Reset learned history?",
-                "description": "This wipes the area's learned occupancy history (priors, correlations, intervals, and caches) without removing the area or any of its sensor configuration. The next analysis cycle will start rebuilding from current Home Assistant recorder data.\n\nUse this if the area's behavior has gone stale (e.g. the room's usage pattern changed, or you reconfigured sensors and the old learning is interfering).",
+                "description": "This wipes the area's learned occupancy history (priors, sensor likelihoods, area transitions, room tracker and long-term statistics) without removing the area or any of its sensor configuration. The next analysis cycle will start rebuilding from current Home Assistant recorder data.\n\nUse this if the area's behavior has gone stale (e.g. the room's usage pattern changed, or you reconfigured sensors and the old learning is interfering).",
                 "menu_options": {
                     "confirm_reset_learning": "Yes, reset learning",
                     "cancel_reset_learning": "Cancel"
@@ -1099,7 +1099,7 @@
             "motion_required": "At least one motion sensor is required.",
             "prob_true_must_exceed_false": "P(Active | Occupied) must be greater than P(Active | Not Occupied).",
             "coverage_in_both": "A sensor can't cover both part of the room and the whole room.",
-            "coverage_not_motion": "Coverage settings can only name this area's own motion/presence sensors.",
+            "coverage_not_motion": "Every sensor covering part of the room or the whole room must also be in Motion/Presence Sensors. Add it there too, or remove it here.",
             "invalid_threshold": "Threshold must be between 1 and 100.",
             "invalid_weight": "Weight must be between 0 and 1.",
             "invalid_decay_half_life": "Decay half-life must be 0 (use purpose default) or between 10 seconds and 1 hour.",
@@ -1131,6 +1131,9 @@
             },
             "sleeping": {
                 "name": "Sleeping"
+            },
+            "carried_devices": {
+              "name": "Carried devices"
             }
         },
         "sensor": {
@@ -1224,7 +1227,7 @@
         },
         "purge_area_history": {
             "name": "Purge Area History",
-            "description": "Delete all learned history for a single configured area (priors, correlations, intervals, aggregates, cached occupied intervals) without removing the area from the integration. Use this when a room's learned behavior is no longer accurate and you want the integration to re-learn from scratch.",
+            "description": "Delete all learned history for a single configured area (priors, sensor likelihoods, area transitions, room tracker and long-term statistics) without removing the area from the integration. Use this when a room's learned behavior is no longer accurate and you want the integration to re-learn from scratch.",
             "fields": {
                 "area_id": {
                     "name": "Area",
@@ -1695,7 +1698,7 @@
                 "motion_required": "At least one motion sensor is required.",
                 "prob_true_must_exceed_false": "P(Active | Occupied) must be greater than P(Active | Not Occupied).",
                 "coverage_in_both": "A sensor can't cover both part of the room and the whole room.",
-                "coverage_not_motion": "Coverage settings can only name this area's own motion/presence sensors.",
+                "coverage_not_motion": "Every sensor covering part of the room or the whole room must also be in Motion/Presence Sensors. Add it there too, or remove it here.",
                 "invalid_threshold": "Threshold must be between 1 and 100.",
                 "invalid_weight": "Weight must be between 0 and 1.",
                 "invalid_decay_half_life": "Decay half-life must be 0 (use purpose default) or between 10 seconds and 1 hour.",

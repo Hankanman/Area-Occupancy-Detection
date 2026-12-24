@@ -1,14 +1,10 @@
 """Seeding from the recorder's history, against numbers worked out by hand.
 
-``test_recorder_seed_parity`` holds the same code to the old database's
-results on random histories, until the database is deleted (#721). These
-stay: each history here is small enough to count on paper.
+Each history here is small enough to count on paper.
 """
 
-import ast
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta
-from pathlib import Path
 import threading
 from typing import Any
 from unittest.mock import patch
@@ -16,20 +12,24 @@ from unittest.mock import patch
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.components.recorder.common import async_wait_recording_done
 from sqlalchemy.exc import OperationalError
 
 from custom_components.area_occupancy.const import CONF_VERSION, DOMAIN
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.data.entity_type import InputType
+from custom_components.area_occupancy.data.ground_truth import LabelerState, LiveLabeler
 from custom_components.area_occupancy.data.likelihood_statistics import (
     BinaryHour,
     NumericHour,
 )
 from custom_components.area_occupancy.data.occupancy_statistics import HourTotals, utc
+from custom_components.area_occupancy.data.room_tracker import KIND_PIR, KIND_PRESENCE
 from custom_components.area_occupancy.data.transition_shadow import Counts
 from custom_components.area_occupancy.recorder_seed import (
     RecorderSeed,
     numeric_samples,
+    sensor_hours,
     state_rows,
 )
 from custom_components.area_occupancy.time_utils import to_local
@@ -38,7 +38,7 @@ from homeassistant.components.recorder.db_schema import States, StatesMeta
 from homeassistant.components.recorder.history import get_significant_states
 from homeassistant.components.recorder.util import session_scope
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import area_registry as ar
+from homeassistant.helpers import area_registry as ar, entity_registry as er
 
 from .conftest import make_area_subentries
 
@@ -96,7 +96,6 @@ def make_house(
     entry.add_to_hass(hass)
     house = AreaOccupancyCoordinator(hass, entry)
     house._load_areas_from_config()  # noqa: SLF001
-    house.learned_state.migrated = True
     return house
 
 
@@ -200,9 +199,65 @@ async def test_a_pir_is_extended_by_the_timeout_and_a_known_presence_sensor_isnt
     hours, _ = await RecorderSeed(house).async_prior("Lounge", NOW)
     assert sum(h.occupied for h in hours.values()) == pytest.approx(700.0)
 
-    with patch.object(house, "pulse_classification", return_value={MOTION: False}):
+    with patch.object(house, "sensor_kind", return_value=(KIND_PRESENCE, "test")):
         hours, _ = await RecorderSeed(house).async_prior("Lounge", NOW)
     assert sum(h.occupied for h in hours.values()) == pytest.approx(100.0)
+
+
+def _holding(long: int, short: int) -> list[tuple[datetime, str]]:
+    """``long`` 40-minute stretches, then ``short`` 1-minute ones, hourly."""
+    states = [(ago(hours=72), "off")]
+    for n, minutes in enumerate([40] * long + [1] * short):
+        start = ago(hours=70) + timedelta(hours=n)
+        states += [(start, "on"), (start + timedelta(minutes=minutes), "off")]
+    return states
+
+
+async def test_the_seed_and_live_labelling_judge_an_unknown_sensor_alike(
+    hass: HomeAssistant,
+) -> None:
+    """Nothing says what it is and it often holds: presence in both (#1055)."""
+    config = {"Lounge": {"motion_sensors": [MOTION], "motion_timeout": 60}}
+    house = make_house(hass, config)
+    await record(hass, {MOTION: _holding(10, 15)})
+
+    hours, _ = await RecorderSeed(house).async_prior("Lounge", NOW)
+
+    # Not one second of motion timeout.
+    assert sum(h.occupied for h in hours.values()) == pytest.approx(10 * 2400 + 15 * 60)
+    assert house.sensor_kind(MOTION)[0] == KIND_PRESENCE
+    area = house.areas["Lounge"]
+    house._label_ground_truth("Lounge", area, NOW)  # noqa: SLF001
+    assert area.entities.entities[MOTION].decay_delay == 0
+
+    # After a restart, from what the Store kept, before anything new happens.
+    restarted = make_house(hass, config)
+    saved = house._labelers["Lounge"].state.to_dict()  # noqa: SLF001
+    restarted._labelers["Lounge"] = LiveLabeler(LabelerState.from_dict(saved))  # noqa: SLF001
+    assert restarted.sensor_kind(MOTION)[0] == KIND_PRESENCE
+
+
+async def test_too_few_activations_seed_as_a_pir(hass: HomeAssistant) -> None:
+    house = make_house(
+        hass, {"Lounge": {"motion_sensors": [MOTION], "motion_timeout": 60}}
+    )
+    await record(hass, {MOTION: _holding(19, 0)})
+
+    hours, _ = await RecorderSeed(house).async_prior("Lounge", NOW)
+
+    assert sum(h.occupied for h in hours.values()) == pytest.approx(19 * 2460)
+    assert house.sensor_kind(MOTION)[0] == KIND_PIR
+
+
+async def test_a_stretch_still_running_is_not_an_activation(
+    hass: HomeAssistant,
+) -> None:
+    house = make_house(hass, {"Lounge": {"motion_sensors": [MOTION]}})
+    await record(hass, {MOTION: [*_holding(19, 0), (ago(hours=1), "on")]})
+
+    await RecorderSeed(house).async_prior("Lounge", NOW)
+
+    assert len(house._labelers["Lounge"].state.durations[MOTION]) == 19  # noqa: SLF001
 
 
 async def test_the_state_at_the_window_start_counts_from_there(
@@ -228,6 +283,58 @@ async def test_stuck_sensors_count_up_to_their_limit(hass: HomeAssistant) -> Non
     assert sum(h.observed for h in hours.values()) == pytest.approx(
         13 * 3600 + 86400 - 1800
     )
+
+
+@pytest.mark.parametrize(("purpose", "hours"), [("social", 8), ("relaxing", 13)])
+async def test_the_stuck_limit_follows_the_purpose(
+    hass: HomeAssistant, purpose: str, hours: int
+) -> None:
+    """A media room's 32 h limit is longer than any one stretch counts for."""
+    house = make_house(
+        hass, {"Lounge": {"purpose": purpose, "motion_sensors": [MOTION]}}
+    )
+    await record(hass, {MOTION: [(ago(days=5), "on"), (ago(days=1), "off")]})
+    seeded, _ = await RecorderSeed(house).async_prior("Lounge", NOW)
+    assert sum(h.occupied for h in seeded.values()) == pytest.approx(hours * 3600)
+
+
+async def test_a_renamed_sensors_history_is_read_under_its_new_id(
+    hass: HomeAssistant,
+) -> None:
+    """The recorder moves the history with the id."""
+    registry = er.async_get(hass)
+    registry.async_get_or_create(
+        "binary_sensor", "test", "pir", suggested_object_id="old_pir"
+    )
+    await record(
+        hass,
+        {
+            "binary_sensor.old_pir": [
+                (ago(hours=9), "off"),
+                (ago(hours=8), "on"),
+                (ago(hours=7), "off"),
+            ]
+        },
+    )
+    registry.async_update_entity(
+        "binary_sensor.old_pir", new_entity_id="binary_sensor.new_pir"
+    )
+    await async_wait_recording_done(hass)
+    house = make_house(hass, {"Lounge": {"motion_sensors": ["binary_sensor.new_pir"]}})
+    hours, _ = await RecorderSeed(house).async_prior("Lounge", NOW)
+    assert sum(h.occupied for h in hours.values()) == pytest.approx(3600.0)
+
+
+async def test_a_sensor_in_two_areas_counts_in_both(hass: HomeAssistant) -> None:
+    house = make_house(
+        hass,
+        {"Lounge": {"motion_sensors": [MOTION]}, "Diner": {"motion_sensors": [MOTION]}},
+    )
+    await record(hass, {MOTION: [(ago(hours=6), "on"), (ago(hours=5), "off")]})
+    seed = RecorderSeed(house)
+    lounge = await seed.async_prior("Lounge", NOW)
+    assert sum(h.occupied for h in lounge[0].values()) == pytest.approx(3600.0)
+    assert await seed.async_prior("Diner", NOW) == lounge
 
 
 async def test_media_counts_in_its_configured_states_only(hass: HomeAssistant) -> None:
@@ -491,8 +598,8 @@ async def test_transitions_between_neighbours(hass: HomeAssistant) -> None:
     )
     with patch.object(
         house,
-        "pulse_classification",
-        side_effect=lambda name: {f"binary_sensor.{name.lower()}": False},
+        "sensor_kind",
+        return_value=(KIND_PRESENCE, "test"),
     ):
         counts: Counts | None = await RecorderSeed(house).async_transitions()
 
@@ -549,6 +656,17 @@ def test_a_state_recorded_again_after_the_cap_is_a_fresh_stretch() -> None:
     ]
     # What a sensor is learned from has no limit.
     assert state_rows(states, NOW, {"on"}) == [("on", ago(hours=25), NOW)]
+
+
+def test_a_seed_leaves_out_what_is_not_a_number() -> None:
+    """Added up, it would spoil its hour, and the seed never be seen written."""
+    at = utc(2026, 11, 2)
+    samples = [
+        (at + timedelta(minutes=minute), value)
+        for minute, value in enumerate((20.0, float("nan"), float("inf")))
+    ]
+    hours, _ = sensor_hours([], [], [(CO2, samples)], at + timedelta(hours=2))
+    assert hours[at].numeric[CO2] == (0, 0, 0, 1, 20, 400)
 
 
 def test_samples_are_finite_and_one_per_instant() -> None:
@@ -628,7 +746,7 @@ async def test_a_failed_read_is_logged_and_tried_again(
         await house.async_apply_sensor_statistics()
     assert "Could not prepare the prior statistics for area Lounge" in caplog.text
     assert not house.statistics_seeded()
-    await house.async_finish_seeding()
+    await house.async_close_seed_source()
 
     await house.async_prepare_prior_statistics()
     await house.async_apply_sensor_statistics()
@@ -637,23 +755,3 @@ async def test_a_failed_read_is_logged_and_tried_again(
     series = house.prior_statistics.series("Lounge")
     assert series is not None
     assert series.seeded
-
-
-# --- What the module may use ---
-
-
-@pytest.mark.parametrize("module", ["recorder_seed.py", "data/intervals.py"])
-def test_no_database_code(module: str) -> None:
-    """It outlasts ``db/`` (#721), so it can't lean on it."""
-    path = (
-        Path(__file__).parent.parent / "custom_components" / "area_occupancy" / module
-    )
-    names: list[str] = []
-    for node in ast.walk(ast.parse(path.read_text())):
-        if isinstance(node, ast.Import):
-            names += [alias.name for alias in node.names]
-        elif isinstance(node, ast.ImportFrom):
-            names.append(node.module or "")
-    assert names
-    database = {"db", "sqlalchemy", "sqlite3", "database_seed"}
-    assert not [name for name in names if name.split(".")[0] in database]

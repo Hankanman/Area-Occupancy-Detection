@@ -3,7 +3,6 @@
 Timezone policy for this integration:
 
 - Runtime arithmetic/comparisons: **timezone-aware UTC** datetimes.
-- Database persistence (SQLite): **naive UTC** datetimes (tzinfo=None, interpreted as UTC).
 - Wall-clock bucketing (time priors, daily/weekly/monthly grouping): **Home Assistant local timezone**.
 """
 
@@ -19,22 +18,6 @@ def to_utc(value: datetime) -> datetime:
 
     - If `value` is naive, it is assumed to already be UTC.
     - If `value` is timezone-aware in a non-UTC timezone, it is converted to UTC.
-    """
-    if value.tzinfo is None:
-        return value.replace(tzinfo=dt_util.UTC)
-    return value.astimezone(dt_util.UTC)
-
-
-def to_db_utc(value: datetime) -> datetime:
-    """Return a naive UTC datetime suitable for SQLite persistence."""
-    return to_utc(value).replace(tzinfo=None)
-
-
-def from_db_utc(value: datetime) -> datetime:
-    """Return a timezone-aware UTC datetime from a DB value.
-
-    SQLite frequently returns naive datetimes even when columns are declared
-    with timezone support. We interpret naive datetimes as UTC.
     """
     if value.tzinfo is None:
         return value.replace(tzinfo=dt_util.UTC)

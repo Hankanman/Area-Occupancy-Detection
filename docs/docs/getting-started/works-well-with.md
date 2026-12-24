@@ -8,7 +8,7 @@ The entity IDs below are examples. Yours depend on your area, device and profile
 | --- | --- | --- |
 | [Frigate](#frigate) | Into AOD | Camera person detection |
 | [mmWave sensors](#mmwave-presence-sensors) | Into AOD | Notices people sitting still |
-| [Bermuda](#bermuda) | Into AOD | A phone or tag's room as extra evidence |
+| [Bermuda](#bermuda) | Into AOD | The room a carried phone or tag is in, as extra evidence |
 | [Sleep as Android](#sleep-as-android), [Eight Sleep](#eight-sleep) | Into AOD | Sleep presence |
 | [Adaptive Lighting](#adaptive-lighting) | Uses AOD | Sleep lighting, no adapting in empty rooms |
 | [Alarmo](#alarmo) | Uses AOD | Arm or remind when the house is empty |
@@ -79,20 +79,35 @@ Pitfalls:
 
 **Adds:** which room a phone, watch or tag is in, as extra evidence that somebody is there. **Direction:** [Bermuda](https://github.com/agittins/bermuda) to AOD.
 
-Bermuda gives each device you track an **Area** sensor, whose state is the name of the room the device is nearest to. For each room it can be in:
+1. Set up Bermuda, so that each device you track has an **Area** sensor.
+2. On the **Occupancy** page in the sidebar, open **People and house settings** and tick the devices people carry under **Carried devices**. Save.
 
-1. In that area's **Custom Sensors**, add the device's Area sensor (something like `sensor.alex_phone_area`) to **Custom Binary Sensors**.
-2. Under **Custom Binary Active States**, enter the room's name exactly as Bermuda shows it, such as `Office`, and remove `on`. If the room has other custom sensors that report `on`, keep it.
+Each room then gets a [Carried devices](../features/entities.md#primary-entities) sensor, which AOD uses as evidence for that room:
 
-AOD then counts the phone as a sign of somebody in the Office while it's there. Once it moves to another room, or Bermuda can't place it, that sign fades over the next few minutes and then adds nothing: a phone elsewhere is never evidence that the Office is empty.
+- It turns on once Bermuda has kept a ticked device in the room for 10 seconds, so a device passing through, or flipping between two rooms, doesn't count. It turns off as soon as the device leaves, and the evidence fades as other sensors' does.
+- It counts for as much as a custom sensor (weight 0.40), far less than motion, and doesn't teach AOD when the room is in use.
+- It is never evidence that a room is empty. When it is off, or unavailable because Bermuda is, it adds nothing.
 
-Pitfalls:
+The [floor plan](../features/floor-plan.md#carried-devices) also shows each ticked device in the room it's in. With receivers placed on the plan, it can show [roughly where in the room](../features/floor-plan.md#roughly-where-in-the-room) too.
 
-- **A phone isn't a person.** It stays on the desk when its owner leaves. That's why it goes under custom sensors, which have a lower weight (0.40) than motion sensors, and don't teach AOD your habits. Don't make it a motion sensor.
-- Track what people carry. A tag on keys, a pet or a suitcase says nothing about whether somebody is in the room.
-- Bermuda can flip between neighbouring rooms. If a room keeps gaining and losing probability, lower **Custom Binary Weight** there.
-- If you rename a room in Home Assistant, change the active state too.
-- Add the Area sensor only, not the distance or nearest scanner sensors as well: they are the same detection.
+The floor plan also points out [receivers](../features/floor-plan.md#bluetooth-receivers) that aren't on it, or whose area doesn't match where they're drawn.
+
+**A phone isn't a person.** It stays on the desk when its owner leaves. Tick only what people carry: a tag on keys, a pet or a suitcase says nothing about whether somebody is in the room.
+
+**Who is probably there.** Where a ticked device's tracker is one of a [person](https://www.home-assistant.io/integrations/person/)'s trackers, the sensor's `people_here` attribute names them while the room is occupied, and the Occupancy page says "Probably Alex". It means probably, not certainly: it follows the device, not the person. People without a tracked device are never named or guessed, so an empty list doesn't mean nobody is there. It doesn't change the occupancy probability. For example, to light a desk lamp when Alex is probably in the office:
+
+```yaml
+triggers:
+  - trigger: template
+    value_template: >
+      {{ 'person.alex' in (state_attr('binary_sensor.office_carried_devices', 'people_here') or []) }}
+actions:
+  - action: light.turn_on
+    target:
+      entity_id: light.desk_lamp
+```
+
+On versions without **Carried devices**, add the device's Area sensor to a room's **Custom Binary Sensors**, with the room's name as its active state. If you still do that, AOD leaves that device out of that room's Carried devices sensor, so it isn't counted twice.
 
 ### Sleep as Android
 

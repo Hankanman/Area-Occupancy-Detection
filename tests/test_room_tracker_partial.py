@@ -194,15 +194,18 @@ KINDS_2 = [rt.KIND_PIR, rt.KIND_PRESENCE]
 
 class TestLearnPartial:
     def test_bed_rarely_on_at_onsets_is_partial(self) -> None:
+        """Learn a partial bed from its readable PIR onsets."""
         assert rt.learn_partial(_onsets(40, 5), KINDS_2, [None, None]) == [None, True]
 
     def test_room_wide_presence_is_not(self) -> None:
+        """Keep a room-wide presence sensor enabled."""
         assert rt.learn_partial(_onsets(40, 38), KINDS_2, [None, None]) == [
             None,
             False,
         ]
 
     def test_too_few_onsets_keeps_last_answer(self) -> None:
+        """Keep the previous answer until enough onsets are available."""
         assert rt.learn_partial(_onsets(10, 0), KINDS_2, [None, None]) == [None, None]
         assert rt.learn_partial(_onsets(10, 0), KINDS_2, [None, False]) == [
             None,
@@ -210,6 +213,7 @@ class TestLearnPartial:
         ]
 
     def test_band_keeps_last_answer(self) -> None:
+        """Keep the previous answer inside the hysteresis band."""
         # 22/40 = 0.55: inside the band, so no flip either way.
         assert rt.learn_partial(_onsets(40, 22), KINDS_2, [None, True]) == [None, True]
         assert rt.learn_partial(_onsets(40, 22), KINDS_2, [None, False]) == [
@@ -220,16 +224,41 @@ class TestLearnPartial:
         assert rt.learn_partial(_onsets(40, 22), KINDS_2, [None, None]) == [None, False]
 
     def test_pir_on_after_a_break_is_not_an_onset(self) -> None:
+        """Do not count onsets immediately after unseen steps."""
         steps = _onsets(40, 5)
         # Every onset step follows an unseen one: none count, too few to judge.
         steps.observed[0::4] = 0
         assert rt.learn_partial(steps, KINDS_2, [None, None]) == [None, None]
 
     def test_no_pir_judges_nothing(self) -> None:
+        """Leave partial coverage unchanged when the room has no PIR."""
         steps = _onsets(40, 5)
         assert rt.learn_partial(
             steps, [rt.KIND_MEDIA, rt.KIND_PRESENCE], [None, None]
         ) == [None, None]
+
+    def test_unreadable_pir_predecessor_does_not_count_an_onset(self) -> None:
+        """A recovery from unknown is not a new PIR onset."""
+        steps = _onsets(30, 0)
+        steps.known = np.ones_like(steps.on, dtype=bool)
+        steps.known[0, 0] = False
+        assert rt.learn_partial(steps, KINDS_2, [None, None]) == [None, None]
+
+    def test_unreadable_presence_at_onsets_does_not_meet_sample_minimum(self) -> None:
+        """Only readable presence samples count toward the minimum."""
+        steps = _onsets(40, 5)
+        steps.known = np.ones_like(steps.on, dtype=bool)
+        onset_indices = np.arange(1, steps.length, 4)
+        steps.known[1, onset_indices[:11]] = False
+        assert rt.learn_partial(steps, KINDS_2, [None, None]) == [None, None]
+
+    def test_unreadable_presence_at_onsets_does_not_lower_the_share(self) -> None:
+        """Unreadable off samples cannot make a room-wide sensor look partial."""
+        steps = _onsets(40, 19)
+        steps.known = np.ones_like(steps.on, dtype=bool)
+        onset_indices = np.arange(1, steps.length, 4)
+        steps.known[1, onset_indices[19:29]] = False
+        assert rt.learn_partial(steps, KINDS_2, [None, None]) == [None, False]
 
 
 class TestPersistence:

@@ -42,7 +42,7 @@ The IDs below are the defaults in an English-language Home Assistant: the device
 *   **`sensor.<area_name>_presence_confidence` (Presence Confidence)**
     *   **State:** Numeric value (0.0 to 100.0)
     *   **Unit:** `%`
-    *   **Description:** Shows the probability calculated from strong presence indicators only (motion, media, appliances, doors, locks, windows, covers, power, sleep). This isolates the "hard evidence" of occupancy from environmental support.
+    *   **Description:** Shows the probability calculated from strong presence indicators only (motion, media, appliances, doors, locks, windows, covers, power, sleep, carried devices). This isolates the "hard evidence" of occupancy from environmental support.
     *   **State Class:** `measurement`
     *   **Entity Category:** `diagnostic`
 
@@ -67,6 +67,14 @@ The IDs below are the defaults in an English-language Home Assistant: the device
     *   **Description:** Shows the confidence score of the detected activity as a percentage.
     *   **State Class:** `measurement`
     *   **Entity Category:** `diagnostic`
+
+*   **`binary_sensor.<area_name>_carried_devices` (Carried devices)**
+    *   **State:** `on` while a ticked [Bermuda](../getting-started/works-well-with.md#bermuda) device has been in the area for 10 seconds, `off` otherwise. `unavailable` when none of the ticked devices has a working Area sensor. Just after a restart it can read `unknown` for a few seconds.
+    *   **Description:** Only there once a device is ticked, and removed when none is. It is extra evidence for the area, never evidence that it is empty.
+    *   **Device Class:** `occupancy`
+    *   **Attributes:**
+        *   `devices_here`: How many ticked devices are counted here.
+        *   `people_here`: Entity ids of the [people](https://www.home-assistant.io/integrations/person/) probably in the area, sorted; empty unless the area is occupied. Not kept in the recorder's history. A person is listed when a ticked device that has been there for 10 seconds uses one of their trackers, even a device whose Area sensor you added to the room by hand. Nobody is listed for a device several people share, or while they are out: any state but `home`, `unknown` or `unavailable`, so a named zone such as `Work` counts as out. With devices in different rooms, a person is listed only where one arrived last (if several arrived together, where the one with the highest device id is). A device back within 5 minutes in the room it last counted in hasn't newly arrived, so a phone left behind whose signal flickers doesn't take the name back.
 
 *   **`binary_sensor.<area_name>_sleeping` (Sleeping)**
     *   **State:** `on` / `off`

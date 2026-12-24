@@ -71,6 +71,7 @@ from custom_components.area_occupancy.const import (
     CONF_MOTION_SENSORS,
     CONF_MOTION_TIMEOUT,
     CONF_OPTION_PREFIX_AREA,
+    CONF_PARTIAL_COVERAGE_SENSORS,
     CONF_PURPOSE,
     CONF_SLEEP_END,
     CONF_SLEEP_START,
@@ -81,6 +82,7 @@ from custom_components.area_occupancy.const import (
     CONF_WEIGHT_MEDIA,
     CONF_WEIGHT_MOTION,
     CONF_WEIGHT_WIFI_CLIENTS,
+    CONF_WHOLE_ROOM_SENSORS,
     CONF_WIFI_CLIENTS_SENSORS,
     CONF_WINDOW_ACTIVE_STATE,
     CONF_WINDOW_SENSORS,
@@ -1652,6 +1654,32 @@ class TestAreaOccupancyOptionsFlow:
         assert result_data[CONF_SENSOR_PRECISION] == 1
         assert isinstance(result_data[CONF_SENSOR_PRECISION], int)
 
+    async def test_options_flow_keeps_carried_devices(
+        self,
+        hass: HomeAssistant,
+        config_flow_options_flow,
+        config_flow_mock_config_entry_with_areas,
+    ):
+        """The flow doesn't know the ticked devices and must not drop them (#1075)."""
+        flow = config_flow_options_flow
+        flow.config_entry = config_flow_mock_config_entry_with_areas
+        hass.config_entries.async_update_entry(
+            flow.config_entry, options={"carried_devices": ["abc123"]}
+        )
+
+        result = await flow.async_step_global_settings(dict(GLOBAL_SETTINGS_INPUT))
+        assert result["data"]["carried_devices"] == ["abc123"]
+
+        person = {
+            "person_entity": "person.sam",
+            "sleep_sensors": ["binary_sensor.sam_asleep"],
+            "sleep_area_id": "bedroom",
+        }
+        with patch.object(hass.config_entries, "async_reload"):
+            result = await flow.async_step_person_config(person)
+            await hass.async_block_till_done()
+        assert result["data"]["carried_devices"] == ["abc123"]
+
     async def test_options_flow_global_settings_save_away_mode_entity(
         self,
         config_flow_options_flow,
@@ -2561,6 +2589,52 @@ class TestSectionEditing:
         # Nothing was saved and the edit is still in progress
         assert flow._area_being_edited == self._area_id(flow)
         assert flow._area_edit_section == "motion"
+
+    async def test_a_coverage_sensor_not_in_the_motion_list_says_so_on_its_list(
+        self, config_flow_options_flow
+    ) -> None:
+        """At the top it read as if the motion sensors were refused (#1057)."""
+        flow = config_flow_options_flow
+        flow._area_being_edited = self._area_id(flow)
+        _ = await flow.async_step_edit_motion()
+        given = {
+            CONF_MOTION_SENSORS: ["binary_sensor.motion1"],
+            CONF_WHOLE_ROOM_SENSORS: ["binary_sensor.motion1"],
+            CONF_PARTIAL_COVERAGE_SENSORS: ["binary_sensor.hall"],
+        }
+
+        result = await flow.async_step_area_motion(given)
+
+        assert result["type"] == FlowResultType.FORM
+        assert result["errors"] == {
+            CONF_PARTIAL_COVERAGE_SENSORS: "coverage_not_motion"
+        }
+
+        # As the message says: added to the motion sensors too, it saves.
+        given[CONF_MOTION_SENSORS] = ["binary_sensor.motion1", "binary_sensor.hall"]
+        result = await flow.async_step_area_motion(given)
+
+        assert result["type"] == FlowResultType.CREATE_ENTRY
+        assert _saved_area(flow)[CONF_PARTIAL_COVERAGE_SENSORS] == [
+            "binary_sensor.hall"
+        ]
+
+    async def test_a_sensor_on_both_coverage_lists_is_refused(
+        self, config_flow_options_flow
+    ) -> None:
+        flow = config_flow_options_flow
+        flow._area_being_edited = self._area_id(flow)
+        _ = await flow.async_step_edit_motion()
+
+        result = await flow.async_step_area_motion(
+            {
+                CONF_MOTION_SENSORS: ["binary_sensor.motion1"],
+                CONF_WHOLE_ROOM_SENSORS: ["binary_sensor.motion1"],
+                CONF_PARTIAL_COVERAGE_SENSORS: ["binary_sensor.motion1"],
+            }
+        )
+
+        assert result["errors"] == {"base": "coverage_in_both"}
 
     async def test_edit_sensors_shows_group_menu(
         self, config_flow_options_flow

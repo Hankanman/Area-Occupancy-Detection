@@ -505,7 +505,7 @@
             "motion_required": "Mindestens ein Bewegungsmelder ist erforderlich.",
             "prob_true_must_exceed_false": "P(Aktiv | Belegt) muss größer sein als P(Aktiv | Nicht belegt).",
             "coverage_in_both": "Ein Sensor kann nicht zugleich einen Teil des Raums und den ganzen Raum abdecken.",
-            "coverage_not_motion": "Abdeckungseinstellungen können nur die eigenen Bewegungs-/Präsenzsensoren dieses Bereichs nennen.",
+            "coverage_not_motion": "Jeder Sensor, der einen Teil des Raums oder den ganzen Raum abdeckt, muss auch unter Bewegungs-/Präsenzsensoren stehen. Füge ihn dort ebenfalls hinzu oder entferne ihn hier.",
             "invalid_threshold": "Der Schwellenwert muss zwischen 1 und 100 liegen.",
             "invalid_weight": "Die Gewichtung muss zwischen 0 und 1 liegen.",
             "invalid_decay_half_life": "Die Halbwertszeit muss 0 (Standard des Zwecks) sein oder zwischen 10 Sekunden und 1 Stunde liegen.",
@@ -1024,7 +1024,7 @@
             },
             "reset_learning": {
                 "title": "Gelernten Verlauf zurücksetzen?",
-                "description": "Damit wird der gelernte Belegungsverlauf des Bereichs (Priors, Korrelationen, Intervalle und Caches) gelöscht, ohne den Bereich oder seine Sensorkonfiguration zu entfernen. Der nächste Analysezyklus baut ihn aus den aktuellen Daten des Home-Assistant-Recorders neu auf.\n\nNutze das, wenn das Verhalten des Bereichs veraltet ist (z. B. wenn sich die Nutzung des Raums geändert hat oder du Sensoren neu konfiguriert hast und das alte Gelernte stört).",
+                "description": "Damit wird der gelernte Belegungsverlauf des Bereichs (Priors, Likelihoods der Sensoren, Übergänge zwischen Bereichen, Raum-Tracker und Langzeitstatistiken) gelöscht, ohne den Bereich oder seine Sensorkonfiguration zu entfernen. Der nächste Analysezyklus baut ihn aus den aktuellen Daten des Home-Assistant-Recorders neu auf.\n\nNutze das, wenn das Verhalten des Bereichs veraltet ist (z. B. wenn sich die Nutzung des Raums geändert hat oder du Sensoren neu konfiguriert hast und das alte Gelernte stört).",
                 "menu_options": {
                     "confirm_reset_learning": "Ja, Gelerntes zurücksetzen",
                     "cancel_reset_learning": "Abbrechen"
@@ -1099,7 +1099,7 @@
             "motion_required": "Mindestens ein Bewegungsmelder ist erforderlich.",
             "prob_true_must_exceed_false": "P(Aktiv | Belegt) muss größer sein als P(Aktiv | Nicht belegt).",
             "coverage_in_both": "Ein Sensor kann nicht zugleich einen Teil des Raums und den ganzen Raum abdecken.",
-            "coverage_not_motion": "Abdeckungseinstellungen können nur die eigenen Bewegungs-/Präsenzsensoren dieses Bereichs nennen.",
+            "coverage_not_motion": "Jeder Sensor, der einen Teil des Raums oder den ganzen Raum abdeckt, muss auch unter Bewegungs-/Präsenzsensoren stehen. Füge ihn dort ebenfalls hinzu oder entferne ihn hier.",
             "invalid_threshold": "Der Schwellenwert muss zwischen 1 und 100 liegen.",
             "invalid_weight": "Die Gewichtung muss zwischen 0 und 1 liegen.",
             "invalid_decay_half_life": "Die Halbwertszeit muss 0 (Standard des Zwecks) sein oder zwischen 10 Sekunden und 1 Stunde liegen.",
@@ -1131,6 +1131,9 @@
             },
             "sleeping": {
                 "name": "Schläft"
+            },
+            "carried_devices": {
+              "name": "Mitgeführte Geräte"
             }
         },
         "sensor": {
@@ -1224,7 +1227,7 @@
         },
         "purge_area_history": {
             "name": "Bereichsverlauf löschen",
-            "description": "Den gesamten gelernten Verlauf eines einzelnen konfigurierten Bereichs löschen (Priors, Korrelationen, Intervalle, Aggregate, zwischengespeicherte Belegungsintervalle), ohne den Bereich aus der Integration zu entfernen. Nutze das, wenn das gelernte Verhalten eines Raums nicht mehr zutrifft und die Integration von Grund auf neu lernen soll.",
+            "description": "Den gesamten gelernten Verlauf eines einzelnen konfigurierten Bereichs löschen (Priors, Likelihoods der Sensoren, Übergänge zwischen Bereichen, Raum-Tracker und Langzeitstatistiken), ohne den Bereich aus der Integration zu entfernen. Nutze das, wenn das gelernte Verhalten eines Raums nicht mehr zutrifft und die Integration von Grund auf neu lernen soll.",
             "fields": {
                 "area_id": {
                     "name": "Bereich",
@@ -1695,7 +1698,7 @@
                 "motion_required": "Mindestens ein Bewegungsmelder ist erforderlich.",
                 "prob_true_must_exceed_false": "P(Aktiv | Belegt) muss größer sein als P(Aktiv | Nicht belegt).",
                 "coverage_in_both": "Ein Sensor kann nicht zugleich einen Teil des Raums und den ganzen Raum abdecken.",
-                "coverage_not_motion": "Abdeckungseinstellungen können nur die eigenen Bewegungs-/Präsenzsensoren dieses Bereichs nennen.",
+                "coverage_not_motion": "Jeder Sensor, der einen Teil des Raums oder den ganzen Raum abdeckt, muss auch unter Bewegungs-/Präsenzsensoren stehen. Füge ihn dort ebenfalls hinzu oder entferne ihn hier.",
                 "invalid_threshold": "Der Schwellenwert muss zwischen 1 und 100 liegen.",
                 "invalid_weight": "Die Gewichtung muss zwischen 0 und 1 liegen.",
                 "invalid_decay_half_life": "Die Halbwertszeit muss 0 (Standard des Zwecks) sein oder zwischen 10 Sekunden und 1 Stunde liegen.",

@@ -12,6 +12,7 @@ as a name is free text.
 from __future__ import annotations
 
 from collections.abc import Iterable, Iterator, Mapping
+from functools import partial
 import re
 from typing import Any, Final, final
 
@@ -50,14 +51,26 @@ _ADDRESS: Final = re.compile(
 )
 
 
+def _ids(device: dr.AnyDeviceEntry) -> set[tuple[str, str]]:
+    """A device's identifiers as (domain, value) pairs.
+
+    Home Assistant asks for pairs but doesn't check, and some integrations
+    give more parts or fewer (#1094): each part after the domain is a value.
+    """
+    parts = [[str(part) for part in one] for one in device.identifiers]
+    return {(one[0], value) for one in parts for value in one[1:] or [""] if one}
+
+
 def public_name(name: str | None, *private: str | None) -> str | None:
     """A name or model without these strings or any address, or None."""
-    clean = name or ""
+    # Home Assistant doesn't check that a device's name is text (#1094).
+    name = str(name or "")
+    clean = name
     for secret in private:
         if secret and len(secret) >= 4:
             clean = re.sub(re.escape(secret), "", clean, flags=re.IGNORECASE)
     clean = _ADDRESS.sub("", clean)
-    if clean != (name or ""):
+    if clean != name:
         clean = re.sub(r"[(\[]\s*[)\]]", "", clean)
         clean = " ".join(clean.split()).strip(" -_:,")
     return clean or None
@@ -67,8 +80,11 @@ def _sensing(
     hass: HomeAssistant, entities: Iterable[tuple[str, str, str | None]]
 ) -> str | None:
     """What (entity id, domain, class) sensors say: presence, motion or None."""
+    # The coordinator's answer also weighs behaviour (#1055).
+    coordinator = hass.data.get(DOMAIN)
+    read = coordinator.sensor_kind if coordinator else partial(sensor_kind, hass)
     kinds = {
-        sensor_kind(hass, entity_id)[0]
+        read(entity_id)[0]
         for entity_id, domain, cls in entities
         if domain == "binary_sensor" and cls in _SENSING
     }
@@ -126,7 +142,7 @@ class Registry:
             return "That is Bluetooth's entry for another device; place that one"
         entry = self.hass.config_entries.async_get_entry(device.config_entry_id)
         if (entry is not None and entry.domain == DOMAIN) or any(
-            domain == DOMAIN for domain, _ in device.identifiers
+            domain == DOMAIN for domain, _ in _ids(device)
         ):
             return "Area Occupancy's own devices aren't things in the home"
         if isinstance(device, dr.DeviceEntry):
@@ -151,11 +167,11 @@ class Registry:
             if parent := self.devices.async_get(device.parent_device_id):
                 devices.append(parent)
         for one in devices:
-            found += [str(v) for _, v in one.identifiers if re.search(r"\d", str(v))]
+            found += [value for _, value in _ids(one) if re.search(r"\d", value)]
             if isinstance(one, dr.DeviceEntry):
-                found += [value for _, value in one.connections]
+                found += [str(part) for link in one.connections for part in link[1:]]
                 if one.serial_number:
-                    found.append(one.serial_number)
+                    found.append(str(one.serial_number))
         return tuple(found)
 
     def describe(
@@ -167,11 +183,10 @@ class Registry:
         )
         radios: set[str] = set()
         coordinator = False
-        connections: set[tuple[str, str]] = set()
+        types: set[str] = set()
         if isinstance(device, dr.DeviceEntry):
-            connections = device.connections
-        types = {kind for kind, _ in connections}
-        ids = {(domain, str(value)) for domain, value in device.identifiers}
+            types = {link[0] for link in device.connections if link}
+        ids = _ids(device)
         z2m = [m for d, v in ids if d == "mqtt" and (m := _Z2M_DEVICE.match(v))]
         if device.id in self.proxies or device.id in self.shadows:
             radios.add("bluetooth_proxy")

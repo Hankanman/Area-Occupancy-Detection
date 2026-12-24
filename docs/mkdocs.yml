@@ -143,7 +143,6 @@ nav:
       - Floor Plan API: technical/floor-plan-api.md
       - For Integrations and Templates: technical/for-integrations.md
       - Finding AOD's Entities: technical/entity-lookup.md
-      - Database Schema (legacy): technical/database-schema.md
       - Pre-Releases: technical/prerelease.md
       - Diagnostics: technical/diagnostics.md
       - Debugging: technical/debug.md

@@ -35,7 +35,7 @@ Every floor is drawn at the same size and position, so stairs and outer walls st
 
 You don't have to do anything. The tab sketches your home from each area's Home Assistant floor, its purpose and its [neighbours](adjacent-areas.md#configuring-adjacency).
 
-![The automatic sketch of a three-floor home](../images/floor-plan-sketch.png)
+![The automatic sketch of a three-floor home, showing its ground floor, with a button for each floor](../images/floor-plan-sketch.png)
 
 - Each room starts at the usual size for its kind. The sizes are not measurements.
 - Neighbours share a wall with a door in it. Stairs line up from one floor to the next.
@@ -59,7 +59,7 @@ A change that would leave two neighbours without a wall for their door is refuse
 If you have a drawing of your home (an estate agent's plan, a scan, a photo of a sketch or a screenshot), put it under a floor and draw the rooms over it.
 
 1. Choose **Edit plan**.
-2. Press **Picture** beside the floor's name. The picture's controls open in the column on the right.
+2. Choose the floor the picture shows, then press **Picture** above the plan. The picture's controls open in the column on the right.
 3. Press **Choose a picture** and pick a PNG, JPEG or WebP file. A PDF can't be used: take a screenshot of the page instead. SVG isn't accepted, as it can hold scripts.
 4. Press **Set scale**, then press the two ends of a wall you have measured. Type its **Length (m)** and press **Set scale**. A longer wall gives a more accurate result.
 5. If it is crooked, press **Straighten**, then two points along a wall, then **Make level** or **Make upright**. You can also type the **Rotation (°)**.
@@ -79,6 +79,8 @@ Read [what's private](#whats-private) before you upload one. While a picture is 
 If you have drawn your home in [NeonPlan 3D](https://github.com/Mastershort/neonplan3d) or [NextFloor](https://github.com/therealMRBK/NextFloor) on the same Home Assistant, and given its rooms their areas, there is nothing to set up. The tab draws that plan as it is: rooms, walls, doors, windows and the devices you placed there, to scale.
 
 A NextFloor *layer* without rooms (all the trees, say) isn't shown as a floor. Its devices appear on the floor with the same Home Assistant floor or, if the layer names none, the same elevation. Where no single floor matches, they are left out: give the layer that floor in NextFloor.
+
+Outdoor areas are coloured by what that plan says they are: green for a lawn, grey for a driveway, cream for a terrace, path or balcony, brown for a flowerbed and blue for a pool. Each shows the name you gave it there, so a patio and a flowerbed that share your Garden area can be told apart. Outdoor areas without a Home Assistant area aren't drawn.
 
 AOD reads that plan and **never changes it**. Change it where you drew it, and the tab shows the change the next time you open it. While it is shown there is no **Edit plan** or **Place devices**. If both have a plan, NeonPlan's is shown.
 
@@ -133,7 +135,7 @@ While you edit, the walls of the floor below show as thin, faint lines, so you c
 
 ### Drawing a room by its corners
 
-While editing, **Draw a room** beside a floor's name lets you trace a room, over a picture or without one.
+While editing, **Draw a room** above the plan lets you trace a room on the floor shown, over a picture or without one.
 
 The plan shrinks while you draw, so there is 3 m round the house to draw in, and returns to size when you finish or stop.
 
@@ -167,7 +169,7 @@ After removing a tracked area, **Back to the sketch** returns to the sketch, wit
 
 ### Re-sketching a floor
 
-**Re-sketch this floor**, beside a floor's name, puts that floor's tracked rooms back to the automatic sketch. It first says what you will lose:
+**Re-sketch this floor**, above the plan, puts the shown floor's tracked rooms back to the automatic sketch. It first says what you will lose:
 
 - their shapes and places;
 - their doors and windows, with the sensors linked to them;
@@ -262,6 +264,14 @@ Only what you say is saved: a height or heading left empty stays unknown. Empty 
 
 Devices are placed on AOD's own plan only. For a NeonPlan or NextFloor plan, place them there.
 
+### Bluetooth receivers
+
+With [Bermuda](../getting-started/works-well-with.md#bermuda) set up, **Place devices** names the Bluetooth receivers it uses that aren't on the plan yet. Choose a name to place that device as any other. A placed receiver is marked when its Home Assistant area differs from the room it's drawn in, or when it has no area: Bermuda goes by the area, and can't tell a room from a receiver without one. AOD never changes an area; **Open its device page** takes you to where you can. On a NeonPlan or NextFloor plan, administrators see the same notes beside the plan.
+
+Three or more on a floor also give [a rough position](#roughly-where-in-the-room) for carried devices.
+
+A receiver is named only when Home Assistant's Bluetooth integration has exactly one device for the address Bermuda's distance sensors carry, so some may be left out, and none are known until Bermuda tracks a device.
+
 ## Using the plan
 
 ### Colours
@@ -274,11 +284,55 @@ Devices are placed on AOD's own plan only. For a NeonPlan or NextFloor plan, pla
 | Striped | Motion it doesn't trust |
 | Dashed edge | Staying occupied: held on while the evidence is weak |
 | Grey | A room AOD doesn't track |
-| Green | Outdoors |
+| Green | Outdoors (see below for a NeonPlan or NextFloor plan) |
 
 Each room also shows its probability. Select a room to open its **Area** tab.
 
 A device's icon shows its live state in Home Assistant's colours: a light takes its own colour, motion pulses, an unavailable device is faded and an environment sensor shows its reading. A removed device shows as a question mark and a disabled one as an unplugged plug; both stay on the plan until you remove them.
+
+### Carried devices
+
+Devices ticked under [Carried devices](../getting-started/works-well-with.md#bermuda) show in the room [Bermuda](https://github.com/agittins/bermuda) puts them in, named after their owner when exactly one person uses them and that person has no other ticked device, else by the device's name. Bermuda names the room, so they sit together in a row under the room's name; with receivers placed on the plan, you can also see [roughly where in it](#roughly-where-in-the-room). They move as soon as the device's **Area** sensor does. Tap one for that sensor's details; where they don't all fit, **+2** (or however many) lists them all. A device Bermuda can't place is listed beside the plan as **Not found**, and one in a room the plan doesn't have as **Not on the plan**. They show on the drawn plan, not on the automatic sketch or while you edit rooms or place devices.
+
+### Roughly where in the room
+
+A soft shaded circle shows roughly where in its room a carried phone or tag is. It surrounds the device's marker, or a dashed line joins the two. Where a room has two circles, each carries its device's name if there is clear floor for it, and otherwise a line says which marker it belongs to. The circle is as big as the doubt: in simulation, the device is inside it about two times in three. It is never an exact spot, and it is often well out. Nothing else reads it: it doesn't affect occupancy, isn't recorded and isn't learnt from.
+
+To set it up:
+
+1. Set up [carried devices](../getting-started/works-well-with.md#bermuda).
+2. Place at least three of Bermuda's [receivers](#bluetooth-receivers) on the same floor of the plan, where they really are. On a NeonPlan or NextFloor plan, place them in that tool.
+3. Turn on each carried device's **Distance to** sensors for those receivers, which Bermuda leaves off. Administrators are told which in **Place devices** (on a NeonPlan or NextFloor plan, beside the plan), with a link to the device's page. AOD never turns them on itself.
+
+There is no circle, and the marker is as before, when:
+
+- fewer than three placed receivers on the room's floor have a distance from the last minute;
+- the distances don't narrow it down much more than "somewhere in this room";
+- the pattern between the distances (whichever is longer than which, and by what share) fits a spot more than a quarter of a metre outside the room better than any inside it. Distances that all read long or short together don't count against the room;
+- the area has more than one room on the plan;
+- its marker is folded into **+2**, or you are editing rooms or placing devices.
+
+So that it doesn't come and go as the distances wobble, a circle is kept more readily than it is started, and stays for up to 30 seconds after the distances last supported it. That means one can still be shown for half a minute after the fresh distances stop. It goes at once when Bermuda's room changes.
+
+The circle only says where in **Bermuda's room** the device may be, not whether it's in that room. While Bermuda still names a room someone has just left, the circle usually stays there with the marker.
+
+Bermuda's room always wins: the circle is only ever looked for inside it. A device just the other side of a wall can still be given one. You see a circle only if you can see the device's **Area** sensor.
+
+#### How far out it is
+
+These figures come from simulated homes with made-up noise in the distances, **not from a real home**. Much of the noise is assumed, so yours could do better or worse. Errors are in metres, given as median / 90th percentile (half of the answers are closer than the first; nine in ten are closer than the second). The room's centre and the nearest receiver are what you'd get by guessing either instead. The figures are for a circle worked out afresh: one that is being kept, or has not yet caught up with a move, can be further out. For a simulated phone lying still in a 4 × 4 m room, counting the kept circles raised the typical error from 0.90–1.03 m to about 1.05 m with receivers spread about, and left it about the same with four in the corners.
+
+| Receivers, room | Gives an answer | Circle's centre | Room's centre | Nearest receiver |
+|---|---|---|---|---|
+| 3, 4 × 4 m | 25% | 1.11 / 2.01 | 1.49 / 2.02 | 1.58 / 3.00 |
+| 4, 4 × 4 m | 30% | 1.05 / 2.14 | 1.46 / 1.97 | 1.53 / 3.16 |
+| 6, 4 × 4 m | 41% | 1.04 / 1.91 | 1.39 / 1.97 | 1.66 / 3.12 |
+| 4, 6 × 5 m | 32% | 1.51 / 2.93 | 1.94 / 2.73 | 2.33 / 4.50 |
+| 4 in the room's corners, 4 × 4 m | 60% | 0.94 / 1.53 | 1.51 / 2.04 | 1.03 / 2.19 |
+
+**A circle is shown more often than the "gives an answer" column says**, because it is kept for up to 30 seconds: for a simulated phone lying still in a 4 × 4 m room it was on screen 43–82% of the time, against 21–56% without keeping.
+
+With receivers spread through a home as usual, a fresh answer is mostly not to be had. When there is one, its centre is typically about 1 m out: about 0.4 m better than guessing the room's centre, though the bad cases are no better, and about a third of answers are worse than the centre. Only several receivers in the same room clearly help. `scripts/simulate_plan_position.py` reproduces the table; how often a kept circle shows was measured separately.
 
 ### Tap and hold
 
@@ -335,12 +389,12 @@ A device with **no heading has no cone**, as nobody has said which way it faces 
 
 | To                  | Touch                                   | Mouse and keyboard                    |
 | ------------------- | --------------------------------------- | ------------------------------------- |
-| Zoom                | Pinch, or the **+** and **−** buttons   | Ctrl+wheel (or a trackpad pinch), **+** and **−** with the focus on the plan |
+| Zoom                | Pinch, or the **+** and **−** buttons   | Scroll, or the **+** and **−** buttons (or keys, with the focus on the plan) |
 | Zoom in on a spot   | Double-tap an empty part of the plan    |                                       |
-| Move about          | Drag with one finger                    | Drag, or the wheel                    |
-| See the whole plan  | The button under **−**, or double-tap   | **0**                                 |
+| Move about          | Drag with one finger                    | Drag, or scroll sideways              |
+| See the whole plan  | The button under **−**, or double-tap   | The button under **−**, or **0**      |
 
-Unzoomed, a finger on the plan scrolls the page as usual. On a phone the plan's space grows as you zoom, as far as the bottom of the screen; the spot between your fingers stays put while you pinch, and when you let go the plan slides up to fill any space left under it. Drag to see the rest. The zoom and the place you're looking at stay as you change floors or modes, and are forgotten when you leave the tab. On a wide screen with a mouse the buttons only appear once you have zoomed.
+Unzoomed, a finger on the plan scrolls the page as usual. On a phone the plan's space grows as you zoom, as far as the bottom of the screen; the spot between your fingers stays put while you pinch, and when you let go the plan slides up to fill any space left under it. Drag to see the rest. The zoom and the place you're looking at stay as you change floors or modes, and are forgotten when you leave the tab.
 
 ## On a phone
 

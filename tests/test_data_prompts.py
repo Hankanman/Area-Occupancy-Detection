@@ -46,6 +46,11 @@ def test_a_confident_activity_is_not_asked_about() -> None:
     assert pick_prompts([_s(0, activity="watching_tv", confidence=0.9)]) == []
 
 
+def test_a_short_stretch_is_not_asked_about() -> None:
+    assert pick_prompts([_s(0, length=4), _s(60, occupied=False, length=4)]) == []
+    assert len(pick_prompts([_s(0, length=5)])) == 1
+
+
 def test_ranked_best_first_then_longer_then_newer() -> None:
     picks = pick_prompts(
         [

@@ -36,13 +36,11 @@ reviews:
 
         Run `ruff format .` and `ruff check . --fix` after edits.
 
-        All database operations must run in an executor
-        (`hass.async_add_executor_job`) to avoid blocking Home Assistant's
-        event loop. Never hold database sessions across async boundaries —
-        manage sessions with context managers (`with db.get_session() as
-        session:`).
+        Read the recorder's history and statistics in its own executor
+        (`get_instance(hass).async_add_executor_job`) to avoid blocking Home
+        Assistant's event loop.
 
-        Use timezone-aware datetimes throughout. Store UTC in the database
+        Use timezone-aware datetimes throughout. Store UTC
         via `to_utc()`; convert to local time via `to_local()` for
         day/hour-slot bucketing and display.
 
@@ -63,11 +61,10 @@ reviews:
         All constants and configuration keys must be defined in const.py, not
         inline in the module that uses them.
 
-    - path: "custom_components/area_occupancy/{db/__init__,db/aggregation,db/constants,db/core,db/correlation,db/maintenance,db/operations,db/queries,db/relationships,db/schema,db/sync,db/transitions,db/utils,__init__,coordinator,config_flow,migrations,service,utils,const,manifest}.{py,json}"
+    - path: "custom_components/area_occupancy/{__init__,coordinator,config_flow,migrations,old_database,recorder_seed,service,utils,const,manifest}.{py,json}"
       instructions: |
         Integration-level code: responsible for overall coordination of the
-        integration, overall configuration, and overall data flow/storage in
-        the database. Data and configuration should flow from this layer
+        integration, overall configuration, and overall data flow/storage. Data and configuration should flow from this layer
         down to the area layer, then to helper classes — not the reverse.
 
     - path: "custom_components/area_occupancy/area/*.py"
@@ -75,7 +72,7 @@ reviews:
         Area-level code: responsible for one area's specific configuration,
         data flow, and calculation logic (presence/environmental probability,
         activity boost, adjacency boost). Depends on integration-level state
-        (coordinator, db) and helper classes (data/*), not the reverse.
+        (coordinator) and helper classes (data/*), not the reverse.
 
     - path: "custom_components/area_occupancy/data/*.py"
       instructions: |
@@ -85,7 +82,7 @@ reviews:
         activity, door_hold, health, ground_truth and the
         shadow-mode modules). Should not import from area/ or coordinator.py.
 
-    - path: "custom_components/area_occupancy/{utils,area/area,area/all_areas,data/prior,data/decay,data/entity,data/activity,data/adjacency,db/correlation}.py"
+    - path: "custom_components/area_occupancy/{utils,area/area,area/all_areas,data/prior,data/decay,data/entity,data/activity,data/adjacency,data/likelihood_statistics,data/occupancy_statistics}.py"
       instructions: |
         Probability maths. A change to a prior, likelihood, decay or boost
         must state the expected numbers in the PR description, worked by
@@ -124,7 +121,7 @@ reviews:
     - path: "tests/**/*.py"
       instructions: |
         Fixture usage:
-        - Prefer real coordinators/databases over mocks — use the
+        - Prefer real coordinators and Stores over mocks — use the
           `coordinator` fixture by default; use `coordinator_with_sensors`
           when pre-configured mock entities are needed.
         - Use `default_area` to avoid re-deriving
@@ -146,14 +143,6 @@ reviews:
         - Use the `device_registry`/`entity_registry` fixtures from
           `pytest-homeassistant` for registry interactions
           instead of manual mocking.
-
-        Database testing:
-        - Access ORM models via `AreaOccupancyDB.Areas`,
-          `AreaOccupancyDB.Entities`, etc.
-        - Use `db.get_session()` as a context manager for direct DB access —
-          don't manually create engines/sessions.
-        - Rely on the existing session/engine fixtures for connection
-          cleanup rather than bypassing them.
 
         Coverage: 85% enforced globally (`pyproject.toml` `fail_under`); aim
         for 90%+ on core calculation modules. Run tests via `uv run pytest`

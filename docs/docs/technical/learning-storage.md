@@ -2,10 +2,9 @@
 
 Since 2026.12.1, AOD keeps everything it learns in Home Assistant's own
 storage: **long-term statistics** for the history, and **Stores** (JSON files
-in `.storage`) for live state. It no longer writes or analyses its own
-SQLite database, `area_occupancy.db`. That file is used once, to seed the
-statistics on the upgrade, and is then left as it was until a later release
-removes it (#500, #721).
+in `.storage`) for live state. Earlier versions learned in a SQLite database
+of their own, `area_occupancy.db`. Nothing reads it since 2027.1.1 (see
+[The old database](#the-old-database)).
 
 ## Long-term statistics
 
@@ -22,8 +21,8 @@ hour. The recorder keeps them indefinitely; you can see them in
 | `zone_all_areas_…`, `zone_floor_<floor>_…` | zone | Anyone in the zone, while every member room is watched |
 
 The hourly analysis reads the learning window back (60 days for the prior,
-30 for the likelihoods) and computes the same figures the database used to.
-Weekly slots are built from half-hours. In time zones a quarter-hour off a
+30 for the likelihoods) and computes the priors and likelihoods
+from it. Weekly slots are built from half-hours. In time zones a quarter-hour off a
 half-hour (Nepal, the Chatham Islands) each half-hour straddles two local
 hours and is shared between them equally.
 
@@ -31,7 +30,7 @@ hours and is shared between them equally.
 
 | Store | What it holds |
 |---|---|
-| `area_occupancy.learned_state.<entry>` | Per area (by area id): the prior and its weekly slots, each sensor's learned likelihoods, decay and evidence, and the correlation multipliers. Restored at startup until the first analysis runs. `migrated` records that the old database is no longer needed. |
+| `area_occupancy.learned_state.<entry>` | Per area (by area id): the prior and its weekly slots, each sensor's learned likelihoods, decay and evidence, and the correlation multipliers. Restored at startup until the first analysis runs. `migrated` is always `true`: it stops 2026.12 importing the old database if you go back to it. |
 | `area_occupancy.prior_statistics.<entry>`, `…sensor_statistics…`, `…zone_statistics…` | The hour in progress for each series, completed hours the recorder hasn't been seen to hold yet, the newest row seen in each series, and which areas and sensors have been seeded (or were part way through it) |
 | `area_occupancy.transition_shadow.<entry>` | The learned area-to-area transition counts (for sojourn and prediction) |
 | `area_occupancy.house_context.<entry>` | Each area's observed and occupied time per house-wide context cell (#690), keyed by area id; recent neighbour occupancy; the house's hour in progress and any completed hours the recorder hasn't taken yet |
@@ -44,39 +43,21 @@ transition counts have Stores of their own too.
 
 ## Seeding
 
-Every series starts from a seed: the history so far, counted with the
-arithmetic the old database used. Where that history comes from depends on
-when the seed is needed.
+Every series starts from a seed: the history so far, straight from the
+recorder (ten days by default; the last seven for numeric sensors). That goes
+for a new install, an area or sensor added later, and an area whose history was
+purged. Each area's motion, media and sleep sensors are read first, once per
+analysis, and turned into the times the room was occupied and watched. The
+sensors being seeded are then read one at a time and counted against those
+times. All of it runs in the recorder's own executor. If a read fails, nothing
+is marked as seeded and the next analysis starts over.
 
-- **The upgrade.** At startup, `area_occupancy.db` and its write-ahead log
-  are copied file by file to `area_occupancy.seed.db`, which is deleted once
-  the analysis that used it is done; the original is never opened. The saved
-  state (the last prior, weekly slots, each sensor's likelihoods, decay and
-  evidence) is read from the copy and restored, as the old startup did. At
-  the first analysis the copy is caught up from the recorder, as the old
-  hourly sync did, and every area, sensor, zone and the transitions are
-  seeded from it. Once all are seeded, `migrated` is set and the old file
-  is never read again.
-  If the copy can't be made or read, learning starts from the recorder and
-  the next start tries again, for the areas not seeded by then: the others
-  keep what they have learned since. `not_imported` stays set if there are
-  any, as the old file then holds history that was never used. Until `migrated` is set, `learned_state` also
-  keeps the ids of the areas purged or removed (`forgotten`): what the old
-  database holds of them is deleted from every copy before it is read.
-- **Afterwards.** A new install, an area or sensor added later, or an area
-  whose history was purged seeds straight from the recorder's history (ten
-  days by default; the last seven for numeric sensors), with no database.
-  Each area's motion, media and sleep sensors are read first, once per
-  analysis, and turned into the times the room was occupied and watched. The
-  sensors being seeded are then read one at a time and counted against those
-  times. All of it runs in the recorder's own executor. If a read fails,
-  nothing is marked as seeded and the next analysis starts over.
+Only the sensors that tell occupancy have a limit on how long one active
+stretch may count, as in live counting, so a door left open for two days
+counts for two days. A sensor in two areas counts in both.
 
-  Two things differ from the old database's own history. It kept at most 13
-  hours of any stretch in an active state; now only the sensors that tell
-  occupancy have a limit, as in live counting, so a door left open for two
-  days counts for two days. And a sensor in two areas counts in both, not
-  just the last one.
+Area transitions are seeded once as well, unless the counts made live already
+hold more than the recorder's history does.
 
 A sensor added to an area that is already seeded is seeded on its own: its
 hours aren't written until then, and it keeps its last (or default)
@@ -140,8 +121,9 @@ dropped, that is, after a rename followed by a restart on 2026.12.x.
 
 Going back to 2026.12.x is safe but loses that learning: it reads those
 Stores by name, finds nothing under ids, and starts the accuracy history,
-fusion weights, away priors, room trackers and area transitions afresh (the
-transitions aren't seeded again). Statistics are unaffected.
+fusion weights, away priors, room trackers and area transitions afresh.
+Statistics are unaffected. The area transitions are kept in the file meanwhile,
+and count again, with any learned since, once you update again.
 
 ## Removing areas, sensors and AOD
 
@@ -167,8 +149,8 @@ from Home Assistant's area registry.
   days by default).
 - **Deleting the Home Assistant area itself** removes the area from AOD and
   its statistics at the next start.
-- **Removing AOD** deletes, at once, every statistic it wrote and its
-  learned Stores.
+- **Removing AOD** deletes, at once, every statistic it wrote, its
+  learned Stores and the [old database](#the-old-database).
 
 **Your tags and floor plan are never deleted**, not when an area is removed
 nor when AOD is, since removing and adding an integration again is a common
@@ -187,30 +169,41 @@ its learned and live state move with it, and the config is rewritten with
 the new id. Without this, a renamed sensor read as unavailable until it was
 picked again, and then learned from scratch.
 
-## What changed from the database
+## The old database
 
-By design, and in the 2026.12.1 release notes:
+Up to 2026.11, AOD learned in `.storage/area_occupancy.db`. 2026.12 carried
+that over to the statistics and Stores, and was the only version that could.
 
-- **History after a config change stays as recorded.** The database
-  recomputed all 60 days when the motion sensors or timeout changed;
-  statistics keep each hour as it was counted.
-- **Downtime isn't counted.** The database counted a sensor's last state
-  through Home Assistant downtime.
-- **No restart samples.** The database added a duplicate numeric sample at
-  every start.
-- **The configured weight is used.** The database restored the weight a
-  sensor had when its row was first saved, so a weight changed since never
-  took effect.
-- **The online-prior and likelihood shadows are gone.** They were
-  cross-checks for the switch to statistics. Statistics are now the only
-  source, so 2026.12.1 removes both and deletes their Stores.
+**AOD never deletes the file while it is installed**, since it can't tell a
+file that was carried over from one that wasn't. Only removing AOD deletes it,
+with its `-wal`, `-shm` and `.backup` files. Once your areas have learned what
+they should on 2026.12 or later, you can delete them yourself. The copy that
+2026.12 worked from, `area_occupancy.seed.db`, is deleted at the next start if
+a crash left it behind.
+
+- **From 2026.12**, everything in the statistics and Stores carries on. If the
+  upgrade to 2026.12 hadn't finished, the areas and sensors it hadn't reached
+  are seeded from the recorder.
+- **Straight from 2026.11 or earlier**, your areas and settings are kept, and
+  learning starts again from the recorder's history. The log says so once. To
+  keep the old learning instead, restore a backup made before the update,
+  install 2026.12.3, leave it running for a few hours, then update again.
+- **If the Stores are lost but the statistics aren't**, the next analysis
+  learns the priors and likelihoods from the statistics again.
 
 ## Rollback
 
-Going back to 2026.11.x is safe: the old file is still there, and the old
-code catches it up from the recorder on its first analysis (within the
-recorder's history, ten days by default).
+Going back to 2026.12 is safe, and keeps the priors, the likelihoods and every
+statistic. What its Stores keep by area name starts afresh (see
+[Renaming an area](#renaming-an-area)). It doesn't import the old database again, not even
+in a home that came straight from 2026.11: for that, restore a backup as above.
+Hours completed but not yet in the recorder are lost.
 
-Going back to an earlier 2026.12 release is safe too: the statistics are the
-same, and it ignores what the Stores have gained since. Hours completed but
-not yet in the recorder are lost.
+The **Floor plan** tab doesn't load on 2026.12 once the plan has been saved by
+this version, as its file has a newer format. The rest of the page works, and
+the plan is back when you update again. Don't delete the file.
+
+Going back to 2026.11 or earlier isn't possible by installing it over this
+version: the settings are saved in a newer format, which Home Assistant
+refuses to load there. Restore a backup made before the update instead. It
+brings back the settings and the old database together.

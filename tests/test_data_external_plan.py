@@ -290,3 +290,22 @@ def test_the_page_is_sent_no_more_walls_than_a_drawing_can_use() -> None:
     walls = for_page(read.building)["floors"][0]["walls"]
 
     assert len(walls) == MAX_PAGE_WALLS
+
+
+def test_open_ground_says_what_it_is() -> None:
+    """Its kind reaches the page, for its colour; an unknown one doesn't (#1068)."""
+    square = [[10.0, 0.0], [12.0, 0.0], [12.0, 2.0], [10.0, 2.0]]
+    store = neonplan_store()
+    store["data"]["building"]["floors"][0]["outdoor"] = [
+        {"id": "o1", "type": "driveway", "area_id": "drive", "points": square},
+        {"id": "o2", "type": "lava", "area_id": "garden", "points": square},
+        {"id": "o3", "type": "fence", "area_id": "garden", "points": square},
+    ]
+    building = parse_plan(store, NEONPLAN).building
+    assert building is not None
+    rooms = {r["id"]: r for r in for_page(building)["floors"][0]["rooms"]}
+    assert rooms["o1"]["ground"] == "driveway"
+    assert rooms["o1"]["outdoor"] is True
+    assert "ground" not in rooms["o2"]
+    assert "o3" not in rooms
+    assert "ground" not in rooms["r_0a1b2c3d"]

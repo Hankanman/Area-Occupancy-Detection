@@ -1,4 +1,4 @@
-/** People, sleep sensors, the sleep window and away mode (#712), admins only. */
+/** People, sleep sensors, the sleep window, away mode and carried devices (#712), admins only. */
 import { escape, sheetStyle } from "./setup.js";
 
 const NEW_PERSON = {
@@ -12,12 +12,37 @@ const NEW_PERSON = {
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 /** Only what changed, as the save command takes it. */
-export const changedHouse = (before, draft) =>
-  Object.fromEntries(
-    ["sleep_start", "sleep_end", "away_mode_entity", "people"]
-      .filter((key) => !same(before[key], draft[key]))
+export const changedHouse = (before, draft) => {
+  // Ticks have no order: unticking and ticking again changes nothing.
+  const value = (from, key) => (key === "carried_devices" ? [...(from[key] ?? [])].sort() : from[key]);
+  return Object.fromEntries(
+    ["sleep_start", "sleep_end", "away_mode_entity", "people", "carried_devices"]
+      .filter((key) => !same(value(before, key), value(draft, key)))
       .map((key) => [key, draft[key]])
   );
+};
+
+/** The carried-devices checklist, or nothing without a device to list. */
+export const carriedHtml = (devices = [], ticked = [], areas = [], name = (id) => id) => {
+  if (!devices.length) return "";
+  const rows = devices.map((d) => {
+    const where = {
+      present: areas.find((a) => a.value === d.area_id)?.label ?? "Not found",
+      sensor_off: "Area sensor is turned off in Home Assistant",
+      missing: "Missing: Bermuda no longer lists it",
+    }[d.status];
+    // While Bermuda is starting there is nothing to say about where it is.
+    const detail = [d.people.map(name).join(", "), where].filter(Boolean).join(" · ");
+    return `<label class="check carried"><input type="checkbox" data-carried="${escape(d.device_id)}"${ticked.includes(d.device_id) ? " checked" : ""}>
+      <span>${escape(d.name || "Unknown device")}${detail ? ` <small class="hint">${escape(detail)}</small>` : ""}</span></label>`;
+  });
+  return `<h3>Carried devices</h3>
+    <p class="hint">Tick what people carry, not pets, keys left at home or appliances.</p>
+    ${rows.join("")}`;
+};
+
+/** Tick or untick one device. */
+export const tickCarried = (ticked, id, on) => [...ticked.filter((other) => other !== id), ...(on ? [id] : [])];
 
 /** A sheet over the page with what applies to the whole home. */
 class HouseSetup extends HTMLElement {
@@ -56,6 +81,7 @@ class HouseSetup extends HTMLElement {
       sleep_end: setup.sleep_end,
       away_mode_entity: setup.away_mode_entity,
       people: setup.people,
+      carried_devices: setup.carried_devices,
     });
     this._render();
     this.shadowRoot.querySelector("[data-save]").removeAttribute("disabled");
@@ -134,7 +160,8 @@ class HouseSetup extends HTMLElement {
       )}
       <h3>People</h3>
       ${draft.people.map((p, i) => this._person(p, i)).join("")}
-      <ha-button appearance="plain" data-add-person>Add person</ha-button>`;
+      <ha-button appearance="plain" data-add-person>Add person</ha-button>
+      ${carriedHtml(this._before.devices, draft.carried_devices, this._before.areas, (id) => this._name(id))}`;
     body.scrollTop = scroll;
   }
 
@@ -143,6 +170,10 @@ class HouseSetup extends HTMLElement {
     const { key, person, field } = el.dataset;
     if (key) {
       this._draft[key] = el.value;
+      return;
+    }
+    if (el.dataset.carried) {
+      this._draft.carried_devices = tickCarried(this._draft.carried_devices, el.dataset.carried, el.checked);
       return;
     }
     if (person === undefined) return;

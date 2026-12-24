@@ -6,6 +6,7 @@ import math
 from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock, patch
 
+from freezegun.api import FrozenDateTimeFactory
 import pytest
 
 from custom_components.area_occupancy.const import (
@@ -580,6 +581,85 @@ class TestEntityPropertiesAndMethods:
 
         assert entity.has_new_evidence() is False
         assert entity.press_recorded_at is None
+        assert entity.evidence is False
+        assert entity.decay.is_decaying is False
+
+    def test_button_going_unavailable_is_not_a_press(
+        self, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        """An unavailable write carries no action; it must not count."""
+        entity = create_test_entity(
+            entity_type=EntityType(InputType.BUTTON),
+            coordinator=coordinator,
+        )
+        _set_states_get(
+            coordinator.hass,
+            lambda _: Mock(state=STATE_UNAVAILABLE, last_changed=dt_util.utcnow()),
+        )
+
+        assert entity.has_new_evidence() is False
+        assert entity.press_recorded_at is None
+        assert entity.evidence is False
+
+    def test_repeated_press_restarts_the_pulse_decay(
+        self, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        """A press during a fade restarts the pulse's decay clock."""
+        entity = create_test_entity(
+            entity_type=EntityType(InputType.BUTTON),
+            coordinator=coordinator,
+        )
+        entity.record_press(dt_util.utcnow())
+        assert entity.decay.is_decaying is True
+        # Simulate the fade already running: a stale decay start.
+        entity.decay.decay_start = dt_util.utcnow() - timedelta(seconds=60)
+
+        entity.record_press(dt_util.utcnow())
+
+        assert entity.decay.is_decaying is True
+        assert entity.decay.decay_start > dt_util.utcnow()
+
+    def test_an_old_press_read_again_fades_from_when_it_was_made(
+        self, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        """A button that was unavailable and is back: same press, same fade."""
+        entity = create_test_entity(
+            entity_type=EntityType(InputType.BUTTON),
+            coordinator=coordinator,
+        )
+        entity.button_pulse_duration = 600
+        pressed = dt_util.utcnow() - timedelta(seconds=300)
+
+        entity.record_press(pressed)
+
+        assert entity.evidence is True
+        assert entity.decay.decay_start == pressed + timedelta(seconds=600)
+
+    @pytest.mark.parametrize("later", ["unavailable", "ignored press"])
+    def test_a_faded_press_does_not_fade_again(
+        self,
+        coordinator: AreaOccupancyCoordinator,
+        freezer: FrozenDateTimeFactory,
+        later: str,
+    ) -> None:
+        """The pulse's end, noticed after the fade, is not evidence just lost."""
+        entity = create_test_entity(
+            entity_type=EntityType(InputType.BUTTON), coordinator=coordinator
+        )
+        state = Mock(state=dt_util.utcnow().isoformat())
+        _set_states_get(coordinator.hass, lambda _: state)
+        assert entity.has_new_evidence() is True
+        freezer.tick(timedelta(hours=6))
+        assert entity.decay.tick() == 0.0
+        assert entity.decay.is_decaying is False
+
+        state.state = (
+            STATE_UNAVAILABLE
+            if later == "unavailable"
+            else dt_util.utcnow().isoformat()
+        )
+        entity.has_new_evidence(count_button_press=False)
+
         assert entity.evidence is False
         assert entity.decay.is_decaying is False
 
