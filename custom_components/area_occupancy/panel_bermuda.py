@@ -23,7 +23,7 @@ from homeassistant.core import CoreState
 from homeassistant.helpers import area_registry as ar
 from homeassistant.loader import async_get_custom_components
 
-from .const import CONF_CARRIED_DEVICES, DOMAIN
+from .const import CARRIED_SETTLE_SECONDS, CONF_CARRIED_DEVICES, DOMAIN
 from .data.bermuda import (
     BERMUDA_PLATFORM,
     bermuda_receivers,
@@ -257,6 +257,8 @@ async def bermuda_setup(hass: HomeAssistant, ticked: list[str]) -> dict[str, Any
             hass, building["floors"], receivers
         ),
         "devices": devices,
+        # How long in a room before occupancy takes notice of a device.
+        "settle_seconds": CARRIED_SETTLE_SECONDS,
         # Another tool's plan is changed in that tool.
         "plan": {"source": plan, "editable": source == "aod"},
         "distances": {"receivers": sorted(wanted), "devices": distances},

@@ -1,7 +1,7 @@
 """How far a Bermuda setup has got, step by step (#1109).
 
-Pure: it judges only what it is given, so the page doesn't have to. The walk
-test isn't here, as nothing Home Assistant holds says it was done.
+Pure: it judges only what it is given, so the page doesn't have to. Nothing
+says the walk test was done, so it is only ever ``open`` or ``blocked``.
 """
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ from typing import Any, Literal
 
 from .plan_position import MIN_RECEIVERS
 
-StepStatus = Literal["done", "todo", "blocked"]
+StepStatus = Literal["done", "todo", "blocked", "open"]
 
 
 def _status(done: bool, blocked: bool) -> StepStatus:
@@ -46,6 +46,9 @@ def bermuda_steps(
     ready = bermuda == "ready"
     tracked = [d for d in devices if d["status"] != "missing"]
     carried = any(d["ticked"] for d in tracked)
+    # A walk reads the device's "Area" sensor, so that has to be on.
+    walkable = any(d["ticked"] and d["status"] != "sensor_off" for d in tracked)
+    named = any(r["area_id"] for r in receivers)
     # Positions use Bermuda's receivers alone, not every scanner listening.
     placed = Counter(
         r["floor_id"]
@@ -73,4 +76,5 @@ def bermuda_steps(
             all(d["found"] >= MIN_RECEIVERS and not d["off"] for d in distances),
             not (ready and carried and positions_possible),
         ),
+        "walk": "open" if ready and walkable and named else "blocked",
     }

@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, Mock, patch
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
-from custom_components.area_occupancy.const import DOMAIN
+from custom_components.area_occupancy.const import CARRIED_SETTLE_SECONDS, DOMAIN
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.data.external_plan import NEXTFLOOR
 from custom_components.area_occupancy.panel import async_register_panel
@@ -83,6 +83,7 @@ async def test_an_empty_home_without_bermuda_or_bluetooth(
         "receivers": [],
         "rooms_without_receiver": [],
         "devices": [],
+        "settle_seconds": CARRIED_SETTLE_SECONDS,
         "plan": {"source": "none", "editable": True},
         "distances": {"receivers": [], "devices": []},
         "steps": {
@@ -92,6 +93,7 @@ async def test_an_empty_home_without_bermuda_or_bluetooth(
             "people": "blocked",
             "placement": "blocked",
             "distances": "blocked",
+            "walk": "blocked",
         },
     }
 
@@ -294,6 +296,7 @@ async def test_a_home_part_way_through(
         "people": "done",
         "placement": "todo",
         "distances": "todo",
+        "walk": "open",
     }
     # Nothing was changed by asking.
     assert before == (dict(entry.options), er.async_get(hass).entities.data.copy())
