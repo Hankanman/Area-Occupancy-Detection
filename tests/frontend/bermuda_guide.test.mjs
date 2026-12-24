@@ -54,7 +54,7 @@ const DATA = {
     { device_id: "t", name: "", status: "present", ticked: false, people: [], area_id: null },
   ],
   plan: { source: "aod", editable: true },
-  distances: { receivers: ["p1"], devices: [{ device_id: "w", found: 3, off: [{ name: "Distance to <x>" }] }] },
+  distances: { receivers: ["p1"], devices: [{ device_id: "w", found: 3, off: [{ entity_id: "sensor.x", name: "Distance to <x>", disabled_by: "integration" }] }] },
   steps: steps("done todo done done todo todo"),
 };
 const CTX = { app: false, ticks: ["w"], area: (id) => (id ? "Hall" : ""), name: () => "Sam" };
@@ -122,7 +122,8 @@ test("people are ticked from the edits, escaped, and a phone isn't a person", ()
 test("devices says what is in the way", () => {
   assert.match(html("devices", { devices: [], bermuda: { state: "failed" } }), /Bermuda step first/);
   assert.match(html("devices", { devices: [], steps: steps("done todo blocked blocked blocked blocked") }), /Add a Bluetooth proxy first/);
-  assert.match(html("devices"), /Select Devices/);
+  assert.match(html("devices"), /data-choose/);
+  assert.match(html("devices", {}, { ...CTX, chooserFailed: "<no>" }), /didn't work: &lt;no&gt;[\s\S]*Select Devices[\s\S]*Open Bermuda/);
 });
 
 test("placement depends on whose plan is drawn", () => {
@@ -154,7 +155,7 @@ test("a device not seen yet says Bermuda may be starting, and stays listed", () 
 });
 
 test("distance sensors are named to turn on, or what comes first is", () => {
-  assert.match(html("distances"), /Turn on: Distance to &lt;x&gt;[\s\S]*Open its page/);
+  assert.match(html("distances"), /Off: Distance to &lt;x&gt;[\s\S]*Open its page[\s\S]*Turn on 1 sensor/);
   const blocked = { steps: steps("done done done todo blocked blocked") };
   assert.match(html("distances", { ...blocked, devices: [] }), /Tick a carried device first/);
   assert.match(html("distances", blocked), /three proxies on one floor/);

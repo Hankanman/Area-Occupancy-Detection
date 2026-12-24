@@ -282,6 +282,7 @@ async def test_a_home_part_way_through(
         {
             "entity_id": f"sensor.watch_distance_{n}",
             "receiver": proxies[n].id,
+            "disabled_by": "integration",
             "name": f"Distance to {n}",
         }
         for n in (1, 2)
@@ -356,6 +357,8 @@ async def test_distance_sensors_count_floor_by_floor(
     (row,) = result["distances"]["devices"]
     assert row["found"] == found
     assert [s["entity_id"] for s in row["off"]] == [f"sensor.distance_{n}" for n in off]
+    # Who turned each off, so the page leaves a person's choice alone.
+    assert {s["disabled_by"] for s in row["off"]} <= {"integration"}
     assert result["steps"]["distances"] == "todo"
 
 
