@@ -101,7 +101,40 @@ class TestDiagnosticsExport:
         result = await async_get_config_entry_diagnostics(hass, entry_with_runtime_data)
 
         # json.dumps will raise TypeError on datetimes, enums, dataclasses, etc.
-        json.dumps(result)
+        json.dumps(result, allow_nan=False)
+
+    @pytest.mark.parametrize(
+        ("learned", "written"),
+        [
+            ((21.5, float("inf")), [21.5, None]),
+            ((float("-inf"), 21.5), [None, 21.5]),
+            ((18.0, 21.5), [18.0, 21.5]),
+        ],
+    )
+    async def test_open_learned_range_is_valid_json(
+        self,
+        hass: HomeAssistant,
+        coordinator: AreaOccupancyCoordinator,
+        entry_with_runtime_data,
+        learned: tuple[float, float],
+        written: list[float | None],
+    ) -> None:
+        """A learned range's open end is null, as JSON has no infinity."""
+        area = next(iter(coordinator.areas.values()))
+        entity = next(iter(area.entities.entities.values()))
+        entity.learned_active_range = learned
+
+        result = await async_get_config_entry_diagnostics(hass, entry_with_runtime_data)
+
+        json.dumps(result, allow_nan=False)
+        [snapshot] = [
+            item
+            for block in result["areas"]
+            if block["area_name"] == area.area_name
+            for item in block["entities"]
+            if item["entity_id"] == entity.entity_id
+        ]
+        assert snapshot["learned_active_range"] == written
 
     @pytest.mark.asyncio
     async def test_returns_error_when_coordinator_missing(

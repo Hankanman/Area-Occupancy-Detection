@@ -147,7 +147,7 @@ One row per configured sensor:
 | `analysis_error` | Why correlation analysis was skipped or failed. Verified exact values (`data/entity_type.py::AnalysisStatus`): `not_analyzed` (hasn't run yet), `motion_sensor_excluded` (by design — motion always uses configured priors, never learned correlation), `analyzed` (ran; check `correlation_type`/`correlation_strength` for the result). Correlation-*failure* strings (`too_few_samples`, `no_occupied_intervals`, etc.) live in `data/likelihood_statistics.py::CORRELATION_FAILURE_ERRORS`, a different, larger set than the 3-value `AnalysisStatus` enum — don't conflate the two when reading this field |
 | `correlation_strength` | Cached learned Pearson correlation or binary-likelihood strength (`null` if not learned) |
 | `correlation_type` | `strong_positive`, `positive`, `strong_negative`, `negative`, `none`, or `binary_likelihood` |
-| `learned_active_range` | Learned numeric active-range override for environmental sensors (`null` if not learned) |
+| `learned_active_range` | Learned numeric active-range override for environmental sensors (`null` if not learned; a `null` end is open) |
 | `learned_gaussian_params` | `mean_occupied`/`std_occupied`/`mean_unoccupied`/`std_unoccupied` for continuous-likelihood sensors (`null` if not learned) |
 | `decay.is_decaying` / `half_life` / `decay_start` / `decay_factor` | Current decay state for this entity |
 
