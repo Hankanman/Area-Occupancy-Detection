@@ -76,6 +76,7 @@ from .const import (
     SIGNAL_PLAN_SAVED,
 )
 from .data.activity import ActivityId
+from .data.analysis import warnable_peak_prior
 from .data.entity_type import AnalysisStatus
 from .data.forecast import build_area_time_priors
 from .data.house_context import NEIGHBOUR_BIN_LABELS, parse_cell
@@ -608,8 +609,16 @@ def area_accuracy(area: Area) -> dict[str, Any]:
     # doubt (#824 review). Suggestions are bin edges, so theirs is exact.
     current_cost = threshold_cost(month, area.threshold(), best_case=True)
     suggested_cost = threshold_cost(month, suggested) if suggested is not None else None
+    # On the room tracker a single on/off level says nothing: it holds the
+    # room until a much lower one. Elsewhere, never a threshold that the
+    # Health tab would then warn about (#1117).
+    if area.room_tracker() is not None:
+        suggested = None
+    peak = warnable_peak_prior(area)
     improves = (
-        suggested_cost is not None
+        suggested is not None
+        and (peak is None or suggested > peak[0])
+        and suggested_cost is not None
         and current_cost is not None
         and suggested_cost < current_cost - 1e-9
     )

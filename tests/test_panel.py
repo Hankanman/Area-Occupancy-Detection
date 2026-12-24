@@ -597,6 +597,18 @@ def test_area_accuracy_offers_a_threshold_that_is_strictly_better(
     assert month["suggested_threshold"] == pytest.approx(0.1)
     assert month["suggestion_improves"] is True
 
+    # Not one the Health tab would warn about (#1117)...
+    with patch(
+        "custom_components.area_occupancy.panel.warnable_peak_prior",
+        return_value=(0.1, "Monday"),
+    ):
+        assert area_accuracy(area)["last_month"]["suggestion_improves"] is False
+    # ...and none on the room tracker, which has a lower level to clear at.
+    with patch.object(area, "room_tracker", return_value=Mock()):
+        month = area_accuracy(area)["last_month"]
+    assert month["suggested_threshold"] is None
+    assert month["suggestion_improves"] is False
+
 
 def test_area_accuracy_doesnt_offer_a_fix_for_a_threshold_inside_a_bin(
     coordinator: AreaOccupancyCoordinator,

@@ -18,6 +18,7 @@ from custom_components.area_occupancy.coordinator import (
 from custom_components.area_occupancy.data.analysis import (
     _peak_learned_prior,
     _run_sensor_health_check,
+    warnable_peak_prior,
 )
 from custom_components.area_occupancy.data.decay import Decay
 from custom_components.area_occupancy.data.entity import Entity
@@ -2090,6 +2091,71 @@ class TestPriorAboveThreshold:
 
     def test_peak_below_threshold_is_fine(self, monitor: HealthMonitor) -> None:
         assert self._pipeline(monitor, (0.49, "Monday 18:00"), 0.5) == []
+
+    @pytest.mark.parametrize(
+        ("peak", "expected"),
+        [
+            (0.58, 0.62),  # up a little: 62% still clears it
+            (0.54, 0.62),  # down a little
+            (0.62, 0.67),  # 62% no longer clears it
+            (0.51, 0.56),  # five points or more too high by now
+        ],
+    )
+    def test_the_suggestion_holds_still(
+        self, monitor: HealthMonitor, peak: float, expected: float
+    ) -> None:
+        """The peak moves a little daily; the advice doesn't follow (#1117)."""
+        self._pipeline(monitor, (0.5634, "Monday 18:00"), 0.5)
+        issues = self._pipeline(monitor, (peak, "Monday 18:00"), 0.5)
+
+        assert issues[0].suggested_threshold == pytest.approx(expected)
+        assert f"Raise the threshold to {expected * 100:.0f}%" in issues[0].details
+
+    def test_a_saved_threshold_settles_it_at_once(self, hass: HomeAssistant) -> None:
+        """The page's fix clears the warning and its repair (#1117)."""
+        monitor = HealthMonitor("Study", "study", hass)
+        peak = (0.5634, "Monday 18:00")
+        repair = _issue_id(
+            monitor._area_id, None, HealthIssueType.PRIOR_ABOVE_THRESHOLD
+        )
+        registry = ir.async_get(hass)
+        # Before the first full check, nothing is touched.
+        monitor.recheck_threshold(peak, 0.5)
+        assert monitor.issues == []
+
+        monitor.check_pipeline_health(
+            area_age_hours=None,
+            has_global_prior=True,
+            last_analysis_duration_ms=600_000.0,
+            correlation_failure_count=0,
+            correlatable_entity_count=0,
+            peak_prior=peak,
+            threshold=0.5,
+        )
+        assert registry.async_get_issue(DOMAIN, repair) is not None
+        since = monitor.issues[-1].since
+
+        monitor.recheck_threshold(peak, 0.55)  # Not enough: still there.
+        assert monitor.issues[-1].since == since
+
+        monitor.recheck_threshold(peak, 0.62)
+        # The others wait for the hourly check.
+        assert [i.issue_type for i in monitor.issues] == [HealthIssueType.SLOW_ANALYSIS]
+        assert registry.async_get_issue(DOMAIN, repair) is None
+
+        monitor.recheck_threshold(peak, 0.5)  # Lowered again: back at once.
+        assert registry.async_get_issue(DOMAIN, repair) is not None
+
+    def test_no_warning_on_the_room_tracker(
+        self, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        """The tracker stands in for the prior, so a high one is fine (#1117)."""
+        area = coordinator.get_area(coordinator.get_area_names()[0])
+        area.prior.global_prior = 0.9
+        with patch.object(area, "room_tracker", return_value=None):
+            assert warnable_peak_prior(area) is not None
+        with patch.object(area, "room_tracker", return_value=Mock()):
+            assert warnable_peak_prior(area) is None
 
     def test_peak_learned_prior_finds_the_slot(
         self, coordinator: AreaOccupancyCoordinator

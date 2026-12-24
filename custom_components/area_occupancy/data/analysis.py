@@ -261,6 +261,28 @@ def _peak_learned_prior(area: Area) -> tuple[float, str] | None:
     return peak, f"{calendar.day_name[day]} {minutes // 60:02d}:{minutes % 60:02d}"
 
 
+def warnable_peak_prior(area: Area) -> tuple[float, str] | None:
+    """The learned peak to hold against the threshold, where that means anything.
+
+    ``None`` on the room tracker as well: it stands in for the prior, so a
+    high one leaves its sensors with just as much to decide (#1117).
+    """
+    return None if area.room_tracker() is not None else _peak_learned_prior(area)
+
+
+def recheck_thresholds(coordinator: AreaOccupancyCoordinator) -> None:
+    """Settle the threshold repairs as soon as settings are saved (#1117).
+
+    The rest of the pipeline check waits for the hourly analysis.
+    """
+    if not coordinator.integration_config.health_enabled:
+        return
+    for area in coordinator.areas.values():
+        area.health_monitor.recheck_threshold(
+            warnable_peak_prior(area), area.config.threshold
+        )
+
+
 def truth_intervals(
     samples: Sequence[TickSample], end: datetime
 ) -> list[tuple[datetime, datetime]]:
@@ -457,7 +479,7 @@ async def _run_pipeline_health_check(
             last_analysis_duration_ms=coordinator.last_analysis_duration_ms,
             correlation_failure_count=failure_count,
             correlatable_entity_count=correlatable_count,
-            peak_prior=_peak_learned_prior(area),
+            peak_prior=warnable_peak_prior(area),
             threshold=area.config.threshold,
         )
 

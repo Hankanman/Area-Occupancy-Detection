@@ -617,6 +617,23 @@ class TestEntryUpdated:
 
         return mock_coordinator
 
+    async def test_saved_settings_recheck_the_thresholds_first(
+        self, hass: HomeAssistant, mock_config_entry: Mock
+    ) -> None:
+        """Before anything is awaited: the page asks again right away (#1117)."""
+        coordinator = self._setup_coordinator_mock(hass, mock_config_entry, ["a"])
+        mock_config_entry.subentries = {
+            "s": Mock(subentry_type="area", data={"area_id": "a"})
+        }
+        monitor = coordinator.areas["Area a"].health_monitor
+        coordinator.track_entity_state_changes.side_effect = lambda _ids: (
+            monitor.recheck_threshold.assert_called_once()
+        )
+
+        await _async_entry_updated(hass, mock_config_entry)
+
+        coordinator.track_entity_state_changes.assert_awaited_once()
+
     async def test_no_coordinator_returns_early(
         self, hass: HomeAssistant, mock_config_entry: Mock
     ) -> None:
