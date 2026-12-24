@@ -37,6 +37,8 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.util.unit_conversion import DistanceConverter
 
+from .plan_position import MIN_RECEIVERS
+
 if TYPE_CHECKING:
     from collections.abc import (
         Container,
@@ -206,7 +208,7 @@ class Receiver:
     """The area Bermuda takes it to be in."""
 
 
-def _receiver_at(
+def receiver_at(
     devices: dr.DeviceRegistry,
     address: str,
     proxies: AbstractSet[str],
@@ -223,6 +225,18 @@ def _receiver_at(
         )
     } & proxies
     return matched.pop() if len(matched) == 1 else None
+
+
+def receiver_area(
+    devices: dr.DeviceRegistry, device_id: str, shadows: Mapping[str, str]
+) -> str | None:
+    """A receiver's area as Bermuda reads it: Bluetooth's own entry first."""
+    areas = [
+        device.area_id
+        for one in (*(s for s, of in shadows.items() if of == device_id), device_id)
+        if (device := devices.async_get(one))
+    ]
+    return next(filter(None, areas), None)
 
 
 def bermuda_receivers(
@@ -252,16 +266,12 @@ def bermuda_receivers(
     devices = dr.async_get(hass)
     found: dict[str, Receiver] = {}
     for address in addresses:
-        device_id = _receiver_at(devices, address, proxies, shadows)
+        device_id = receiver_at(devices, address, proxies, shadows)
         if device_id is None:
             continue
-        # As Bermuda reads it: the Bluetooth integration's entry first.
-        areas = [
-            device.area_id
-            for one in (*(s for s, of in shadows.items() if of == device_id), device_id)
-            if (device := devices.async_get(one))
-        ]
-        found[device_id] = Receiver(device_id, next(filter(None, areas), None))
+        found[device_id] = Receiver(
+            device_id, receiver_area(devices, device_id, shadows)
+        )
     return [found[device_id] for device_id in sorted(found)]
 
 
@@ -283,7 +293,7 @@ def distance_sensors(
             and entry.domain == "sensor"
             and not entry.unique_id.lower().endswith("_raw")
             and (match := _SCANNER_RANGE.fullmatch(entry.unique_id))
-            and (receiver := _receiver_at(devices, match[1], proxies, shadows))
+            and (receiver := receiver_at(devices, match[1], proxies, shadows))
         ):
             found[receiver] = entry
     return found
@@ -323,3 +333,30 @@ def placed_receivers(
         receiver = shadows.get(device_id, device_id)
         if receiver in receivers:
             yield placement, receiver
+
+
+def receivers_by_floor(
+    placements: Iterable[dict[str, Any]],
+    receivers: Container[str],
+    shadows: Mapping[str, str],
+    source: str,
+) -> dict[str, set[str]]:
+    """The receivers of each floor with enough placed to give a position."""
+    floors: dict[str, set[str]] = {}
+    for placement, receiver in placed_receivers(placements, receivers, shadows, source):
+        floors.setdefault(placement["floor_id"], set()).add(receiver)
+    return {f: found for f, found in floors.items() if len(found) >= MIN_RECEIVERS}
+
+
+def wanted_receivers(
+    placements: Iterable[dict[str, Any]],
+    receivers: Container[str],
+    shadows: Mapping[str, str],
+    source: str,
+) -> set[str]:
+    """The receivers whose distances could give a position.
+
+    Those on a floor with enough of them placed; empty when no floor has.
+    """
+    floors = receivers_by_floor(placements, receivers, shadows, source)
+    return set[str]().union(*floors.values())

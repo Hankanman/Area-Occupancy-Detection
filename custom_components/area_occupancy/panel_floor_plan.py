@@ -46,6 +46,7 @@ from .data.bermuda import (
     carried_device_candidates,
     distance_sensors,
     placed_receivers,
+    wanted_receivers,
 )
 from .data.external_plan import (
     TOOLS,
@@ -98,7 +99,6 @@ from .data.plan_placements import (
     remove_placement,
     set_placement,
 )
-from .data.plan_position import MIN_RECEIVERS
 from .panel_devices import (
     Registry,
     placements_view,
@@ -446,6 +446,25 @@ def _carried(
     return sorted(rows, key=lambda row: (row["name"].casefold(), row["device_id"]))
 
 
+def receiver_problem(
+    areas: ar.AreaRegistry, drawn_id: str | None, given_id: str | None
+) -> str | None:
+    """What is wrong with where a placed receiver is, for people.
+
+    ``drawn_id`` is the area of the room it is in, ``given_id`` its own.
+    """
+    drawn = areas.async_get_area(drawn_id or "")
+    given = areas.async_get_area(given_id or "")
+    if given is None:
+        return "It has no area, so Bermuda can't use it to tell the room."
+    if drawn is not None and drawn.id != given.id:
+        return (
+            f"Drawn in the {drawn.name}, but its area is {given.name}. "
+            "Bermuda goes by the area."
+        )
+    return None
+
+
 def _add_receivers(hass: HomeAssistant, result: dict[str, Any]) -> None:
     """Add Bermuda's receivers, and what's wrong with a placed one (#1076).
 
@@ -478,17 +497,8 @@ def _add_receivers(hass: HomeAssistant, result: dict[str, Any]) -> None:
     ):
         receiver = receivers[receiver_id]
         placement["receiver"] = receiver_id
-        drawn = areas.async_get_area(placement["area_id"] or "")
-        given = areas.async_get_area(receiver.area_id or "")
-        if given is None:
-            placement["bermuda_problem"] = (
-                "It has no area, so Bermuda can't use it to tell the room."
-            )
-        elif drawn is not None and drawn.id != given.id:
-            placement["bermuda_problem"] = (
-                f"Drawn in the {drawn.name}, but its area is {given.name}. "
-                "Bermuda goes by the area."
-            )
+        if problem := receiver_problem(areas, placement["area_id"], receiver.area_id):
+            placement["bermuda_problem"] = problem
 
 
 def _add_positions(hass: HomeAssistant, result: dict[str, Any], admin: bool) -> None:
@@ -504,18 +514,14 @@ def _add_positions(hass: HomeAssistant, result: dict[str, Any], admin: bool) -> 
     receivers = {
         r.device_id for r in bermuda_receivers(hass, registry.proxies, registry.shadows)
     }
-    floors: dict[str, set[str]] = {}
-    for placement, receiver in placed_receivers(
+    wanted = wanted_receivers(
         result["placements"], receivers, registry.shadows, result["source"]
-    ):
-        floors.setdefault(placement["floor_id"], set()).add(receiver)
-    useful = [found for found in floors.values() if len(found) >= MIN_RECEIVERS]
-    if not useful:
+    )
+    if not wanted:
         return
     result["positions"] = True
     if not admin:
         return
-    wanted = set[str]().union(*useful)
     rows: list[dict[str, Any]] = []
     for device in carried:
         sensors = distance_sensors(
