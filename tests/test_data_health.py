@@ -18,6 +18,7 @@ from custom_components.area_occupancy.coordinator import (
 from custom_components.area_occupancy.data.analysis import (
     _peak_learned_prior,
     _run_sensor_health_check,
+    recheck_thresholds,
     warnable_peak_prior,
 )
 from custom_components.area_occupancy.data.decay import Decay
@@ -2145,6 +2146,48 @@ class TestPriorAboveThreshold:
 
         monitor.recheck_threshold(peak, 0.5)  # Lowered again: back at once.
         assert registry.async_get_issue(DOMAIN, repair) is not None
+
+    def test_an_ignored_warning_stays_ignored(self, hass: HomeAssistant) -> None:
+        """Settled and back again, the user's Ignore still holds (#1117)."""
+        monitor = HealthMonitor("Study", "study", hass)
+        peak = (0.5634, "Monday 18:00")
+        repair = _issue_id("study", None, HealthIssueType.PRIOR_ABOVE_THRESHOLD)
+        registry = ir.async_get(hass)
+        monitor.check_pipeline_health(
+            area_age_hours=None,
+            has_global_prior=True,
+            last_analysis_duration_ms=None,
+            correlation_failure_count=0,
+            correlatable_entity_count=0,
+            peak_prior=peak,
+            threshold=0.5,
+        )
+        ir.async_ignore_issue(hass, DOMAIN, repair, True)
+
+        monitor.recheck_threshold(peak, 0.62)
+        assert monitor.issues == []
+        monitor.recheck_threshold(peak, 0.5)
+
+        assert registry.async_get_issue(DOMAIN, repair).dismissed_version is not None
+
+    def test_the_recheck_reads_each_area(
+        self, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        """Each area's own peak and threshold; nothing with health off (#1117)."""
+        area = coordinator.get_area(coordinator.get_area_names()[0])
+        area.prior.global_prior = 0.9
+        area.config.threshold = 0.37
+        monitor = area._health_monitor = Mock()
+        config = type(coordinator.integration_config)
+        with patch.object(area, "room_tracker", return_value=None):
+            with patch.object(config, "health_enabled", new=False):
+                recheck_thresholds(coordinator)
+            monitor.recheck_threshold.assert_not_called()
+            with patch.object(config, "health_enabled", new=True):
+                recheck_thresholds(coordinator)
+            monitor.recheck_threshold.assert_called_once_with(
+                _peak_learned_prior(area), 0.37
+            )
 
     def test_no_warning_on_the_room_tracker(
         self, coordinator: AreaOccupancyCoordinator
