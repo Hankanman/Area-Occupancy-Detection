@@ -1652,6 +1652,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     self._occupied_latch[area_name] = bool(
                         restored.probability >= self.clear_threshold(area_name)
                     )
+                self._resume_media(area_name, restored)
             except (ValueError, KeyError, TypeError, AttributeError) as err:
                 # A malformed store starts the room over (on decay meanwhile).
                 _LOGGER.warning("Room tracker for %s not restored: %s", area_name, err)
@@ -1660,6 +1661,35 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._door_holds[area_name] = DoorHold(
                     DoorHoldState.from_dict(stored_holds[area_name])
                 )
+
+    def _resume_media(self, area_name: str, tracker: RoomTracker) -> None:
+        """Let a restored, occupied room's media players go on counting (#1106).
+
+        Occupied as it was decided and by the tracker's own belief, which
+        runs for an area on decay too. Read once, here, before the first
+        tick, so a player can't come to support itself.
+        """
+        state = tracker.state
+        look = state.history.last_look(len(state.channels))
+        if (
+            look is None
+            or not self._occupied_latch.get(area_name, False)
+            or tracker.probability < self.clear_threshold(area_name)
+        ):
+            return
+        seen_at, readable = look
+        support = self._media_support.setdefault(area_name, MediaSupport())
+        support.resume(
+            seen_at,
+            [
+                entity_id
+                for entity_id, kind, read in zip(
+                    state.channels, state.kinds, readable, strict=False
+                )
+                # One on without counting then is recorded as unread.
+                if kind == KIND_MEDIA and read
+            ],
+        )
 
     # --- The room tracker (#743) ---
 

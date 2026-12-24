@@ -175,8 +175,15 @@ and no excuse for a quiet PIR.
   takes a prior of 30% over a 50% threshold.
 - **No motion sensor**, or none readable for 10 minutes: players count as they
   always did.
-- **After a restart** nothing is remembered: a player already on counts for
-  nothing until the room's sensors see someone. The belief itself is kept.
+- **After a restart**, or a reload when a setting is saved, a room saved as
+  occupied (its last decision, and the saved belief still over the clear
+  level) counts as someone seen at its last recorded step, so a film goes on
+  counting, in an area on decay too. The player must come back within 10
+  minutes of that step: after a longer outage, or a crash that lost the last
+  hourly save, it counts for nothing until the sensors see someone. So does a
+  player that was on without counting before the restart, and any player in a
+  room saved as empty. The belief is read once, at the start, and motion seen
+  behind a shut door isn't remembered.
 
 The rule is applied where a look is taken, live and in a backfill, so the
 history holds its result and the daily fit sees what the live step saw. Steps

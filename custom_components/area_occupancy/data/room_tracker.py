@@ -1112,6 +1112,24 @@ class History:
         """Steps actually seen (breaks left out)."""
         return sum(count for record, count in self.runs if record != _BREAK)
 
+    def last_look(self, channels: int) -> tuple[datetime, list[bool]] | None:
+        """The latest step that was seen: when, and which channels it read."""
+        back = 0
+        for record, count in reversed(self.runs):
+            if record != _BREAK:
+                break
+            back += count
+        if self.start is None or back >= self.length:
+            return None
+        at = self.start + timedelta(seconds=(self.length - 1 - back) * STEP_SECONDS)
+        mask: int | None = None
+        for readability, count in reversed(self.readability_runs):
+            if back < count:
+                mask = readability
+                break
+            back -= count
+        return at, [mask is None or bool((mask >> c) & 1) for c in range(channels)]
+
     def slot_of(self, at: datetime) -> int:
         """The step ``at`` falls in, counted from ``start`` on the 10 s clock."""
         if self.start is None:

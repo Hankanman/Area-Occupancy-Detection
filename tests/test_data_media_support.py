@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+import json
 from unittest.mock import patch
 
 import numpy as np
@@ -507,6 +508,167 @@ class TestLive:
         _set(hass, PIR, "off", _at(7))
         self._tick(coordinator, area_name, _at(7))
         assert area.presence_probability(prior=0.4) > 0.5
+
+
+class TestRestart:
+    """A restart or a reload mid-film; the player and its room come back."""
+
+    @staticmethod
+    def _run(
+        coordinator: AreaOccupancyCoordinator, name: str, start: float, end: float
+    ) -> bool:
+        """Tick every 10 s, as live, and say what was decided last."""
+        area = coordinator.areas[name]
+        occupied = False
+        for tick in range(round(start * 6), round(end * 6)):
+            now = _at(tick / 6)
+            with patch.object(dt_util, "utcnow", return_value=now):
+                TestLive._tick(coordinator, name, now)
+                occupied = coordinator._decide_occupied(name, area, area.probability())
+        return occupied
+
+    @staticmethod
+    async def _restart(coordinator: AreaOccupancyCoordinator) -> None:
+        """Save as at a stop, forget everything, and load it again."""
+        saved: dict[str, object] = {}
+
+        async def _keep(data: object) -> None:
+            saved["data"] = json.loads(json.dumps(data))
+
+        store = coordinator._room_tracker_store
+        coordinator._room_tracker_saved = None
+        with patch.object(store, "async_save", _keep):
+            await coordinator.async_save_room_trackers()
+        coordinator._room_trackers.clear()
+        coordinator._media_support.clear()
+        coordinator._occupied_latch.clear()
+        coordinator._door_holds.clear()
+        with patch.object(store, "async_load", return_value=saved["data"]):
+            await coordinator._restore_door_state()
+
+    async def _film(
+        self,
+        hass: HomeAssistant,
+        coordinator: AreaOccupancyCoordinator,
+        name: str,
+        *,
+        hold: bool,
+        engaged: bool,
+    ) -> None:
+        """An hour of film: someone came in, sat down and hasn't moved."""
+        coordinator.areas[name].config.closed_door_hold = hold
+        if not hold:
+            del coordinator.areas[name].entities._entities[DOOR]
+        self._run(coordinator, name, 0, 1)
+        _set(hass, PIR, "on", _at(1))
+        _set(hass, TV, "playing", _at(1.5))
+        self._run(coordinator, name, 1, 2)
+        _set(hass, PIR, "off", _at(2))
+        coordinator._room_trackers[name].state.engaged = engaged
+        self._run(coordinator, name, 2, 60)
+        assert coordinator._room_trackers[name].probability > 0.9
+        assert coordinator.silent_media(name) == set()
+
+    @pytest.mark.parametrize("hold", [True, False])
+    @pytest.mark.parametrize("reload", [True, False])
+    async def test_a_film_goes_on(
+        self,
+        hass: HomeAssistant,
+        coordinator: AreaOccupancyCoordinator,
+        area_name: str,
+        hold: bool,
+        reload: bool,
+    ) -> None:
+        await self._film(hass, coordinator, area_name, hold=hold, engaged=True)
+        await self._restart(coordinator)
+        if not reload:
+            # Two minutes down, and the devices take a while to come back.
+            for entity_id in (PIR, TV):
+                _set(hass, entity_id, "unavailable", _at(62))
+            self._run(coordinator, area_name, 62, 62.5)
+            _set(hass, PIR, "off", _at(62.5))
+            self._run(coordinator, area_name, 62.5, 63)
+            _set(hass, TV, "playing", _at(63))
+        assert self._run(coordinator, area_name, 63, 240)
+        assert coordinator._room_trackers[area_name].probability > 0.9
+
+    async def test_it_goes_on_counting_in_an_area_on_decay(
+        self, hass: HomeAssistant, coordinator: AreaOccupancyCoordinator, area_name: str
+    ) -> None:
+        await self._film(hass, coordinator, area_name, hold=False, engaged=False)
+        area = coordinator.areas[area_name]
+        assert area.room_tracker() is None
+        coordinator._occupied_latch[area_name] = True
+        before = area.presence_probability(prior=0.4)
+        await self._restart(coordinator)
+        TestLive._tick(coordinator, area_name, _at(61))
+        assert area.presence_probability(prior=0.4) == pytest.approx(before)
+        assert before > 0.5
+
+    @pytest.mark.parametrize("engaged", [True, False])
+    @pytest.mark.parametrize("on_before", [True, False])
+    async def test_an_empty_room_stays_empty(
+        self,
+        hass: HomeAssistant,
+        coordinator: AreaOccupancyCoordinator,
+        area_name: str,
+        engaged: bool,
+        on_before: bool,
+    ) -> None:
+        self._run(coordinator, area_name, 0, 60)
+        coordinator._room_trackers[area_name].state.engaged = engaged
+        if on_before:
+            _set(hass, TV, "playing", _at(60))
+        self._run(coordinator, area_name, 60, 70)
+        await self._restart(coordinator)
+        _set(hass, TV, "playing", _at(72))
+        assert not self._run(coordinator, area_name, 72, 120)
+        assert coordinator.silent_media(area_name) == {TV}
+        tracker = coordinator._room_trackers[area_name]
+        assert tracker.probability < rt.CLEAR_DEFAULT
+
+    async def test_an_old_belief_isnt_trusted(
+        self, hass: HomeAssistant, coordinator: AreaOccupancyCoordinator, area_name: str
+    ) -> None:
+        """Down for hours: whoever was there may have gone long ago."""
+        await self._film(hass, coordinator, area_name, hold=False, engaged=True)
+        await self._restart(coordinator)
+        _set(hass, TV, "playing", _at(240))
+        self._run(coordinator, area_name, 240, 240.5)
+        assert coordinator.silent_media(area_name) == {TV}
+        assert not self._run(coordinator, area_name, 240.5, 360)
+
+    async def test_a_player_that_didnt_count_doesnt_start_to(
+        self, hass: HomeAssistant, coordinator: AreaOccupancyCoordinator, area_name: str
+    ) -> None:
+        """A speaker paused for an hour, someone walks in, then a restart.
+
+        It comes back paused as of the restart, which is not a fresh pause.
+        """
+        coordinator.areas[area_name].config.closed_door_hold = False
+        _set(hass, TV, "paused", T0)
+        self._run(coordinator, area_name, 0, 60)
+        _set(hass, PIR, "on", _at(60))
+        self._run(coordinator, area_name, 60, 61)
+        coordinator._room_trackers[area_name].state.engaged = True
+        _set(hass, PIR, "off", _at(61))
+        assert self._run(coordinator, area_name, 61, 62)
+        assert coordinator.silent_media(area_name) == {TV}
+        await self._restart(coordinator)
+        _set(hass, TV, "paused", _at(64))
+        self._run(coordinator, area_name, 64, 65)
+        assert coordinator.silent_media(area_name) == {TV}
+
+
+def test_the_last_look_skips_what_was_not_seen() -> None:
+    history = rt.History()
+    assert history.last_look(2) is None
+    history.append(0b01, T0, count=3, readability=0b101)
+    history.append(-1, T0, count=4)
+    assert history.last_look(2) == (T0 + timedelta(seconds=20), [True, False])
+    only_breaks = rt.History()
+    only_breaks.append(-1, T0, count=4)
+    assert only_breaks.last_look(2) is None
 
 
 async def test_backfill_and_live_ticks_agree(

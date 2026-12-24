@@ -21,9 +21,11 @@ A room with no motion or presence sensor has nothing else to go by, so its
 players always count.
 
 Pure (no Home Assistant), so live ticks and the replay of the recorder's
-history (``room_tracker_backfill``) apply the same rule. Nothing is saved:
-after a restart a player counts for nothing until the room's sensors see
-someone, which prefers losing its support to holding an empty room.
+history (``room_tracker_backfill``) apply the same rule. Nothing is saved of
+its own: a restart goes by what the room tracker saved (:meth:`~MediaSupport
+.resume`), so a film carries on. Otherwise a player then counts for nothing
+until the room's sensors see someone, which prefers losing its support to
+holding an empty room.
 """
 
 from __future__ import annotations
@@ -91,9 +93,26 @@ class MediaSupport:
         self._limit: float = 0.0
         self._shut: bool = False
         self._motion: dict[str, bool | None] = {}
+        # Before a restart: when the room was last seen, and occupied, and
+        # the players that weren't on by themselves in it.
+        self._resumed_at: datetime | None = None
+        self._resumed: frozenset[str] = frozenset()
         #: Players whose latest "on" doesn't count, kept once they go off so
         #: that it isn't faded out as evidence either.
         self.silent: set[str] = set()
+
+    def resume(self, at: datetime, players: Collection[str]) -> None:
+        """Carry on from before a restart, in a room that was occupied then.
+
+        That counts as someone seen at ``at``, for these players only.
+
+        Args:
+            at: When the room was last looked at. Not now: a player that comes
+                back long after says nothing about who was there before.
+            players: Its players, without those on but not counting then.
+        """
+        self._resumed_at = ensure_utc_datetime(at)
+        self._resumed = frozenset(players)
 
     def observe(
         self,
@@ -188,6 +207,8 @@ class MediaSupport:
             or (changed - self._behind_at).total_seconds() <= self._limit
         ):
             return True
-        return self._seen_at is not None and (
-            self._seen_at >= changed - timedelta(seconds=SUPPORT_SECONDS)
-        )
+        since = changed - timedelta(seconds=SUPPORT_SECONDS)
+        if self._resumed_at is not None and entity_id in self._resumed:
+            if self._resumed_at >= since:
+                return True
+        return self._seen_at is not None and self._seen_at >= since

@@ -47,6 +47,9 @@ supports occupancy but doesn't start it:
   player that comes on counts for as long after that as Wasp in Box would hold
   the room (its maximum duration, an hour by default).
 - **Until then it says nothing**, either way.
+- **A restart doesn't interrupt it.** If the room was occupied when Home
+  Assistant restarted or you saved a setting, a player that is on again within
+  10 minutes goes on counting.
 - **Paused counts for 15 minutes** (people pause to take a call), then says
   nothing until it plays again.
 - **A room with no motion or presence sensor** has nothing else to go by, so
