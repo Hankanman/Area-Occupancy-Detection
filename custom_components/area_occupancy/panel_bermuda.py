@@ -1,0 +1,276 @@
+"""Where a Bermuda setup has got to, for the page's guide (#1109).
+
+Read-only and for administrators: registries, states, config entries, the
+plan and the Bluetooth integration's own list of scanners. Bermuda is never
+imported.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from typing import TYPE_CHECKING, Any
+
+import probatio as vol
+
+from homeassistant.components import websocket_api
+from homeassistant.components.websocket_api import (
+    async_response,
+    require_admin,
+    websocket_command,  # pyright: ignore[reportUnknownVariableType]
+)
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.core import CoreState
+from homeassistant.helpers import area_registry as ar
+from homeassistant.loader import async_get_custom_components
+
+from .const import CONF_CARRIED_DEVICES, DOMAIN
+from .data.bermuda import (
+    BERMUDA_PLATFORM,
+    bermuda_receivers,
+    carried_device_candidates,
+    distance_sensors,
+    placed_receivers,
+    receiver_area,
+    receiver_at,
+    wanted_receivers,
+)
+from .data.bermuda_setup import bermuda_steps
+from .panel_devices import Registry, placements_view
+from .panel_floor_plan import async_load_plans, receiver_problem
+from .panel_house import carried_rows
+
+if TYPE_CHECKING:
+    from homeassistant.core import HomeAssistant
+    from homeassistant.helpers.typing import VolDictType
+
+
+async def _bermuda(hass: HomeAssistant) -> tuple[str, str | None]:
+    """Whether Bermuda is there and running, and its config entry's id."""
+    entries = hass.config_entries.async_entries(BERMUDA_PLATFORM, include_ignore=False)
+    if not entries:
+        # Home Assistant looks for custom integrations once and keeps the list.
+        installed = BERMUDA_PLATFORM in await async_get_custom_components(hass)
+        return ("not_set_up" if installed else "not_installed"), None
+    entry = entries[0]
+    if entry.disabled_by:
+        state = "disabled"
+    elif entry.state is ConfigEntryState.LOADED:
+        state = "ready"
+    elif entry.state in (
+        ConfigEntryState.SETUP_IN_PROGRESS,
+        ConfigEntryState.UNLOAD_IN_PROGRESS,
+    ) or (
+        entry.state is ConfigEntryState.NOT_LOADED
+        and hass.state is not CoreState.running
+    ):
+        state = "starting"
+    else:
+        state = "failed"
+    return state, entry.entry_id
+
+
+def _scanners(hass: HomeAssistant, registry: Registry) -> set[str]:
+    """The receivers Home Assistant's Bluetooth is scanning with now."""
+    if "bluetooth" not in hass.config.components:
+        return set()
+    # Only once it is set up: AOD doesn't need Bluetooth.
+    from homeassistant.components import bluetooth  # noqa: PLC0415
+
+    return {
+        device_id
+        for scanner in bluetooth.async_current_scanners(hass)
+        if (
+            device_id := receiver_at(
+                registry.devices, scanner.source, registry.proxies, registry.shadows
+            )
+        )
+    }
+
+
+def _receiver_rows(
+    hass: HomeAssistant,
+    registry: Registry,
+    placements: list[dict[str, Any]],
+    source: str,
+) -> list[dict[str, Any]]:
+    """Every receiver, how it is known, and where it is on the plan."""
+    known = {
+        r.device_id for r in bermuda_receivers(hass, registry.proxies, registry.shadows)
+    }
+    scanning = _scanners(hass, registry)
+    placed: dict[str, dict[str, Any]] = {}
+    for placement, receiver in placed_receivers(
+        placements, known | scanning, registry.shadows, source
+    ):
+        _ = placed.setdefault(receiver, placement)
+    areas = ar.async_get(hass)
+    rows: list[dict[str, Any]] = []
+    for device_id in known | scanning:
+        device = registry.devices.async_get(device_id)
+        area_id = receiver_area(registry.devices, device_id, registry.shadows)
+        at = placed.get(device_id)
+        rows.append(
+            {
+                "device_id": device_id,
+                "name": (device and registry.describe(device)[2]) or "Bluetooth proxy",
+                "area_id": area_id,
+                "known_from": [
+                    name
+                    for name, ids in (("bermuda", known), ("bluetooth", scanning))
+                    if device_id in ids
+                ],
+                "on_plan": at is not None,
+                "floor_id": at["floor_id"] if at else None,
+                "problem": receiver_problem(areas, at["area_id"], area_id)
+                if at
+                else None,
+            }
+        )
+    return sorted(rows, key=lambda row: (row["name"].casefold(), row["device_id"]))
+
+
+def _rooms_without_receiver(
+    hass: HomeAssistant,
+    floors: Iterable[dict[str, Any]],
+    receivers: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """The plan's areas with no receiver, which Bermuda can therefore never name."""
+    areas = ar.async_get(hass)
+    covered = {row["area_id"] for row in receivers}
+    placed_on = {row["floor_id"] for row in receivers if row["on_plan"]}
+    found: list[dict[str, Any]] = []
+    for floor in floors:
+        rooms = {r["area_id"]: r for r in floor["rooms"] if r.get("area_id")}
+        has_one = floor["id"] in placed_on or not covered.isdisjoint(rooms)
+        for area_id, room in rooms.items():
+            if area_id in covered:
+                continue
+            area = areas.async_get_area(area_id)
+            found.append(
+                {
+                    "floor_id": floor["id"],
+                    "floor_name": floor.get("name"),
+                    "room_id": room.get("id"),
+                    "area_id": area_id,
+                    "name": area.name if area else room.get("name"),
+                    "outdoor": room.get("outdoor") is True,
+                    "floor_has_receiver": has_one,
+                }
+            )
+    return found
+
+
+def _device_rows(hass: HomeAssistant, ticked: list[str]) -> list[dict[str, Any]]:
+    """Bermuda's devices, as People and house settings lists them, and more."""
+    candidates = carried_device_candidates(hass)
+    sensors = {d.device_id: d.area_sensor for d in candidates}
+    return [
+        row
+        | {
+            "area_id": row["area_id"] or None,
+            "area_sensor": sensors.get(row["device_id"]),
+            "ticked": row["device_id"] in ticked,
+        }
+        for row in carried_rows(hass, ticked, candidates)
+    ]
+
+
+def _distance_rows(
+    hass: HomeAssistant,
+    registry: Registry,
+    devices: list[dict[str, Any]],
+    wanted: set[str],
+) -> list[dict[str, Any]]:
+    """For each carried device, its distance sensors for the ``wanted`` receivers."""
+    rows: list[dict[str, Any]] = []
+    for device in devices:
+        if not device["ticked"] or device["status"] == "missing":
+            continue
+        sensors = distance_sensors(
+            hass, device["device_id"], registry.proxies, registry.shadows
+        )
+        mine = {r: entry for r, entry in sensors.items() if r in wanted}
+        off = [
+            {
+                "entity_id": entry.entity_id,
+                "receiver": receiver,
+                # Named as its device page names it.
+                "name": entry.name or entry.original_name or entry.entity_id,
+            }
+            for receiver, entry in mine.items()
+            if entry.disabled
+        ]
+        rows.append(
+            {
+                "device_id": device["device_id"],
+                "found": len(mine),
+                "off": sorted(off, key=lambda sensor: sensor["entity_id"]),
+            }
+        )
+    return rows
+
+
+async def bermuda_setup(hass: HomeAssistant, ticked: list[str]) -> dict[str, Any]:
+    """Everything the guide shows, read once.
+
+    ``receivers`` are those Bermuda's distance sensors name (``known_from``
+    "bermuda", which takes a tracked device) and those Home Assistant's
+    Bluetooth is scanning with ("bluetooth").
+    """
+    state, entry_id = await _bermuda(hass)
+    own, external = await async_load_plans(hass)
+    if external.tool is not None and external.building is not None:
+        building, source = external.building, external.tool.source
+    else:
+        building, source = own, "aod"
+    plan = source if any(floor["rooms"] for floor in building["floors"]) else "none"
+
+    registry = Registry(hass)
+    placements = (
+        placements_view(hass, building, source=source) if plan != "none" else []
+    )
+    receivers = _receiver_rows(hass, registry, placements, source)
+    devices = _device_rows(hass, ticked)
+    wanted = wanted_receivers(
+        placements, {r["device_id"] for r in receivers}, registry.shadows, source
+    )
+    distances = _distance_rows(hass, registry, devices, wanted)
+    return {
+        "bermuda": {"state": state, "entry_id": entry_id},
+        "bluetooth": "bluetooth" in hass.config.components,
+        "receivers": receivers,
+        "rooms_without_receiver": _rooms_without_receiver(
+            hass, building["floors"], receivers
+        ),
+        "devices": devices,
+        # Another tool's plan is changed in that tool.
+        "plan": {"source": plan, "editable": source == "aod"},
+        "distances": {"receivers": sorted(wanted), "devices": distances},
+        "steps": bermuda_steps(
+            bermuda=state,
+            receivers=receivers,
+            devices=devices,
+            plan=plan,
+            distances=distances,
+            positions_possible=bool(wanted),
+        ),
+    }
+
+
+_BERMUDA_SETUP_SCHEMA: VolDictType = {vol.Required("type"): f"{DOMAIN}/bermuda_setup"}
+
+
+@websocket_command(_BERMUDA_SETUP_SCHEMA)
+@require_admin
+@async_response
+async def ws_bermuda_setup(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Send how far the Bermuda setup has got. Changes nothing."""
+    if (coordinator := hass.data.get(DOMAIN)) is None:
+        connection.send_error(msg["id"], "not_loaded", "Area Occupancy is not loaded")
+        return
+    ticked = list(coordinator.config_entry.options.get(CONF_CARRIED_DEVICES, []))
+    connection.send_result(msg["id"], await bermuda_setup(hass, ticked))

@@ -39,7 +39,7 @@ from .const import (
     DEFAULT_SLEEP_START,
     DOMAIN,
 )
-from .data.bermuda import carried_device_candidates
+from .data.bermuda import CarriedDevice, carried_device_candidates
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
@@ -63,9 +63,10 @@ def _person(stored: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _carried_rows(hass: HomeAssistant, ticked: list[str]) -> list[dict[str, Any]]:
+def carried_rows(
+    hass: HomeAssistant, ticked: list[str], candidates: list[CarriedDevice]
+) -> list[dict[str, Any]]:
     """The devices to list: Bermuda's, and any ticked one it no longer has."""
-    candidates = carried_device_candidates(hass)
     rows: list[dict[str, Any]] = [
         {
             "device_id": device.device_id,
@@ -107,7 +108,7 @@ def house_setup(hass: HomeAssistant) -> dict[str, Any] | None:
         CONF_AWAY_MODE_ENTITY: options.get(CONF_AWAY_MODE_ENTITY) or "",
         CONF_PEOPLE: [_person(p) for p in options.get(CONF_PEOPLE, [])],
         CONF_CARRIED_DEVICES: carried,
-        "devices": _carried_rows(hass, carried),
+        "devices": carried_rows(hass, carried, carried_device_candidates(hass)),
         "areas": [
             {"value": area.id, "label": area.name}
             for area in sorted(

@@ -1,6 +1,9 @@
 {
   "domain": "area_occupancy",
   "name": "Area Occupancy Detection",
+  "after_dependencies": [
+    "bluetooth"
+  ],
   "codeowners": [
     "@Hankanman"
   ],

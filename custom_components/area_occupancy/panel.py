@@ -106,6 +106,7 @@ from .data.tags import (
 )
 from .diagnostics import area_snapshot
 from .floor_plan_api import ws_floor_plan_get
+from .panel_bermuda import ws_bermuda_setup
 from .panel_discover import ws_area_create, ws_discover
 from .panel_floor_plan import FLOOR_PLAN_COMMANDS, plan_revision
 from .panel_floor_plan_image import IMAGE_COMMANDS, FloorPlanImageView
@@ -162,6 +163,7 @@ async def async_register_panel(hass: HomeAssistant) -> None:
             ws_discover,
             ws_area_create,
             ws_positions,
+            ws_bermuda_setup,
         ):
             async_register_command(hass, command)
         hass.data[_COMMANDS_KEY] = True

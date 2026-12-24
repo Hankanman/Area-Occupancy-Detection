@@ -1,0 +1,76 @@
+"""Each step of a Bermuda setup: done, to do or blocked (#1109)."""
+
+from typing import Any
+
+import pytest
+
+from custom_components.area_occupancy.data.bermuda_setup import bermuda_steps
+
+PROXY = {"area_id": "hall", "on_plan": True, "problem": None}
+WATCH = {"status": "present", "ticked": True}
+ON = {"found": 3, "off": []}
+FINISHED: dict[str, Any] = {
+    "bermuda": "ready",
+    "receivers": [PROXY] * 3,
+    "devices": [WATCH],
+    "plan": "aod",
+    "distances": [ON],
+    "positions_possible": True,
+}
+ORDER = ("bermuda", "receivers", "devices", "people", "placement", "distances")
+
+
+@pytest.mark.parametrize(
+    ("changed", "statuses"),
+    [
+        ({}, "done done done done done done"),
+        # Nothing at all yet: only Bermuda and the proxies can be started on.
+        (
+            {
+                "bermuda": "not_installed",
+                "receivers": [],
+                "devices": [],
+                "plan": "none",
+                "distances": [],
+                "positions_possible": False,
+            },
+            "todo todo blocked blocked blocked blocked",
+        ),
+        ({"receivers": [], "devices": []}, "done todo blocked blocked blocked blocked"),
+        ({"devices": []}, "done done todo blocked done blocked"),
+        # A device Bermuda no longer has was not chosen.
+        (
+            {"devices": [{"status": "missing", "ticked": True}]},
+            "done done todo blocked done blocked",
+        ),
+        (
+            {"devices": [{"status": "present", "ticked": False}]},
+            "done done done todo done blocked",
+        ),
+        # Bermuda down: nothing read from it can be worked on.
+        ({"bermuda": "failed"}, "todo done blocked blocked done blocked"),
+        ({"plan": "none"}, "done done done done blocked done"),
+        (
+            {"receivers": [PROXY, {**PROXY, "on_plan": False}]},
+            "done done done done todo done",
+        ),
+        (
+            {"receivers": [{**PROXY, "problem": "Drawn in the Study"}]},
+            "done done done done todo done",
+        ),
+        # No area is the receivers step's trouble, not the placement's.
+        (
+            {"receivers": [{**PROXY, "area_id": None, "problem": "It has no area"}]},
+            "done todo done done done done",
+        ),
+        ({"positions_possible": False}, "done done done done done blocked"),
+        (
+            {"distances": [ON, {"found": 3, "off": [{}]}]},
+            "done done done done done todo",
+        ),
+        ({"distances": [{"found": 2, "off": []}]}, "done done done done done todo"),
+    ],
+)
+def test_steps(changed: dict[str, Any], statuses: str) -> None:
+    steps = bermuda_steps(**{**FINISHED, **changed})
+    assert steps == dict(zip(ORDER, statuses.split(), strict=True))
