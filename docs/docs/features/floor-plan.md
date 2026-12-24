@@ -35,7 +35,7 @@ Every floor is drawn at the same size and position, so stairs and outer walls st
 
 You don't have to do anything. The tab sketches your home from each area's Home Assistant floor, its purpose and its [neighbours](adjacent-areas.md#configuring-adjacency).
 
-![The automatic sketch of a three-floor home](../images/floor-plan-sketch.png)
+![The automatic sketch of a three-floor home, showing its ground floor, with a button for each floor](../images/floor-plan-sketch.png)
 
 - Each room starts at the usual size for its kind. The sizes are not measurements.
 - Neighbours share a wall with a door in it. Stairs line up from one floor to the next.
@@ -59,7 +59,7 @@ A change that would leave two neighbours without a wall for their door is refuse
 If you have a drawing of your home (an estate agent's plan, a scan, a photo of a sketch or a screenshot), put it under a floor and draw the rooms over it.
 
 1. Choose **Edit plan**.
-2. Press **Picture** beside the floor's name. The picture's controls open in the column on the right.
+2. Choose the floor the picture shows, then press **Picture** above the plan. The picture's controls open in the column on the right.
 3. Press **Choose a picture** and pick a PNG, JPEG or WebP file. A PDF can't be used: take a screenshot of the page instead. SVG isn't accepted, as it can hold scripts.
 4. Press **Set scale**, then press the two ends of a wall you have measured. Type its **Length (m)** and press **Set scale**. A longer wall gives a more accurate result.
 5. If it is crooked, press **Straighten**, then two points along a wall, then **Make level** or **Make upright**. You can also type the **Rotation (°)**.
@@ -135,7 +135,7 @@ While you edit, the walls of the floor below show as thin, faint lines, so you c
 
 ### Drawing a room by its corners
 
-While editing, **Draw a room** beside a floor's name lets you trace a room, over a picture or without one.
+While editing, **Draw a room** above the plan lets you trace a room on the floor shown, over a picture or without one.
 
 The plan shrinks while you draw, so there is 3 m round the house to draw in, and returns to size when you finish or stop.
 
@@ -169,7 +169,7 @@ After removing a tracked area, **Back to the sketch** returns to the sketch, wit
 
 ### Re-sketching a floor
 
-**Re-sketch this floor**, beside a floor's name, puts that floor's tracked rooms back to the automatic sketch. It first says what you will lose:
+**Re-sketch this floor**, above the plan, puts the shown floor's tracked rooms back to the automatic sketch. It first says what you will lose:
 
 - their shapes and places;
 - their doors and windows, with the sensors linked to them;
