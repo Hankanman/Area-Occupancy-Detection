@@ -123,12 +123,13 @@ class TestPercentageSensors:
         assert sensor.unique_id == expected_unique_id_new
         assert sensor.translation_key == _NAME_TO_TRANSLATION_KEY[expected_name]
         assert sensor.native_unit_of_measurement == "%"
-        assert sensor.suggested_display_precision == 1
+        whole = sensor_class is PriorsSensor
+        assert sensor.suggested_display_precision == (0 if whole else 1)
 
     @pytest.mark.parametrize(
         ("sensor_class", "coordinator_attr"),
         [
-            (PriorsSensor, "area_prior"),
+            (PriorsSensor, "prior"),
             (ProbabilitySensor, "probability"),
         ],
     )
@@ -156,8 +157,8 @@ class TestPercentageSensors:
         handle = coordinator.get_area_handle(area_name)
         sensor = sensor_class(area_handle=handle)
         # Mock area methods
-        if coordinator_attr == "area_prior":
-            area.area_prior = Mock(return_value=input_value)
+        if coordinator_attr == "prior":
+            area._prior = SimpleNamespace(value=input_value)
         elif coordinator_attr == "probability":
             area.probability = Mock(return_value=input_value)
         assert sensor.native_value == expected_percentage
@@ -583,13 +584,13 @@ class TestAllAreasSensors:
         # Set up area prior data
         original_prior = area._prior
         mock_prior = SimpleNamespace(
+            value=0.47,
             global_prior=0.33,
             time_prior=0.21,
             day_of_week=3,
             time_slot=5,
         )
         area._prior = mock_prior
-        area.area_prior = Mock(return_value=0.47)
 
         try:
             attrs = sensor.extra_state_attributes
@@ -622,13 +623,13 @@ class TestAllAreasSensors:
         for area_name in area_names:
             area = coordinator.get_area(area_name)
             mock_prior = SimpleNamespace(
+                value=0.4,
                 global_prior=0.3,
                 time_prior=0.2,
                 day_of_week=1,
                 time_slot=2,
             )
             area._prior = mock_prior
-            area.area_prior = Mock(return_value=0.4)
 
         try:
             attrs = sensor.extra_state_attributes
@@ -847,7 +848,7 @@ class TestSensorIntegration:
         area_name = coordinator_with_sensors.get_area_names()[0]
         area = coordinator_with_sensors.get_area(area_name)
         # Mock area methods
-        area.area_prior = Mock(return_value=0.35)
+        area._prior = SimpleNamespace(value=0.35)
         area.probability = Mock(return_value=0.65)
         area.decay = Mock(return_value=0.15)
 
@@ -901,7 +902,7 @@ class TestSensorIntegration:
 
         # Initial values - mock area methods
         area.probability = Mock(return_value=0.65)
-        area.area_prior = Mock(return_value=0.35)
+        area._prior = SimpleNamespace(value=0.35)
         area.decay = Mock(return_value=0.15)
 
         assert probability_sensor.native_value == 65.0
@@ -910,49 +911,46 @@ class TestSensorIntegration:
 
         # Update area values
         area.probability = Mock(return_value=0.8)
-        area.area_prior = Mock(return_value=0.4)
+        area._prior = SimpleNamespace(value=0.4)
         area.decay = Mock(return_value=0.3)
 
         assert probability_sensor.native_value == 80.0
         assert priors_sensor.native_value == 40.0
         assert decay_sensor.native_value == 70.0
 
-    def test_priors_sensor_attributes_dont_move_on_tiny_changes(
+    def test_house_context_never_moves_the_prior_sensor(
         self, coordinator_with_sensors: AreaOccupancyCoordinator
     ) -> None:
-        """Attributes change only when the state does (#894).
+        """The prior in force moving changes nothing published (#894).
 
-        The issue's own pair, 0.362249 and 0.362263, straddles 36.225 %, so
-        the state moves there too; these two refreshes leave it at 36.22 %.
+        Not even an unrecorded attribute: the recorder still adds a row.
         """
         coordinator_with_sensors.data = {"ready": True}
         area_name = coordinator_with_sensors.get_area_names()[0]
         area = coordinator_with_sensors.get_area(area_name)
-        original_prior = area._prior
         area._prior = SimpleNamespace(
+            value=0.36224,
             global_prior=0.47722227908773257,
             time_prior=0.26484287315205485,
             day_of_week=3,
             time_slot=4,
         )
-        sensor = PriorsSensor(
-            area_handle=coordinator_with_sensors.get_area_handle(area_name)
-        )
-        precision = sensor._get_sensor_precision()
-        try:
-            area.area_prior = Mock(return_value=0.362248686347429)
-            first = sensor.extra_state_attributes
-            first_state = sensor.native_value
-            area.area_prior = Mock(return_value=0.3622128475089859)
-            second = sensor.extra_state_attributes
-            second_state = sensor.native_value
-        finally:
-            area._prior = original_prior
-        assert first_state == second_state
-        assert first == second
-        # As fine as the state's percentage, and no finer.
-        assert first["combined_prior"] == round(0.362248686347429, precision + 2)
-        assert first["global_prior"] == round(0.47722227908773257, precision + 2)
+        sensors = [
+            PriorsSensor(
+                area_handle=coordinator_with_sensors.get_area_handle(area_name)
+            ),
+            PriorsSensor(all_areas=coordinator_with_sensors.get_all_areas()),
+        ]
+
+        area.area_prior = Mock(return_value=0.362248686347429)
+        first = [sensor.extra_state_attributes for sensor in sensors]
+        state = sensors[0].native_value
+        area.area_prior = Mock(return_value=0.21)
+        assert [sensor.extra_state_attributes for sensor in sensors] == first
+        assert sensors[0].native_value == state == 36
+        digits = sensors[0]._get_sensor_precision() + 2
+        assert first[0]["combined_prior"] == round(0.36224, digits)
+        assert first[0]["global_prior"] == round(0.47722227908773257, digits)
 
     def test_priors_sensor_extra_attributes_include_combined_prior(
         self, coordinator_with_sensors: AreaOccupancyCoordinator
@@ -964,10 +962,9 @@ class TestSensorIntegration:
         area = coordinator_with_sensors.get_area(area_name)
 
         combined_value = 0.47
-        area.area_prior = Mock(return_value=combined_value)
-
         original_prior = area._prior
         mock_prior = SimpleNamespace(
+            value=combined_value,
             global_prior=0.33,
             time_prior=0.21,
             day_of_week=3,
@@ -1107,13 +1104,13 @@ class TestSensorIntegration:
 
         # Set up mock methods that return exact values with high precision fraction:
         # Probability = 0.654321 -> 65.4321%
-        # Prior = 0.356789 -> 35.6789%
+        # Learned prior = 0.356789 -> 36%, whatever the precision
         # Decay = 0.154321 -> (1 - 0.154321) * 100 = 84.5679%
         # Presence = 0.456789 -> 45.6789%
         # Env Confidence = 0.554321 -> 55.4321%
         # Activity Confidence = 0.756789 -> 75.6789%
         area.probability = Mock(return_value=0.654321)
-        area.area_prior = Mock(return_value=0.356789)
+        area._prior = SimpleNamespace(value=0.356789)
         area.decay = Mock(return_value=0.154321)
         area.presence_probability = Mock(return_value=0.456789)
         area.environmental_confidence = Mock(return_value=0.554321)
@@ -1133,7 +1130,7 @@ class TestSensorIntegration:
                 CONF_SENSOR_PRECISION: 2
             }
             assert probability_sensor.native_value == 65.43
-            assert priors_sensor.native_value == 35.68
+            assert priors_sensor.native_value == 36  # always whole
             assert decay_sensor.native_value == 84.57
             assert presence_sensor.native_value == 45.68
             assert env_sensor.native_value == 55.43
@@ -1144,7 +1141,7 @@ class TestSensorIntegration:
                 CONF_SENSOR_PRECISION: 1
             }
             assert probability_sensor.native_value == 65.4
-            assert priors_sensor.native_value == 35.7
+            assert priors_sensor.native_value == 36  # always whole
             assert decay_sensor.native_value == 84.6
             assert presence_sensor.native_value == 45.7
             assert env_sensor.native_value == 55.4
@@ -1155,7 +1152,7 @@ class TestSensorIntegration:
                 CONF_SENSOR_PRECISION: 0
             }
             assert probability_sensor.native_value == 65.0
-            assert priors_sensor.native_value == 36.0
+            assert priors_sensor.native_value == 36  # always whole
             assert decay_sensor.native_value == 85.0
             assert presence_sensor.native_value == 46.0
             assert env_sensor.native_value == 55.0
@@ -1258,10 +1255,12 @@ class TestSensorErrorHandling:
         finally:
             area._prior = original_prior
 
-        # Test with TypeError - area.area_prior() raises TypeError
-        area.area_prior = Mock(side_effect=TypeError("Test error"))
-        attrs = sensor.extra_state_attributes
-        assert attrs == {}  # Should return empty dict on error
+        # Test with TypeError - a prior that isn't a number
+        area._prior = SimpleNamespace(value=0.4, global_prior=[])
+        try:
+            assert sensor.extra_state_attributes == {}
+        finally:
+            area._prior = original_prior
 
     @pytest.mark.parametrize(
         "sensor_class",

@@ -137,7 +137,7 @@ Outputs:
 
 - **Occupancy Probability Sensor**: Shows the calculated probability (0.0-1.0)
 - **Occupancy Status Binary Sensor**: `on` if probability >= threshold, `off` otherwise
-- **Prior Probability Sensor**: Shows the combined prior value
+- **Prior Probability Sensor**: Shows the learned prior, before house context or the away prior
 - **Evidence Sensor**: Shows which entities are providing evidence
 - **Decay Sensor**: Shows decay status
 

@@ -98,7 +98,13 @@ class AreaOccupancySensorBase(
 
 
 class PriorsSensor(AreaOccupancySensorBase):
-    """Combined sensor for all priors."""
+    """The learned prior, in whole percent.
+
+    What an area has learned for this time of the week. The prior in force also
+    moves with house context, several times a minute in a busy home. It isn't
+    shown here even as an attribute: the recorder adds a row whenever any
+    attribute changes, unrecorded ones too (#894). The Occupancy page has it.
+    """
 
     # Only the All Areas and floor sensors have "areas": every area's priors,
     # so any one area moving gave the recorder the whole list again (#894).
@@ -119,31 +125,29 @@ class PriorsSensor(AreaOccupancySensorBase):
             self.device_info,
             NAME_PRIORS_SENSOR,
         )
+        self._attr_suggested_display_precision: int | None = 0
         self._attr_native_unit_of_measurement = PERCENTAGE
         self._attr_state_class = SensorStateClass.MEASUREMENT
         self._attr_entity_category = EntityCategory.DIAGNOSTIC
         self.set_enabled_default(False)
 
     @property
-    def native_value(self) -> float | None:
-        """Return the overall occupancy prior as the state."""
-        precision = self._get_sensor_precision()
-
+    def native_value(self) -> int | None:
+        """Return the learned prior as the state."""
         if self._all_areas is not None:
-            return format_float(self._all_areas.area_prior() * 100, precision)
+            return round(self._all_areas.area_prior() * 100)
         area = self._get_area()
         if area is None:
             return None
-        return format_float(area.area_prior() * 100, precision)
+        return round(area.prior.value * 100)
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         """Return entity specific state attributes."""
         if not self.coordinator.data:
             return {}
-        # Fractions, rounded as finely as the state's percentage and no finer
-        # (#894): the prior in force moves a little on every refresh, and at
-        # full precision each refresh recorded a new attribute row.
+        # Fractions, rounded as finely as the other sensors' percentages and no
+        # finer: at full precision each refresh recorded a new row (#894).
         digits = self._get_sensor_precision() + 2
 
         def rounded(value: float | None) -> float | None:
@@ -156,7 +160,7 @@ class PriorsSensor(AreaOccupancySensorBase):
                 for area in self._all_areas.areas():
                     area_attrs[area.area_name] = {
                         "global_prior": rounded(area.prior.global_prior),
-                        "combined_prior": rounded(area.area_prior()),
+                        "combined_prior": rounded(area.prior.value),
                         "time_prior": rounded(area.prior.time_prior),
                         "day_of_week": area.prior.day_of_week,
                         "time_slot": area.prior.time_slot,
@@ -166,7 +170,7 @@ class PriorsSensor(AreaOccupancySensorBase):
                 area = self._get_area()
                 attrs = {
                     "global_prior": rounded(area.prior.global_prior) if area else None,
-                    "combined_prior": rounded(area.area_prior()) if area else None,
+                    "combined_prior": rounded(area.prior.value) if area else None,
                     "time_prior": rounded(area.prior.time_prior) if area else None,
                     "day_of_week": area.prior.day_of_week if area else None,
                     "time_slot": area.prior.time_slot if area else None,

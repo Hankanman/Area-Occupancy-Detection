@@ -97,14 +97,14 @@ The IDs below are the defaults in an English-language Home Assistant: the device
 These entities provide insight into the internal calculations and are useful for tuning and debugging.
 
 *   **`sensor.<area_name>_prior_probability` (Prior Probability)**
-    *   **State:** Numeric value (0.0 to 100.0)
+    *   **State:** Whole number (0 to 100)
     *   **Unit:** `%`
-    *   **Description:** Shows the combined prior probability used for occupancy calculations.
+    *   **Description:** What the area has learned for this time of the week, before any current evidence. It doesn't include what the rest of the house shows right now, or the away prior: those change several times a minute, and the Occupancy page's **Area** tab shows the prior they give.
     *   **State Class:** `measurement`
     *   **Entity Category:** `diagnostic`
     *   **Attributes:**
         *   `global_prior`: Baseline prior derived from historical analysis.
-        *   `combined_prior`: The prior in force, as a fraction from 0 to 1.
+        *   `combined_prior`: The state as a fraction from 0 to 1, with more decimals: the baseline and time-based priors combined.
         *   `time_prior`: Time-based modifier applied to the prior.
         *   `day_of_week`: Day-of-week index used for time prior.
         *   `time_slot`: Time slot index used for time prior.
@@ -187,7 +187,7 @@ The "All Areas" device creates the following entities (using `all_areas` instead
     *   **Use Case:** Provides a single metric representing overall occupancy likelihood across your home.
 
 *   **`sensor.all_areas_prior_probability` (All Areas Prior Probability)**
-    *   **State:** Numeric value (0.0 to 100.0)
+    *   **State:** Whole number (0 to 100)
     *   **Unit:** `%`
     *   **Description:** How often anyone is in any included area at this time of the week, before considering current sensor evidence. Learned from the combined occupancy history of all included areas (each hourly analysis). Until the first analysis after startup, the highest area prior stands in.
     *   **State Class:** `measurement`
