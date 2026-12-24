@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 
+import numpy as np
 import pytest
 import voluptuous as vol
 
@@ -590,3 +591,48 @@ def test_short_history_message_rounds_down() -> None:
     tracker.state.history.append(0, T0, count=round(6.96 * 86400 / rt.STEP_SECONDS))
     tracker.adapt(T0 + timedelta(days=7), None, None)
     assert tracker.state.reason == "collecting history (6.9 of 7 days)"
+
+
+def test_a_replayed_hallway_has_the_live_arrivals() -> None:
+    """A passageway's unseen arrivals (#1070) are the same edges in a replay."""
+    end = T0 + timedelta(hours=1)
+    # The living room is on throughout; the hallway's PIR fires as someone
+    # crosses, between ticks, and the front door never opens.
+    motion = _spans((10.1, 10.6), (20.35, 20.7), (21.0, 21.3), (40.2, 40.9))
+    living = _spans((5.0, 30.0))
+    looks = {at for at, _ in _changes(motion, end) if T0 <= at <= end}
+    tick = rt.step_grid_from(T0)
+    while tick <= end:
+        looks.add(tick)
+        tick += STEP
+    live = rt.RoomTracker()
+    live.configure([PIR], [rt.KIND_PIR], rt.GROUP_PASSAGEWAY)
+    for now in sorted(looks):
+        live.observe(
+            now,
+            channel_on={PIR: motion(now)},
+            doors_open=False,
+            neighbour_present={"Living": living(now)},
+            night=False,
+        )
+    pir = Series.from_changes(_changes(motion, end))
+    rebuilt = replay(
+        RoomInputs(
+            channels=[PIR],
+            kinds=[rt.KIND_PIR],
+            group=rt.GROUP_PASSAGEWAY,
+            channel_on={PIR: pir},
+            motion=[pir],
+            doors=[Series.from_changes([(T0, "off")])],
+            neighbours={"Living": [Series.from_changes(_changes(living, end))]},
+        ),
+        T0,
+        end,
+        doors_open=_doors_open,
+        sleep_start=None,
+        sleep_end=None,
+    )
+    edges = rebuilt.state.history.steps(1, None, None).edge
+    assert edges.tolist() == live.state.history.steps(1, None, None).edge.tolist()
+    # The living room coming on, then the two crossings while it is on.
+    assert np.flatnonzero(edges).size == 3

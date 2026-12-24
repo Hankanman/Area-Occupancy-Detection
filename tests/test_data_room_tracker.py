@@ -1232,6 +1232,79 @@ class TestNoDoorOnset:
         assert edges[-1] == 1
 
 
+class TestPassagewayArrival:
+    """#1070: a hallway's own door isn't how most people come in.
+
+    Its sensor is often on the front door, and people walk in from rooms
+    whose sensors were on already, so neither a door nor a neighbour gives
+    a cue.
+    """
+
+    @staticmethod
+    def _edge(group: str, *, hall: bool, quiet: float = 5) -> int:
+        """The edge at motion after a quiet spell beside a steady neighbour."""
+        room = Room(group)
+        room.quiet(5, hall=hall)
+        room.step(pir=True, hall=hall)
+        room.quiet(quiet, hall=hall)
+        room.step(pir=True, hall=hall)
+        return room.tracker.state.history.steps(1, None, None).edge.tolist()[-1]
+
+    def test_an_onset_beside_an_active_neighbour_is_an_edge(self) -> None:
+        assert self._edge(rt.GROUP_PASSAGEWAY, hall=True) == 1
+
+    def test_motion_with_nobody_next_door_stays_suspect(self) -> None:
+        assert self._edge(rt.GROUP_PASSAGEWAY, hall=False) == 0
+
+    def test_a_short_pause_is_not_a_new_arrival(self) -> None:
+        assert self._edge(rt.GROUP_PASSAGEWAY, hall=True, quiet=0.5) == 0
+
+    @pytest.mark.parametrize(
+        "group", [rt.GROUP_SLEEPING, rt.GROUP_BATHROOM, rt.GROUP_OTHER]
+    )
+    def test_other_rooms_still_need_their_door(self, group: str) -> None:
+        assert self._edge(group, hall=True) == 0
+
+    def test_an_unreadable_neighbour_is_not_an_active_one(self) -> None:
+        tracker = rt.RoomTracker()
+        tracker.configure([PIR], [rt.KIND_PIR], rt.GROUP_PASSAGEWAY)
+        for i in range(31):
+            tracker.observe(
+                T0 + timedelta(seconds=i * STEP),
+                channel_on={PIR: i == 30},
+                doors_open=False,
+                neighbour_present={"Living": None},
+                night=False,
+            )
+        assert tracker.state.history.steps(1, None, None).edge.tolist()[-1] == 0
+
+    def test_a_look_within_the_step_counts_too(self) -> None:
+        # Live, the sensor coming on refreshes the coordinator mid-step.
+        room = Room(rt.GROUP_PASSAGEWAY)
+        room.quiet(5, hall=True)
+        room.tracker.observe(
+            T0 + timedelta(seconds=(room.t - 1) * STEP + 3),
+            channel_on={PIR: True},
+            doors_open=False,
+            neighbour_present={"Hall": True},
+            night=False,
+        )
+        assert room.tracker.state.history.steps(1, None, None).edge.tolist()[-1] == 1
+
+    def test_a_hallway_that_learned_phantoms_switches_on(self) -> None:
+        # Fitted as the reported hallway was: with no cue, motion there is a
+        # phantom several times more often than an arrival.
+        room = Room(rt.GROUP_PASSAGEWAY)
+        params = room.tracker.defaults.copy()
+        for key in (0, 1):
+            params.transitions[key, rt.EMPTY] = [0.001, 0.0, 0.991, 0.008]
+        params.emissions[0][rt.PHANTOM, :, 0] = 0.5
+        room.tracker.state.params = params
+        room.quiet(10, hall=True)
+        assert room.step(pir=True, hall=True) > 0.5
+        assert room.tracker.belief[rt.PHANTOM] < 0.5
+
+
 class TestTiePhantom:
     """#777: a presence channel is no evidence for a phantom."""
 

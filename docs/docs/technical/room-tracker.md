@@ -161,6 +161,26 @@ came on, within the last 120 s; or the room went quiet within the last
 if the room's own sensors were active within the last 120 s (the *gate*):
 leaving means moving to the door. Transitions are keyed by (signal, night).
 
+**Arrivals nothing else shows (#777, #1070):** without a signal, a motion
+sensor coming on is mostly explained as a phantom. In two cases the room's own
+motion sensors coming on after 60 s of quiet count as such an edge too:
+
+- the room has no door sensor, so nothing else can say someone came in;
+- the room is a passageway with a door sensor, and an adjacent room is active
+  at that moment. A hallway's sensor is often on the front door, while most
+  people walk in from a room whose sensors were already on, so nothing newly
+  comes on. This needs the hallway's adjacent areas to be set.
+
+In any other room with a door sensor, motion with neither the door nor a
+neighbour behind it stays suspect. The edge is stored in the history, so the
+daily fit and the live step see the same one, and a backfill applies the same
+rule. Steps recorded before #1070 keep the edges they were saved with and age
+out within 14 days.
+
+This makes the arrival more likely, not certain. A hallway is often empty
+again within seconds, so with a high threshold (90%) it may still not switch
+on, especially where its motion sensor resets quickly.
+
 **Structural constraints** (fixed in the fit):
 
 - nobody arrives already still: P(empty → still), P(phantom → still) ≈ 0;
