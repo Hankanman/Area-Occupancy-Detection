@@ -173,9 +173,16 @@ motion sensors coming on after 60 s of quiet count as such an edge too:
 
 In any other room with a door sensor, motion with neither the door nor a
 neighbour behind it stays suspect. The edge is stored in the history, so the
-daily fit and the live step see the same one, and a backfill applies the same
-rule. Steps recorded before #1070 keep the edges they were saved with and age
+daily fit and the live step see the same one. A backfill applies the same rule
+to the raw history, but reads neighbours once per step, so it can differ where
+a neighbour goes quiet within seconds of the arrival, or is stuck on. Steps recorded before #1070 keep the edges they were saved with and age
 out within 14 days.
+
+A pet or a flickering motion sensor counts as an arrival too, for as long as
+the rule applies: always in a room with no door sensor, and in a passageway
+while an adjacent room is active (a television left on is enough). In simulated
+homes, a false pulse every 15 to 60 minutes added roughly 20 to 90 minutes a
+day of false occupancy.
 
 This makes the arrival more likely, not certain. A hallway is often empty
 again within seconds, so with a high threshold (90%) it may still not switch
