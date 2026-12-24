@@ -212,17 +212,17 @@ async def test_switching_leaves_aods_own_plan_alone(
     own = json.dumps((await send())["result"]["building"])
     _write(storage, NEONPLAN, neonplan_store())
     _write(storage, NEXTFLOOR, nextfloor_store())
-    nextfloor = set_up(hass, NEXTFLOOR)
-    assert await _source(send) == "nextfloor"
+    neonplan = set_up(hass, NEONPLAN)
+    assert await _source(send) == "neonplan"
     refused = (await _outline(send, coordinator))["error"]
     assert refused == {
         "code": "read_only",
-        "message": "The floor plan comes from NextFloor",
+        "message": "The floor plan comes from NeonPlan 3D",
     }
-    # Both: NeonPlan's.
-    neonplan = set_up(hass, NEONPLAN)
-    assert await _source(send) == "neonplan"
-    assert "NeonPlan 3D" in (await _outline(send, coordinator))["error"]["message"]
+    # Both: NextFloor's.
+    nextfloor = set_up(hass, NEXTFLOOR)
+    assert await _source(send) == "nextfloor"
+    assert "NextFloor" in (await _outline(send, coordinator))["error"]["message"]
     # Its file empty, unreadable or gone: the other's, and why.
     for broken, reason in (
         (neonplan_store(floors=[]), "empty"),
@@ -230,12 +230,12 @@ async def test_switching_leaves_aods_own_plan_alone(
         (None, None),
     ):
         if broken is None:
-            (storage / NEONPLAN.store_key).unlink()
+            (storage / NEXTFLOOR.store_key).unlink()
         else:
-            _write(storage, NEONPLAN, broken)
+            _write(storage, NEXTFLOOR, broken)
         result = (await send())["result"]
-        assert result["source"] == "nextfloor"
-        assert result.get("neonplan_reason") == reason
+        assert result["source"] == "neonplan"
+        assert result.get("nextfloor_reason") == reason
     # Both gone: AOD's own, as it was, and editable.
     for entry in (neonplan, nextfloor):
         assert await hass.config_entries.async_remove(entry.entry_id)
@@ -245,10 +245,10 @@ async def test_switching_leaves_aods_own_plan_alone(
         "code"
     ] != "read_only"
     # And back.
-    set_up(hass, NEXTFLOOR)
-    assert await _source(send) == "nextfloor"
+    set_up(hass, NEONPLAN)
+    assert await _source(send) == "neonplan"
     # Neither tool's file was written.
-    assert json.loads((storage / NEXTFLOOR.store_key).read_text()) == nextfloor_store()
+    assert json.loads((storage / NEONPLAN.store_key).read_text()) == neonplan_store()
 
 
 async def test_a_nextfloor_plan_and_its_differences(

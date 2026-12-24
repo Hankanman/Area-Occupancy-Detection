@@ -74,9 +74,11 @@ A floor with no rooms on the plan yet is listed beside the plan, so you can star
 
 Read [what's private](#whats-private) before you upload one. While a picture is showing, administrators see the plan as it is rather than the sketch. Pictures are for AOD's own plan, not one from NeonPlan 3D or NextFloor.
 
-### 3. Your plan from NeonPlan 3D or NextFloor
+### 3. Your plan from NextFloor or NeonPlan 3D
 
-If you have drawn your home in [NeonPlan 3D](https://github.com/Mastershort/neonplan3d) or [NextFloor](https://github.com/therealMRBK/NextFloor) on the same Home Assistant, and given its rooms their areas, there is nothing to set up. The tab draws that plan as it is: rooms, walls, doors, windows and the devices you placed there, to scale.
+If you haven't drawn your home yet, we recommend [NextFloor](https://github.com/therealMRBK/NextFloor): it is free and open source, sensor models included. [NeonPlan 3D](https://github.com/Mastershort/neonplan3d), which it grew out of, works too.
+
+Once you have drawn your home in either on the same Home Assistant, and given its rooms their areas, there is nothing to set up. The tab draws that plan as it is: rooms, walls, doors, windows and the devices you placed there, to scale.
 
 #### Models linked to an entity
 
@@ -98,7 +100,7 @@ A NextFloor *layer* without rooms (all the trees, say) isn't shown as a floor. I
 
 Outdoor areas are coloured by what that plan says they are: green for a lawn, grey for a driveway, cream for a terrace, path or balcony, brown for a flowerbed and blue for a pool. Each shows the name you gave it there, so a patio and a flowerbed that share your Garden area can be told apart. Outdoor areas without a Home Assistant area aren't drawn.
 
-AOD reads that plan and **never changes it**. Change it where you drew it, and the tab shows the change the next time you open it. While it is shown there is no **Edit plan** or **Place devices**. If both have a plan, NeonPlan's is shown.
+AOD reads that plan and **never changes it**. Change it where you drew it, and the tab shows the change the next time you open it. While it is shown there is no **Edit plan** or **Place devices**. If both have a plan, NextFloor's is shown.
 
 The other tool's plan is used only while its integration is set up and not disabled. Once neither NeonPlan nor NextFloor is set up with a plan, the tab goes back to AOD's own plan (or the sketch), which you can edit, even though a removed tool's saved file is still there. Add the tool again and its plan is shown again; the one you drew in AOD is kept. Nothing is copied from one to the other.
 

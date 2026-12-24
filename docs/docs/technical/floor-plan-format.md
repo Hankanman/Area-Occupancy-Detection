@@ -2,7 +2,7 @@
 
 This page is for people reading the data. To draw and use a plan, see the [Floor Plan guide](../features/floor-plan.md).
 
-AOD keeps the home's floor plan in the same layout as [NeonPlan 3D](https://github.com/Mastershort/neonplan3d), the most-used floor plan for Home Assistant. It uses a subset of NeonPlan's building format, with the same names and conventions:
+AOD keeps the home's floor plan in the same layout as [NeonPlan 3D](https://github.com/Mastershort/neonplan3d), the most-used floor plan for Home Assistant, and its free fork [NextFloor](https://github.com/therealMRBK/NextFloor). It uses a subset of NeonPlan's building format, with the same names and conventions:
 
 - **A plan drawn in NeonPlan or NextFloor** is used as it is, with nothing to convert (#965).
 - **The format is proven** in thousands of homes.
@@ -20,7 +20,7 @@ When NeonPlan 3D, or its fork [NextFloor](https://github.com/therealMRBK/NextFlo
 
 - A tool is set up when its integration has a config entry you haven't disabled. One that is still starting, or failing and retrying, counts. A file left behind by a removed integration doesn't.
 - Its plan is used when the file has versions AOD knows (Store version 1, any minor version; building version 1) and at least one room.
-- With a usable plan in each, NeonPlan's is used.
+- With a usable plan in each, NextFloor's is used.
 - Otherwise AOD uses its own plan. The page is told why when a set-up tool's file exists but can't be used (`malformed`, `unknown_version` or `empty`).
 - While another tool's plan is the source, AOD's own editor doesn't save: the plan is edited in that tool. AOD's own plan is kept as it was.
 - All of them go through the same cleaning, so a damaged room is dropped rather than failing the page, and the home's location is never sent to it.

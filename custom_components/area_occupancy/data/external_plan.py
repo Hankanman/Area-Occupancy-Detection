@@ -78,8 +78,9 @@ class Tool:
 
 NEONPLAN: Final = Tool("neonplan", "neonplan3d", "NeonPlan 3D", True)
 NEXTFLOOR: Final = Tool("nextfloor", "nextfloor", "NextFloor", False)
-# Best first: with a plan in each, the first one's is drawn.
-TOOLS: Final = (NEONPLAN, NEXTFLOOR)
+# With a plan in each, the first one's is drawn: NextFloor, the one AOD
+# recommends, as all of it is free, sensor models included (#1110).
+TOOLS: Final = (NEXTFLOOR, NEONPLAN)
 
 # Why a tool's file isn't the source, when it isn't.
 type PlanReason = Literal["missing", "malformed", "unknown_version", "empty"]
