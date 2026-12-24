@@ -27,7 +27,7 @@ from homeassistant.setup import async_setup_component
 
 from .test_data_bermuda import add_device
 from .test_panel_external_plan import _write, set_up, storage  # noqa: F401 (pytest fixtures)
-from .test_panel_receivers import _proxy
+from .test_panel_receivers import _distance, _proxy
 
 INSTALLED = "custom_components.area_occupancy.panel_bermuda.async_get_custom_components"
 
@@ -296,6 +296,86 @@ async def test_a_home_part_way_through(
     }
     # Nothing was changed by asking.
     assert before == (dict(entry.options), er.async_get(hass).entities.data.copy())
+
+
+def _upstairs(plan: dict[str, Any], area_id: str, placed: list[str]) -> None:
+    """Give the plan a second floor, of one room with these on it."""
+    floor = _plan([area_id], placed)["data"]["building"]["floors"][0]
+    floor |= {"id": "og", "name": "First", "elevation": 2.6}
+    floor["rooms"][0]["id"] = "r_up"
+    plan["data"]["building"]["floors"].append(floor)
+
+
+@pytest.mark.parametrize(
+    ("heard", "found", "off"),
+    [
+        # Two on one floor and one on the other are no floor's three.
+        ((0, 1, 3), 2, ()),
+        # Both floors can give a position: each needs its own turned on.
+        ((0, 1, 2, 3, 4, 5), 3, (0, 1, 2, 3, 4, 5)),
+        # Only downstairs can, so upstairs' sensors aren't asked for.
+        ((0, 1, 2, 3), 3, (0, 1, 2)),
+    ],
+)
+async def test_distance_sensors_count_floor_by_floor(
+    ask: Any,
+    hass: HomeAssistant,
+    coordinator: AreaOccupancyCoordinator,
+    storage: Path,  # noqa: F811
+    heard: tuple[int, ...],
+    found: int,
+    off: tuple[int, ...],
+) -> None:
+    areas = ar.async_get(hass)
+    down, up = areas.async_create("Hall").id, areas.async_create("Landing").id
+    proxies = [
+        _proxy(hass, f"Proxy {n}", f"aa:bb:cc:11:22:{n}0")[0].id for n in range(6)
+    ]
+    watch, _, _ = add_device(hass, "w", "Sam's watch", area=down)
+    for n in heard:
+        _ = er.async_get(hass).async_get_or_create(
+            "sensor",
+            "bermuda",
+            f"w_aa:bb:cc:11:22:{n}0_range",
+            device_id=watch.id,
+            disabled_by=er.RegistryEntryDisabler.INTEGRATION,
+            suggested_object_id=f"distance_{n}",
+        )
+    # Another device's sensors make all six receivers known to Bermuda.
+    for n in range(6):
+        _distance(hass, f"x_aa:bb:cc:11:22:{n}0_range")
+    _ = _bermuda(hass, state=ConfigEntryState.LOADED)
+    set_up(hass, NEXTFLOOR)
+    plan = _plan([down], proxies[:3])
+    _upstairs(plan, up, proxies[3:])
+    _write(storage, NEXTFLOOR, plan)
+    coordinator.config_entry.options = {"carried_devices": [watch.id]}
+
+    result = (await ask())["result"]
+
+    (row,) = result["distances"]["devices"]
+    assert row["found"] == found
+    assert [s["entity_id"] for s in row["off"]] == [f"sensor.distance_{n}" for n in off]
+    assert result["steps"]["distances"] == "todo"
+
+
+async def test_scanners_bermuda_names_no_sensor_for_give_no_position(
+    ask: Any,
+    hass: HomeAssistant,
+    storage: Path,  # noqa: F811
+) -> None:
+    """The floor plan counts Bermuda's receivers only; so does the guide."""
+    area_id = ar.async_get(hass).async_create("Hall").id
+    made = [_proxy(hass, f"Proxy {n}", f"aa:bb:cc:11:22:{n}0") for n in range(3)]
+    scanners = [Mock(source=f"AA:BB:CC:11:22:{n}2") for n in range(3)]
+    fake = Mock(async_current_scanners=Mock(return_value=scanners))
+    hass.config.components.add("bluetooth")
+    set_up(hass, NEXTFLOOR)
+    _write(storage, NEXTFLOOR, _plan([area_id], [proxy.id for proxy, _ in made]))
+    with patch.object(components, "bluetooth", fake, create=True):
+        result = (await ask())["result"]
+    assert [r["on_plan"] for r in result["receivers"]] == [True] * 3
+    assert result["distances"]["receivers"] == []
 
 
 async def test_a_floor_with_no_receiver_on_aods_own_plan(

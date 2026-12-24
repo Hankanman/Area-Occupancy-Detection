@@ -335,6 +335,19 @@ def placed_receivers(
             yield placement, receiver
 
 
+def receivers_by_floor(
+    placements: Iterable[dict[str, Any]],
+    receivers: Container[str],
+    shadows: Mapping[str, str],
+    source: str,
+) -> dict[str, set[str]]:
+    """The receivers of each floor with enough placed to give a position."""
+    floors: dict[str, set[str]] = {}
+    for placement, receiver in placed_receivers(placements, receivers, shadows, source):
+        floors.setdefault(placement["floor_id"], set()).add(receiver)
+    return {f: found for f, found in floors.items() if len(found) >= MIN_RECEIVERS}
+
+
 def wanted_receivers(
     placements: Iterable[dict[str, Any]],
     receivers: Container[str],
@@ -345,9 +358,5 @@ def wanted_receivers(
 
     Those on a floor with enough of them placed; empty when no floor has.
     """
-    floors: dict[str, set[str]] = {}
-    for placement, receiver in placed_receivers(placements, receivers, shadows, source):
-        floors.setdefault(placement["floor_id"], set()).add(receiver)
-    return set[str]().union(
-        *(found for found in floors.values() if len(found) >= MIN_RECEIVERS)
-    )
+    floors = receivers_by_floor(placements, receivers, shadows, source)
+    return set[str]().union(*floors.values())

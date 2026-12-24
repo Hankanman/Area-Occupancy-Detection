@@ -32,9 +32,10 @@ from .data.bermuda import (
     placed_receivers,
     receiver_area,
     receiver_at,
-    wanted_receivers,
+    receivers_by_floor,
 )
 from .data.bermuda_setup import bermuda_steps
+from .data.plan_position import MIN_RECEIVERS
 from .panel_devices import Registry, placements_view
 from .panel_floor_plan import async_load_plans, receiver_problem
 from .panel_house import carried_rows
@@ -179,9 +180,14 @@ def _distance_rows(
     hass: HomeAssistant,
     registry: Registry,
     devices: list[dict[str, Any]],
-    wanted: set[str],
+    floors: Iterable[set[str]],
 ) -> list[dict[str, Any]]:
-    """For each carried device, its distance sensors for the ``wanted`` receivers."""
+    """For each carried device, its distance sensors on the ``floors``.
+
+    A position comes from one floor's receivers, so ``found`` is the best
+    floor's count, and ``off`` holds only sensors of floors that can reach
+    ``MIN_RECEIVERS``.
+    """
     rows: list[dict[str, Any]] = []
     for device in devices:
         if not device["ticked"] or device["status"] == "missing":
@@ -189,21 +195,26 @@ def _distance_rows(
         sensors = distance_sensors(
             hass, device["device_id"], registry.proxies, registry.shadows
         )
-        mine = {r: entry for r, entry in sensors.items() if r in wanted}
+        per_floor = [sensors.keys() & floor for floor in floors]
+        useful = set[str]().union(
+            *(mine for mine in per_floor if len(mine) >= MIN_RECEIVERS)
+        )
         off = [
             {
-                "entity_id": entry.entity_id,
+                "entity_id": sensors[receiver].entity_id,
                 "receiver": receiver,
                 # Named as its device page names it.
-                "name": entry.name or entry.original_name or entry.entity_id,
+                "name": sensors[receiver].name
+                or sensors[receiver].original_name
+                or sensors[receiver].entity_id,
             }
-            for receiver, entry in mine.items()
-            if entry.disabled
+            for receiver in useful
+            if sensors[receiver].disabled
         ]
         rows.append(
             {
                 "device_id": device["device_id"],
-                "found": len(mine),
+                "found": max(map(len, per_floor), default=0),
                 "off": sorted(off, key=lambda sensor: sensor["entity_id"]),
             }
         )
@@ -231,10 +242,12 @@ async def bermuda_setup(hass: HomeAssistant, ticked: list[str]) -> dict[str, Any
     )
     receivers = _receiver_rows(hass, registry, placements, source)
     devices = _device_rows(hass, ticked)
-    wanted = wanted_receivers(
-        placements, {r["device_id"] for r in receivers}, registry.shadows, source
-    )
-    distances = _distance_rows(hass, registry, devices, wanted)
+    # Bermuda's alone, as the floor plan counts them: a scanner it names no
+    # sensor for can't help with a position.
+    known = {r["device_id"] for r in receivers if "bermuda" in r["known_from"]}
+    floors = receivers_by_floor(placements, known, registry.shadows, source)
+    wanted = set[str]().union(*floors.values())
+    distances = _distance_rows(hass, registry, devices, floors.values())
     return {
         "bermuda": {"state": state, "entry_id": entry_id},
         "bluetooth": "bluetooth" in hass.config.components,
