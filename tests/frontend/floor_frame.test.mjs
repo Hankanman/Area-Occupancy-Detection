@@ -278,6 +278,25 @@ test("the sketch's words are never under size either, and the figure goes first"
   assert.equal(state.hidden, true);
 });
 
+test("a card too narrow for its top line drops the icon, then the figure (#1102)", () => {
+  const drawn = (width) => {
+    const piece = (w) => ({ hidden: false, scrollWidth: w, clientWidth: w });
+    const [name, pct, mark] = [piece(60), piece(26), piece(18)];
+    const top = {
+      clientWidth: width,
+      get scrollWidth() {
+        return [name, pct, mark].reduce((sum, n) => sum + (n.hidden ? 0 : n.scrollWidth), 0);
+      },
+    };
+    const tile = { scrollHeight: 50, clientHeight: 60, querySelector: (s) => ({ ".name": name, ".pct": pct, ".top > ha-icon": mark, ".top": top })[s] };
+    layoutTiles({ shadowRoot: { querySelectorAll: () => [tile] } });
+    return [name.hidden, pct.hidden, mark.hidden];
+  };
+  assert.deepEqual(drawn(104), [false, false, false]);
+  assert.deepEqual(drawn(90), [false, false, true]);
+  assert.deepEqual(drawn(70), [false, true, true]);
+});
+
 // --- Items 3 and 4: what appears is seen, and drawing has room ---
 
 test("a refusal's reason stays at the top of what's picked, in view", () => {

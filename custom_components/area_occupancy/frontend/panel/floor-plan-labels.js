@@ -248,7 +248,10 @@ export function layoutTiles(el) {
     for (const node of extras) node.hidden = false;
     if (name) name.hidden = false;
     if (state && (state.scrollWidth > state.clientWidth || tile.scrollHeight > tile.clientHeight + 2)) state.hidden = true;
-    for (const node of [mark, pct]) if (node && name && name.scrollWidth > name.clientWidth) node.hidden = true;
+    // The name keeps its width, so a line too long for the tile shows on the line.
+    const top = tile.querySelector(".top");
+    const over = () => [name, top].some((n) => n && n.scrollWidth > n.clientWidth);
+    for (const node of [mark, pct]) if (node && name && over()) node.hidden = true;
     // Cut to nothing that can be read: the colour says it, the label stays.
     if (tight(el) && name && name.scrollWidth > name.clientWidth && (name.clientWidth < 3 * 9 * (Number(tile.closest(".plan")?.style.getPropertyValue("--unzoom")) || 1) || tile.scrollHeight > tile.clientHeight + 2)) name.hidden = true;
     fitStairs(tile);
