@@ -135,7 +135,9 @@ test("placement depends on whose plan is drawn", () => {
     assert.doesNotMatch(at(source), /data-place/);
   }
   assert.match(at("none"), /We recommend <strong>NextFloor[\s\S]*works-well-with\/#nextfloor-or-neonplan-3d/);
-  assert.match(at("none"), /data-plan /);
+  // No drawn plan is no bar to placing: there's the page's own layout.
+  assert.match(at("none"), /<ha-button[^>]* data-place/);
+  assert.doesNotMatch(at("none"), /add your rooms/);
 });
 
 test("an unplaced proxy is optional once enough are placed", () => {
@@ -222,11 +224,60 @@ test("Place devices and Done hand back to the page", async () => {
   await press(el, "[data-place]");
   el._go(5);
   await press(el, "[data-next]");
-  assert.deepEqual(el.sent, [["setup-place", { devices: true }], ["setup-close", null]]);
+  assert.deepEqual(el.sent, [["setup-place", null], ["setup-close", null]]);
 });
 
 test("another tool's plan note offers the guide only when it has something to say", () => {
   const note = receiverNote({ placements: [], receivers: [{ device_id: "p", name: "Hall" }] });
   assert.match(note, /<ha-button[^>]* data-bermuda>Set up Bermuda/);
   assert.equal(receiverNote({ placements: [], receivers: [] }), "");
+});
+
+test("a placed scanner Bermuda doesn't know says why it doesn't count", () => {
+  const receivers = [{ ...DATA.receivers[0], known_from: ["bluetooth"] }];
+  assert.match(html("placement", { receivers }), /doesn(&#39;|')t count until Bermuda knows it/);
+  assert.doesNotMatch(html("placement"), /count until/);
+});
+
+/** The People step with a tick changed, ready to save. */
+const ticked = async (step = 3) => {
+  const el = guide([]);
+  await el.open(el._hass);
+  el._go(step);
+  el._onChange({ target: { dataset: { carried: "t" }, checked: true } });
+  return el;
+};
+const body = (el) => el.shadowRoot.querySelector(".body");
+
+test("the step takes no ticks until what was saved is read back", async () => {
+  const el = await ticked();
+  const seen = [];
+  el._hass.callWS = async () => {
+    seen.push(body(el).inert);
+    return structuredClone(DATA);
+  };
+  await press(el, "[data-next]");
+  assert.deepEqual(seen, [true, true]);
+  assert.equal(body(el).inert, false);
+});
+
+test("a save or a read that fails leaves the step usable", async () => {
+  for (const failing of ["area_occupancy/house/save", "area_occupancy/bermuda_setup"]) {
+    const el = await ticked();
+    el._hass.callWS = async ({ type }) => {
+      if (type === failing) throw new Error("no");
+      return structuredClone(DATA);
+    };
+    await press(el, "[data-next]");
+    assert.equal(body(el).inert, false);
+    assert.equal(el._busy, false);
+  }
+});
+
+test("saving on the last step closes the guide", async () => {
+  const el = await ticked(5);
+  assert.equal(el.shadowRoot.querySelector("[data-next]").textContent, "Save and close");
+  await press(el, "[data-next]");
+  assert.deepEqual(el.sent, [["setup-close", null]]);
+  assert.equal(el._current, 5);
 });

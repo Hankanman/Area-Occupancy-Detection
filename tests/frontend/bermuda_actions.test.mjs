@@ -257,3 +257,25 @@ test("the button turns on what the step lists", async () => {
   assert.equal(hass.calls.filter(([, type]) => type === "config/entity_registry/update").length, 1);
   assert.match(body(guide), /Turned on 1 sensor/);
 });
+
+test("the chooser's save keeps the step inert until it's read back", async () => {
+  for (const button of ["[data-save]", "[data-next]"]) {
+    const { guide, hass } = await opened();
+    await press(guide, "[data-choose]");
+    guide._onChange({ target: { dataset: { choice: "AA:02" }, checked: true } });
+    const step = guide.shadowRoot.querySelector(".body");
+    const read = hass.callWS;
+    let during;
+    hass.callWS = (message) => {
+      during = step.inert;
+      return read(message);
+    };
+    let focused = 0;
+    step.focus = () => !step.inert && focused++; // as a browser does
+    guide.shadowRoot.activeElement = null;
+    await press(guide, button);
+    assert.deepEqual([during, step.inert], [true, false]);
+    // Inert takes the focus in a browser: it goes back to the step after.
+    assert.ok(focused > 0);
+  }
+});

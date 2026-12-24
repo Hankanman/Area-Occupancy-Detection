@@ -981,7 +981,7 @@ class AreaOccupancyPanel extends HTMLElement {
 
   /**
    * The step-by-step Bermuda setup (#1109). Closing it goes back to
-   * ``opener``, the button it was opened from.
+   * ``opener``: the button it was opened from, or the device tray.
    */
   _openBermuda(opener = "[data-house]") {
     if (this._sheet?.isConnected) return;
@@ -996,11 +996,12 @@ class AreaOccupancyPanel extends HTMLElement {
       // Its ticks may have been saved.
       this._fetchHome();
       this._refreshPlan();
-      this._body.querySelector(opener)?.focus();
+      if (typeof opener === "string") this._body.querySelector(opener)?.focus();
+      else opener.focusBermuda();
     });
-    guide.addEventListener("setup-place", (e) => {
+    guide.addEventListener("setup-place", () => {
       close();
-      this._showPlan(e.detail.devices);
+      this._showPlan();
     });
     this.shadowRoot.append(guide);
     this._appBar.inert = true;
@@ -1008,12 +1009,12 @@ class AreaOccupancyPanel extends HTMLElement {
     guide.open(this._hass);
   }
 
-  /** Go to the floor plan, with **Place devices** open where asked. */
-  async _showPlan(devices) {
+  /** Go to the floor plan, with **Place devices** open. */
+  async _showPlan() {
     this._showTab("plan");
     await this._fetchPlan();
     const state = this._plan;
-    if (!devices || state.devices || !state.data) return;
+    if (state.devices || !state.data) return;
     state.outlines = false;
     await this._toggleOutlines("devices");
   }
@@ -1317,7 +1318,7 @@ class AreaOccupancyPanel extends HTMLElement {
     );
     this._content.addEventListener("click", (event) => this._onClick(event));
     // From the tray, whose buttons are out of reach of the handler above.
-    this._content.addEventListener("aod-bermuda", () => this._openBermuda());
+    this._content.addEventListener("aod-bermuda", (event) => this._openBermuda(event.composedPath()[0]));
     // On the whole page, ahead of the tabs: a click there closes a help too.
     this.shadowRoot.addEventListener?.("click", (event) => this._closeHelp(event), true);
     // So does focus moving on from inside it. Its own text takes no focus

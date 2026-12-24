@@ -36,8 +36,8 @@ def bermuda_steps(
 
     Args:
         bermuda: Bermuda's state; only ``ready`` counts.
-        receivers: Rows with ``area_id``, ``on_plan``, ``floor_id`` and
-            ``problem``.
+        receivers: Rows with ``area_id``, ``known_from``, ``on_plan``,
+            ``floor_id`` and ``problem``.
         devices: Rows with ``status`` and ``ticked``.
         plan: The plan's source, ``none`` without a room to place in.
         distances: A row per ticked device: sensors ``found`` and those ``off``.
@@ -46,7 +46,12 @@ def bermuda_steps(
     ready = bermuda == "ready"
     tracked = [d for d in devices if d["status"] != "missing"]
     carried = any(d["ticked"] for d in tracked)
-    placed = Counter(r["floor_id"] for r in receivers if r["on_plan"])
+    # Positions use Bermuda's receivers alone, not every scanner listening.
+    placed = Counter(
+        r["floor_id"]
+        for r in receivers
+        if r["on_plan"] and "bermuda" in r["known_from"]
+    )
     return {
         "bermuda": _status(ready, False),
         # Proxies can be set up before Bermuda is.
