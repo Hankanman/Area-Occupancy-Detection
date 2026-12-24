@@ -161,7 +161,8 @@ STUCK_DAYS_TO_DISENGAGE = 2
 MAX_GAP_SECONDS = 60.0
 #: In a room with no door sensor, its motion sensors coming on after this
 #: long quiet count as an edge (#777): nothing else can say someone came in,
-#: and without a cue an arrival is explained as a phantom.
+#: and without a cue an arrival is explained as a phantom. It counts in a
+#: passageway with a door sensor too, while an adjacent room is active (#1070).
 ONSET_QUIET_SECONDS = 60.0
 _ONSET_QUIET_STEPS = round(ONSET_QUIET_SECONDS / STEP_SECONDS)
 #: A sensor that can't be read, but was on this recently, counts as off rather
@@ -371,8 +372,9 @@ class Steps:
 
     Attributes:
         on: ``(channels, T)`` 0/1, each channel's state.
-        edge: ``(T,)`` a door of the room opened, or an adjacent room's
-            sensors came on, at this step.
+        edge: ``(T,)`` someone may have come or gone at this step: a door of
+            the room opened, an adjacent room's sensors came on, or the
+            room's own onset counted as an arrival (#777, #1070).
         neighbour: ``(T,)`` some adjacent room's sensors are on.
         neighbour_known: ``(T,)`` the adjacent-room activity could be read.
         night: ``(T,)`` the step is in the sleep window.
@@ -1921,7 +1923,8 @@ class RoomTracker:
                 the step is recorded as unseen, not as quiet.
             has_doors: Whether the room has a door sensor. Without one, its
                 motion sensors coming on after ``ONSET_QUIET_SECONDS`` of quiet
-                count as an edge (#777).
+                count as an edge (#777). In a passageway they also do with
+                one, while an adjacent room is active (#1070).
             masked: A channel that is on reads off only because it is held
                 off (media while away, #831). The room isn't seen quiet, so
                 the channel reading on again later isn't an arrival.
@@ -2003,7 +2006,9 @@ class RoomTracker:
             or _rising(
                 doors_open, neighbour_present, self._doors_open, self._neighbours
             )
-            or (not has_doors and self._onset(motion, self._quiet_run))
+            or self._unseen_arrival(
+                motion, self._quiet_run, has_doors, neighbour_present
+            )
         )
         self._has_doors = has_doors
         # A held-off channel means the room wasn't quiet: a later look in
@@ -2066,6 +2071,28 @@ class RoomTracker:
         """Whether ``on`` starts activity after ``ONSET_QUIET_SECONDS`` seen quiet."""
         return any(on) and quiet_steps >= _ONSET_QUIET_STEPS
 
+    def _unseen_arrival(
+        self,
+        motion: list[bool],
+        quiet_steps: int,
+        has_doors: bool,
+        neighbour_present: dict[str, bool | None],
+    ) -> bool:
+        """Whether the room's own onset is an arrival no door or neighbour showed.
+
+        Always in a room with no door sensor (#777). With one, a door is how
+        people come in and motion without it is suspect, except in a
+        passageway: a hallway's sensor is often on the front door, while
+        people walk in from rooms that were active already, so none lights
+        up (#1070). There it counts while an adjacent room is active.
+        """
+        if not self._onset(motion, quiet_steps):
+            return False
+        return not has_doors or (
+            self.state.group == GROUP_PASSAGEWAY
+            and any(present is True for present in neighbour_present.values())
+        )
+
     def _revise(
         self,
         on: list[bool],
@@ -2109,7 +2136,9 @@ class RoomTracker:
         self._edge = (
             self._edge
             or _rising(doors_open, neighbour_present, doors_before, neighbour_baseline)
-            or (not has_doors and self._onset(motion, self._quiet_before))
+            or self._unseen_arrival(
+                motion, self._quiet_before, has_doors, neighbour_present
+            )
         )
         if masked:
             # As in observe: this look's own motion onset still counts, but
