@@ -82,7 +82,7 @@ Once you have drawn your home in either on the same Home Assistant, and given it
 
 #### Models linked to an entity
 
-A sensor put on the plan as a model (from a pack, say) rather than as a device shows too, **once you pick its entity in the tool**. In NextFloor these settings of a model are read:
+A sensor put on the plan as a model rather than as a device shows too, **once you pick its entity in the tool**. AOD has a free [sensor pack](https://github.com/Hankanman/Area-Occupancy-Detection/tree/main/extras/nextfloor) for NextFloor: motion, presence, contact and pressure sensors, Bluetooth proxies and more. In NextFloor these settings of a model are read:
 
 - **State from** (and **Second state**): motion, presence, contact and pressure sensors are linked here.
 - **Device temperature**: a thermometer's sensor, on a model 30 cm or less wide and deep. A fridge's or a 3D printer's temperature reads its inside, not the room, and **Freezer temperature** is never read.
@@ -94,7 +94,7 @@ A field left on *Automatic* is not seen: the tool guesses an entity but saves no
 - **One per device:** a model linked to several entities of one device (a multisensor's motion and temperature) shows one: a camera first, then motion or presence, then door or window, then environment. Links to different devices show each, on the same spot.
 - **One each:** an entity that is also placed as a device is shown where the device is. Several models of one entity (a row of spotlights on one light) show once, at the first.
 - **Which way it faces:** taken from the model only if it is small (30 cm or less wide and deep) and not one that hangs from the ceiling, so a bed or a sofa with an occupancy sensor has no heading. As with devices, a turn of 0 reads as unknown, so a sensor facing straight down the plan has no coverage cone.
-- **Height:** only if you set the model's own height above the floor (**mount height**).
+- **Height:** only if you set the model's own height above the floor (**Height above the floor (m)**).
 
 A NextFloor *layer* without rooms (all the trees, say) isn't shown as a floor. Its devices appear on the floor with the same Home Assistant floor or, if the layer names none, the same elevation. Where no single floor matches, they are left out: give the layer that floor in NextFloor.
 

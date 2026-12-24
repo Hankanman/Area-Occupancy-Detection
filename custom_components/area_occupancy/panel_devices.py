@@ -235,7 +235,7 @@ class Registry:
         ]
         facts = DeviceFacts(
             entities=[(domain, cls) for _, domain, cls in working],
-            radios=radios if entity_id is None else (),
+            radios=radios,
             zigbee_coordinator=coordinator,
             sensing=_sensing(self.hass, working),
         )
