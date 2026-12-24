@@ -41,12 +41,14 @@ Select the model on the plan and choose the entity in the field named below.
 - A model linked with **State from** glows while the entity is on. Pick a colour
   under it to tint the whole model, which is much easier to see on a small
   sensor. A numeric sensor, such as a light level, never glows.
-- The proxies and the hub also have a **Linked entity** field, for a switch (a
-  proxy built into a smart plug, say), and a **Power sensor** field.
+- The proxies and the hub also have a **Device (switch, plug …)** field, for a
+  proxy built into a smart plug, say, and a **Power sensor** field.
 - The bed mat and the seat pad are set to the height of NextFloor's own bed and
-  armchair. Change **mount height** for other furniture.
+  armchair. Change **Height above the floor (m)** for other
+  furniture.
 - "On furniture" models stand on a table, desk, sideboard or worktop under them,
-  and on the floor anywhere else.
+  and on the floor anywhere else. For a shelf, set
+  **Height above the floor (m)** yourself.
 - The thick line on a model in the plan is its front. Turn a corner sensor by
   45° so that its pointed back fits into the corner.
 - The models are drawn about one and a half times life size, so that you can

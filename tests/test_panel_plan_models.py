@@ -418,4 +418,6 @@ def test_a_model_on_a_bluetooth_receiver_is_shown(hass: HomeAssistant) -> None:
     building = parse_plan(raw, NEXTFLOOR).building
     assert building is not None
     view = placements_view(hass, building, source="nextfloor")
-    assert [p["device_id"] for p in view] == [device.id]
+    assert [(p["device_id"], p["kind"]) for p in view] == [
+        (device.id, "bluetooth_proxy")
+    ]
