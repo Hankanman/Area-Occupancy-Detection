@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Iterator, Mapping
 from functools import partial
+from itertools import groupby
 import re
 from typing import Any, Final, final
 
@@ -20,7 +21,13 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from .const import DOMAIN
-from .data.device_kind import RADIO_KINDS, SENSING_DEFAULTS, DeviceFacts, suggest_kind
+from .data.device_kind import (
+    ENVIRONMENT_CLASSES,
+    RADIO_KINDS,
+    SENSING_DEFAULTS,
+    DeviceFacts,
+    suggest_kind,
+)
 from .data.plan_links import dicts
 from .data.plan_placements import number, room_at, text
 from .data.room_tracker import KIND_PRESENCE
@@ -99,6 +106,18 @@ def _entity_kind(
     """The kind of an entity that has no device."""
     sensing = _sensing(hass, [(entity_id, domain, cls)])
     return suggest_kind(DeviceFacts([(domain, cls)], sensing=sensing))
+
+
+# A model's link is shown when it names one of these; a fridge's plug or a
+# car's charger would only crowd the plan. Lowest first: of one model's links
+# to one device, a camera is the one shown, else the first of these.
+_MODEL_CLASSES: Final = (
+    ("binary_sensor", _SENSING | {"moving"}),
+    ("binary_sensor", frozenset({"door", "garage_door", "window", "opening"})),
+    ("sensor", ENVIRONMENT_CLASSES),
+    ("binary_sensor", frozenset({"vibration", "sound"})),
+)
+_MODEL_DOMAINS: Final = frozenset({"light", "media_player"})
 
 
 @final
@@ -222,6 +241,72 @@ class Registry:
         )
         name = public_name(device.name_by_user or device.name, *self.private(device))
         return suggest_kind(facts), sorted(radios), name
+
+    def link_rank(self, entity_id: str) -> int | None:
+        """How telling a model's link is, lowest most, or None not to show it.
+
+        What AOD draws or reads is shown, and so is anything on a Bluetooth
+        receiver, which positions are worked out from.
+        """
+        entry = self.entities.async_get(entity_id)
+        state = self.hass.states.get(entity_id)
+        domain = entity_id.split(".", 1)[0]
+        if domain == "camera":
+            return -1  # over its own motion sensor, which has another view
+        cls: object = None
+        if entry is not None:
+            cls = entry.device_class or entry.original_device_class
+        elif state is not None:
+            cls = state.attributes.get("device_class")
+        for rank, (of, classes) in enumerate(_MODEL_CLASSES):
+            # Another integration's attribute: text or nothing.
+            if domain == of and isinstance(cls, str) and cls in classes:
+                return rank
+        on_receiver = entry is not None and (
+            entry.device_id in self.proxies or entry.device_id in self.shadows
+        )
+        if domain in _MODEL_DOMAINS or on_receiver:
+            return len(_MODEL_CLASSES)
+        return None
+
+    def of_models(self, floors: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Another tool's floors, with its models' links sifted (#1110).
+
+        A model shows one entity of each device it links, the most telling,
+        and an entity is shown at the first model that shows it. A model of
+        two devices shows both on its spot, the sensor last so it is on top.
+        """
+        taken: set[str] = set()
+        result: list[dict[str, Any]] = []
+        for floor in floors:
+            kept: list[dict[str, Any]] = []
+            for model, links in groupby(
+                dicts(floor.get("placements")), lambda item: item.get("from_model")
+            ):
+                if model is None:
+                    kept += links
+                    continue
+                best: dict[str, tuple[int, str, dict[str, Any]]] = {}
+                for item in links:
+                    entity_id = text(item.get("entity_id"))
+                    if entity_id is None or entity_id in taken:
+                        continue
+                    rank = self.link_rank(entity_id)
+                    if rank is None:
+                        if item.get("own_pack") is not True:
+                            continue
+                        rank = len(_MODEL_CLASSES)
+                    entry = self.entities.async_get(entity_id)
+                    device = (entry and entry.device_id) or entity_id
+                    if device not in best or rank < best[device][0]:
+                        best[device] = (rank, entity_id, item)
+                for _, entity_id, item in sorted(
+                    best.values(), key=lambda found: found[0], reverse=True
+                ):
+                    taken.add(entity_id)
+                    kept.append(item)
+            result.append({**floor, "placements": kept})
+        return result
 
     def entity(self, placement: Mapping[str, Any]) -> er.RegistryEntry | None:
         """The placed entity, found by registry id first: it may be renamed."""
@@ -459,7 +544,10 @@ def placements_view(
     registry = Registry(hass)
     view: list[dict[str, Any]] = []
     repeats: dict[str, int] = {}
-    for floor in dicts(building.get("floors")):
+    floors = dicts(building.get("floors"))
+    if external:
+        floors = registry.of_models(floors)
+    for floor in floors:
         rooms = {r["id"]: r for r in dicts(floor.get("rooms"))}
         outlines = {room_id: r["points"] for room_id, r in rooms.items()}
         for item in dicts(floor.get("placements")):
