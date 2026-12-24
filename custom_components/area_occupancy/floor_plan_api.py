@@ -78,7 +78,14 @@ async def async_floor_plan(
             raise UnknownFloor(
                 f"No floor '{floor_id}' on the plan. Its floors: {known}"
             )
-    placements = placements_view(hass, {**building, "floors": floors}, source=source)
+    # The whole plan's, then those floors': which model shows an entity (#1110)
+    # is decided across floors.
+    wanted = {floor["id"] for floor in floors}
+    placements = [
+        placement
+        for placement in placements_view(hass, building, source=source)
+        if placement["floor_id"] in wanted
+    ]
     document = plan_document(building, floors, placements, source=source)
     document["revision"] = external.revision
     # Why a set-up tool's file that is there isn't the source.

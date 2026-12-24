@@ -80,12 +80,19 @@ If you have drawn your home in [NeonPlan 3D](https://github.com/Mastershort/neon
 
 #### Models linked to an entity
 
-A sensor put on the plan as a model (from a pack, say) rather than as a device shows too, **once you pick its entity in the tool** (the *entity* field of the model's settings). Left on *Automatic*, the tool guesses an entity but saves nothing, so AOD can't see it. *No entity* is left out as well.
+A sensor put on the plan as a model (from a pack, say) rather than as a device shows too, **once you pick its entity in the tool**. In NextFloor these settings of a model are read:
 
-- **What shows:** motion, occupancy, presence, vibration, sound, door, window and opening sensors, cameras, lights, media players, environment sensors (temperature, humidity, illuminance, air quality, pressure), and anything on a Bluetooth proxy. A fridge linked to its plug or a car to its charger stays furniture.
+- **State from** (and **Second state**): motion, presence, contact and pressure sensors are linked here.
+- **Device temperature**: a thermometer's sensor, on a model 30 cm or less wide and deep. A fridge's or a 3D printer's temperature reads its inside, not the room, and **Freezer temperature** is never read.
+- The model's main entity field (**Light or switch**, **TV**, **Device** and so on).
+
+A field left on *Automatic* is not seen: the tool guesses an entity but saves nothing. *No entity* is left out as well.
+
+- **What shows:** motion, occupancy, presence, vibration, sound, door, window and opening sensors, cameras, lights, media players, environment sensors (temperature, humidity, illuminance, air quality, pressure), and anything on a Bluetooth proxy. A fridge linked to its plug or a car to its charger stays furniture. A model from AOD's own sensor pack shows whatever you link it to.
+- **One per device:** a model linked to several entities of one device (a multisensor's motion and temperature) shows one: motion or presence first, then door or window, then environment. Links to different devices show each, on the same spot.
 - **One each:** an entity that is also placed as a device is shown where the device is. Several models of one entity (a row of spotlights on one light) show once, at the first.
-- **Which way it faces:** taken from the model only if it is small (30 cm or less wide and deep) and not one that hangs from the ceiling. As with devices, a turn of 0 reads as unknown, so a sensor facing straight down the plan has no coverage cone.
-- **Height:** only if you set the model's own height above the floor.
+- **Which way it faces:** taken from the model only if it is small (30 cm or less wide and deep) and not one that hangs from the ceiling, so a bed or a sofa with an occupancy sensor has no heading. As with devices, a turn of 0 reads as unknown, so a sensor facing straight down the plan has no coverage cone.
+- **Height:** only if you set the model's own height above the floor (**mount height**).
 
 A NextFloor *layer* without rooms (all the trees, say) isn't shown as a floor. Its devices appear on the floor with the same Home Assistant floor or, if the layer names none, the same elevation. Where no single floor matches, they are left out: give the layer that floor in NextFloor.
 

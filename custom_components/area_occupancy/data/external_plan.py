@@ -18,10 +18,12 @@ A newer minor version only adds fields, so it is read; a major version,
 or a building version, AOD doesn't know is not, so AOD never draws half a
 plan it misunderstood.
 
-Either tool can also link a model (a lamp, a TV, a sensor from a pack), kept
-in a floor's ``furniture``, to an entity in its ``entity`` field (#1110). A
-link set by hand is read as a placement of that entity, flagged
-``from_model``; the page shows only those it has a use for (panel_devices).
+Either tool can also link a model (a lamp, a bed, a sensor from a pack),
+kept in a floor's ``furniture``, to entities (#1110): ``entity``,
+``state_entity`` and ``state_entity2`` ("State from") and ``temp_entity``
+(its thermometer). Each link set by hand is read as a placement of that
+entity, with ``from_model`` numbering its model; which of them the page shows
+is for the registries to say (panel_devices).
 
 Both tools keep outdoor surfaces (lawns, terraces, drives) apart from
 rooms, in a floor's ``outdoor``. As they do themselves, those with a Home
@@ -45,9 +47,13 @@ BUILDING_VERSION: Final = 1
 # Outdoor kinds that stand on the ground, with no surface to be a room.
 _STANDING: Final = frozenset({"hedge", "fence", "pergola"})
 # A model wider or deeper than this (m) is furniture, not a sensor: the way a
-# bed or a sofa is turned says nothing about where its sensor looks.
+# bed or a sofa is turned says nothing about where its sensor looks, and a
+# fridge's or a printer's thermometer reads its inside, not the room.
 _SENSOR_SIZE: Final = 0.3
 _MAX_HEIGHT: Final = 20.0
+# The pack AOD offers NextFloor (#1111): its models are devices, whatever they
+# are linked to.
+_OWN_PACK: Final = "pack:aod.sensors:"
 # What the ground is, for its colour on the page (#1068).
 _GROUNDS: Final = frozenset(
     {"lawn", "wild", "terrace", "path", "driveway", "pool", "bed", "balcony"}
@@ -146,6 +152,15 @@ def _with_outdoor_rooms(floor: dict[str, Any]) -> dict[str, Any]:
     return {**floor, "rooms": [*outdoor, *floor["rooms"]]}
 
 
+def _is_small(model: dict[str, Any]) -> bool:
+    """Whether a model is the size of a sensor."""
+    for key in ("w", "d"):
+        size = finite(model.get(key))
+        if size is None or not 0 < size <= _SENSOR_SIZE:
+            return False
+    return True
+
+
 def _heading(model: dict[str, Any]) -> float | None:
     """The way a model faces, where its turn can be read as a sensor's.
 
@@ -155,57 +170,67 @@ def _heading(model: dict[str, Any]) -> float | None:
     kind = model.get("type")
     if not isinstance(kind, str) or "ceiling" in kind.rsplit(":", 1)[-1]:
         return None
-    for key in ("w", "d"):
-        size = finite(model.get(key))
-        if size is None or not 0 < size <= _SENSOR_SIZE:
-            return None
-    return finite(model.get("rotation"))
+    return finite(model.get("rotation")) if _is_small(model) else None
 
 
-def _model_placement(model: dict[str, Any]) -> dict[str, Any] | None:
-    """A model linked to an entity by hand, as a placement of that entity.
+def _links(model: dict[str, Any]) -> list[str]:
+    """The entities a model was linked to by hand.
 
     No link (null) leaves the tool to guess one, and "none" is no entity:
-    neither is the user's word, so neither is read.
+    neither is the user's word, so neither is read. ``temp_entity2`` is only
+    ever a freezer's, so it is never read, and ``temp_entity`` only on a
+    model small enough to be a thermometer itself.
     """
-    entity_id = model.get("entity")
+    keys = ["entity", "state_entity", "state_entity2"]
+    if _is_small(model):
+        keys.append("temp_entity")
+    found = (model.get(key) for key in keys)
+    return list(
+        dict.fromkeys(e for e in found if isinstance(e, str) and valid_entity_id(e))
+    )
+
+
+def _model_placements(model: dict[str, Any], number: int) -> list[dict[str, Any]]:
+    """A linked model as a placement of each of its entities."""
     x, z = finite(model.get("x")), finite(model.get("z"))
-    if not isinstance(entity_id, str) or not valid_entity_id(entity_id):
-        return None
     if x is None or z is None:
-        return None
+        return []
     # Its own height above the floor, when the user set one.
     y = finite(model.get("mount_y"))
-    return {
-        "entity_id": entity_id,
+    kind = model.get("type")
+    place = {
         "x": x,
         "z": z,
         "y": y if y is not None and 0 <= y <= _MAX_HEIGHT else None,
         "rotation": _heading(model),
-        "from_model": True,
+        "from_model": number,
+        "own_pack": isinstance(kind, str) and kind.startswith(_OWN_PACK),
     }
+    return [{"entity_id": entity_id, **place} for entity_id in _links(model)]
 
 
 def _with_models(floors: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The floors with their linked models among their placements.
 
-    An entity is placed once: a placement of it on any floor wins, and of
-    two models the first does.
+    A placement of an entity, on any floor, wins over a model's link to it.
     """
-    taken = {
+    pinned = {
         item.get("entity_id")
         for floor in floors
         for item in dicts(floor.get("placements"))
         if isinstance(item.get("entity_id"), str)
     }
     result: list[dict[str, Any]] = []
+    number = 0
     for floor in floors:
         placements = list(floor["placements"])
         for model in dicts(floor.get("furniture")):
-            placed = _model_placement(model)
-            if placed is not None and placed["entity_id"] not in taken:
-                taken.add(placed["entity_id"])
-                placements.append(placed)
+            number += 1
+            placements += [
+                placed
+                for placed in _model_placements(model, number)
+                if placed["entity_id"] not in pinned
+            ]
         result.append({**floor, "placements": placements})
     return result
 
