@@ -401,6 +401,22 @@ class Entity:
         return ha_state.name if ha_state else None
 
     @property
+    def state_changed_at(self) -> datetime | None:
+        """When the entity entered its current state (HA's ``last_changed``).
+
+        Attribute updates, such as a media player's volume, leave it alone.
+        """
+        state = (
+            self.state_provider(self.entity_id)
+            if self.state_provider
+            else self.hass.states.get(self.entity_id)
+            if self.hass is not None
+            else None
+        )
+        changed = getattr(state, "last_changed", None)
+        return changed if isinstance(changed, datetime) else None
+
+    @property
     def ha_device_class(self) -> str | None:
         """Get the entity device_class from HA attributes."""
         if self.state_provider:

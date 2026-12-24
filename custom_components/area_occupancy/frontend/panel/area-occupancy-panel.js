@@ -563,6 +563,10 @@ class AreaOccupancyPanel extends HTMLElement {
       state.loading = false;
     }
     if (this._tab === name || (name === "accuracy" && this._tab === "overview")) this._renderContent();
+    if (state.again) {
+      state.again = false;
+      await this._fetchInsight(name, true);
+    }
   }
 
   /**
@@ -947,7 +951,12 @@ class AreaOccupancyPanel extends HTMLElement {
       this._thresholdError = errorText(err);
     }
     this._thresholdBusy = null;
-    for (const name of Object.keys(INSIGHTS)) this._fetchInsight(name, true);
+    for (const name of Object.keys(INSIGHTS)) {
+      // One in flight may have read the old threshold: again once it lands.
+      const state = this._insights?.[name];
+      if (state?.loading) state.again = true;
+      else this._fetchInsight(name, true);
+    }
     // Refused: back to the button that asked, unless the focus has moved on.
     const on = held ? this.shadowRoot.activeElement : null;
     if (held && this._thresholdError && !this._focusLeft() && (!on || on.dataset?.accToggle === `acc-${areaId}`)) {

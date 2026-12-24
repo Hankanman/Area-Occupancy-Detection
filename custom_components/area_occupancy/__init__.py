@@ -56,6 +56,7 @@ from .const import (
     WASP_IN_BOX_DEPRECATION_ISSUE,
 )
 from .coordinator import AreaOccupancyCoordinator
+from .data.analysis import recheck_thresholds
 from .data.health import SensorHealthRepairs, delete_pipeline_repairs
 from .data.house_context import (
     STORE_KEY_PREFIX as HOUSE_CONTEXT_STORE_KEY_PREFIX,
@@ -565,6 +566,9 @@ async def _async_entry_updated(hass: HomeAssistant, entry: ConfigEntry) -> None:
                 area.entities.refresh_from_config()
             except Exception:
                 _LOGGER.exception("Failed to update config for area %s", area_name)
+        # Before the first await, so that the page, which asks again once the
+        # setting is saved, no longer gets a warning it has just dealt with.
+        recheck_thresholds(coordinator)
         # Wasp in Box turned on or off: its sensor is added or removed by
         # the platform, so reload (#705). Duration-only edits stay here.
         wanted = {

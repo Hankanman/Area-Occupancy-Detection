@@ -422,3 +422,28 @@ test("the panel adopts the Overview's and Health's styles, ahead of the fallback
     assert.ok(sheets.indexOf(sheet) >= 0 && sheets.indexOf(sheet) < sheets.length - 1);
   }
 });
+
+test("a saved threshold is read again even while an older read is in flight (#1117)", async () => {
+  const replies = [];
+  let calls = 0;
+  const p = panel({
+    _tab: "health",
+    _thresholdBusy: null,
+    _renderContent() {},
+    _focusLeft: () => true,
+    _insights: { accuracy: { data: null, tried: 0 }, health: { data: null, tried: 0 } },
+    _hass: {
+      callService: async () => {},
+      callWS: ({ type }) => (type.endsWith("health") ? (calls++, new Promise((r) => replies.push(r))) : Promise.resolve({ areas: [] })),
+    },
+  });
+  const first = p._fetchInsight("health", true);
+  await p._setThreshold("study", 62);
+  assert.equal(calls, 1, "the older read is still out");
+  replies[0]("old");
+  await new Promise((r) => setTimeout(r));
+  assert.equal(calls, 2);
+  replies[1]("new");
+  await first;
+  assert.equal(p._insights.health.data, "new");
+});

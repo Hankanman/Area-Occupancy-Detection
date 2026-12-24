@@ -146,6 +146,49 @@ fit read back. The shipped "other" group had learned the opposite at night
 (0.76 occupied against 0.93 empty), so a held presence sensor cleared a room
 in its sleep window. Media players keep their learned values.
 
+**A player supports occupancy but doesn't start it (#1106):** a speaker
+waking in a room empty for hours filled it to 99%, and once held on it also
+silenced the quiet PIR beside it (#850), so nothing argued for empty. In a
+room with a motion or presence sensor, a media channel now counts only once
+one of those has been on, from 10 minutes before the player came on or at any
+time since (`data/media_support.py`). Until then its "on" is recorded as
+unreadable, not off: a factor of 1 in every state, nothing learned from it,
+and no excuse for a quiet PIR.
+
+- **Paused** counts for 15 minutes from the change into paused (Home
+  Assistant's `last_changed`, so a volume or metadata update doesn't restart
+  it) and then stops, whatever the PIR sees: otherwise a walk past a paused
+  player would hold the room again. Playing again counts under the rule above.
+- **Behind a shut door** someone seen longer ago counts too: with the
+  closed-door hold on (the setting that says the room has one way in), every
+  door readable and shut, and motion that *started* since it shut, no one can
+  have left. The player must come on within the hold's maximum duration of the
+  last such motion. A PIR still on as the door shuts doesn't count: it is as
+  likely trailing off after someone who left. An unreadable door counts as
+  opened. It reads the door and motion observations, not the hold's state or
+  the belief, so a player can't support itself.
+- **A gap of up to 60 s** (the next episode) doesn't need someone seen again.
+- **Adjacent rooms** follow the same rule. A player waking next door is no one
+  walking between the rooms, and as an edge it could pass for a departure.
+- **The closed-door hold** ignores a player that doesn't count, and so does
+  the weighted sum of an area on decay: at the default weights one player
+  takes a prior of 30% over a 50% threshold.
+- **No motion sensor**, or none readable for 10 minutes: players count as they
+  always did.
+- **After a restart**, or a reload when a setting is saved, a room saved as
+  occupied (its last decision, and the saved belief still over the clear
+  level) counts as someone seen at its last recorded step, so a film goes on
+  counting, in an area on decay too. The player must come back within 10
+  minutes of that step: after a longer outage, or a crash that lost the last
+  hourly save, it counts for nothing until the sensors see someone. So does a
+  player that was on without counting before the restart, and any player in a
+  room saved as empty. The belief is read once, at the start, and motion seen
+  behind a shut door isn't remembered.
+
+The rule is applied where a look is taken, live and in a backfill, so the
+history holds its result and the daily fit sees what the live step saw. Steps
+recorded before it keep their media readings and age out within 14 days.
+
 **Media while away (#831):** while the household reads away (see
 [household away](../getting-started/configuration.md): the away-mode entity,
 or every tracked person away with no motion override), the tracker reads
@@ -275,8 +318,8 @@ where *z*<sub>others</sub> is the usual evidence logit of the area's other
 presence sensors (appliances, doors, windows, covers, power, Wi-Fi, sleep)
 against the prior in force. An active sleep sensor keeps its floor: the
 area reads at least what the active sleep sensors alone would give it. Media
-players count in any state configured active (playing and paused by
-default). Environmental evidence and the activity boost apply on top as
+players can count in any state configured active (playing and paused by
+default), under the rule above. Environmental evidence and the activity boost apply on top as
 before. The closed-door floor (#866) applies only once the hold is
 *confirmed*: by motion starting, or a presence sensor on, after the door
 shut behind someone. Arriving and shutting the door isn't enough: people

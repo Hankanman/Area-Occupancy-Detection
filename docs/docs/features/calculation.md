@@ -106,6 +106,8 @@ The integration splits sensor evidence into two independent models before combin
 
 Filters to **presence-related sensor types** — motion, media, appliance, door, window, cover, power, and sleep — and calculates a probability using the sigmoid model. This represents the "hard evidence" of someone being in the area.
 
+A media player is left out while it says nothing about anyone being there: on by itself in an area whose motion and presence sensors have seen no one, or paused for over 15 minutes ([more](room-tracker.md#media-players)).
+
 The result is exposed as the **Presence Confidence** diagnostic sensor.
 
 ### Environmental Confidence

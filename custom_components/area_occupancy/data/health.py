@@ -1047,6 +1047,30 @@ class HealthMonitor:
         self._update_repair_issues()
         return new_issues
 
+    def recheck_threshold(
+        self, peak_prior: tuple[float, str] | None, threshold: float
+    ) -> None:
+        """Check the threshold alone again, after settings were saved (#1117).
+
+        Waits for the first full check after a start, which knows what is
+        still wrong with the rest.
+        """
+        if not self._pipeline_checked:
+            return
+        kind = HealthIssueType.PRIOR_ABOVE_THRESHOLD
+        now = dt_util.utcnow()
+        known = next((i for i in self._issues if i.issue_type == kind), None)
+        issue = self._check_prior_above_threshold(peak_prior, threshold, now)
+        if known is None and issue is None:
+            return
+        issues = [i for i in self._issues if i.issue_type != kind]
+        if issue is not None:
+            first_seen = known.since if known else self._registry_first_seen(issue)
+            issues.append(self._keep_first_seen(issue, first_seen, now))
+            self._cleared_ignored_ids.discard(_issue_id(self._area_id, None, kind))
+        self._issues = issues
+        self._update_repair_issues()
+
     def _registry_first_seen(self, issue: HealthIssue) -> datetime | None:
         """When the repair for ``issue`` was first raised, if one is stored."""
         if issue.issue_type not in _PIPELINE_ISSUE_TYPES:
@@ -1470,7 +1494,7 @@ class HealthMonitor:
         peak, slot = peak_prior
         if peak < threshold:
             return None
-        suggested = suggested_threshold(peak)
+        suggested = self._steady_suggestion(suggested_threshold(peak))
         # Whole percents, unless that would print the same number twice.
         decimals = 1 if round(peak * 100) == round(threshold * 100) else 0
         details = (
@@ -1494,6 +1518,24 @@ class HealthMonitor:
             details=details,
             suggested_threshold=suggested,
         )
+
+    def _steady_suggestion(self, fresh: float | None) -> float | None:
+        """The threshold already suggested, while it is still good advice.
+
+        The learned peak moves a little every day, and advice that moves with
+        it reads as the integration changing its mind (#1117). Less than the
+        headroom away, the earlier threshold still clears the peak.
+        """
+        for issue in self._issues:
+            if issue.issue_type == HealthIssueType.PRIOR_ABOVE_THRESHOLD:
+                given = issue.suggested_threshold
+                if (
+                    given is not None
+                    and fresh is not None
+                    and round(abs(given - fresh), 6) < PRIOR_THRESHOLD_HEADROOM
+                ):
+                    return given
+        return fresh
 
     def _check_correlation_failures(
         self,

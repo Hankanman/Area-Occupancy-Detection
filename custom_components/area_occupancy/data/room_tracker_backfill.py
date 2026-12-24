@@ -9,7 +9,8 @@ calls on each tick.
 
 The replay sees raw states only: a sensor AOD flagged as stuck on counted as
 off live, but reads as active here. Unreadable sensors stay unknown and
-unreadable media players read as off, both as live.
+unreadable media players read as off, both as live. A player counts by the
+live rule (``media_support``, #1106).
 
 :func:`replay` is pure (no Home Assistant) and runs in an executor; the
 coordinator reads the recorder and turns each state into the values it
@@ -25,6 +26,7 @@ from datetime import datetime, timedelta
 from typing import Generic, TypeVar
 
 from ..time_utils import ensure_utc_datetime
+from .media_support import MediaSupport, PlayerLook, WayIn
 from .room_tracker import (
     KIND_PIR,
     STEP_SECONDS,
@@ -114,6 +116,83 @@ class _Cursor(Generic[T]):
 
 
 @dataclass
+class RoomMedia:
+    """One room's media players, and the sensors that must back them (#1106).
+
+    Attributes:
+        motion: The room's motion and presence sensors that count.
+        players: Its media players. A player not here is read from
+            ``channel_on`` or ``neighbours`` as it is.
+        doors: Each door's raw state, for a room with one way in; else empty.
+        limit: See :class:`WayIn`.
+        door_motion: See :class:`WayIn`.
+    """
+
+    motion: dict[str, Series[bool | None]] = field(default_factory=dict)
+    players: dict[str, Series[PlayerLook]] = field(default_factory=dict)
+    doors: list[Series[str]] = field(default_factory=list)
+    limit: float = 0.0
+    door_motion: frozenset[str] = frozenset()
+
+
+class _MediaReplay:
+    """Walks a room's media through the rule the live ticks apply."""
+
+    def __init__(
+        self, media: RoomMedia, doors_open: Callable[[Iterable[str]], bool | None]
+    ) -> None:
+        self._media: RoomMedia = media
+        self._doors_open: Callable[[Iterable[str]], bool | None] = doors_open
+        self._motion: dict[str, _Cursor[bool | None]] = {
+            entity_id: _Cursor(series) for entity_id, series in media.motion.items()
+        }
+        self._doors: list[_Cursor[str]] = [_Cursor(series) for series in media.doors]
+        # Live, each of these changes is a look of its own.
+        self._changes: list[datetime] = sorted(
+            {at for series in media.motion.values() for at in series.times}
+            | {at for series in media.doors for at in series.times}
+        )
+        self._next: int = 0
+        self._players: dict[str, _Cursor[PlayerLook]] = {
+            entity_id: _Cursor(series) for entity_id, series in media.players.items()
+        }
+        self._support: MediaSupport = MediaSupport()
+
+    def look(self, now: datetime, half: timedelta) -> dict[str, bool | None]:
+        """What each player says at the step centred on ``now``."""
+        if not self._players:
+            return {}
+        self._see_changes(now)
+        self._see(now)
+        # The rest of the step's changes revise it, as live.
+        self._see_changes(now + half)
+        players = {
+            entity_id: cursor.advance(now) or PlayerLook(on=False)
+            for entity_id, cursor in self._players.items()
+        }
+        return self._support.verdicts(now, players)
+
+    def _see_changes(self, until: datetime) -> None:
+        """Take a look at each change before ``until``."""
+        while self._next < len(self._changes) and self._changes[self._next] < until:
+            self._see(self._changes[self._next])
+            self._next += 1
+
+    def _see(self, at: datetime) -> None:
+        """Take a look at the room's sensors and doors."""
+        way_in = None
+        if self._doors:
+            states = [cursor.advance(at) or "unknown" for cursor in self._doors]
+            way_in = WayIn(
+                doors_open=self._doors_open(states),
+                limit=self._media.limit,
+                door_motion=self._media.door_motion,
+            )
+        motion = {eid: cursor.advance(at) for eid, cursor in self._motion.items()}
+        self._support.see(at, motion, way_in)
+
+
+@dataclass
 class RoomInputs:
     """What one room's replay needs, read from the recorder.
 
@@ -139,6 +218,9 @@ class RoomInputs:
     neighbours: dict[str, list[Series[bool | None]]] = field(default_factory=dict)
     #: The area's coverage settings (#767): channel -> partial.
     partial_override: dict[str, bool] = field(default_factory=dict)
+    #: The room's own media players, and each adjacent room's (#1106).
+    media: RoomMedia = field(default_factory=RoomMedia)
+    neighbour_media: dict[str, RoomMedia] = field(default_factory=dict)
 
 
 def replay(
@@ -189,6 +271,11 @@ def replay(
         for name, series_list in inputs.neighbours.items()
     }
     motion = [_Cursor(series) for series in inputs.motion]
+    media = _MediaReplay(inputs.media, doors_open)
+    neighbour_media = {
+        name: _MediaReplay(room, doors_open)
+        for name, room in inputs.neighbour_media.items()
+    }
     step = timedelta(seconds=STEP_SECONDS)
 
     pir = {
@@ -218,6 +305,9 @@ def replay(
         for entity_id, seen in pir_seen.items():
             if seen:
                 values[entity_id] = True
+        for entity_id, says in media.look(now, half).items():
+            if entity_id in values:
+                values[entity_id] = says
         door_states = [cursor.advance(now) for cursor in doors]
         open_now = (
             doors_open(
@@ -227,7 +317,14 @@ def replay(
             else False
         )
         present = {
-            name: any_reading([cursor.advance(now) for cursor in cursors])
+            name: any_reading(
+                [cursor.advance(now) for cursor in cursors]
+                + (
+                    list(neighbour_media[name].look(now, half).values())
+                    if name in neighbour_media
+                    else []
+                )
+            )
             for name, cursors in neighbours.items()
         }
         readable = [cursor.advance(now) is not None for cursor in motion]
