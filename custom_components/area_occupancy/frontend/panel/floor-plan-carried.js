@@ -4,10 +4,9 @@
 // guess at where in it is floor-plan-position.js's circle). The plan says who carries what (`plan.carried`); where each one is
 // comes from its Area sensor's live state.
 
-import { places, walled, within } from "./floor-plan-labels.js";
+import { doorways, places, walled, within } from "./floor-plan-labels.js";
 import { drawPositions, unwatchPositions } from "./floor-plan-position.js";
 import { moreInfo } from "./live-actions.js";
-import { placeOpenings } from "./plan-geometry.js";
 import { PX_PER_M, escape } from "./floor-plan-shared.js";
 
 const ICON = "mdi:cellphone-marker";
@@ -71,23 +70,6 @@ function centred(points, at, w, h, rows, step) {
 const FULL_WIDTH = /[\u1100-\u115F\u2E80-\uA4CF\uAC00-\uD7A3\uF900-\uFAFF\uFE30-\uFE4F\uFF00-\uFF60\uFFE0-\uFFE6\u{20000}-\u{3FFFD}]|\p{Extended_Pictographic}/u;
 const textWidth = (text) => [...text].reduce((sum, char) => sum + (FULL_WIDTH.test(char) ? 12 : 7), 0);
 const wide = (device, cut) => Math.min(cut, Math.max(44, 34 + textWidth(device.label)));
-const box = (points) => {
-  const xs = points.map((p) => p[0]);
-  const ys = points.map((p) => p[1]);
-  return { x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) };
-};
-
-/** The floor a door needs: what its leaf sweeps, or a step either side of a gap. */
-function doorways({ floor, px, wall }) {
-  return placeOpenings(floor, wall)
-    .filter((o) => o.type !== "window")
-    .map((o) => {
-      const swings = o.type === "door" && o.style !== "passage";
-      const [near, far] = !swings ? [0.2, -o.depth - 0.2] : o.swing === "in" ? [o.width, -o.depth] : [0, -o.depth - o.width];
-      const corner = (along, into) => px([o.c[0] + o.u[0] * along + o.n[0] * into, o.c[1] + o.u[1] * along + o.n[1] * into]);
-      return box([-1, 1].flatMap((side) => [near, far].map((into) => corner((side * o.width) / 2, into))));
-    });
-}
 
 const marker = (d, short, cut = WIDEST) =>
   `<button type="button" class="carried" data-carried="${escape(d.id)}" data-entity="${escape(d.entity)}"

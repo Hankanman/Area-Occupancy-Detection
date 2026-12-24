@@ -174,6 +174,7 @@ svg.pulses { z-index: 3; }
 .tile .stairs { font-size: var(--ha-font-size-xs, 10px); color: var(--secondary-text-color);
   display: flex; align-items: center; gap: 2px; overflow: hidden; white-space: nowrap; flex: none; }
 .tile .stairs span { min-width: 0; }
+.tile .stairs.wrap { align-items: flex-start; }
 .tile .stairs.wrap span { white-space: normal; }
 .tile .stairs ha-icon { --mdc-icon-size: 12px; }
 /* Open ground: tinted green, no walls of its own. Before the states, so
@@ -382,6 +383,7 @@ svg.names { position: absolute; inset: 0; overflow: visible; pointer-events: non
 .room-controls.confirm { align-items: center; color: var(--primary-text-color); }
 .editor label.check { flex-direction: row; align-items: center; gap: var(--ha-space-2, 8px); min-height: 36px;
   font-size: var(--ha-font-size-m, 14px); color: var(--primary-text-color); }
+.add-rooms { display: flex; flex-direction: column; gap: var(--ha-space-4, 16px); }
 .offplan { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ha-space-2, 8px); font-size: var(--ha-font-size-s, 12px); color: var(--secondary-text-color); }
 .offplan .chip { font: inherit; display: inline-flex; gap: 6px; align-items: center; cursor: pointer;
   padding: 4px 10px; border-radius: 999px; border: 1px solid var(--divider-color);
