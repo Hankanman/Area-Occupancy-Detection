@@ -87,8 +87,9 @@ Administrators can follow a step-by-step guide: on the **Occupancy** page, open 
 4. **People:** tick the devices people carry.
 5. **Placement** (optional): put at least three proxies of one floor on the floor plan, or in NextFloor or NeonPlan if your plan comes from there. In NextFloor, a proxy model from AOD's [sensor pack](https://github.com/Hankanman/Area-Occupancy-Detection/tree/main/extras/nextfloor) counts once you pick the proxy's status entity under **State from**.
 6. **Distance sensors** (optional): which **Distance to** sensors are off, and a button that turns on the ones named. A sensor you turned off yourself stays off. Home Assistant reloads Bermuda about 30 seconds later.
+7. **Walk test** (optional): carry a ticked device from room to room, with the screen on, and watch which room Bermuda gives it and for how long. Visits too short for AOD to count are marked brief. Nothing is saved, so you can run it whenever you like.
 
-The last two only add [roughly where in the room](../features/floor-plan.md#roughly-where-in-the-room) a device is. Press **Check again** after changing something elsewhere.
+**Placement** and **Distance sensors** only add [roughly where in the room](../features/floor-plan.md#roughly-where-in-the-room) a device is. Press **Check again** after changing something elsewhere.
 
 Or do it by hand:
 

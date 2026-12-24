@@ -447,6 +447,8 @@ class AreaOccupancyPanel extends HTMLElement {
     this._hass = hass;
     if (this.isConnected) this._subscribe();
     this._updateLiveProperties();
+    // The guide's walk test shows states as they change.
+    if (this._sheet?.localName === "aod-bermuda-guide") this._sheet.hass = hass;
   }
 
   get hass() {

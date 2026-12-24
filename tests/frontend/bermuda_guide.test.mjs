@@ -55,7 +55,7 @@ const DATA = {
   ],
   plan: { source: "aod", editable: true },
   distances: { receivers: ["p1"], devices: [{ device_id: "w", found: 3, off: [{ entity_id: "sensor.x", name: "Distance to <x>", disabled_by: "integration" }] }] },
-  steps: steps("done todo done done todo todo"),
+  steps: steps("done todo done done todo todo open"),
 };
 const CTX = { app: false, ticks: ["w"], area: (id) => (id ? "Hall" : ""), name: () => "Sam" };
 const html = (key, changed = {}, ctx = CTX) => stepHtml(key, { ...DATA, ...changed }, ctx);
@@ -76,7 +76,7 @@ test("the two extras aren't needed for rooms to work", () => {
 
 test("the list names each step and its state, and marks the one on screen", () => {
   const list = listHtml(DATA.steps, 2);
-  assert.equal(list.match(/<button/g).length, 6);
+  assert.equal(list.match(/<button/g).length, 7);
   assert.match(list, /aria-label="3\. Devices: Done" aria-current="step"/);
   assert.match(list, /aria-label="5\. Placement: To do, optional"/);
   assert.match(listHtml(steps("done todo blocked blocked blocked blocked"), 0), /3\. Devices: Later/);
@@ -223,7 +223,7 @@ test("Place devices and Done hand back to the page", async () => {
   const el = guide([]);
   await el.open(el._hass);
   await press(el, "[data-place]");
-  el._go(5);
+  el._go(6);
   await press(el, "[data-next]");
   assert.deepEqual(el.sent, [["setup-place", null], ["setup-close", null]]);
 });
@@ -276,15 +276,15 @@ test("a save or a read that fails leaves the step usable", async () => {
 });
 
 test("saving on the last step closes the guide", async () => {
-  const el = await ticked(5);
+  const el = await ticked(6);
   assert.equal(el.shadowRoot.querySelector("[data-next]").textContent, "Save and close");
   await press(el, "[data-next]");
   assert.deepEqual(el.sent, [["setup-close", null]]);
-  assert.equal(el._current, 5);
+  assert.equal(el._current, 6);
 });
 
 test("a guide closed while its last step saves asks for nothing more", async () => {
-  const el = await ticked(5);
+  const el = await ticked(6);
   el.isConnected = false;
   await press(el, "[data-next]");
   assert.deepEqual(el.sent, []);

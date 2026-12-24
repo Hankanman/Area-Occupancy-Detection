@@ -5,6 +5,7 @@
  * bermuda-actions.js Bermuda's device choice and distance sensors.
  */
 import * as actions from "./bermuda-actions.js";
+import { follow, newWalk, walkDevices, walkHtml, walkNow } from "./bermuda-walk.js";
 import { errorText } from "./errors.js";
 import { escape, sheetStyle } from "./setup.js";
 import { sheet } from "./styles.js";
@@ -19,12 +20,15 @@ export const STEPS = [
   { key: "people", title: "People" },
   { key: "placement", title: "Placement", optional: true },
   { key: "distances", title: "Distance sensors", optional: true },
+  // Nothing is saved by it, so it is never one still to do.
+  { key: "walk", title: "Walk test", optional: true, anytime: true },
 ];
 
 const STATES = {
   done: { text: "Done", icon: "mdi:check-circle" },
   todo: { text: "To do", icon: "mdi:circle-outline" },
   blocked: { text: "Later", icon: "mdi:circle-off-outline" },
+  open: { text: "Any time", icon: "mdi:walk" },
 };
 
 const BERMUDA_PAGE = "/config/integrations/integration/bermuda";
@@ -33,7 +37,7 @@ const PACK = "https://github.com/Hankanman/Area-Occupancy-Detection/tree/main/ex
 
 /** Where to open the guide: the first step still to do. */
 export const firstUnfinished = (steps = {}) => {
-  const at = STEPS.findIndex((step) => steps[step.key] !== "done");
+  const at = STEPS.findIndex((step) => !step.anytime && steps[step.key] !== "done");
   return at < 0 ? 0 : at;
 };
 
@@ -268,6 +272,7 @@ const distancesStep = (data, ctx) => {
 };
 
 const BODIES = {
+  walk: walkHtml,
   bermuda: bermudaStep,
   receivers: receiversStep,
   devices: devicesStep,
@@ -278,13 +283,14 @@ const BODIES = {
 
 /**
  * One step's markup. `ctx` gives names (`area(id)`, `name(entityId)`), the
- * ticks as edited and whether this is the companion app.
+ * ticks as edited, whether this is the companion app and, for the walk test,
+ * the walk and the time now.
  */
 export const stepHtml = (key, data, ctx) => {
   const step = STEPS.find((s) => s.key === key);
   const ready =
-    roomsReady(data.steps) && (step.optional || key === "people")
-      ? `<ha-alert alert-type="success">Room detection is set up. The last two steps are optional extras.</ha-alert>`
+    roomsReady(data.steps) && ((step.optional && !step.anytime) || key === "people")
+      ? `<ha-alert alert-type="success">Room detection is set up. The rest are optional extras.</ha-alert>`
       : "";
   return `<h3>${escape(step.title)}${step.optional ? ` <span class="hint">Optional</span>` : ""}</h3>${ready}${BODIES[key](data, ctx)}`;
 };
@@ -337,6 +343,11 @@ a { color: var(--primary-color, #009ac7); }
 .check[hidden] { display: none; }
 .check.carried { min-height: 44px; align-items: center; }
 .choose-bar { position: sticky; top: calc(-1 * var(--ha-space-4, 16px)); z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: var(--ha-space-2, 8px); padding-block: var(--ha-space-2, 8px); background: var(--card-background-color, #fff); }
+.walk-who { display: flex; flex-wrap: wrap; gap: var(--ha-space-2, 8px); margin-block-end: var(--ha-space-3, 12px); }
+.walk-who button { min-height: 44px; padding-inline: var(--ha-space-4, 16px); font: inherit; color: inherit; background: none; cursor: pointer; border: 1px solid var(--divider-color, #0000001f); border-radius: var(--ha-border-radius-md, 8px); }
+.walk-who button[aria-pressed="true"] { border-color: var(--primary-color, #009ac7); background: color-mix(in srgb, var(--primary-color, #009ac7) 14%, transparent); }
+.body p.walk-room { margin: 0; font-size: 40px; line-height: 1.2; font-weight: var(--ha-font-weight-bold, 700); }
+.body p.walk-for { font-size: 24px; min-height: 1.5em; }
 .choose-bar input { flex: 1 1 160px; min-width: 0; height: 44px; box-sizing: border-box; font: inherit; color: inherit; background: none; padding-inline: var(--ha-space-3, 12px); border: 1px solid var(--divider-color, #0000001f); border-radius: var(--ha-border-radius-md, 8px); }
 .actions { align-items: center; padding-block: var(--ha-space-3, 12px); padding-inline: var(--ha-space-4, 16px); }
 .actions [data-refresh] { margin-inline-end: auto; }
@@ -347,7 +358,7 @@ ha-button { --ha-button-height: 44px; }
   header { padding-inline-start: var(--ha-space-4, 16px); }
   .columns { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
   ol { display: flex; justify-content: space-between; border-inline-end: 0; border-block-end: 1px solid var(--divider-color, #0000001f); overflow: visible; }
-  .step { justify-content: center; width: 48px; }
+  .step { justify-content: center; flex: 0 1 48px; min-width: 0; }
   .step .words { display: none; }
   .body { padding-inline: var(--ha-space-4, 16px); }
   .actions { padding-inline: var(--ha-space-2, 8px); gap: var(--ha-space-1, 4px); }
@@ -390,7 +401,14 @@ class BermudaGuide extends HTMLElement {
     globalThis.addEventListener?.("focus", this._onFocus);
   }
 
+  /** The page passes states on: what the walk test reads. */
+  set hass(hass) {
+    this._hass = hass;
+    this._paintWalk();
+  }
+
   disconnectedCallback() {
+    this._stopWalk();
     globalThis.removeEventListener?.("focus", this._onFocus);
     this._drop();
   }
@@ -569,6 +587,43 @@ class BermudaGuide extends HTMLElement {
     error.hidden = !message;
   }
 
+  /** Start or carry on the walk while its step is on screen. */
+  _walkOn() {
+    const devices = this._data.steps.walk === "blocked" ? [] : walkDevices(this._data);
+    if (this._walk && !devices.some((d) => d.device_id === this._walk.device)) this._walk = null;
+    if (!this._walk && devices.length === 1) this._walk = newWalk(devices[0].device_id);
+    if (!this._walk) return;
+    this._follow();
+    // Only counts the seconds on screen: nothing is asked of the server.
+    this._ticking ??= setInterval(() => this._paintWalk(), 1000);
+  }
+
+  _stopWalk() {
+    clearInterval(this._ticking);
+    this._ticking = undefined;
+    this._walk = null;
+  }
+
+  _follow() {
+    const device = this._data.devices.find((d) => d.device_id === this._walk.device);
+    return follow(this._walk, this._hass.states[device?.area_sensor], Date.now());
+  }
+
+  /** Change only what moves, so focus stays put and only a new room is read out. */
+  _paintWalk(cleared = false) {
+    if (!this._walk) return;
+    const changed = this._follow() || cleared;
+    const now = walkNow(this._walk, this._data, this._context(), Date.now());
+    const show = (selector, text) => {
+      const node = this.shadowRoot.querySelector(selector);
+      if (node && node.textContent !== text) node.textContent = text;
+    };
+    show(".walk-room", now.room);
+    show(".walk-for", now.time);
+    const log = this.shadowRoot.querySelector(".walk-log");
+    if (changed && log) log.innerHTML = now.log;
+  }
+
   _context() {
     const hass = this._hass;
     return {
@@ -579,6 +634,8 @@ class BermudaGuide extends HTMLElement {
       filter: this._filter,
       chooserFailed: this._chooserFailed,
       notice: this._notice,
+      walk: this._walk,
+      now: Date.now(),
       area: (id) => (id ? (hass.areas?.[id]?.name ?? id) : ""),
       name: (id) => hass.states[id]?.attributes?.friendly_name || id,
     };
@@ -591,13 +648,19 @@ class BermudaGuide extends HTMLElement {
     const focused = root.activeElement?.dataset?.key;
     const scroll = this._shown === key ? body.scrollTop : 0;
     this._shown = key;
+    if (key === "walk") this._walkOn();
+    else this._stopWalk();
     root.querySelector("ol").innerHTML = listHtml(this._data.steps, this._current);
     body.innerHTML = stepHtml(key, this._data, this._context());
     body.scrollTop = scroll;
     root.querySelector("[data-back]").toggleAttribute("disabled", this._current === 0);
     this._renderNext();
-    if (focused) root.querySelector(`[data-key="${focused}"]`)?.focus();
-    // A control that went away takes focus with it, and Escape with that.
+    const again = focused && root.querySelector(`[data-key="${focused}"]`);
+    // Home Assistant's button can't take focus until it has drawn itself.
+    if (again?.updateComplete) again.updateComplete.then(() => again.focus());
+    else again?.focus();
+    // A control that went away takes focus with it, and Escape with that. One
+    // still to draw itself takes it back from the body when it has.
     if (!root.activeElement) body.focus();
   }
 
@@ -662,6 +725,15 @@ class BermudaGuide extends HTMLElement {
       return this._saveAndShow(() => this._saveChoices());
     }
     if (t.closest("[data-enable]")) return this._enable();
+    const walker = t.closest("[data-walk]");
+    if (walker) {
+      this._walk = newWalk(walker.dataset.walk);
+      return this._render();
+    }
+    if (t.closest("[data-again]")) {
+      this._walk.visits = [];
+      return this._paintWalk(true);
+    }
     if (t.closest("[data-place]")) return this._emit("setup-place");
     const step = t.closest("[data-step]");
     if (step) return this._go(Number(step.dataset.step));
