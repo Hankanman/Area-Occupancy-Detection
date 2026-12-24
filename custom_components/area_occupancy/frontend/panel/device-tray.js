@@ -292,6 +292,31 @@ class AodDeviceTray extends HTMLElement {
     if (this._sheet) this._sheet.open = false;
   }
 
+  /**
+   * Ask the page for the Bermuda guide. A phone's sheet is modal, so the guide
+   * would open behind it: it shuts first.
+   */
+  _askBermuda() {
+    let asked = false;
+    const ask = () => {
+      if (asked) return;
+      asked = true;
+      this.dispatchEvent(new CustomEvent("aod-bermuda", { bubbles: true, composed: true }));
+    };
+    const sheet = this._sheet;
+    if (!sheet?.open) return ask();
+    sheet.addEventListener("closed", ask, { once: true });
+    sheet.open = false;
+    // Should it never say it has.
+    setTimeout(ask, SLIDE_UP_MS);
+  }
+
+  /** Back where the guide was asked for: the button, or on a phone the bar. */
+  focusBermuda() {
+    if (this._sheet) return this._dockFocus();
+    this.shadowRoot.querySelector('button[name="bermuda"]')?.focus();
+  }
+
   _dockFocus() {
     this._dock?.querySelector("select, button")?.focus({ preventScroll: true });
   }
@@ -438,7 +463,8 @@ class AodDeviceTray extends HTMLElement {
         ? `<button type="button" name="receiver" data-device="${escape(r.device_id)}">${escape(r.name)}</button>`
         : `<span>${escape(r.name)}</span>`
     );
-    const html = (names.length ? `<p class="hint">${MISSING} ${names.join(" ")}</p>` : "") + sensorsNote(this.data);
+    const note = (names.length ? `<p class="hint">${MISSING} ${names.join(" ")}</p>` : "") + sensorsNote(this.data);
+    const html = note && `${note}<button type="button" name="bermuda">Set up Bermuda</button>`;
     if (this._receivers !== html) node.innerHTML = this._receivers = html;
   }
 
@@ -673,7 +699,8 @@ class AodDeviceTray extends HTMLElement {
     }
     const name = button.getAttribute("name");
     if (button.getAttribute("aria-disabled") === "true") return;
-    if (name === "auto") this._autoPlace();
+    if (name === "bermuda") this._askBermuda();
+    else if (name === "auto") this._autoPlace();
     else if (name === "guesses") this._askGuesses(true);
     else if (name === "guesses-keep") this._askGuesses(false);
     else if (name === "devices") this._open();

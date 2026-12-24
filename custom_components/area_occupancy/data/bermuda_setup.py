@@ -6,6 +6,7 @@ test isn't here, as nothing Home Assistant holds says it was done.
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from typing import Any, Literal
 
@@ -35,7 +36,8 @@ def bermuda_steps(
 
     Args:
         bermuda: Bermuda's state; only ``ready`` counts.
-        receivers: Rows with ``area_id``, ``on_plan`` and ``problem``.
+        receivers: Rows with ``area_id``, ``known_from``, ``on_plan``,
+            ``floor_id`` and ``problem``.
         devices: Rows with ``status`` and ``ticked``.
         plan: The plan's source, ``none`` without a room to place in.
         distances: A row per ticked device: sensors ``found`` and those ``off``.
@@ -44,6 +46,12 @@ def bermuda_steps(
     ready = bermuda == "ready"
     tracked = [d for d in devices if d["status"] != "missing"]
     carried = any(d["ticked"] for d in tracked)
+    # Positions use Bermuda's receivers alone, not every scanner listening.
+    placed = Counter(
+        r["floor_id"]
+        for r in receivers
+        if r["on_plan"] and "bermuda" in r["known_from"]
+    )
     return {
         "bermuda": _status(ready, False),
         # Proxies can be set up before Bermuda is.
@@ -53,11 +61,12 @@ def bermuda_steps(
         # Bermuda finds nothing to choose from without a receiver.
         "devices": _status(bool(tracked), not ready or not (tracked or receivers)),
         "people": _status(carried, not (ready and tracked)),
-        # A receiver with no area is the receivers step's to fix.
+        # One floor with enough for a position is enough: a spare left unplaced
+        # doesn't hold it up. A receiver with no area is the receivers step's
+        # to fix.
         "placement": _status(
-            all(
-                r["on_plan"] and not (r["area_id"] and r["problem"]) for r in receivers
-            ),
+            max(placed.values(), default=0) >= MIN_RECEIVERS
+            and not any(r["area_id"] and r["problem"] for r in receivers),
             not receivers or plan == "none",
         ),
         "distances": _status(

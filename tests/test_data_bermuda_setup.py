@@ -6,7 +6,16 @@ import pytest
 
 from custom_components.area_occupancy.data.bermuda_setup import bermuda_steps
 
-PROXY = {"area_id": "hall", "on_plan": True, "problem": None}
+PROXY = {
+    "area_id": "hall",
+    "known_from": ["bermuda", "bluetooth"],
+    "on_plan": True,
+    "floor_id": "eg",
+    "problem": None,
+}
+OFF_PLAN = {**PROXY, "on_plan": False, "floor_id": None}
+UPSTAIRS = {**PROXY, "floor_id": "og"}
+SCANNER = {**PROXY, "known_from": ["bluetooth"]}
 WATCH = {"status": "present", "ticked": True}
 ON = {"found": 3, "off": []}
 FINISHED: dict[str, Any] = {
@@ -50,17 +59,32 @@ ORDER = ("bermuda", "receivers", "devices", "people", "placement", "distances")
         # Bermuda down: nothing read from it can be worked on.
         ({"bermuda": "failed"}, "todo done blocked blocked done blocked"),
         ({"plan": "none"}, "done done done done blocked done"),
+        # A spare left unplaced doesn't hold up a floor that has its three.
+        ({"receivers": [PROXY] * 3 + [OFF_PLAN]}, "done done done done done done"),
         (
-            {"receivers": [PROXY, {**PROXY, "on_plan": False}]},
+            {"receivers": [PROXY] * 2 + [OFF_PLAN]},
+            "done done done done todo done",
+        ),
+        # A scanner Bermuda doesn't name can't help with a position.
+        (
+            {"receivers": [PROXY] * 2 + [SCANNER]},
+            "done done done done todo done",
+        ),
+        # Two floors of two are no floor's three.
+        (
+            {"receivers": [PROXY] * 2 + [UPSTAIRS] * 2},
             "done done done done todo done",
         ),
         (
-            {"receivers": [{**PROXY, "problem": "Drawn in the Study"}]},
+            {"receivers": [PROXY] * 3 + [{**PROXY, "problem": "Drawn in the Study"}]},
             "done done done done todo done",
         ),
         # No area is the receivers step's trouble, not the placement's.
         (
-            {"receivers": [{**PROXY, "area_id": None, "problem": "It has no area"}]},
+            {
+                "receivers": [PROXY] * 3
+                + [{**PROXY, "area_id": None, "problem": "It has no area"}]
+            },
             "done todo done done done done",
         ),
         ({"positions_possible": False}, "done done done done done blocked"),

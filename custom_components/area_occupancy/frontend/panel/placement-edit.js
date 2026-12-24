@@ -119,7 +119,8 @@ export function receiverNote(data) {
     .filter((p) => p.bermuda_problem)
     .map((p) => `<p class="secondary" slot="side">${escape(describe(p).name)}: ${escape(p.bermuda_problem)} <a href="/config/devices/device/${encodeURIComponent(p.device_id)}" data-navigate>Open its device page</a></p>`);
   const off = sensorsNote(data, "secondary", ` slot="side"`);
-  return (missing.length ? `<p class="secondary" slot="side">${MISSING} ${escape(missing.join(", "))}</p>` : "") + wrong.join("") + off;
+  const note = (missing.length ? `<p class="secondary" slot="side">${MISSING} ${escape(missing.join(", "))}</p>` : "") + wrong.join("") + off;
+  return note && `${note}<ha-button appearance="plain" slot="side" data-bermuda>Set up Bermuda</ha-button>`;
 }
 
 /** The plan's rooms with their floor's name, lowest floor first. */

@@ -36,8 +36,7 @@ export const carriedHtml = (devices = [], ticked = [], areas = [], name = (id) =
     return `<label class="check carried"><input type="checkbox" data-carried="${escape(d.device_id)}"${ticked.includes(d.device_id) ? " checked" : ""}>
       <span>${escape(d.name || "Unknown device")}${detail ? ` <small class="hint">${escape(detail)}</small>` : ""}</span></label>`;
   });
-  return `<h3>Carried devices</h3>
-    <p class="hint">Tick what people carry, not pets, keys left at home or appliances.</p>
+  return `<p class="hint">Tick what people carry, not pets, keys left at home or appliances.</p>
     ${rows.join("")}`;
 };
 
@@ -161,7 +160,11 @@ class HouseSetup extends HTMLElement {
       <h3>People</h3>
       ${draft.people.map((p, i) => this._person(p, i)).join("")}
       <ha-button appearance="plain" data-add-person>Add person</ha-button>
-      ${carriedHtml(this._before.devices, draft.carried_devices, this._before.areas, (id) => this._name(id))}`;
+      <div class="carried-head"><h3>Carried devices</h3><ha-button appearance="plain" data-bermuda>Set up Bermuda</ha-button></div>
+      ${
+        carriedHtml(this._before.devices, draft.carried_devices, this._before.areas, (id) => this._name(id)) ||
+        `<p class="hint">Bermuda, a free integration, can say which room a phone, watch or tag is in.</p>`
+      }`;
     body.scrollTop = scroll;
   }
 
@@ -192,6 +195,12 @@ class HouseSetup extends HTMLElement {
     const t = event.target;
     if (t.closest("[data-close]")) return this._emit("setup-close");
     if (!this._before || this._busy) return undefined;
+    if (t.closest("[data-bermuda]")) {
+      if (Object.keys(changedHouse(this._before, this._draft)).length) {
+        return this.fail("Save or cancel your changes first.");
+      }
+      return this._emit("setup-bermuda");
+    }
     const chip = t.closest("[data-remove]");
     const drop = t.closest("[data-drop]");
     if (chip) {

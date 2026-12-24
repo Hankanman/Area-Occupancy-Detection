@@ -60,6 +60,10 @@ h2 { margin: 0; padding: var(--ha-space-6, 24px) var(--ha-space-6, 24px) var(--h
 .body { overflow: auto; padding-inline: var(--ha-space-6, 24px); }
 fieldset { border: none; margin: 0 0 var(--ha-space-4, 16px); padding: 0; min-width: 0; }
 legend { font-weight: var(--ha-font-weight-medium, 500); margin-block-end: var(--ha-space-1, 4px); padding: 0; }
+.carried-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--ha-space-2, 8px); }
+.carried-head h3 { margin-block: 0; }
+.carried-head ha-button { --ha-button-height: 44px; }
+.carried-head + .hint { margin-block-start: 0; }
 .check input { flex: none; margin-block-start: 3px; }
 .check { display: flex; gap: var(--ha-space-2, 8px); align-items: start; margin-block-end: var(--ha-space-2, 8px); }
 .check.carried { min-height: 44px; align-items: center; cursor: pointer; overflow-wrap: anywhere; }

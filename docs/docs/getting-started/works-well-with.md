@@ -79,6 +79,19 @@ Pitfalls:
 
 **Adds:** which room a phone, watch or tag is in, as extra evidence that somebody is there. **Direction:** [Bermuda](https://github.com/agittins/bermuda) to AOD.
 
+Administrators can follow a step-by-step guide: on the **Occupancy** page, open **People and house settings** and press **Set up Bermuda**. The floor plan has the same button beside its notes about receivers. The guide shows one step at a time and what is left to do, and opens at the first unfinished step when you come back:
+
+1. **Bermuda:** installed, added and running, with a link to the page that fixes it.
+2. **Bluetooth proxies:** the proxies found, with their areas. A proxy without an area can't name a room. Rooms without a proxy are normal.
+3. **Devices:** what Bermuda follows. For now you choose them in Bermuda's own settings.
+4. **People:** tick the devices people carry.
+5. **Placement** (optional): put at least three proxies of one floor on the floor plan, or in NextFloor or NeonPlan if your plan comes from there. In NextFloor, a proxy model from AOD's [sensor pack](https://github.com/Hankanman/Area-Occupancy-Detection/tree/main/extras/nextfloor) counts once you pick the proxy's status entity under **State from**.
+6. **Distance sensors** (optional): which **Distance to** sensors to turn on.
+
+The last two only add [roughly where in the room](../features/floor-plan.md#roughly-where-in-the-room) a device is. Press **Check again** after changing something elsewhere.
+
+Or do it by hand:
+
 1. Set up Bermuda, so that each device you track has an **Area** sensor.
 2. On the **Occupancy** page in the sidebar, open **People and house settings** and tick the devices people carry under **Carried devices**. Save.
 
