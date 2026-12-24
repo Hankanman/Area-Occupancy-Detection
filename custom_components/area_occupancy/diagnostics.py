@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 import logging
+import math
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy.exc import SQLAlchemyError
@@ -77,7 +78,11 @@ def _entity_snapshot(entity: Entity, correlation: float | None) -> dict[str, Any
         "correlation_type": entity.correlation_type,
         "correlation_strength": correlation,
         "learned_active_range": (
-            list(entity.learned_active_range)
+            # JSON has no infinity: an open end is null.
+            [
+                bound if math.isfinite(bound) else None
+                for bound in entity.learned_active_range
+            ]
             if entity.learned_active_range is not None
             else None
         ),
