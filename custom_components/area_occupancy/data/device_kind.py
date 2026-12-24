@@ -38,7 +38,7 @@ SENSING_DEFAULTS: Final[dict[str, tuple[float, float]]] = {
     "camera": (90.0, 10.0),
 }
 
-_ENVIRONMENT: Final = frozenset(
+ENVIRONMENT_CLASSES: Final = frozenset(
     {
         "temperature",
         "humidity",
@@ -116,7 +116,7 @@ def _by_entities(
     if "climate" in domains:
         return "environment"
     if not domains & {"switch", "fan", "cover", "lock", "vacuum"} and any(
-        domain == "sensor" and cls in _ENVIRONMENT for domain, cls in entities
+        domain == "sensor" and cls in ENVIRONMENT_CLASSES for domain, cls in entities
     ):
         return "environment"
     return None
