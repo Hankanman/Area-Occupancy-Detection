@@ -47,7 +47,7 @@ from ..utils import (
 if TYPE_CHECKING:
     from ..coordinator import AreaOccupancyCoordinator
     from ..data.config import AreaConfig
-    from ..data.entity import EntityFactory, EntityManager
+    from ..data.entity import Entity, EntityFactory, EntityManager
     from ..data.prior import Prior
     from ..data.purpose import Purpose
 else:
@@ -385,7 +385,7 @@ class Area:
         Returns:
             Probability value (0.0-1.0)
         """
-        entities = self.entities.entities
+        entities = self.counted_entities()
         if without_sleep:
             entities = {
                 eid: e
@@ -416,6 +416,19 @@ class Area:
             correlations=correlations,
             threshold=self.config.threshold,
         )
+
+    def counted_entities(self) -> dict[str, Entity]:
+        """The area's entities, without the media players that don't count.
+
+        One on by itself in a room whose own sensors have seen no one, or
+        paused for long (#1106, ``data/media_support.py``), nor its fade
+        after it goes off.
+        """
+        entities = self.entities.entities
+        silent = self.coordinator.silent_media(self.area_name)
+        if not silent:
+            return entities
+        return {eid: e for eid, e in entities.items() if eid not in silent}
 
     def room_tracker(self) -> RoomTracker | None:
         """The area's room tracker when it is engaged, else None.

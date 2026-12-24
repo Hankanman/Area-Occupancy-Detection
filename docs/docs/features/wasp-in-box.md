@@ -21,7 +21,7 @@ It needs at least one door sensor in the area.
 
 While Wasp in Box is on:
 
-- **When it holds.** The area is **held** when the door closes after motion started *while it was open*: someone came in and shut it behind them. It's also held while a stronger signal confirms someone is there: an mmWave presence sensor, or an active media player, appliance, power, Wi-Fi client, button or custom sensor. Motion while the door is already shut holds it too.
+- **When it holds.** The area is **held** when the door closes after motion started *while it was open*: someone came in and shut it behind them. It's also held while a stronger signal confirms someone is there: an mmWave presence sensor, or an active media player, appliance, power, Wi-Fi client, button or custom sensor. Motion while the door is already shut holds it too. In an area with a motion or presence sensor, a media player confirms a hold only if those sensors have seen someone, from 10 minutes before it came on, or moving behind the door since it shut; a speaker waking in an empty room doesn't start one ([more](room-tracker.md#media-players)).
 - **When it doesn't.** It is **not** held when the motion sensor was already on before the door opened and is simply still on after it shuts. That looks the same as someone leaving and the sensor trailing off over its off-delay, and a closed door says nothing about who is behind it. In that case the hold arms only if:
   - the sensor goes quiet and then fires again, meaning someone is moving about inside, or
   - a stronger signal confirms someone is there.
