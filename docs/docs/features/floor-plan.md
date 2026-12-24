@@ -89,7 +89,7 @@ A sensor put on the plan as a model (from a pack, say) rather than as a device s
 A field left on *Automatic* is not seen: the tool guesses an entity but saves nothing. *No entity* is left out as well.
 
 - **What shows:** motion, occupancy, presence, vibration, sound, door, window and opening sensors, cameras, lights, media players, environment sensors (temperature, humidity, illuminance, air quality, pressure), and anything on a Bluetooth proxy. A fridge linked to its plug or a car to its charger stays furniture. A model from AOD's own sensor pack shows whatever you link it to.
-- **One per device:** a model linked to several entities of one device (a multisensor's motion and temperature) shows one: motion or presence first, then door or window, then environment. Links to different devices show each, on the same spot.
+- **One per device:** a model linked to several entities of one device (a multisensor's motion and temperature) shows one: a camera first, then motion or presence, then door or window, then environment. Links to different devices show each, on the same spot.
 - **One each:** an entity that is also placed as a device is shown where the device is. Several models of one entity (a row of spotlights on one light) show once, at the first.
 - **Which way it faces:** taken from the model only if it is small (30 cm or less wide and deep) and not one that hangs from the ceiling, so a bed or a sofa with an occupancy sensor has no heading. As with devices, a turn of 0 reads as unknown, so a sensor facing straight down the plan has no coverage cone.
 - **Height:** only if you set the model's own height above the floor (**mount height**).

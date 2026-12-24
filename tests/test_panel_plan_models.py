@@ -364,6 +364,15 @@ def test_one_per_device(
         assert [p["entity_id"] for p in view] == [first]
 
 
+def test_a_camera_stays_a_camera(hass: HomeAssistant) -> None:
+    """Its own motion sensor doesn't take its place, and its coverage with it."""
+    doorbell = device(hass, "doorbell")
+    camera = add(hass, "camera", "view", device_id=doorbell)
+    motion = add(hass, "binary_sensor", "pir", "motion", doorbell)
+    view = shown(hass, model(camera, state_entity=motion))
+    assert [(p["entity_id"], p["kind"]) for p in view] == [(camera, "camera")]
+
+
 def test_two_devices_on_one_model(hass: HomeAssistant) -> None:
     """Both show on its spot, the sensor last so it is on top."""
     light = add(hass, "light", "lamp", device_id=device(hass, "lamp"))

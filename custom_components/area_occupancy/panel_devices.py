@@ -110,14 +110,14 @@ def _entity_kind(
 
 # A model's link is shown when it names one of these; a fridge's plug or a
 # car's charger would only crowd the plan. Lowest first: of one model's links
-# to one device, the first of these is the one shown.
+# to one device, a camera is the one shown, else the first of these.
 _MODEL_CLASSES: Final = (
     ("binary_sensor", _SENSING | {"moving"}),
     ("binary_sensor", frozenset({"door", "garage_door", "window", "opening"})),
     ("sensor", ENVIRONMENT_CLASSES),
     ("binary_sensor", frozenset({"vibration", "sound"})),
 )
-_MODEL_DOMAINS: Final = frozenset({"camera", "light", "media_player"})
+_MODEL_DOMAINS: Final = frozenset({"light", "media_player"})
 
 
 @final
@@ -251,6 +251,8 @@ class Registry:
         entry = self.entities.async_get(entity_id)
         state = self.hass.states.get(entity_id)
         domain = entity_id.split(".", 1)[0]
+        if domain == "camera":
+            return -1  # over its own motion sensor, which has another view
         cls: object = None
         if entry is not None:
             cls = entry.device_class or entry.original_device_class
