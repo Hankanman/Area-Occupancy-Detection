@@ -18,6 +18,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
     EVENT_HOMEASSISTANT_STOP,
     STATE_ON,
+    STATE_PAUSED,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
 )
@@ -88,7 +89,7 @@ from .data.analysis import run_full_analysis
 from .data.away import AwayPrior, AwayPriorState, Home, HouseholdAway, anyone_home
 from .data.config import IntegrationConfig
 from .data.door_hold import DOOR_HOLD_CONFIRMING_TYPES, DoorHold, DoorHoldState
-from .data.entity import entity_signature
+from .data.entity import Entity, entity_signature
 from .data.entity_type import (
     BINARY_INPUT_TYPES,
     ENVIRONMENTAL_INPUT_TYPES,
@@ -103,6 +104,7 @@ from .data.health import SensorHealthRepairs
 from .data.house_context import HOUSE_STATISTICS_KEY, HouseContext
 from .data.learned_state import LearnedState, correlation_strength
 from .data.likelihood_statistics import SensorHours, rekey
+from .data.media_support import MediaSupport, PlayerLook, WayIn
 from .data.metrics import AccuracyMetrics, AccuracyTally, TickSample
 from .data.occupancy_statistics import HourlyTotals, HourTotals
 from .data.prior_statistics import (
@@ -130,7 +132,7 @@ from .data.room_tracker import (
     is_night,
     run_adapt,
 )
-from .data.room_tracker_backfill import RoomInputs, Series, replay
+from .data.room_tracker_backfill import RoomInputs, RoomMedia, Series, replay
 from .data.sensor_kind import sensor_kind, with_behaviour
 from .data.sensor_statistics import (
     LearnableSensors,
@@ -237,13 +239,19 @@ def _channel_on(entity: Any) -> bool | None:
     return reading
 
 
-def _raw_activity(area: Area) -> bool | None:
+def _raw_activity(
+    area: Area, media: Mapping[str, bool | None] | None = None
+) -> bool | None:
     """Whether a neighbour's sensors are on; None when none can be read.
 
-    One dead sensor doesn't hide what the room's others say.
+    One dead sensor doesn't hide what the room's others say. ``media`` is
+    what its players say (:meth:`AreaOccupancyCoordinator.media_readings`):
+    one that came on by itself is no one next door either, so it mustn't pass
+    for someone walking between the rooms (#1106).
     """
+    says = media or {}
     return any_reading(
-        _channel_on(entity)
+        says[entity.entity_id] if entity.entity_id in says else _channel_on(entity)
         for entity in area.entities.entities.values()
         if entity.type.input_type in (InputType.MOTION, InputType.MEDIA)
     )
@@ -283,6 +291,27 @@ def _is_door_motion_channel(entity: Any, door_devices: set[str]) -> bool:
         entity.type.input_type == InputType.MOTION
         and entity.device_id in door_devices
         and entity.ha_device_class not in _ROOM_PRESENCE_DEVICE_CLASSES
+    )
+
+
+def _doors(area: Area) -> list[Entity]:
+    """The area's door sensors."""
+    return [
+        entity
+        for entity in area.entities.entities.values()
+        if entity.type.input_type == InputType.DOOR
+    ]
+
+
+def _door_motion(area: Area) -> frozenset[str]:
+    """The area's motion entities that report a door, not the room (#558)."""
+    devices = {
+        device_id for door in _doors(area) if (device_id := door.device_id) is not None
+    }
+    return frozenset(
+        entity.entity_id
+        for entity in area.entities.entities.values()
+        if _is_door_motion_channel(entity, devices)
     )
 
 
@@ -471,6 +500,8 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         self._room_tracker_saved: datetime | None = None
         self._room_tracker_adapting: bool = False
+        # Which of each area's media players count (#1106). Not saved.
+        self._media_support: dict[str, MediaSupport] = {}
         #: Per area, how many times its tracker was reset (so a backfill
         #: started before a reset doesn't install after it).
         self._room_tracker_resets: dict[str, int] = {}
@@ -1358,7 +1389,8 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         features: dict[str, float] = {}
         # Σ effective_weight · x, the part of the live logit being learned.
         learnable = 0.0
-        for entity_id, entity in area.entities.entities.items():
+        counted = area.counted_entities()
+        for entity_id, entity in counted.items():
             input_type = entity.type.input_type
             if entity.weight <= 0 or input_type in (
                 InputType.MOTION,
@@ -1385,7 +1417,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
             learnable += entity.effective_weight * features[entity_id]
         live_logit = fusion_logit(
-            area.entities.entities,
+            counted,
             area.area_prior(),
             correlations,
             area.config.threshold,
@@ -1549,24 +1581,19 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         A presence or occupancy channel on the door's device reports the
         room, not the door, so it still arms the hold.
         """
-        doors = [
-            entity
-            for entity in area.entities.entities.values()
-            if entity.type.input_type == InputType.DOOR
-        ]
+        doors = _doors(area)
         if not area.config.closed_door_hold or not doors:
             self._door_holds.pop(area_name, None)
             return
-        door_devices = {
-            device_id for door in doors if (device_id := door.device_id) is not None
-        }
+        door_motion = _door_motion(area)
         sensors = [
             entity
             for entity in area.entities.entities.values()
             if getattr(entity, "is_stuck", False) is not True
-            and not _is_door_motion_channel(entity, door_devices)
+            and entity.entity_id not in door_motion
         ]
         decay = area.config.decay
+        media = self.media_readings(area_name, area, now)
         active_motion = [
             entity.entity_id
             for entity in sensors
@@ -1581,6 +1608,8 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             active_motion=active_motion,
             presence_on=any(
                 entity.evidence is True
+                # A player that came on by itself confirms no one (#1106).
+                and media.get(entity.entity_id, True) is True
                 and (
                     entity.type.input_type in DOOR_HOLD_CONFIRMING_TYPES
                     or (
@@ -1717,6 +1746,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         wanted = sorted(
             {*channels, *doors, *motion}
             | {e.entity_id for es in neighbour_channels.values() for e in es}
+            | {e.entity_id for n in neighbour_channels for e in _doors(self.areas[n])}
         )
 
         end = dt_util.utcnow()
@@ -1743,6 +1773,42 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 before=_channel_reading(entity, None),
             )
 
+        def room_media(of: Area) -> RoomMedia:
+            """A room's players and what must back them (#1106)."""
+            room = of.entities.entities.values()
+            return RoomMedia(
+                motion={
+                    e.entity_id: active(e, e.entity_id)
+                    for e in room
+                    if e.type.input_type == InputType.MOTION
+                    and e.weight > 0
+                    and e.entity_id in changes
+                },
+                doors=[
+                    Series[str].from_changes(changes[door.entity_id])
+                    for door in _doors(of)
+                    if of.config.closed_door_hold
+                ],
+                limit=float(of.config.wasp_in_box.max_duration),
+                door_motion=_door_motion(of),
+                players={
+                    e.entity_id: Series[PlayerLook].from_changes(
+                        (
+                            at,
+                            PlayerLook(
+                                on=_channel_reading(e, state) is True,
+                                paused=state == STATE_PAUSED,
+                                changed=at,
+                            ),
+                        )
+                        for at, state in changes[e.entity_id]
+                    )
+                    for e in room
+                    # One weighted 0 isn't read for its own room.
+                    if e.type.input_type == InputType.MEDIA and e.entity_id in changes
+                },
+            )
+
         inputs = RoomInputs(
             channels=channels,
             kinds=kinds,
@@ -1751,8 +1817,16 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             motion=[active(entities[eid], eid) for eid in motion],
             doors=[Series[str].from_changes(changes[eid]) for eid in doors],
             neighbours={
-                name: [active(e, e.entity_id) for e in es]
+                name: [
+                    active(e, e.entity_id)
+                    for e in es
+                    if e.type.input_type == InputType.MOTION
+                ]
                 for name, es in neighbour_channels.items()
+            },
+            media=room_media(area),
+            neighbour_media={
+                name: room_media(self.areas[name]) for name in neighbour_channels
             },
             partial_override=self._partial_override(area),
         )
@@ -1983,6 +2057,50 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         override.update(dict.fromkeys(sensors.partial_coverage, True))
         return override
 
+    def media_readings(
+        self, area_name: str, area: Area, now: datetime
+    ) -> dict[str, bool | None]:
+        """What each of the area's media players says: on, off or nothing (#1106).
+
+        See :class:`MediaSupport`. The sensors that must have seen someone
+        are the room's motion and presence sensors, one weighted 0 left out,
+        as it is from the tracker.
+        """
+        entities = area.entities.entities
+        players = {
+            entity_id: PlayerLook(
+                on=_channel_on(entity) is True,
+                paused=entity.state == STATE_PAUSED,
+                changed=entity.state_changed_at,
+            )
+            for entity_id, entity in entities.items()
+            if entity.type.input_type == InputType.MEDIA
+        }
+        if not players:
+            return {}
+        motion = {
+            entity_id: _channel_on(entity)
+            for entity_id, entity in entities.items()
+            if entity.type.input_type == InputType.MOTION and entity.weight > 0
+        }
+        # Whether a room has one way in is the closed-door hold's setting:
+        # with it off, there may be a doorway nothing watches.
+        way_in = None
+        if area.config.closed_door_hold and (doors := _doors(area)):
+            way_in = WayIn(
+                doors_open=_doors_open(str(door.state) for door in doors),
+                limit=float(area.config.wasp_in_box.max_duration),
+                door_motion=_door_motion(area),
+            )
+        return self._media_support.setdefault(area_name, MediaSupport()).observe(
+            now, motion, players, way_in
+        )
+
+    def silent_media(self, area_name: str) -> set[str]:
+        """The area's media players whose latest "on" doesn't count (#1106)."""
+        support = self._media_support.get(area_name)
+        return support.silent if support is not None else set()
+
     def _observe_room_tracker(self, area_name: str, area: Area, now: datetime) -> None:
         """Step the area's room tracker, and start its daily fit when due."""
         channels, kinds, group = self._room_tracker_inputs(area_name, area)
@@ -2003,8 +2121,11 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # The room isn't seen quiet, though, so the player reading on again
         # when away ends isn't an arrival.
         away = self.household_away(now)
+        media = self.media_readings(area_name, area, now)
         raw = {
-            entity_id: _channel_on(area.entities.entities[entity_id])
+            entity_id: media[entity_id]
+            if entity_id in media
+            else _channel_on(area.entities.entities[entity_id])
             for entity_id in channels
         }
         held_off = {
@@ -2020,7 +2141,10 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             },
             doors_open=doors_open,
             neighbour_present={
-                name: _raw_activity(self.areas[name])
+                name: _raw_activity(
+                    self.areas[name],
+                    self.media_readings(name, self.areas[name], now),
+                )
                 for name in neighbours
                 if name in self.areas
             },

@@ -31,6 +31,9 @@ You will be prompted to select entities for various categories. You only need to
 | Custom Numeric Sensors        | any                                 | Any numeric entity with no domain or device_class filter, for sensors the sections above reject. | user-configured (default `1`–`1,000,000`) |
 
 !!! note
+    A media player supports occupancy but doesn't start it: in an area with a motion or presence sensor it counts once that sensor has seen someone, and `paused` counts for 15 minutes only. See [Media players](room-tracker.md#media-players).
+
+!!! note
     Wi-Fi client count is treated as a **presence-channel** signal (like motion, media, or power), not an environmental one — a device joining a network is a much stronger, more direct sign of a person than an ambient reading like temperature. The default active range (`1` and up, unbounded) treats any nonzero client count as evidence of presence, but the useful range varies enormously between networks (a guest SSID might swing 0-1 clients while a busy office SSID swings 5-45), so you will likely want to be selective about which sensors you include per area rather than relying on the raw count alone.
 
 !!! note

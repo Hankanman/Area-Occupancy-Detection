@@ -32,6 +32,33 @@ sensors, media players and door sensors, your areas' **purpose**, and the
 **adjacent areas** you've set. Adjacent areas matter: they're how it sees
 people come and go, so set them if you haven't.
 
+## Media players
+
+A speaker or TV can come on with nobody in the room, so a media player
+supports occupancy but doesn't start it:
+
+- **It counts once someone has been seen.** The room's own motion or presence
+  sensors must have seen someone in the 10 minutes before the player came on,
+  or at any time since. Someone watching a film they walked in for stays
+  occupied all evening, however still they sit.
+- **Behind a shut door it counts for longer.** With
+  [Wasp in Box](wasp-in-box.md) on (the room has one way in), someone who has
+  moved about since the door shut can't have left while it stays shut. A
+  player that comes on counts for as long after that as Wasp in Box would hold
+  the room (its maximum duration, an hour by default).
+- **Until then it says nothing**, either way.
+- **Paused counts for 15 minutes** (people pause to take a call), then says
+  nothing until it plays again.
+- **A room with no motion or presence sensor** has nothing else to go by, so
+  its players always count.
+
+The cost: in a room without Wasp in Box, if you've kept still for over 10
+minutes and then put the TV on from the sofa, the TV counts only when a sensor
+next sees you move. A presence (mmWave) sensor avoids that.
+
+The same rule applies in rooms still on decay, and to
+[Wasp in Box](wasp-in-box.md).
+
 ## When does it start?
 
 A room starts on the familiar [decay](decay.md) and moves to the room

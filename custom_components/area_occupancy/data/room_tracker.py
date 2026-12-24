@@ -1936,9 +1936,14 @@ class RoomTracker:
         if doors_open is None:
             doors_open = self._doors_open
         history = self.state.history
+        # A player that stops counting (#1106) is unknown at once: only a sensor
+        # that can't be read is taken as off for having just been on.
         known = [
-            channel_on.get(entity_id) is not None or self._dropped(entity_id, now)
-            for entity_id in self.state.channels
+            channel_on.get(entity_id) is not None
+            or (kind != KIND_MEDIA and self._dropped(entity_id, now))
+            for entity_id, kind in zip(
+                self.state.channels, self.state.kinds, strict=True
+            )
         ]
         for entity_id in self.state.channels:
             if channel_on.get(entity_id) is True:
