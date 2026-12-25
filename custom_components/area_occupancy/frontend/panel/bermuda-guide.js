@@ -2,9 +2,11 @@
  * The step-by-step Bermuda setup (#1109), admins only. It shows what the
  * bermuda_setup command says, one step at a time; the server works out each
  * step's state. It saves the Carried devices setting, and through
- * bermuda-actions.js Bermuda's device choice and distance sensors.
+ * bermuda-actions.js Bermuda's device choice and distance sensors. While the
+ * choices are on screen, bermuda-list.js keeps their signals up to date.
  */
 import * as actions from "./bermuda-actions.js";
+import * as list from "./bermuda-list.js";
 import { follow, newWalk, walkDevices, walkHtml, walkNow } from "./bermuda-walk.js";
 import { errorText } from "./errors.js";
 import { escape, sheetStyle } from "./setup.js";
@@ -12,6 +14,8 @@ import { sheet } from "./styles.js";
 
 const SETUP = "area_occupancy/bermuda_setup";
 const HOUSE_SAVE = "area_occupancy/house/save";
+/** How often the signals are read while the choices are on screen. */
+const POLL_MS = 5000;
 
 export const STEPS = [
   { key: "bermuda", title: "Bermuda" },
@@ -136,10 +140,6 @@ const byHand = (ctx) =>
   para("To choose devices, open Bermuda, press <strong>Configure</strong>, then <strong>Select Devices</strong>.") +
   haLink(ctx, BERMUDA_PAGE, "Open Bermuda");
 
-const PRIVATE_BLE = hint(
-  "Phones often change their Bluetooth address. Add one with Home Assistant's Private BLE Device and Bermuda follows it by itself."
-);
-
 const notice = (ctx) => (ctx.notice ? `<ha-alert alert-type="info" role="status">${escape(ctx.notice)}</ha-alert>` : "");
 
 const devicesStep = (data, ctx) => {
@@ -147,8 +147,12 @@ const devicesStep = (data, ctx) => {
   if (data.steps.devices === "blocked" && data.bermuda.state === "ready") {
     return para("Add a Bluetooth proxy first: without one, Bermuda hears nothing to choose from.");
   }
-  if (ctx.chooser) return actions.chooserHtml(ctx.chooser, ctx.choices, ctx.filter);
-  const list = data.devices.map((d) => ({
+  if (ctx.chooser) {
+    const view = { filter: ctx.filter, all: ctx.all, sort: ctx.sort, opened: ctx.opened };
+    const found = ctx.found && list.foundHtml(ctx.chooser, ctx.choices, ctx.found, view, ctx);
+    return notice(ctx) + actions.chooserHtml(ctx.chooser, ctx.choices, ctx.filter, found, list.HELP, found ? list.sortHtml(ctx.sort) : "");
+  }
+  const followed = data.devices.map((d) => ({
     name: d.name || "Unknown device",
     detail: deviceDetail(d, ctx),
     link: d.status === "sensor_off" ? haLink(ctx, devicePage(d.device_id), "Open its page") : "",
@@ -164,10 +168,10 @@ const devicesStep = (data, ctx) => {
   return (
     notice(ctx) +
     (lead ? para(lead) : "") +
-    rows(list) +
+    rows(followed) +
     (ctx.notice ? "" : startingHint(data)) +
     choose +
-    PRIVATE_BLE
+    hint(escape(list.HELP))
   );
 };
 
@@ -341,6 +345,32 @@ a { color: var(--primary-color, #009ac7); }
 .check.carried { margin: 0; }
 .check.carried input { width: 20px; height: 20px; }
 .check[hidden] { display: none; }
+.check.found { align-items: flex-start; padding-block: 3px; margin: 0; line-height: 1.3; border-block-end: 1px solid var(--divider-color, #0000001f); }
+.check.found input { flex: none; margin-block-start: 1px; }
+.found .about { flex: 1; min-width: 0; }
+.found .top { display: flex; align-items: baseline; justify-content: space-between; gap: var(--ha-space-3, 12px); }
+.found .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--ha-font-weight-medium, 500); }
+.found .signal { flex: none; white-space: nowrap; font-size: var(--ha-font-size-s, 12px); }
+.found .sub { display: block; font-size: var(--ha-font-size-s, 12px); color: var(--secondary-text-color, #5e5e5e); }
+.found .address { margin-inline-start: var(--ha-space-1, 4px); font-size: 11px; font-family: var(--ha-font-family-code, monospace); }
+.chip { display: inline-block; padding-inline: 6px; border: 1px solid; border-radius: 999px; line-height: 16px; }
+.signal[data-level="strong"] .chip { border-color: var(--success-color, #43a047); background: color-mix(in srgb, var(--success-color, #43a047) 22%, transparent); }
+.signal[data-level="fair"] .chip { border-color: var(--warning-color, #ffa600); background: color-mix(in srgb, var(--warning-color, #ffa600) 22%, transparent); }
+.signal[data-level="weak"] .chip { border-color: var(--error-color, #db4437); background: color-mix(in srgb, var(--error-color, #db4437) 22%, transparent); }
+.body h4 { margin: var(--ha-space-2, 8px) 0 0; }
+.choose-bar select { flex: none; width: auto; height: 44px; box-sizing: border-box; font: inherit; color: inherit; background: var(--card-background-color, #fff); padding-inline: var(--ha-space-2, 8px); border: 1px solid var(--divider-color, #0000001f); border-radius: var(--ha-border-radius-md, 8px); }
+/* Room for the choices, at a size that doesn't follow what's in them. */
+@media (min-width: 601px) {
+  .sheet[data-choosing] { width: min(1000px, calc(100vw - 32px)); height: 90vh; }
+  [data-choosing] .body { padding-block: var(--ha-space-2, 8px); }
+  /* The bar sticks at the body's padding, or its top is cut off. */
+  [data-choosing] .choose-bar { top: calc(-1 * var(--ha-space-2, 8px)); }
+  [data-choosing] .body h3, [data-choosing] .body h3 ~ p { margin-block-end: var(--ha-space-1, 4px); }
+}
+.body summary { min-height: 44px; display: flex; align-items: center; gap: var(--ha-space-2, 8px); cursor: pointer; }
+.body summary::before { content: "▸"; }
+details[open] > summary::before { content: "▾"; }
+.body section > ha-button, .body [data-more] { display: block; width: fit-content; }
 .check.carried { min-height: 44px; align-items: center; }
 .choose-bar { position: sticky; top: calc(-1 * var(--ha-space-4, 16px)); z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: var(--ha-space-2, 8px); padding-block: var(--ha-space-2, 8px); background: var(--card-background-color, #fff); }
 .walk-who { display: flex; flex-wrap: wrap; gap: var(--ha-space-2, 8px); margin-block-end: var(--ha-space-3, 12px); }
@@ -360,6 +390,8 @@ ha-button { --ha-button-height: 44px; }
   ol { display: flex; justify-content: space-between; border-inline-end: 0; border-block-end: 1px solid var(--divider-color, #0000001f); overflow: visible; }
   .step { justify-content: center; flex: 0 1 48px; min-width: 0; }
   .step .words { display: none; }
+  .found .top { flex-direction: column; align-items: flex-start; gap: 0; }
+  .found .name, .found .signal { white-space: normal; }
   .body { padding-inline: var(--ha-space-4, 16px); }
   .actions { padding-inline: var(--ha-space-2, 8px); gap: var(--ha-space-1, 4px); }
 }
@@ -391,14 +423,17 @@ class BermudaGuide extends HTMLElement {
       if (e.key === "Escape") this._emit("setup-close");
     });
     this._onFocus = () => this.refresh();
+    this._onShown = () => (globalThis.document.hidden ? this._unwatch() : this._watch());
     this._choices = [];
     this._filter = "";
+    this._sort = "";
     // Counts the times the chooser was left, to drop a late reply.
     this._left = 0;
   }
 
   connectedCallback() {
     globalThis.addEventListener?.("focus", this._onFocus);
+    globalThis.document?.addEventListener("visibilitychange", this._onShown);
   }
 
   /** The page passes states on: what the walk test reads. */
@@ -410,6 +445,7 @@ class BermudaGuide extends HTMLElement {
   disconnectedCallback() {
     this._stopWalk();
     globalThis.removeEventListener?.("focus", this._onFocus);
+    globalThis.document?.removeEventListener("visibilitychange", this._onShown);
     this._drop();
   }
 
@@ -418,7 +454,78 @@ class BermudaGuide extends HTMLElement {
     this._left++;
     if (this._chooser) actions.abortFlow(this._hass, this._chooser.flowId);
     this._chooser = null;
+    this._unwatch();
+    this._found = null;
     this._filter = "";
+    this._all = false;
+    this._error("");
+  }
+
+  /** Read the signals again shortly, while the choices are on screen. */
+  _watch() {
+    if (this._poll || this._reading || !this._chooser || !this._found || globalThis.document?.hidden) return;
+    const poll = (this._poll = setTimeout(async () => {
+      // One read at a time, even if the page is hidden and shown during it.
+      this._reading = true;
+      const found = await list.fetchDevices(this._hass);
+      this._reading = false;
+      // Not for a list that stopped asking while it was read.
+      if (this._poll === poll) {
+        this._poll = null;
+        if (found) {
+          this._found = found;
+          list.paint(this.shadowRoot, found, this._context());
+        }
+      }
+      this._watch();
+    }, POLL_MS));
+  }
+
+  _unwatch() {
+    clearTimeout(this._poll);
+    this._poll = null;
+  }
+
+  /**
+   * "Check again" with the choices open: ask Bermuda and Bluetooth again and
+   * put the rows in order afresh, keeping what is ticked and searched for.
+   */
+  async _recheck() {
+    const left = this._left;
+    this._busy = true;
+    this._error("");
+    let why = "";
+    const [next, found] = await Promise.all([
+      actions.openChooser(this._hass, this._data.bermuda.entry_id).catch((err) => {
+        why = actions.reason(err);
+        return null;
+      }),
+      list.fetchDevices(this._hass),
+    ]);
+    this._busy = false;
+    if (left !== this._left) return next && actions.abortFlow(this._hass, next.flowId);
+    this._notice = "";
+    if (next) {
+      const kept = this._choices.filter((v) => next.options.some((o) => o.value === v));
+      const gone = this._choices.filter((v) => !kept.includes(v));
+      if (gone.length) this._notice = this._goneText(gone);
+      actions.abortFlow(this._hass, this._chooser.flowId);
+      this._chooser = next;
+      this._choices = kept;
+      if (!found) this._error("Couldn't read the signals again. These are the last ones.");
+    } else {
+      this._error(`Couldn't check again (${why}). Your ticks are kept.`);
+    }
+    if (found) this._found = found;
+    this._unwatch();
+    this._render();
+  }
+
+  /** Name the ticked devices Bermuda stopped offering. */
+  _goneText(gone) {
+    const rows = list.joinRows(this._chooser, this._choices, this._found, this._context());
+    const names = gone.map((v) => rows.find((r) => r.value === v)?.title || v);
+    return `Bermuda no longer offers ${names.join(", ")}, so ${gone.length === 1 ? "it isn't" : "they aren't"} ticked now.`;
   }
 
   focusDialog() {
@@ -471,10 +578,14 @@ class BermudaGuide extends HTMLElement {
     button?.setAttribute("disabled", "");
     this._notice = "";
     try {
+      const reading = list.fetchDevices(this._hass);
       const chooser = await actions.openChooser(this._hass, this._data.bermuda.entry_id);
+      const found = await reading;
       // Closed or moved on while it loaded.
       if (left !== this._left) return actions.abortFlow(this._hass, chooser.flowId);
+      this._found = found;
       this._chooser = chooser;
+      this._sort = "";
       this._choices = [...chooser.chosen];
     } catch (err) {
       this._chooserFailed = actions.reason(err);
@@ -506,7 +617,9 @@ class BermudaGuide extends HTMLElement {
     }
     // The flow is over either way.
     this._chooser = null;
+    this._unwatch();
     this._filter = "";
+    this._all = false;
     return saved;
   }
 
@@ -530,9 +643,13 @@ class BermudaGuide extends HTMLElement {
   _onFilter(event) {
     if (event.target.dataset?.filter === undefined) return;
     this._filter = event.target.value;
+    if (this._found) return list.applyView(this.shadowRoot, { filter: this._filter, all: this._all });
+    let any = false;
     for (const row of this.shadowRoot.querySelectorAll("[data-label]")) {
       row.hidden = !actions.matches(row.dataset.label, this._filter);
+      any ||= !row.hidden;
     }
+    list.sayNone(this.shadowRoot.querySelector("[data-none]"), any, true);
   }
 
   _dirty() {
@@ -632,6 +749,11 @@ class BermudaGuide extends HTMLElement {
       chooser: this._chooser,
       choices: this._choices,
       filter: this._filter,
+      sort: this._sort,
+      found: this._found,
+      all: this._all,
+      opened: this._opened,
+      receiver: (id) => this._data.receivers.find((r) => r.device_id === id)?.name || "a proxy",
       chooserFailed: this._chooserFailed,
       notice: this._notice,
       walk: this._walk,
@@ -648,10 +770,13 @@ class BermudaGuide extends HTMLElement {
     const focused = root.activeElement?.dataset?.key;
     const scroll = this._shown === key ? body.scrollTop : 0;
     this._shown = key;
+    // Groups the person opened stay open through a redraw.
+    this._opened = [...(root.querySelectorAll?.("details[open]:not([data-auto])") ?? [])].map((d) => d.dataset.sum);
     if (key === "walk") this._walkOn();
     else this._stopWalk();
     root.querySelector("ol").innerHTML = listHtml(this._data.steps, this._current);
     body.innerHTML = stepHtml(key, this._data, this._context());
+    root.querySelector(".sheet").toggleAttribute("data-choosing", Boolean(this._chooser));
     body.scrollTop = scroll;
     root.querySelector("[data-back]").toggleAttribute("disabled", this._current === 0);
     this._renderNext();
@@ -662,6 +787,8 @@ class BermudaGuide extends HTMLElement {
     // A control that went away takes focus with it, and Escape with that. One
     // still to draw itself takes it back from the body when it has.
     if (!root.activeElement) body.focus();
+    if (this._chooser) this._watch();
+    else this._unwatch();
   }
 
   _focus(selector) {
@@ -685,6 +812,10 @@ class BermudaGuide extends HTMLElement {
   }
 
   _onChange(event) {
+    if (event.target.dataset?.sort !== undefined) {
+      this._sort = event.target.value;
+      return this._render();
+    }
     const choice = event.target.dataset?.choice;
     if (choice !== undefined) {
       this._choices = [...this._choices.filter((other) => other !== choice), ...(event.target.checked ? [choice] : [])];
@@ -710,12 +841,17 @@ class BermudaGuide extends HTMLElement {
     if (t.closest("[data-close]")) return this._emit("setup-close");
     if (!this._data || this._busy) return t.closest("[data-refresh]") ? this.refresh() : undefined;
     if (t.closest("[data-refresh]")) {
+      if (this._chooser && this._found) return this._recheck();
       this._drop();
       this._notice = "";
       this._chooserFailed = "";
       return this.refresh();
     }
     if (t.closest("[data-choose]")) return this._choose();
+    if (t.closest("[data-more]")) {
+      this._all = !this._all;
+      return list.applyView(this.shadowRoot, { filter: this._filter, all: this._all });
+    }
     if (t.closest("[data-cancel]")) {
       this._drop();
       this._render();

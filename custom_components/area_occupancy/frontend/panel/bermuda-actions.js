@@ -4,6 +4,7 @@
  * by its options flow, and turning on its distance sensors, in the entity
  * registry. Bermuda's entry and storage are never written directly.
  */
+import { noneHtml } from "./bermuda-list.js";
 import { errorText } from "./errors.js";
 import { escape } from "./setup.js";
 
@@ -74,21 +75,33 @@ const optionParts = (label) => {
   return address === undefined ? [label, ""] : [name || address, name ? address : ""];
 };
 
-/** The choices, those ticked when it opened first. */
-export function chooserHtml({ options, chosen }, ticks, filter) {
+/** The plain list of choices, as Bermuda labels them. */
+const plainRows = ({ options, chosen }, ticks, filter) => {
   const first = [...options].sort((a, b) => chosen.includes(b.value) - chosen.includes(a.value));
   const rows = first.map((o) => {
     const [name, address] = optionParts(o.label);
     return `<label class="check carried"${matches(o.label, filter) ? "" : " hidden"} data-label="${escape(o.label)}"><input type="checkbox" data-choice="${escape(o.value)}" data-key="choice-${escape(o.value)}"${ticks.includes(o.value) ? " checked" : ""}>
       <span>${escape(name)} <small class="hint">${escape(address)}</small></span></label>`;
   });
-  return `<p>Tick the devices Bermuda should follow. Nothing changes until you save, and Bermuda then restarts.</p>
+  const any = !options.length || options.some((o) => matches(o.label, filter));
+  return rows.length ? rows.join("") + noneHtml(any, true) : "";
+};
+
+/**
+ * The choosing view: `list`, or Bermuda's own labels with those ticked when it
+ * opened first. `help` follows them, and `sort` sits by the search.
+ */
+export function chooserHtml(chooser, ticks, filter, list, help, sort = "") {
+  const rows = list ?? plainRows(chooser, ticks, filter);
+  return `<p>Tick the devices Bermuda should follow, then save. Bermuda restarts.</p>
     <div class="choose-bar">
-      <input type="search" data-filter data-key="filter" aria-label="Search devices" placeholder="Search ${options.length} devices" value="${escape(filter)}">
+      <input type="search" data-filter data-key="filter" aria-label="Search devices" placeholder="Search ${chooser.options.length} devices" value="${escape(filter)}">
+      ${sort}
       <ha-button data-save data-key="save">Save</ha-button>
       <ha-button appearance="plain" data-cancel data-key="cancel">Cancel</ha-button>
     </div>
-    ${rows.join("") || "<p>Bermuda offers nothing to choose yet.</p>"}`;
+    <div class="choices">${rows || "<p>Bermuda offers nothing to choose yet.</p>"}</div>
+    <p class="hint">${escape(help)}</p>`;
 }
 
 /** Whether a choice's label fits what was typed. */
