@@ -1014,7 +1014,7 @@ class AreaOccupancyPanel extends HTMLElement {
       // Its ticks may have been saved.
       this._fetchHome();
       this._refreshPlan();
-      if (typeof opener === "string") this._body.querySelector(opener)?.focus();
+      if (typeof opener === "string") this._focusTarget(this._body, opener)?.focus();
       else opener.focusBermuda();
     });
     guide.addEventListener("setup-place", () => {
@@ -1716,6 +1716,8 @@ class AreaOccupancyPanel extends HTMLElement {
    */
   _focusTarget(content, selector) {
     const target = content.querySelector(selector);
+    // The guide's button goes from the plan once a device is ticked.
+    if (selector === "[data-bermuda]") return target ?? content.querySelector(".plan-card");
     const area = selector.match(/^\[data-set-threshold="(.*)"\]$/)?.[1];
     if (area === undefined || (target && !target.disabled)) return target;
     return content.querySelector(`[data-acc-toggle="acc-${area}"]`) ?? target;
@@ -1731,7 +1733,7 @@ class AreaOccupancyPanel extends HTMLElement {
     // The question redrawn as its count changed: back to the safe answer, or
     // with nothing left to lose, and so no question, to its button.
     if (el.closest?.(".plan-ask")) return '[data-plan-action="auto-keep"], [data-plan-action="auto"]';
-    for (const attr of ["data-series-toggle", "data-series-group", "data-tab", "data-range", "data-nav", "data-pick-date", "data-area", "data-acc-toggle", "data-set-threshold", "data-more", "data-check-area", "data-prompts-toggle", "data-neighbour-area"]) {
+    for (const attr of ["data-series-toggle", "data-series-group", "data-tab", "data-range", "data-nav", "data-pick-date", "data-area", "data-acc-toggle", "data-set-threshold", "data-more", "data-check-area", "data-prompts-toggle", "data-neighbour-area", "data-house", "data-auto", "data-bermuda"]) {
       if (el.hasAttribute(attr)) {
         const value = el.getAttribute(attr);
         return value ? `[${attr}="${CSS.escape(value)}"]` : `[${attr}]`;

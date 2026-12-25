@@ -83,3 +83,26 @@ test("what the page was registered with is taken in, and drawn if it changed", (
   el.panel = {};
   assert.equal(el._bermuda, false);
 });
+
+test("a fetched plan and the house settings are told whether Bermuda is there", async () => {
+  const el = page({ _tab: "overview", _bermuda: true, _plan: {} });
+  el._hass.callWS = async () => ({ areas: [], rooms: {}, building: { floors: [] }, placements: [], source: "aod" });
+  await el._fetchPlanOnce();
+  assert.equal(el._plan.data.bermuda, true);
+
+  let shown;
+  el._openSheet = (_tag, _opener, { show }) => show({ open: (setup) => (shown = setup) }, { people: [] });
+  el._openHouse();
+  assert.deepEqual(shown, { people: [], bermuda: true });
+});
+
+test("focus stays with the button, or goes to the plan's card once it has gone", () => {
+  const el = page();
+  const button = { hasAttribute: (name) => name === "data-bermuda", getAttribute: () => "", closest: () => null };
+  Object.assign(el, { shadowRoot: { activeElement: button }, _content: { contains: () => true } });
+  const selector = el._focusedControl();
+  assert.equal(selector, "[data-bermuda]");
+  const content = (nodes) => ({ querySelector: (s) => nodes[s] ?? null });
+  assert.equal(el._focusTarget(content({ [selector]: button, ".plan-card": "card" }), selector), button);
+  assert.equal(el._focusTarget(content({ ".plan-card": "card" }), selector), "card");
+});
