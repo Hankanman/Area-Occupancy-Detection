@@ -85,7 +85,9 @@ function notes(row, ctx) {
   const lines = [];
   if (d.kind === "phone") {
     lines.push(d.people.length ? `Carried by ${d.people.map(ctx.name).join(" and ")}.` : "A phone running the app.");
-    if (!row.offered) lines.push("Bermuda doesn't offer it yet. Once a proxy hears it, press Check again.");
+  }
+  if (!row.offered) lines.push("Bermuda doesn't offer it yet. Once a proxy hears it, press Check again.");
+  if (d.kind === "phone") {
     if (!d.transmitting) lines.push("Its BLE transmitter is off.");
     if (d.power === "ultraLow" || d.power === "low") {
       lines.push("Its transmitting power is low. A higher setting helps proxies hear it, but uses more battery.");
@@ -109,11 +111,14 @@ function notes(row, ctx) {
   return lines;
 }
 
-/** One row for every choice, and for every phone Bermuda doesn't offer yet. */
-export function joinRows({ options, chosen }, ticks, found, ctx) {
+/**
+ * One row for every choice, and for every phone Bermuda doesn't offer yet.
+ * `also` holds the lower-case values of others to list all the same.
+ */
+export function joinRows({ options, chosen }, ticks, found, ctx, also = new Set()) {
   const offered = new Set(options.map((o) => o.value.toLowerCase()));
   const unoffered = [...found.values()]
-    .filter((d) => d.kind === "phone" && !offered.has(d.value.toLowerCase()))
+    .filter((d) => (d.kind === "phone" || also.has(d.value.toLowerCase())) && !offered.has(d.value.toLowerCase()))
     .map((d) => ({ value: d.value, label: "", offered: false }));
   return [...options.map((o) => ({ ...o, offered: true })), ...unoffered].map((o) => {
     const data = found.get(o.value.toLowerCase());
@@ -219,7 +224,7 @@ export function changingSums(rows) {
     });
 }
 
-const rowHtml = (row, under, ctx, hidden) => {
+export const rowHtml = (row, under, ctx, hidden) => {
   const signal = signalParts(row.data, under, ctx);
   return `<label class="check carried found"${hidden ? " hidden" : ""}${row.hide ? " data-hide" : ""}${guessed(row.data) ? " data-guess" : ""} data-value="${escape(row.value)}" data-under="${escape(under)}" data-label="${escape(row.search)}">
     <input type="checkbox"${row.offered ? ` data-choice="${escape(row.value)}" data-key="choice-${escape(row.value)}"` : " disabled"}${row.ticked ? " checked" : ""}>

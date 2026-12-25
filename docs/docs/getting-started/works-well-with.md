@@ -103,7 +103,13 @@ A home can have hundreds of Bluetooth devices, many of them your neighbours'. Th
 
 Each row says how strong the signal is and when it was last heard. The signal updates while the list is open. Rows only change places when you press **Check again** or change the sort.
 
-To find a device, hold it next to a proxy, press **Check again** and sort by **Strongest signal**. **Last heard** is the other choice.
+Not sure which row is yours? Press **Which one is this?**
+
+1. Take the device at least 3 metres from every proxy and press **Start**.
+2. After a few seconds you're asked to hold it right next to a proxy. Keep it there for up to half a minute.
+3. The devices whose signal rose most are shown, the likeliest first. Tick yours, then go back to the list or save.
+
+Anything else you carry comes closer too, so put your other Bluetooth devices down first. If nothing shows, the device may not be sending: see below. You can also sort the list by **Strongest signal** or **Last heard**.
 
 Weak devices and those not heard lately are hidden behind **Show more**. So are devices that keep changing their address, counted by maker, because ticking one won't last. Searching finds everything, and hides whatever doesn't match, ticked or not. Without a search, a ticked device stays in view.
 
