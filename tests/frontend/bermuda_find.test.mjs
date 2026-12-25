@@ -21,10 +21,11 @@ globalThis.HTMLElement = class {
 };
 const defined = new Map();
 globalThis.customElements = { get: (tag) => defined.get(tag), define: (tag, type) => defined.set(tag, type) };
-globalThis.document = { hidden: false, addEventListener() {}, removeEventListener() {} };
+const listeners = {};
+globalThis.document = { hidden: false, addEventListener: (type, f) => (listeners[type] = f), removeEventListener() {} };
 
 const panel = "../../custom_components/area_occupancy/frontend/panel";
-const { AWAY_READINGS, findHtml, matches, newFind, startFind, takeReading } = await import(`${panel}/bermuda-find.js`);
+const { AWAY_READINGS, findHtml, findSays, matches, newFind, startFind, takeReading } = await import(`${panel}/bermuda-find.js`);
 const { STEPS } = await import(`${panel}/bermuda-guide.js`);
 
 const heard = (value, signals, more = {}) => ({
@@ -110,6 +111,36 @@ test("a dip in the signal doesn't change the order", () => {
   assert.deepEqual(matches(find), ["aa", "bb"]);
 });
 
+test("a stranger that takes a new address beside a proxy isn't named over yours", () => {
+  const find = afterAway(heard("AA", { hall: -80 }));
+  const stranger = heard("DD", { hall: -50 }, { changes: true });
+  const found = map(stranger, heard("AA", { hall: -45 }));
+  takeReading(find, map(stranger));
+  assert.match(html(find, map(stranger)), /keeps changing its address/);
+  assert.equal(takeReading(find, found), true);
+  assert.deepEqual(matches(find), ["aa"]);
+  assert.match(html(find, found), /This is probably it/);
+});
+
+test("a match nothing is heard of any more leaves no claim without a row", () => {
+  const find = afterAway();
+  takeReading(find, map(heard("EE", { hall: -40 })));
+  assert.match(html(find, map()), /Listening/);
+  assert.doesNotMatch(html(find, map()), /probably it/);
+});
+
+test("a screen reader is told each stage and the result", () => {
+  const says = (find, found = map()) => findSays(find, CHOOSER, [], found, CTX);
+  assert.equal(says(null), "");
+  assert.equal(says(newFind()), "");
+  assert.match(says(startFind()), /Stay there/);
+  const find = afterAway();
+  assert.match(says(find), /hold it right next to a proxy/);
+  const found = map(heard("AA", { hall: -40 }, { name: "Watch" }));
+  takeReading(find, found);
+  assert.match(says(find, found), /probably it.*Watch/);
+});
+
 test("two that rose alike aren't called certain", () => {
   const find = afterAway();
   const found = map(heard("AA", { hall: -45 }), heard("BB", { hall: -50 }));
@@ -191,4 +222,31 @@ test("in the guide: found by its rise, ticked, and still ticked back in the list
   await press(guide, "[data-find]");
   guide._go(2);
   assert.equal(guide._find, null);
+});
+
+test("in the guide: hidden while listening away, it starts listening afresh", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const guide = new (defined.get("aod-bermuda-guide"))();
+  made.push(guide);
+  guide.connectedCallback();
+  await guide.open(fake());
+  guide._go(2);
+  await press(guide, "[data-choose]");
+  await press(guide, "[data-find]");
+  await press(guide, "[data-find-start]");
+  assert.match(guide.shadowRoot.querySelector(".say").textContent, /Stay there/);
+  t.mock.timers.tick(2000);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(guide._find.readings, 1);
+  globalThis.document.hidden = true;
+  listeners.visibilitychange();
+  globalThis.document.hidden = false;
+  listeners.visibilitychange();
+  assert.deepEqual([guide._find.stage, guide._find.readings, guide._find.away.size], ["away", 0, 0]);
+  // Check again and saving both keep the options flow and the ticks right.
+  guide._onChange({ target: { dataset: { choice: "AA" }, checked: true } });
+  await press(guide, "[data-refresh]");
+  assert.deepEqual([guide._find.stage, guide._choices], ["away", ["AA"]]);
+  await guide._saveChoices();
+  assert.deepEqual([guide._find, guide._chooser], [null, null]);
 });

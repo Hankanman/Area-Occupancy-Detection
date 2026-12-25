@@ -6,7 +6,7 @@
  * choices are on screen, bermuda-list.js keeps their signals up to date.
  */
 import * as actions from "./bermuda-actions.js";
-import { findButton, findHtml, newFind, startFind, takeReading } from "./bermuda-find.js";
+import { findButton, findHtml, findSays, newFind, startFind, takeReading } from "./bermuda-find.js";
 import * as list from "./bermuda-list.js";
 import { follow, newWalk, walkDevices, walkHtml, walkNow } from "./bermuda-walk.js";
 import { errorText } from "./errors.js";
@@ -377,6 +377,7 @@ details[open] > summary::before { content: "▾"; }
 .body section > ha-button, .body [data-more] { display: block; width: fit-content; }
 .check.carried { min-height: 44px; align-items: center; }
 .choose-bar { position: sticky; top: calc(-1 * var(--ha-space-4, 16px)); z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: var(--ha-space-2, 8px); padding-block: var(--ha-space-2, 8px); background: var(--card-background-color, #fff); }
+.say { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .find-actions { display: flex; flex-wrap: wrap; gap: var(--ha-space-2, 8px); margin-block-start: var(--ha-space-3, 12px); }
 .walk-who { display: flex; flex-wrap: wrap; gap: var(--ha-space-2, 8px); margin-block-end: var(--ha-space-3, 12px); }
 .walk-who button { min-height: 44px; padding-inline: var(--ha-space-4, 16px); font: inherit; color: inherit; background: none; cursor: pointer; border: 1px solid var(--divider-color, #0000001f); border-radius: var(--ha-border-radius-md, 8px); }
@@ -421,6 +422,7 @@ class BermudaGuide extends HTMLElement {
           <button type="button" class="close" data-close aria-label="Close"><ha-icon icon="mdi:close"></ha-icon></button></header>
         <div class="columns"><ol aria-label="Steps"></ol><div class="body" tabindex="-1"><ha-spinner></ha-spinner></div></div>
         <p class="error" role="alert" hidden></p>
+        <p class="say" role="status"></p>
         <div class="actions">
           <ha-button appearance="plain" data-refresh>Check again</ha-button>
           <ha-button appearance="plain" data-back disabled>Back</ha-button>
@@ -434,7 +436,12 @@ class BermudaGuide extends HTMLElement {
       if (e.key === "Escape") this._emit("setup-close");
     });
     this._onFocus = () => this.refresh();
-    this._onShown = () => (globalThis.document.hidden ? this._unwatch() : this._watch());
+    this._onShown = () => {
+      if (globalThis.document.hidden) return this._unwatch();
+      // The device may have moved meanwhile: listen from away afresh.
+      if (this._find?.stage === "away") this._find = startFind();
+      this._watch();
+    };
     this._choices = [];
     this._filter = "";
     this._sort = "";
@@ -791,6 +798,9 @@ class BermudaGuide extends HTMLElement {
     else this._stopWalk();
     root.querySelector("ol").innerHTML = listHtml(this._data.steps, this._current);
     body.innerHTML = stepHtml(key, this._data, this._context());
+    const say = root.querySelector(".say");
+    const words = findSays(this._find, this._chooser, this._choices, this._found, this._context());
+    if (say.textContent !== words) say.textContent = words;
     root.querySelector(".sheet").toggleAttribute("data-choosing", Boolean(this._chooser));
     body.scrollTop = scroll;
     root.querySelector("[data-back]").toggleAttribute("disabled", this._current === 0);

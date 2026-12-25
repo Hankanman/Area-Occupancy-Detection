@@ -107,9 +107,9 @@ Not sure which row is yours? Press **Which one is this?**
 
 1. Take the device at least 3 metres from every proxy and press **Start**.
 2. After a few seconds you're asked to hold it right next to a proxy. Keep it there for up to half a minute.
-3. The devices whose signal rose most are shown, the likeliest first. Tick yours, then go back to the list or save.
+3. The devices whose signal rose most are shown, the likeliest first. Tick yours, then press **Save and next**, or go back to the list for more.
 
-Anything else you carry comes closer too, so put your other Bluetooth devices down first. If nothing shows, the device may not be sending: see below. You can also sort the list by **Strongest signal** or **Last heard**.
+Anything else you carry comes closer too, so put your other Bluetooth devices down first. A device that keeps changing its address is shown only when nothing else came closer. If nothing shows, the device may not be sending: see below. You can also sort the list by **Strongest signal** or **Last heard**.
 
 Weak devices and those not heard lately are hidden behind **Show more**. So are devices that keep changing their address, counted by maker, because ticking one won't last. Searching finds everything, and hides whatever doesn't match, ticked or not. Without a search, a ticked device stays in view.
 
