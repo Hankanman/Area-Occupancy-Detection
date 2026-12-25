@@ -105,7 +105,7 @@ Each row says how strong the signal is and when it was last heard. The signal up
 
 To find a device, hold it next to a proxy, press **Check again** and sort by **Strongest signal**. **Last heard** is the other choice.
 
-Weak devices and those not heard lately are hidden behind **Show more**. So are devices that keep changing their address, counted by maker, because ticking one won't last. Searching finds everything, and a ticked device is never hidden.
+Weak devices and those not heard lately are hidden behind **Show more**. So are devices that keep changing their address, counted by maker, because ticking one won't last. Searching finds everything, and hides whatever doesn't match, ticked or not. Without a search, a ticked device stays in view.
 
 **Probably** and **Could be** are guesses. A name alone counts only when a proxy hears the device reasonably well. A neighbour's device can have the same name as yours, and a visitor's phone can be the same make as your speaker. Check before you tick. A maker is a guess too where the row says **Maybe**, and a "chip" is only the maker of the radio inside.
 
@@ -114,7 +114,7 @@ Your phone or watch isn't listed?
 - **Android phone:** turn on the **BLE transmitter** sensor in the Home Assistant app. If its **Transmitting power** is ultra low or low, a higher setting helps proxies hear it, but uses more battery.
 - **iPhone or watch:** set it up with Home Assistant's **Private BLE Device**. Bermuda picks it up by itself. The iOS app has no transmitter sensor that we know of.
 
-The list comes from Home Assistant's own Bluetooth integration. It's only read while the list is on screen, only for administrators, and nothing is stored or sent online.
+Bermuda gives the choices. Home Assistant's own Bluetooth integration adds their details, which are only read while the list is on screen, only for administrators, and nothing is stored or sent online.
 
 Or do it by hand:
 

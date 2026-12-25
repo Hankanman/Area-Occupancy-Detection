@@ -74,10 +74,7 @@ const titleOf = (data, labelName) =>
 
 const REASONS = { address: "their network addresses are close", name: "the same name" };
 
-const sentence = (parts) => {
-  const text = parts.join(" · ");
-  return `${text[0].toUpperCase()}${text.slice(1)}.`;
-};
+const capital = (text) => `${text[0].toUpperCase()}${text.slice(1)}`;
 
 const withArticle = (name) => `${/^[aeiou]/i.test(name) ? "an" : "a"} ${name}`;
 
@@ -104,8 +101,9 @@ function notes(row, ctx) {
   const what = [own, d.maker_certain ? d.maker : "", d.type].filter((t) => t && t !== row.title);
   if (d.maker && !d.maker_certain) what.push(`Maybe ${d.maker.endsWith(" chip") ? withArticle(d.maker) : d.maker}, going by its address`);
   if (d.kind === "beacon") what.push("Beacon");
-  if (guessed(d)) what.push(REASONS[d.likely.reason]);
-  if (what.length) lines.push(sentence(what));
+  // Only our own words get a capital: a broadcast name stays as sent.
+  if (guessed(d)) what.push(what.length ? REASONS[d.likely.reason] : capital(REASONS[d.likely.reason]));
+  if (what.length) lines.push(`${what.join(" · ")}.`);
   if (row.changing) lines.push("Changes its address, so ticking it won't last.");
   if (d.beacon) lines.push("Sends a beacon that's listed too. Tick the beacon instead.");
   return lines;
@@ -217,7 +215,7 @@ export function changingSums(rows) {
       if (key.endsWith(" chip")) what = `device${s} with ${withArticle(key)}`;
       else if (maker) what = `${key} device${s}`;
       else if (key) what = `${key}${s}`;
-      return { text: `${its.length} ${what} that keep${its.length === 1 ? "s" : ""} changing address`, rows: its };
+      return { key, text: `${its.length} ${what} that keep${its.length === 1 ? "s" : ""} changing address`, rows: its };
     });
 }
 
@@ -230,7 +228,34 @@ const rowHtml = (row, under, ctx, hidden) => {
       <small class="sub">${row.notes.length ? `${escape(row.notes.join(" "))} ` : ""}<span class="address">${escape(row.address)}</span></small></span></label>`;
 };
 
-export const moreText = (count, all) => (all ? "Show fewer" : `Show ${count} more`);
+export const moreText = (count, all) =>
+  all ? "Show fewer" : Number(count) ? `Show ${count} more` : "Show changing devices";
+
+/** Say why no row is in view, or nothing while one is. */
+export function sayNone(node, any, filtering) {
+  if (!node) return;
+  node.hidden = any;
+  node.textContent = any ? "" : filtering ? "Nothing matches your search." : "Only weak, quiet or changing devices were found.";
+}
+
+export const noneHtml = (any, filtering) => {
+  const node = {};
+  sayNone(node, any, filtering);
+  return `<p class="hint" role="status" data-none${any ? " hidden" : ""}>${node.textContent}</p>`;
+};
+
+// Changing rows stay shut in their groups, so they aren't part of "more".
+function moreHtml(rows, changing, { all }, filtering) {
+  const count = rows.filter((r) => r.hide && !changing.includes(r)).length;
+  const moving = changing.filter((r) => r.hide).length;
+  if (!count && !moving) return "";
+  const one = moving === 1;
+  const note = count
+    ? `Weak and quiet devices are hidden${moving ? `, and ${moving} that keep${one ? "s" : ""} changing address` : ""}.`
+    : `${moving} device${one ? " that keeps" : "s that keep"} changing address ${one ? "is" : "are"} hidden.`;
+  return `<p class="hint"${filtering || all ? " hidden" : ""} data-more-note>${note} Searching finds them too.</p>
+    <ha-button appearance="plain" data-more data-key="more"${filtering ? " hidden" : ""} data-count="${count}">${moreText(count, all)}</ha-button>`;
+}
 
 const matches = (label, filter) => label.toLowerCase().includes(filter.trim().toLowerCase());
 
@@ -246,35 +271,47 @@ export function foundHtml(chooser, ticks, found, view, ctx) {
   const sums = changingSums(changing)
     .map(
       (sum) =>
-        `<details data-group${filtering ? " open" : ""}${sum.rows.some(shown) ? "" : " hidden"}><summary>${escape(sum.text)}</summary>${draw(sum.rows)}</details>`
+        // "auto" marks one a search opened, which clearing it may close.
+        `<details data-group data-sum="${escape(sum.key)}"${filtering ? " open data-auto" : view.opened?.includes(sum.key) ? " open" : ""}${sum.rows.some(shown) ? "" : " hidden"}><summary>${escape(sum.text)}</summary>${draw(sum.rows)}</details>`
     )
     .join("");
-  const hidden = rows.filter((r) => r.hide).length;
   return (
     groups.map((g) => section(g.title, g.rows, draw(g.rows, g.under))).join("") +
     (changing.length ? section("Changing address", changing, `<p class="hint">Ticking one of these won't last.</p>${sums}`) : "") +
-    (hidden
-      ? `<p class="hint"${filtering ? " hidden" : ""} data-more-note>Weak, quiet and changing devices are hidden. Searching finds them too.</p>
-        <ha-button appearance="plain" data-more data-key="more"${filtering ? " hidden" : ""} data-count="${hidden}">${moreText(hidden, view.all)}</ha-button>`
-      : "")
+    noneHtml(!rows.length || rows.some(shown), filtering) +
+    moreHtml(rows, changing, view, filtering)
   );
 }
 
 /** Show what a search or "Show more" asks for, without redrawing. */
 export function applyView(root, { filter, all }) {
   const filtering = Boolean(filter.trim());
+  let any = false;
   for (const row of root.querySelectorAll(".found")) {
     const ticked = row.querySelector("input").checked;
     row.hidden = !(filtering ? matches(row.dataset.label, filter) : all || ticked || !("hide" in row.dataset));
+    any ||= !row.hidden;
   }
   for (const group of root.querySelectorAll("[data-group]")) {
     group.hidden = !group.querySelector(".found:not([hidden])");
-    if (group.localName === "details") group.open = filtering;
+    if (group.localName !== "details") continue;
+    // A search opens the groups. Afterwards only those it opened close again,
+    // and never over a ticked box.
+    if (filtering) {
+      if (!group.open) group.dataset.auto = "";
+      group.open = true;
+    } else if (group.querySelector("input:checked")) {
+      group.open = true;
+    } else if ("auto" in group.dataset) {
+      group.open = false;
+      delete group.dataset.auto;
+    }
   }
+  sayNone(root.querySelector("[data-none]"), any, filtering);
   const more = root.querySelector("[data-more]");
   if (!more) return;
   more.hidden = filtering;
-  root.querySelector("[data-more-note]").hidden = filtering;
+  root.querySelector("[data-more-note]").hidden = filtering || all;
   more.textContent = moreText(more.dataset.count, all);
 }
 

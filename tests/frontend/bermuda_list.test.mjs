@@ -96,7 +96,9 @@ test("chosen, then phones, known, probable, then by the proxy that hears best", 
   const headings = [...out.matchAll(/<h4>([^<]*)<\/h4>/g)].map((m) => m[1]);
   assert.deepEqual(headings, ["Chosen", "Phones", "In Home Assistant", "Probably in Home Assistant", "Heard best in Kitchen", "Heard best in Hall", "Not heard now", "Changing address"]);
   assert.match(out, /2 Google or Android devices that keep changing address/);
-  assert.match(out, />Show 4 more</);
+  // Changing rows stay shut in their groups, so they aren't "more".
+  assert.match(out, />Show 2 more</);
+  assert.match(out, /Weak and quiet devices are hidden, and 2 that keep changing address\./);
 });
 
 test("a ticked row is never hidden, and searching and Show more reach all", () => {
@@ -194,7 +196,7 @@ test("sorted by strength or by when heard, everything is one list", () => {
 
 test("the help follows the list, and the intro is one line", async () => {
   const { guide } = await opened();
-  assert.match(body(guide), /<p>Tick the devices Bermuda should follow, then save\. Bermuda restarts\.<\/p>\s*<div class="choose-bar">[\s\S]*<\/label>[\s\S]*Nothing matches your search[\s\S]*Phone or watch not listed/);
+  assert.match(body(guide), /<p>Tick the devices Bermuda should follow, then save\. Bermuda restarts\.<\/p>\s*<div class="choose-bar">[\s\S]*<\/label>[\s\S]*data-none hidden[\s\S]*Phone or watch not listed/);
 });
 
 test("the dialog is big only while choosing, and sorting waits to be chosen", async () => {
@@ -224,17 +226,23 @@ const fake = ({ fails = false } = {}) => {
   const hass = {
     asked: 0,
     flows: [],
+    options: OPTIONS,
+    failFlow: false,
+    held: null,
     states: {},
     areas: {},
     callApi: async (method, path, body) => {
       hass.flows.push(method);
       if (method === "DELETE") return {};
+      if (body?.configured_devices) return { type: "create_entry" };
+      if (hass.failFlow) throw new Error("Bermuda is away");
       if (body?.handler) return { type: "menu", flow_id: "f", menu_options: ["selectdevices"] };
-      return { type: "form", step_id: "selectdevices", data_schema: [{ name: "configured_devices", default: [], selector: { select: { multiple: true, options: OPTIONS } } }] };
+      return { type: "form", step_id: "selectdevices", data_schema: [{ name: "configured_devices", default: [], selector: { select: { multiple: true, options: hass.options } } }] };
     },
     callWS: async (message) => {
       if (message.type !== "area_occupancy/bermuda_devices") return structuredClone(DATA);
       hass.asked++;
+      await hass.held;
       if (fails) throw new Error("no");
       return { devices: FOUND };
     },
@@ -312,4 +320,201 @@ test("without the command it is Bermuda's own list", async (t) => {
   assert.match(body(guide), /data-choice="AA:01"/);
   assert.doesNotMatch(body(guide), /found|<h4>/);
   assert.equal(await tick(t, hass), 0);
+});
+
+const hold = (hass) => {
+  let release;
+  hass.held = new Promise((resolve) => (release = resolve));
+  return async () => {
+    hass.held = null;
+    release();
+    await settle();
+  };
+};
+const deleted = (hass) => hass.flows.filter((m) => m === "DELETE").length;
+
+test("why nothing is in view, and what Show more will show", () => {
+  const weak = [heard("AA:01", { signals: [signal(-90)] })];
+  const one = [option("AA:01")];
+  const quiet = html([], undefined, weak, one);
+  assert.match(quiet, /data-none>Only weak, quiet or changing devices were found\.<\/p>\s*<p class="hint" data-more-note>[\s\S]*>Show 1 more</);
+  assert.match(html([], { filter: "zzz", all: false }, weak, one), /data-none>Nothing matches your search\.</);
+  assert.match(html([], { filter: "", all: true }, weak, one), /data-none hidden>[\s\S]*hidden data-more-note>/);
+  const moving = html([], undefined, [heard("AA:01", { changes: true })], one);
+  assert.match(moving, /1 device that keeps changing address is hidden\./);
+  assert.match(moving, />Show changing devices</);
+});
+
+test("a broadcast name keeps its capitals", () => {
+  const rows = list.joinRows(
+    chooser([], [option("AA:01", "iPhone")]),
+    [],
+    map([heard("AA:01", { likely: { name: "Lamp", strong: true, reason: "name" } })]),
+    CTX
+  );
+  assert.deepEqual(rows[0].notes, ["iPhone · the same name."]);
+});
+
+/** Just enough of the drawn list for applyView. */
+const drawn = () => {
+  const row = (label, { ticked = false, hide = false } = {}) => {
+    const box = { checked: ticked };
+    return { box, hidden: hide, dataset: { label, ...(hide ? { hide: "" } : {}) }, querySelector: () => box };
+  };
+  const group = (localName, rows) => ({
+    localName,
+    open: false,
+    hidden: false,
+    dataset: {},
+    querySelector: (s) => (s === "input:checked" ? rows.find((r) => r.box.checked) : rows.find((r) => !r.hidden)) ?? null,
+  });
+  const rows = [row("Lamp"), row("Weak thing", { hide: true }), row("Rover", { hide: true })];
+  const groups = [group("section", rows.slice(0, 2)), group("details", rows.slice(2))];
+  const nodes = { "[data-more]": { dataset: { count: "1" } }, "[data-more-note]": {}, "[data-none]": {} };
+  const root = { querySelectorAll: (s) => (s === ".found" ? rows : groups), querySelector: (s) => nodes[s] };
+  return { root, rows, groups, nodes, view: (filter = "", all = false) => list.applyView(root, { filter, all }) };
+};
+const shownRows = ({ rows }) => rows.filter((r) => !r.hidden).map((r) => r.dataset.label);
+
+test("searching and Show more change what is in view", () => {
+  const at = drawn();
+  const { nodes, view } = at;
+  view("rov");
+  assert.deepEqual(shownRows(at), ["Rover"]);
+  assert.deepEqual([nodes["[data-more]"].hidden, nodes["[data-more-note]"].hidden, at.groups[0].hidden], [true, true, true]);
+  view("zzz");
+  assert.deepEqual([nodes["[data-none]"].hidden, nodes["[data-none]"].textContent], [false, "Nothing matches your search."]);
+  view();
+  assert.deepEqual(shownRows(at), ["Lamp"]);
+  assert.deepEqual([nodes["[data-none]"].hidden, nodes["[data-more-note]"].hidden, nodes["[data-more]"].textContent], [true, false, "Show 1 more"]);
+  view("", true);
+  assert.deepEqual(shownRows(at), ["Lamp", "Weak thing", "Rover"]);
+  assert.deepEqual([nodes["[data-more-note]"].hidden, nodes["[data-more]"].textContent], [true, "Show fewer"]);
+});
+
+test("a group never closes over a tick, nor one opened by hand", () => {
+  const { rows, groups, view } = drawn();
+  const details = groups[1];
+  view("rov");
+  assert.equal(details.open, true);
+  view();
+  assert.equal(details.open, false);
+  view("rov");
+  rows[2].box.checked = true;
+  view();
+  assert.deepEqual([details.open, rows[2].hidden, details.hidden], [true, false, false]);
+  rows[2].box.checked = false;
+  details.open = true;
+  delete details.dataset.auto;
+  view("rov");
+  view();
+  assert.equal(details.open, true);
+});
+
+test("a group opened by hand stays open through a redraw", async () => {
+  const { guide } = await opened();
+  onScreen = [{ dataset: { sum: "Google or Android device" } }];
+  guide._render();
+  onScreen = [];
+  assert.match(body(guide), /data-sum="Google or Android device" open/);
+});
+
+test("Check again names the ticks Bermuda no longer offers", async () => {
+  const { guide, hass } = await opened();
+  for (const choice of ["AA:02", "AA:03"]) guide._onChange({ target: { dataset: { choice }, checked: true } });
+  hass.options = OPTIONS.filter((o) => o.value !== "AA:03");
+  await press(guide, "[data-refresh]");
+  assert.deepEqual(guide._choices, ["AA:02"]);
+  assert.match(body(guide), /Bermuda no longer offers Scales, so it isn&#39;t ticked now\./);
+});
+
+test("a failed Check again says so, keeps the ticks, and Save still works", async () => {
+  const { guide, hass } = await opened();
+  const error = guide.shadowRoot.querySelector(".error");
+  guide._onChange({ target: { dataset: { choice: "AA:02" }, checked: true } });
+  hass.failFlow = true;
+  await press(guide, "[data-refresh]");
+  assert.equal(error.textContent, "Couldn't check again (Bermuda is away). Your ticks are kept.");
+  assert.deepEqual([guide._choices, deleted(hass)], [["AA:02"], 0]);
+  hass.failFlow = false;
+  guide._all = true;
+  await press(guide, "[data-save]");
+  assert.deepEqual([guide._chooser, guide._all], [null, false]);
+  assert.match(body(guide), /Saved\. Bermuda is restarting/);
+});
+
+test("a reply that comes after the guide has gone is dropped", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  // While it opens.
+  const late = fake();
+  let release = hold(late);
+  const guide = new (defined.get("aod-bermuda-guide"))();
+  made.push(guide);
+  await guide.open(late);
+  guide._go(2);
+  const opening = press(guide, "[data-choose]");
+  await settle();
+  guide.disconnectedCallback();
+  await release();
+  await opening;
+  assert.deepEqual([guide._chooser, guide._found, deleted(late)], [null, null, 1]);
+  // While it checks again.
+  const again = await opened();
+  release = hold(again.hass);
+  const checking = press(again.guide, "[data-refresh]");
+  await settle();
+  again.guide.disconnectedCallback();
+  await release();
+  await checking;
+  assert.deepEqual([again.guide._chooser, again.guide._found, deleted(again.hass)], [null, null, 2]);
+  // While it reads the signals.
+  const polled = await opened();
+  release = hold(polled.hass);
+  assert.equal(await tick(t, polled.hass), 1);
+  polled.guide.disconnectedCallback();
+  await release();
+  assert.equal(polled.guide._found, null);
+  assert.equal(await tick(t, polled.hass), 0);
+});
+
+test("there is only ever one reading at a time", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { hass } = await opened();
+  // Shown while already reading on a timer: no second timer.
+  listeners.visibilitychange();
+  const release = hold(hass);
+  assert.equal(await tick(t, hass), 1);
+  // Hidden and shown while the reply is slow: no second request.
+  for (const hidden of [true, false]) {
+    globalThis.document.hidden = hidden;
+    listeners.visibilitychange();
+  }
+  assert.equal(await tick(t, hass), 0);
+  await release();
+  assert.equal(await tick(t, hass), 1);
+});
+
+test("a list opened on a hidden page isn't read until it shows", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  globalThis.document.hidden = true;
+  const { hass } = await opened();
+  assert.equal(await tick(t, hass), 0);
+  globalThis.document.hidden = false;
+  listeners.visibilitychange();
+  assert.equal(await tick(t, hass), 1);
+});
+
+test("Bermuda's own list says when a search finds nothing", async () => {
+  const { guide } = await opened({ fails: true });
+  assert.match(body(guide), /data-none hidden/);
+  guide._filter = "zzz";
+  guide._render();
+  assert.match(body(guide), /data-none>Nothing matches your search\.</);
+  const node = guide.shadowRoot.querySelector("[data-none]");
+  onScreen = [{ dataset: { label: "Lamp" } }];
+  guide._onFilter({ target: { dataset: { filter: "" }, value: "zzz" } });
+  assert.equal(node.hidden, false);
+  guide._onFilter({ target: { dataset: { filter: "" }, value: "lam" } });
+  onScreen = [];
+  assert.equal(node.hidden, true);
 });

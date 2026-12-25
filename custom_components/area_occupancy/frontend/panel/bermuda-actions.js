@@ -4,6 +4,7 @@
  * by its options flow, and turning on its distance sensors, in the entity
  * registry. Bermuda's entry and storage are never written directly.
  */
+import { noneHtml } from "./bermuda-list.js";
 import { errorText } from "./errors.js";
 import { escape } from "./setup.js";
 
@@ -82,7 +83,8 @@ const plainRows = ({ options, chosen }, ticks, filter) => {
     return `<label class="check carried"${matches(o.label, filter) ? "" : " hidden"} data-label="${escape(o.label)}"><input type="checkbox" data-choice="${escape(o.value)}" data-key="choice-${escape(o.value)}"${ticks.includes(o.value) ? " checked" : ""}>
       <span>${escape(name)} <small class="hint">${escape(address)}</small></span></label>`;
   });
-  return rows.join("");
+  const any = !options.length || options.some((o) => matches(o.label, filter));
+  return rows.length ? rows.join("") + noneHtml(any, true) : "";
 };
 
 /**
@@ -91,7 +93,6 @@ const plainRows = ({ options, chosen }, ticks, filter) => {
  */
 export function chooserHtml(chooser, ticks, filter, list, help, sort = "") {
   const rows = list ?? plainRows(chooser, ticks, filter);
-  // The line saying nothing matches is shown by the guide's CSS.
   return `<p>Tick the devices Bermuda should follow, then save. Bermuda restarts.</p>
     <div class="choose-bar">
       <input type="search" data-filter data-key="filter" aria-label="Search devices" placeholder="Search ${chooser.options.length} devices" value="${escape(filter)}">
@@ -100,7 +101,6 @@ export function chooserHtml(chooser, ticks, filter, list, help, sort = "") {
       <ha-button appearance="plain" data-cancel data-key="cancel">Cancel</ha-button>
     </div>
     <div class="choices">${rows || "<p>Bermuda offers nothing to choose yet.</p>"}</div>
-    ${rows ? `<p class="none" role="status">Nothing matches your search.</p>` : ""}
     <p class="hint">${escape(help)}</p>`;
 }
 
