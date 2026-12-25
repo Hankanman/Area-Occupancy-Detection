@@ -164,15 +164,20 @@ def _rooms_without_receiver(
 def _device_rows(hass: HomeAssistant, ticked: list[str]) -> list[dict[str, Any]]:
     """Bermuda's devices, as People and house settings lists them, and more."""
     candidates = carried_device_candidates(hass)
-    sensors = {d.device_id: d.area_sensor for d in candidates}
+    known = {d.device_id: d for d in candidates}
     return [
         row
         | {
             "area_id": row["area_id"] or None,
-            "area_sensor": sensors.get(row["device_id"]),
+            "area_sensor": device.area_sensor if device else None,
+            # What ties it to the choice it was ticked as, and whether naming
+            # it would replace a name given by hand.
+            "address": device.address if device else None,
+            "named": device.named if device else False,
             "ticked": row["device_id"] in ticked,
         }
         for row in carried_rows(hass, ticked, candidates)
+        for device in (known.get(row["device_id"]),)
     ]
 
 

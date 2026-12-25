@@ -8,6 +8,7 @@
 import * as actions from "./bermuda-actions.js";
 import { findButton, findHtml, findSays, newFind, startFind, takeReading } from "./bermuda-find.js";
 import * as list from "./bermuda-list.js";
+import { firstName, nameField, nameWhenThere, namingSays, namingSeen, watchNaming } from "./bermuda-names.js";
 import { follow, newWalk, walkDevices, walkHtml, walkNow } from "./bermuda-walk.js";
 import { errorText } from "./errors.js";
 import { escape, sheetStyle } from "./setup.js";
@@ -159,7 +160,7 @@ const devicesStep = (data, ctx) => {
   const followed = data.devices.map((d) => ({
     name: d.name || "Unknown device",
     detail: deviceDetail(d, ctx),
-    link: d.status === "sensor_off" ? haLink(ctx, devicePage(d.device_id), "Open its page") : "",
+    link: d.status === "missing" ? "" : haLink(ctx, devicePage(d.device_id), d.status === "sensor_off" ? "Open its page" : "Rename"),
   }));
   let choose = byHand(ctx);
   if (data.bermuda.state === "ready" && !ctx.chooserFailed) {
@@ -377,6 +378,9 @@ details[open] > summary::before { content: "▾"; }
 .body section > ha-button, .body [data-more] { display: block; width: fit-content; }
 .check.carried { min-height: 44px; align-items: center; }
 .choose-bar { position: sticky; top: calc(-1 * var(--ha-space-4, 16px)); z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: var(--ha-space-2, 8px); padding-block: var(--ha-space-2, 8px); background: var(--card-background-color, #fff); }
+.found[hidden] + .naming { display: none; }
+.naming { padding-block: var(--ha-space-1, 4px) var(--ha-space-2, 8px); padding-inline-start: 32px; }
+.naming input { width: min(360px, 100%); height: 44px; box-sizing: border-box; font: inherit; color: inherit; background: none; padding-inline: var(--ha-space-3, 12px); border: 1px solid var(--divider-color, #0000001f); border-radius: var(--ha-border-radius-md, 8px); }
 .say { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .find-actions { display: flex; flex-wrap: wrap; gap: var(--ha-space-2, 8px); margin-block-start: var(--ha-space-3, 12px); }
 .walk-who { display: flex; flex-wrap: wrap; gap: var(--ha-space-2, 8px); margin-block-end: var(--ha-space-3, 12px); }
@@ -388,6 +392,7 @@ details[open] > summary::before { content: "▾"; }
 .actions { align-items: center; padding-block: var(--ha-space-3, 12px); padding-inline: var(--ha-space-4, 16px); }
 .actions [data-refresh] { margin-inline-end: auto; }
 ha-button { --ha-button-height: 44px; }
+.naming-now:not([hidden]) { margin: 0; padding-block: var(--ha-space-2, 8px); padding-inline: var(--ha-space-4, 16px); border-block-start: 1px solid var(--divider-color, #0000001f); }
 .error:not([hidden]) { margin: 0; padding-block: var(--ha-space-2, 8px); }
 @media (max-width: 600px) {
   .sheet { width: 100vw; height: 100vh; height: 100dvh; max-height: none; border-radius: 0; padding-block: env(safe-area-inset-top) env(safe-area-inset-bottom); }
@@ -421,6 +426,7 @@ class BermudaGuide extends HTMLElement {
         <header><h2 id="guide-title">Set up Bermuda</h2>
           <button type="button" class="close" data-close aria-label="Close"><ha-icon icon="mdi:close"></ha-icon></button></header>
         <div class="columns"><ol aria-label="Steps"></ol><div class="body" tabindex="-1"><ha-spinner></ha-spinner></div></div>
+        <p class="naming-now" role="status" hidden></p>
         <p class="error" role="alert" hidden></p>
         <p class="say" role="status"></p>
         <div class="actions">
@@ -443,6 +449,8 @@ class BermudaGuide extends HTMLElement {
       this._watch();
     };
     this._choices = [];
+    /** Names for what was just ticked: `{name, typed}` by choice. */
+    this._names = new Map();
     this._filter = "";
     this._sort = "";
     // Counts the times the chooser was left, to drop a late reply.
@@ -452,6 +460,18 @@ class BermudaGuide extends HTMLElement {
   connectedCallback() {
     globalThis.addEventListener?.("focus", this._onFocus);
     globalThis.document?.addEventListener("visibilitychange", this._onShown);
+    this._unwatchNaming = watchNaming(() => {
+      this._sayNaming();
+      // It may be listed, or named, now.
+      this.refresh();
+    });
+    this._sayNaming();
+  }
+
+  _sayNaming() {
+    const node = this.shadowRoot.querySelector(".naming-now");
+    node.textContent = namingSays();
+    node.hidden = !node.textContent;
   }
 
   /** The page passes states on: what the walk test reads. */
@@ -461,6 +481,8 @@ class BermudaGuide extends HTMLElement {
   }
 
   disconnectedCallback() {
+    this._unwatchNaming?.();
+    namingSeen();
     this._stopWalk();
     globalThis.removeEventListener?.("focus", this._onFocus);
     globalThis.document?.removeEventListener("visibilitychange", this._onShown);
@@ -607,6 +629,7 @@ class BermudaGuide extends HTMLElement {
       this._chooser = chooser;
       this._sort = "";
       this._choices = [...chooser.chosen];
+      this._names = new Map();
     } catch (err) {
       this._chooserFailed = actions.reason(err);
     } finally {
@@ -629,6 +652,7 @@ class BermudaGuide extends HTMLElement {
     try {
       await actions.saveChooser(this._hass, chooser, this._choices);
       this._notice = "Saved. Bermuda is restarting; new devices take up to a minute to appear. Then press Check again.";
+      this._nameNew(chooser);
     } catch (err) {
       saved = false;
       this._chooserFailed = `Couldn't save (${actions.reason(err)}). Press Check again to see what Bermuda follows.`;
@@ -642,6 +666,18 @@ class BermudaGuide extends HTMLElement {
     this._filter = "";
     this._all = false;
     return saved;
+  }
+
+  /** Give the new devices their names, even if the guide is closed meanwhile. */
+  _nameNew(chooser) {
+    const names = new Map(
+      [...this._names]
+        .map(([value, { name, typed }]) => [value, { name: name.trim(), typed }])
+        .filter(([value, { name }]) => name && this._choices.includes(value) && !chooser.chosen.includes(value))
+        .map(([value, wanted]) => [value.toLowerCase(), wanted])
+    );
+    const followed = this._choices.map((value) => value.toLowerCase());
+    nameWhenThere(this._hass, () => this._hass.callWS({ type: SETUP }), names, followed);
   }
 
   async _enable() {
@@ -662,6 +698,8 @@ class BermudaGuide extends HTMLElement {
   }
 
   _onFilter(event) {
+    const naming = event.target.dataset?.naming;
+    if (naming !== undefined) this._names.set(naming, { name: event.target.value, typed: true });
     if (event.target.dataset?.filter === undefined) return;
     this._filter = event.target.value;
     if (this._found) return list.applyView(this.shadowRoot, { filter: this._filter, all: this._all });
@@ -772,6 +810,7 @@ class BermudaGuide extends HTMLElement {
       filter: this._filter,
       sort: this._sort,
       found: this._found,
+      names: this._names,
       find: this._find,
       all: this._all,
       opened: this._opened,
@@ -790,6 +829,7 @@ class BermudaGuide extends HTMLElement {
     const key = STEPS[this._current].key;
     const body = root.querySelector(".body");
     const focused = root.activeElement?.dataset?.key;
+    const caret = root.activeElement?.selectionStart;
     const scroll = this._shown === key ? body.scrollTop : 0;
     this._shown = key;
     // Groups the person opened stay open through a redraw.
@@ -807,6 +847,8 @@ class BermudaGuide extends HTMLElement {
     this._renderNext();
     const again = focused && root.querySelector(`[data-key="${focused}"]`);
     focusOn(again);
+    // Not at the start of a name being typed.
+    if (caret && again?.setSelectionRange) again.setSelectionRange(caret, caret);
     // A control that went away takes focus with it, and Escape with that. One
     // still to draw itself takes it back from the body when it has.
     if (!root.activeElement) body.focus();
@@ -850,6 +892,7 @@ class BermudaGuide extends HTMLElement {
     const choice = event.target.dataset?.choice;
     if (choice !== undefined) {
       this._choices = [...this._choices.filter((other) => other !== choice), ...(event.target.checked ? [choice] : [])];
+      this._offerName(event.target, choice);
       this._renderNext();
       return;
     }
@@ -857,6 +900,18 @@ class BermudaGuide extends HTMLElement {
     if (!id) return;
     this._ticks = [...this._ticks.filter((other) => other !== id), ...(event.target.checked ? [id] : [])];
     this._renderNext();
+  }
+
+  /** Show or take away the box for a new device's name, moving nothing else. */
+  _offerName(box, choice) {
+    this._names.delete(choice);
+    const row = box.closest?.(".found");
+    if (!row) return;
+    if (row.nextElementSibling?.classList.contains("naming")) row.nextElementSibling.remove();
+    if (!box.checked || this._chooser.chosen.includes(choice)) return;
+    const name = firstName(this._found.get(choice.toLowerCase()));
+    if (name) this._names.set(choice, { name, typed: false });
+    row.insertAdjacentHTML("afterend", nameField(choice, row.querySelector(".name").textContent, name));
   }
 
   async _onClick(event) {

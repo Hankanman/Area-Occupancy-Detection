@@ -78,7 +78,11 @@ class CarriedDevice:
     """A device Bermuda tracks, which someone might carry."""
 
     device_id: str
+    address: str
+    """Bermuda's address for it, in lower case."""
     name: str
+    named: bool
+    """Whether the name was given by hand."""
     area_sensor: str | None
     """The "Area" sensor's entity id, or None while it is disabled."""
     area_id: str | None
@@ -187,6 +191,8 @@ def carried_device_candidates(hass: HomeAssistant) -> list[CarriedDevice]:
         area_sensor = None if sensor.disabled else sensor.entity_id
         found[device.id] = CarriedDevice(
             device_id=device.id,
+            address=tracker.unique_id.lower(),
+            named=bool(device.name_by_user),
             name=device.name_by_user or device.name or "Unnamed device",
             area_sensor=area_sensor,
             area_id=area_id_from_state(hass.states.get(sensor.entity_id))

@@ -61,7 +61,7 @@ def test_nothing_without_bermuda(hass: HomeAssistant) -> None:
 
 
 def test_renames_are_followed_and_the_person_linked(hass: HomeAssistant) -> None:
-    device, sensor, tracker = add_device(hass, "aa", "Sam's watch")
+    device, sensor, tracker = add_device(hass, "AA", "Sam's watch")
     entities = er.async_get(hass)
     entities.async_update_entity(sensor, new_entity_id="sensor.wrist")
     entities.async_update_entity(tracker, new_entity_id="device_tracker.blue")
@@ -73,7 +73,14 @@ def test_renames_are_followed_and_the_person_linked(hass: HomeAssistant) -> None
 
     assert carried_device_candidates(hass) == [
         CarriedDevice(
-            device.id, "Watch", "sensor.wrist", "study", ("person.sam",), "present"
+            device_id=device.id,
+            address="aa",
+            name="Watch",
+            named=True,
+            area_sensor="sensor.wrist",
+            area_id="study",
+            people=("person.sam",),
+            status="present",
         )
     ]
 
