@@ -153,18 +153,3 @@ def test_a_receiver_that_stopped_hearing_is_left_out() -> None:
         "lately": -50,
         "unsaid": -90,
     }
-
-
-def test_only_a_public_address_is_kept_for_its_maker() -> None:
-    found = combine(
-        [
-            advert("02:00:00:00:00:01", address_type="public"),
-            advert("02:00:00:00:00:02", address_type="random"),
-            advert("02:00:00:00:00:03"),
-        ]
-    )
-    assert [row.public_address for row in found.values()] == [
-        "02:00:00:00:00:01",
-        None,
-        None,
-    ]

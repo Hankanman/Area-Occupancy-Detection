@@ -33,9 +33,13 @@ from .data.bermuda_devices import (
     app_beacon_address,
     combine,
 )
+from .data.bermuda_likely import Device, Likely
+from .data.bermuda_makers import from_broadcast, from_prefix, short_name
 from .panel_devices import Registry
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from homeassistant.core import HomeAssistant
     from homeassistant.helpers.typing import VolDictType
 
@@ -77,6 +81,7 @@ def _adverts(hass: HomeAssistant, registry: Registry) -> list[Advert]:
             address_type(info.device.details) or types.get(info.address),
             max(0.0, now - info.time),
             signals.get(info.address, {}),
+            [*info.service_uuids, *info.service_data],
         )
         for info in bluetooth.async_discovered_service_info(hass, connectable=False)
     ]
@@ -157,13 +162,115 @@ def _known(
     }
 
 
+async def _vendors() -> Callable[[str], str | None]:
+    """The IEEE's list of who registered which addresses, kept offline."""
+    try:
+        # Bluetooth requires it, so it is normally there.
+        import aiooui  # noqa: PLC0415
+    except ImportError:
+        return lambda _address: None
+    if not aiooui.is_loaded():
+        await aiooui.async_load()
+    return aiooui.get_vendor
+
+
+def _maker(
+    row: Heard,
+    known: dict[str, Any] | None,
+    heard: dict[str, Heard],
+    vendor: Callable[[str], str | None],
+) -> tuple[str | None, bool, str | None]:
+    """A row's maker, whether that is certain, and its kind.
+
+    What the registry says comes first, then what the device broadcasts, then
+    who registered its address (for a beacon, the addresses sending it).
+    """
+    maker, kind = from_broadcast(row.manufacturer_data, row.service_uuids)
+    if known and (given := short_name(known["maker"])):
+        return given, True, kind
+    if maker:
+        return maker, True, kind
+    found = [
+        from_prefix(address, heard[address].address_type, vendor)
+        for address in row.sent_by or [row.value]
+        if address in heard
+    ]
+    # A certain one first.
+    for name, certain in sorted(found, key=lambda f: not f[1]):
+        if name:
+            return name, certain, kind
+    return None, False, kind
+
+
+def _candidates(hass: HomeAssistant, registry: Registry) -> Likely:
+    """The devices a row could be guessed to be.
+
+    Not the receivers, which Bermuda doesn't offer, nor what isn't a thing.
+    """
+    entries: list[Device] = []
+    for device in registry.devices.devices:
+        entry = hass.config_entries.async_get_entry(device.config_entry_id)
+        if (
+            entry is None
+            or entry.domain in ("bluetooth", BERMUDA_PLATFORM, DOMAIN)
+            or device.disabled_by
+            or device.entry_type is dr.DeviceEntryType.SERVICE
+            or device.id in registry.proxies
+        ):
+            continue
+        entries.append(
+            Device(
+                device.id,
+                device.name_by_user or device.name,
+                short_name(device.manufacturer),
+                device.area_id,
+                frozenset(
+                    value
+                    for kind, value in device.connections
+                    if kind == dr.CONNECTION_NETWORK_MAC
+                ),
+                frozenset(value.lower() for _, value in device.connections),
+            )
+        )
+    return Likely(entries)
+
+
+def _likely(
+    likely: Likely,
+    row: Heard,
+    heard: dict[str, Heard],
+    maker: str | None,
+    signals: list[dict[str, Any]],
+) -> dict[str, Any] | None:
+    """The guess for a row that nothing matched exactly."""
+    best: dict[str, Any] = signals[0] if signals else {}
+    guess = likely.guess(
+        addresses=[
+            address
+            for address in row.sent_by or [row.value]
+            if address in heard and heard[address].address_type != "random"
+        ],
+        name=row.name,
+        maker=maker,
+        area_id=best.get("area_id"),
+        rssi=best.get("rssi"),
+    )
+    if guess is None:
+        return None
+    return {
+        "device_id": guess.device.device_id,
+        "name": guess.device.name,
+        "area_id": guess.device.area_id,
+        "reason": guess.reason,
+        "strong": guess.strong,
+    }
+
+
 async def bermuda_devices(hass: HomeAssistant) -> list[dict[str, Any]]:
     """One row for each address or beacon heard, and each phone."""
     if "bluetooth" not in hass.config.components:
         return []
-    # Part of Bluetooth's own requirements, so it is there when Bluetooth is.
-    from bluetooth_adapters import get_manufacturer_from_mac  # noqa: PLC0415
-
+    vendor = await _vendors()
     registry = Registry(hass)
     heard = combine(_adverts(hass, registry))
     phones = _phones(hass)
@@ -175,6 +282,7 @@ async def bermuda_devices(hass: HomeAssistant) -> list[dict[str, Any]]:
         for receiver in row.signals
     }
 
+    likely = _candidates(hass, registry)
     rows: list[dict[str, Any]] = []
     for address, row in heard.items():
         phone = phones.get(address)
@@ -183,10 +291,13 @@ async def bermuda_devices(hass: HomeAssistant) -> list[dict[str, Any]]:
         if kind == "other" and row.sent_by:
             kind = "beacon"
         match = phone or known or {}
-        maker = known["maker"] if known else None
-        if maker is None and row.public_address:
-            # Who registered the block of addresses, from the IEEE's list.
-            maker = await get_manufacturer_from_mac(row.public_address)
+        maker, certain, broadcast = _maker(row, known, heard, vendor)
+        signals = [
+            {"device_id": receiver, "area_id": areas[receiver], "rssi": rssi}
+            for receiver, rssi in sorted(
+                row.signals.items(), key=lambda s: (-s[1], s[0])
+            )
+        ]
         rows.append(
             {
                 # As Bermuda's own list of choices has it.
@@ -196,12 +307,12 @@ async def bermuda_devices(hass: HomeAssistant) -> list[dict[str, Any]]:
                 "device_id": match.get("device_id"),
                 "area_id": match.get("area_id"),
                 "maker": maker,
-                "signals": [
-                    {"device_id": receiver, "area_id": areas[receiver], "rssi": rssi}
-                    for receiver, rssi in sorted(
-                        row.signals.items(), key=lambda s: (-s[1], s[0])
-                    )
-                ],
+                "maker_certain": certain,
+                "type": broadcast,
+                "likely": None
+                if match
+                else _likely(likely, row, heard, maker if certain else None, signals),
+                "signals": signals,
                 "age": None if row.age is None else round(row.age),
                 "changes": row.changes,
                 "beacon": row.beacon.upper() if row.beacon else None,

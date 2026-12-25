@@ -21,7 +21,7 @@ from homeassistant.setup import async_setup_component
 from .test_data_bermuda_devices import BEACON, UUID, ibeacon
 from .test_panel_receivers import _proxy
 
-VENDOR = "bluetooth_adapters.get_manufacturer_from_mac"
+VENDOR = "aiooui.get_vendor"
 PROXY_SOURCE = "AA:BB:CC:11:22:32"
 
 
@@ -45,10 +45,13 @@ def info(
     data: dict[int, bytes] | None = None,
     age: float = 3.0,
     details: dict[str, Any] | None = None,
+    uuids: list[str] | None = None,
 ) -> Mock:
     found = Mock(
         address=address,
         manufacturer_data=data or {},
+        service_uuids=uuids or [],
+        service_data={},
         time=1000.0 - age,
         device=Mock(details=details or {}),
     )
@@ -165,7 +168,7 @@ async def test_an_unknown_device_and_who_hears_it(
     dr.async_get(hass).async_update_device(proxy.id, area_id=area.id)
     address = "02:00:00:00:00:01"
     heard = {address: (-58, 2.0, {"address_type": 1})}
-    with patch(VENDOR, AsyncMock(return_value="Nobody")) as vendor:
+    with patch(VENDOR, Mock(return_value="Nobody")) as vendor:
         rows = await ask(
             [info(address, age=2.4)],
             # The second is a scanner with no device, so it can't be named.
@@ -178,6 +181,9 @@ async def test_an_unknown_device_and_who_hears_it(
         "device_id": None,
         "area_id": None,
         "maker": None,
+        "maker_certain": False,
+        "type": None,
+        "likely": None,
         "signals": [{"device_id": proxy.id, "area_id": area.id, "rssi": -58}],
         "age": 2,
         # Told by the proxy, though the main list didn't say.
@@ -194,10 +200,11 @@ async def test_an_unknown_device_and_who_hears_it(
 async def test_the_maker_of_a_public_address(ask: Any, hass: HomeAssistant) -> None:
     hass.config.components.add("bluetooth")
     address = "02:00:00:00:00:01"
-    with patch(VENDOR, AsyncMock(return_value="Made-up Ltd")):
+    with patch(VENDOR, Mock(return_value="Made-up Ltd")):
         rows = await ask([info(address, details={"address_type": 0})])
-    assert rows[address]["maker"] == "Made-up Ltd"
+    assert rows[address]["maker"] == "Made-up"
     assert rows[address]["changes"] is False
+    assert rows[address]["maker_certain"] is True
 
 
 async def test_devices_home_assistant_has(ask: Any, hass: HomeAssistant) -> None:
@@ -236,7 +243,7 @@ async def test_devices_home_assistant_has(ask: Any, hass: HomeAssistant) -> None
         (rows[a]["kind"], rows[a]["name"], rows[a]["area_id"], rows[a]["maker"])
         for a in (by_ble, by_wifi, renamed, "02:00:00:00:00:04")
     ] == [
-        ("known", "Scales", area.id, "Made-up Ltd"),
+        ("known", "Scales", area.id, "Made-up"),
         ("known", "Speaker", None, None),
         ("known", "Keys", None, None),
         ("other", None, None, None),
@@ -280,6 +287,9 @@ async def test_a_phone_is_listed_heard_or_not(
         "device_id": phone.id,
         "area_id": None,
         "maker": None,
+        "maker_certain": False,
+        "type": None,
+        "likely": None,
         "signals": [],
         "age": None,
         "changes": False,
@@ -326,3 +336,119 @@ async def test_the_strongest_receiver_comes_first(
             strong.id,
             weak.id,
         ]
+
+
+async def test_makers_from_the_broadcast_and_the_address(
+    ask: Any, hass: HomeAssistant
+) -> None:
+    hass.config.components.add("bluetooth")
+    said, unsure, random, sender = (
+        "00:00:5e:00:00:01",
+        "00:00:5e:00:00:02",
+        "00:00:5e:00:00:03",
+        "00:00:5e:00:00:04",
+    )
+    tile = "0000feed-0000-1000-8000-00805f9b34fb"
+    with patch(VENDOR, Mock(return_value="Made-up Ltd")):
+        rows = await ask(
+            [
+                info(said, uuids=[tile], details={"address_type": 0}),
+                info(unsure),
+                info(random, details={"address_type": 1}),
+                info(sender, data={76: ibeacon()}, details={"address_type": 0}),
+            ]
+        )
+    assert [
+        (rows[a]["maker"], rows[a]["maker_certain"], rows[a]["type"])
+        for a in (said.upper(), unsure.upper(), random.upper(), BEACON.upper())
+    ] == [
+        ("Tile", True, "Tile tracker"),
+        ("Made-up", False, None),
+        (None, False, None),
+        ("Made-up", True, None),
+    ]
+
+
+async def test_a_likely_device(ask: Any, hass: HomeAssistant) -> None:
+    hass.config.components.add("bluetooth")
+    proxy, _ = _proxy(hass)
+    area = ar.async_get(hass).async_create("Made-up room")
+    dr.async_get(hass).async_update_device(proxy.id, area_id=area.id)
+    bar = _device(
+        hass,
+        "made_up",
+        dr.CONNECTION_NETWORK_MAC,
+        "00:00:5e:10:00:10",
+        name="Lounge Soundbar",
+        area_id=area.id,
+        maker="Samsung Electronics Co.,Ltd",
+    )
+    near, named, maker = (
+        "00:00:5e:10:00:12",
+        "00:00:5e:20:00:01",
+        "00:00:5e:20:00:02",
+    )
+    random = "00:00:5e:10:00:11"
+    heard = {maker: (-50, 1.0, {})}
+    with patch(VENDOR, Mock(return_value=None)):
+        rows = await ask(
+            [
+                info(near),
+                info(named, "lounge soundbar"),
+                info(maker, data={0x75: b"x"}),
+                info(random, details={"address_type": 1}),
+                # Next to the proxy's own network address, which isn't offered.
+                info("aa:bb:cc:11:22:33"),
+            ],
+            [Scanner(PROXY_SOURCE, heard)],
+        )
+    expected = {"device_id": bar.id, "name": "Lounge Soundbar", "area_id": area.id}
+    for address, reason, strong in (
+        (near, "address", True),
+        (named, "name", True),
+        (maker, "maker", False),
+    ):
+        assert rows[address.upper()]["likely"] == expected | {
+            "reason": reason,
+            "strong": strong,
+        }
+    assert rows[random.upper()]["likely"] is None
+    assert rows["AA:BB:CC:11:22:33"]["likely"] is None
+
+
+@pytest.mark.parametrize(
+    ("details", "guessed"), [({"address_type": 0}, True), ({}, False)]
+)
+async def test_an_unsure_maker_guesses_nothing(
+    ask: Any, hass: HomeAssistant, details: dict[str, Any], guessed: bool
+) -> None:
+    hass.config.components.add("bluetooth")
+    proxy, _ = _proxy(hass)
+    area = ar.async_get(hass).async_create("Made-up room")
+    dr.async_get(hass).async_update_device(proxy.id, area_id=area.id)
+    _device(
+        hass,
+        "made_up",
+        dr.CONNECTION_NETWORK_MAC,
+        "00:00:5e:10:00:10",
+        area_id=area.id,
+        maker="Made-up Ltd",
+    )
+    address = "00:00:5e:20:00:02"
+    with patch(VENDOR, Mock(return_value="Made-up Ltd")):
+        rows = await ask(
+            [info(address, details=details)],
+            [Scanner(PROXY_SOURCE, {address: (-50, 1.0, {})})],
+        )
+    assert bool(rows[address.upper()]["likely"]) is guessed
+
+
+async def test_no_guess_for_what_is_matched_exactly(
+    ask: Any, hass: HomeAssistant
+) -> None:
+    hass.config.components.add("bluetooth")
+    address = "00:00:5e:00:00:01"
+    _device(hass, "made_up", dr.CONNECTION_BLUETOOTH, address.upper(), name="Tag")
+    _device(hass, "made_up_two", dr.CONNECTION_NETWORK_MAC, "00:00:5e:00:00:02")
+    rows = await ask([info(address)])
+    assert rows[address.upper()]["likely"] is None
