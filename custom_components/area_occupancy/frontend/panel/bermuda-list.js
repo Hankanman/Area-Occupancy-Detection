@@ -46,23 +46,37 @@ const ago = (seconds) => {
 const where = (signal, ctx) => (signal.area_id ? `in ${ctx.area(signal.area_id)}` : `by ${ctx.receiver(signal.device_id)}`);
 
 /** How well it is heard and when. The room is left out under its own heading. */
-export function signalText(data, under, ctx) {
+export function signalParts(data, under, ctx) {
   const best = data?.signals[0];
-  const heard = data?.age != null;
-  if (!best) return heard && data.age <= LATELY ? `Heard ${ago(data.age)}` : heard ? `Not heard since ${ago(data.age)}` : "Not heard now";
-  const strength = best.rssi >= STRONG ? "Strong" : best.rssi >= FAIR ? "Fair" : "Weak";
-  const place = best.device_id === under ? "" : ` ${where(best, ctx)}`;
-  return `${strength}, ${best.rssi} dBm${place} · ${ago(data.age ?? 0)}`;
+  const age = data?.age ?? null;
+  if (!best) {
+    const rest = age === null ? "Not heard now" : age <= LATELY ? `Heard ${ago(age)}` : `Not heard since ${ago(age)}`;
+    return { level: "", word: "", dbm: "", rest };
+  }
+  const word = best.rssi >= STRONG ? "Strong" : best.rssi >= FAIR ? "Fair" : "Weak";
+  const place = best.device_id === under ? "" : where(best, ctx);
+  return { level: word.toLowerCase(), word, dbm: `${best.rssi} dBm`, rest: [place, ago(age ?? 0)].filter(Boolean).join(" · ") };
 }
 
-const titleOf = (data, labelName) =>
-  data?.name || labelName || (data?.maker_certain && data.maker) || data?.type || "Unnamed device";
+// The word is there so that colour isn't the only sign.
+const signalHtml = ({ word, dbm, rest }) =>
+  `${word ? `${word} <span class="chip">${dbm}</span> ` : ""}${escape(rest)}`;
 
-const likelyText = (likely, data, ctx) => {
-  const name = likely.name || "a device in Home Assistant";
-  if (likely.reason === "address") return `Probably ${name}: their network addresses are close.`;
-  if (likely.reason === "name") return `Probably ${name}: the same name.`;
-  return `Could be ${name}: the only ${data.maker} device in ${ctx.area(likely.area_id)}.`;
+const guessed = (data) => (data?.likely?.strong ? data.likely.name || "a device in Home Assistant" : "");
+
+const titleOf = (data, labelName) =>
+  (guessed(data) && `Probably ${guessed(data)}`) ||
+  data?.name ||
+  labelName ||
+  (data?.maker_certain && data.maker) ||
+  data?.type ||
+  "Unnamed device";
+
+const REASONS = { address: "their network addresses are close", name: "the same name" };
+
+const sentence = (parts) => {
+  const text = parts.join(" · ");
+  return `${text[0].toUpperCase()}${text.slice(1)}.`;
 };
 
 const withArticle = (name) => `${/^[aeiou]/i.test(name) ? "an" : "a"} ${name}`;
@@ -81,11 +95,17 @@ function notes(row, ctx) {
     }
   }
   if (d.kind === "known" && d.area_id) lines.push(`${ctx.area(d.area_id)}.`);
-  if (d.likely) lines.push(likelyText(d.likely, d, ctx));
-  const what = [d.maker_certain ? d.maker : "", d.type].filter((t) => t && t !== row.title);
+  if (d.likely && !d.likely.strong) {
+    lines.push(`Could be ${d.likely.name || "a device in Home Assistant"}: the only ${d.maker} device in ${ctx.area(d.likely.area_id)}.`);
+  }
+  // With a guess for a title, the device's own name moves down here.
+  const same = (a, b) => a.replace(/\s+/g, "").toLowerCase() === b.replace(/\s+/g, "").toLowerCase();
+  const own = guessed(d) && row.own && !same(row.own, guessed(d)) ? row.own : "";
+  const what = [own, d.maker_certain ? d.maker : "", d.type].filter((t) => t && t !== row.title);
   if (d.maker && !d.maker_certain) what.push(`Maybe ${d.maker.endsWith(" chip") ? withArticle(d.maker) : d.maker}, going by its address`);
   if (d.kind === "beacon") what.push("Beacon");
-  if (what.length) lines.push(`${what.join(" · ")}.`);
+  if (guessed(d)) what.push(REASONS[d.likely.reason]);
+  if (what.length) lines.push(sentence(what));
   if (row.changing) lines.push("Changes its address, so ticking it won't last.");
   if (d.beacon) lines.push("Sends a beacon that's listed too. Tick the beacon instead.");
   return lines;
@@ -112,6 +132,7 @@ export function joinRows({ options, chosen }, ticks, found, ctx) {
       ticked,
       changing,
       address: label.address,
+      own: data?.name || label.name,
       title: titleOf(data, label.name),
       hide: !(saved || ticked) && data?.kind !== "phone" && (quiet || changing || Boolean(data?.beacon)),
     };
@@ -126,8 +147,23 @@ export function joinRows({ options, chosen }, ticks, found, ctx) {
 const strongest = (row) => row.data?.signals[0]?.rssi ?? -999;
 const byStrength = (a, b) => strongest(b) - strongest(a) || a.title.localeCompare(b.title);
 
+export const SORTS = { "": "Grouped", signal: "Strongest signal", heard: "Last heard" };
+
+// An old strength says nothing about where a device is now.
+const nowStrength = (row) => (row.data?.age <= LATELY ? strongest(row) : -999);
+const COMPARE = {
+  signal: (a, b) => nowStrength(b) - nowStrength(a) || a.title.localeCompare(b.title),
+  heard: (a, b) => (a.data?.age ?? 1e12) - (b.data?.age ?? 1e12) || byStrength(a, b),
+};
+
+export const sortHtml = (sort) =>
+  `<select data-sort data-key="sort" aria-label="Sort devices">${Object.entries(SORTS)
+    .map(([value, text]) => `<option value="${value}"${value === sort ? " selected" : ""}>${text}</option>`)
+    .join("")}</select>`;
+
 /** `[{title, under, rows}]` in the order to show them, and the changing ones. */
-export function groupRows(rows, ctx) {
+export function groupRows(rows, ctx, sort = "") {
+  if (sort) return { groups: [{ title: SORTS[sort], rows: [...rows].sort(COMPARE[sort]) }], changing: [] };
   const chosen = [];
   const phones = [];
   const known = [];
@@ -185,13 +221,14 @@ export function changingSums(rows) {
     });
 }
 
-const rowHtml = (row, under, ctx, hidden) =>
-  `<label class="check carried found"${hidden ? " hidden" : ""}${row.hide ? " data-hide" : ""} data-value="${escape(row.value)}" data-under="${escape(under)}" data-label="${escape(row.search)}">
+const rowHtml = (row, under, ctx, hidden) => {
+  const signal = signalParts(row.data, under, ctx);
+  return `<label class="check carried found"${hidden ? " hidden" : ""}${row.hide ? " data-hide" : ""}${guessed(row.data) ? " data-guess" : ""} data-value="${escape(row.value)}" data-under="${escape(under)}" data-label="${escape(row.search)}">
     <input type="checkbox"${row.offered ? ` data-choice="${escape(row.value)}" data-key="choice-${escape(row.value)}"` : " disabled"}${row.ticked ? " checked" : ""}>
-    <span><span class="name">${escape(row.title)}</span>
-      <small class="hint signal">${escape(signalText(row.data, under, ctx))}</small>
-      ${row.notes.length ? `<small class="hint">${escape(row.notes.join(" "))}</small>` : ""}
-      <small class="hint address">${escape(row.address)}</small></span></label>`;
+    <span class="about"><span class="top"><span class="name">${escape(row.title)}</span>
+      <span class="signal" data-level="${signal.level}">${signalHtml(signal)}</span></span>
+      <small class="sub">${row.notes.length ? `${escape(row.notes.join(" "))} ` : ""}<span class="address">${escape(row.address)}</span></small></span></label>`;
+};
 
 export const moreText = (count, all) => (all ? "Show fewer" : `Show ${count} more`);
 
@@ -200,7 +237,7 @@ const matches = (label, filter) => label.toLowerCase().includes(filter.trim().to
 /** The list under the search bar. `view` is `{filter, all}`. */
 export function foundHtml(chooser, ticks, found, view, ctx) {
   const rows = joinRows(chooser, ticks, found, ctx);
-  const { groups, changing } = groupRows(rows, ctx);
+  const { groups, changing } = groupRows(rows, ctx, view.sort);
   const filtering = Boolean(view.filter.trim());
   const shown = (row) => (filtering ? matches(row.search, view.filter) : view.all || !row.hide || row.ticked);
   const draw = (list, under = "") => list.map((row) => rowHtml(row, under, ctx, !shown(row))).join("");
@@ -248,7 +285,13 @@ export function paint(root, found, ctx) {
   };
   for (const row of root.querySelectorAll(".found")) {
     const data = found.get(row.dataset.value.toLowerCase());
-    set(row.querySelector(".signal"), signalText(data, row.dataset.under, ctx));
-    if (data?.name) set(row.querySelector(".name"), data.name);
+    const signal = signalParts(data, row.dataset.under, ctx);
+    const node = row.querySelector(".signal");
+    const html = signalHtml(signal);
+    if (node.innerHTML !== html) {
+      node.innerHTML = html;
+      node.dataset.level = signal.level;
+    }
+    if (data?.name && !("guess" in row.dataset)) set(row.querySelector(".name"), data.name);
   }
 }

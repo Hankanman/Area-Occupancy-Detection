@@ -118,10 +118,13 @@ test("what each row says, with no label empty and no stand-in names", () => {
   // Bermuda marks fixed addresses "(Random MAC)" too, so its mark isn't taken.
   assert.deepEqual(rows.map((r) => r.changing), [false, false, false, false]);
   assert.match(rows[1].notes.join(" "), /Maybe Made-up, going by its address/);
-  assert.equal(list.signalText(FOUND[1], "p-kit", CTX), "Strong, -50 dBm · just now");
-  assert.equal(list.signalText(FOUND[0], "p-kit", CTX), "Fair, -70 dBm in Hall · just now");
-  assert.equal(list.signalText(heard("x", { signals: [signal(-81, null)], age: 70 }), "", CTX), "Weak, -81 dBm by Spare proxy · 1 minute ago");
-  assert.equal(list.signalText(undefined, "", CTX), "Not heard now");
+  const said = (data, under = "") => Object.values(list.signalParts(data, under, CTX)).join("|");
+  assert.equal(said(FOUND[1], "p-kit"), "strong|Strong|-50 dBm|just now");
+  assert.equal(said(FOUND[0], "p-kit"), "fair|Fair|-70 dBm|in Hall · just now");
+  assert.equal(said(heard("x", { signals: [signal(-81, null)], age: 70 })), "weak|Weak|-81 dBm|by Spare proxy · 1 minute ago");
+  assert.equal(said(undefined), "|||Not heard now");
+  // The word goes with the colour, so colour isn't the only sign.
+  assert.match(html(), /data-level="strong">Strong <span class="chip">-50 dBm<\/span> just now/);
 });
 
 test("a phone is listed even when Bermuda doesn't offer it, and can't be ticked", () => {
@@ -142,13 +145,70 @@ test("broadcast names are never markup", () => {
 });
 
 test("painting changes the words where they are", () => {
-  const signalNode = { textContent: "old" };
+  const signalNode = { innerHTML: "old", dataset: {} };
   const nameNode = { textContent: "old" };
   const row = { dataset: { value: "AA:02", under: "p-kit" }, hidden: false, querySelector: (s) => (s === ".signal" ? signalNode : nameNode) };
   list.paint({ querySelectorAll: () => [row] }, map([heard("AA:02", { name: "Lamp", signals: [signal(-55)] })]), CTX);
-  assert.deepEqual([signalNode.textContent, nameNode.textContent, row.hidden], ["Strong, -55 dBm · just now", "Lamp", false]);
+  assert.deepEqual([signalNode.innerHTML, signalNode.dataset.level, nameNode.textContent, row.hidden], ['Strong <span class="chip">-55 dBm</span> just now', "strong", "Lamp", false]);
   list.paint({ querySelectorAll: () => [row] }, map([]), CTX);
-  assert.equal(signalNode.textContent, "Not heard now");
+  assert.deepEqual([signalNode.innerHTML, signalNode.dataset.level], ["Not heard now", ""]);
+  // A guess for a title isn't painted over with the device's own name.
+  row.dataset.guess = "";
+  list.paint({ querySelectorAll: () => [row] }, map([heard("AA:02", { name: "Other" })]), CTX);
+  assert.equal(nameNode.textContent, "Lamp");
+});
+
+test("a strong guess is the title, a weak one a note", () => {
+  const likely = (reason, strong = true) => ({ name: "Lounge Soundbar", area_id: "hall", strong, reason });
+  const rows = list.joinRows(
+    chooser([], [option("AA:01"), option("AA:02", "lounge  soundbar"), option("AA:03", "XY-200"), option("AA:04")]),
+    [],
+    map([
+      heard("AA:01", { maker: "Made-up", maker_certain: true, likely: likely("address") }),
+      heard("AA:02", { likely: likely("name") }),
+      heard("AA:03", { likely: likely("address") }),
+      heard("AA:04", { maker: "Made-up", maker_certain: true, likely: likely("maker", false) }),
+    ]),
+    CTX
+  );
+  assert.deepEqual(rows.map((r) => [r.title, r.notes.join(" ")]), [
+    ["Probably Lounge Soundbar", "Made-up · their network addresses are close."],
+    ["Probably Lounge Soundbar", "The same name."],
+    ["Probably Lounge Soundbar", "XY-200 · their network addresses are close."],
+    ["Made-up", "Could be Lounge Soundbar: the only Made-up device in Hall."],
+  ]);
+});
+
+test("sorted by strength or by when heard, everything is one list", () => {
+  const found = [
+    heard("AA:01", { signals: [signal(-70)], age: 1 }),
+    heard("AA:02", { signals: [signal(-40)], age: 500 }),
+    heard("AA:03", { signals: [signal(-50)], age: 30 }),
+    heard("AA:04", { signals: [signal(-60)], age: 9, changes: true }),
+  ];
+  const sorted = (sort) => order(html([], { filter: "", all: true, sort }, found, ["AA:01", "AA:02", "AA:03", "AA:04", "AA:05"].map((v) => option(v))));
+  // A strength from long ago says nothing about now.
+  assert.deepEqual(sorted("signal"), ["AA:03", "AA:04", "AA:01", "AA:02", "AA:05"]);
+  assert.deepEqual(sorted("heard"), ["AA:01", "AA:04", "AA:03", "AA:02", "AA:05"]);
+});
+
+test("the help follows the list, and the intro is one line", async () => {
+  const { guide } = await opened();
+  assert.match(body(guide), /<p>Tick the devices Bermuda should follow, then save\. Bermuda restarts\.<\/p>\s*<div class="choose-bar">[\s\S]*<\/label>[\s\S]*Nothing matches your search[\s\S]*Phone or watch not listed/);
+});
+
+test("the dialog is big only while choosing, and sorting waits to be chosen", async () => {
+  const { guide } = await opened();
+  const marks = [];
+  guide.shadowRoot.querySelector(".sheet").toggleAttribute = (name, on) => marks.push(`${name} ${on}`);
+  guide._onChange({ target: { dataset: { sort: "" }, value: "signal" } });
+  assert.match(body(guide), /<option value="signal" selected>[\s\S]*<h4>Strongest signal<\/h4>/);
+  await press(guide, "[data-refresh]");
+  assert.match(body(guide), /<h4>Strongest signal<\/h4>/);
+  await press(guide, "[data-cancel]");
+  assert.deepEqual(marks, ["data-choosing true", "data-choosing true", "data-choosing false"]);
+  await press(guide, "[data-choose]");
+  assert.doesNotMatch(body(guide), /<h4>Strongest signal/);
 });
 
 const DATA = {

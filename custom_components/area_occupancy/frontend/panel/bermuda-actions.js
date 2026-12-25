@@ -87,18 +87,21 @@ const plainRows = ({ options, chosen }, ticks, filter) => {
 
 /**
  * The choosing view: `list`, or Bermuda's own labels with those ticked when it
- * opened first. `help` is shown above the search.
+ * opened first. `help` follows them, and `sort` sits by the search.
  */
-export function chooserHtml(chooser, ticks, filter, list, help) {
+export function chooserHtml(chooser, ticks, filter, list, help, sort = "") {
   const rows = list ?? plainRows(chooser, ticks, filter);
-  return `<p>Tick the devices Bermuda should follow. Nothing changes until you save, and Bermuda then restarts.</p>
-    <p class="hint">${escape(help)}</p>
+  // The line saying nothing matches is shown by the guide's CSS.
+  return `<p>Tick the devices Bermuda should follow, then save. Bermuda restarts.</p>
     <div class="choose-bar">
       <input type="search" data-filter data-key="filter" aria-label="Search devices" placeholder="Search ${chooser.options.length} devices" value="${escape(filter)}">
+      ${sort}
       <ha-button data-save data-key="save">Save</ha-button>
       <ha-button appearance="plain" data-cancel data-key="cancel">Cancel</ha-button>
     </div>
-    ${rows || "<p>Bermuda offers nothing to choose yet.</p>"}`;
+    <div class="choices">${rows || "<p>Bermuda offers nothing to choose yet.</p>"}</div>
+    ${rows ? `<p class="none" role="status">Nothing matches your search.</p>` : ""}
+    <p class="hint">${escape(help)}</p>`;
 }
 
 /** Whether a choice's label fits what was typed. */

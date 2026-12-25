@@ -148,8 +148,9 @@ const devicesStep = (data, ctx) => {
     return para("Add a Bluetooth proxy first: without one, Bermuda hears nothing to choose from.");
   }
   if (ctx.chooser) {
-    const found = ctx.found && list.foundHtml(ctx.chooser, ctx.choices, ctx.found, { filter: ctx.filter, all: ctx.all }, ctx);
-    return actions.chooserHtml(ctx.chooser, ctx.choices, ctx.filter, found, list.HELP);
+    const view = { filter: ctx.filter, all: ctx.all, sort: ctx.sort };
+    const found = ctx.found && list.foundHtml(ctx.chooser, ctx.choices, ctx.found, view, ctx);
+    return actions.chooserHtml(ctx.chooser, ctx.choices, ctx.filter, found, list.HELP, found ? list.sortHtml(ctx.sort) : "");
   }
   const followed = data.devices.map((d) => ({
     name: d.name || "Unknown device",
@@ -344,12 +345,28 @@ a { color: var(--primary-color, #009ac7); }
 .check.carried { margin: 0; }
 .check.carried input { width: 20px; height: 20px; }
 .check[hidden] { display: none; }
-.check.found { align-items: flex-start; padding-block: var(--ha-space-2, 8px); margin: 0; border-block-end: 1px solid var(--divider-color, #0000001f); }
+.check.found { align-items: flex-start; padding-block: 3px; margin: 0; line-height: 1.3; border-block-end: 1px solid var(--divider-color, #0000001f); }
 .check.found input { flex: none; margin-block-start: 1px; }
-.found > span { min-width: 0; }
-.found .name { display: block; font-weight: var(--ha-font-weight-medium, 500); }
-.found .address { font-size: 11px; font-family: var(--ha-font-family-code, monospace); }
-.body h4 { margin: var(--ha-space-4, 16px) 0 0; }
+.found .about { flex: 1; min-width: 0; }
+.found .top { display: flex; align-items: baseline; justify-content: space-between; gap: var(--ha-space-3, 12px); }
+.found .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--ha-font-weight-medium, 500); }
+.found .signal { flex: none; white-space: nowrap; font-size: var(--ha-font-size-s, 12px); }
+.found .sub { display: block; font-size: var(--ha-font-size-s, 12px); color: var(--secondary-text-color, #5e5e5e); }
+.found .address { margin-inline-start: var(--ha-space-1, 4px); font-size: 11px; font-family: var(--ha-font-family-code, monospace); }
+.chip { display: inline-block; padding-inline: 6px; border: 1px solid; border-radius: 999px; line-height: 16px; }
+.signal[data-level="strong"] .chip { border-color: var(--success-color, #43a047); background: color-mix(in srgb, var(--success-color, #43a047) 22%, transparent); }
+.signal[data-level="fair"] .chip { border-color: var(--warning-color, #ffa600); background: color-mix(in srgb, var(--warning-color, #ffa600) 22%, transparent); }
+.signal[data-level="weak"] .chip { border-color: var(--error-color, #db4437); background: color-mix(in srgb, var(--error-color, #db4437) 22%, transparent); }
+.body h4 { margin: var(--ha-space-2, 8px) 0 0; }
+.body .none { display: none; }
+.choices:not(:has(.check:not([hidden]))) + .none { display: block; }
+.choose-bar select { flex: none; width: auto; height: 44px; box-sizing: border-box; font: inherit; color: inherit; background: var(--card-background-color, #fff); padding-inline: var(--ha-space-2, 8px); border: 1px solid var(--divider-color, #0000001f); border-radius: var(--ha-border-radius-md, 8px); }
+/* Room for the choices, at a size that doesn't follow what's in them. */
+@media (min-width: 601px) {
+  .sheet[data-choosing] { width: min(1000px, calc(100vw - 32px)); height: 90vh; }
+  [data-choosing] .body { padding-block: var(--ha-space-2, 8px); }
+  [data-choosing] .body h3, [data-choosing] .body h3 ~ p { margin-block-end: var(--ha-space-1, 4px); }
+}
 .body summary { min-height: 44px; display: flex; align-items: center; gap: var(--ha-space-2, 8px); cursor: pointer; }
 .body summary::before { content: "▸"; }
 details[open] > summary::before { content: "▾"; }
@@ -373,6 +390,8 @@ ha-button { --ha-button-height: 44px; }
   ol { display: flex; justify-content: space-between; border-inline-end: 0; border-block-end: 1px solid var(--divider-color, #0000001f); overflow: visible; }
   .step { justify-content: center; flex: 0 1 48px; min-width: 0; }
   .step .words { display: none; }
+  .found .top { flex-direction: column; align-items: flex-start; gap: 0; }
+  .found .name, .found .signal { white-space: normal; }
   .body { padding-inline: var(--ha-space-4, 16px); }
   .actions { padding-inline: var(--ha-space-2, 8px); gap: var(--ha-space-1, 4px); }
 }
@@ -407,6 +426,7 @@ class BermudaGuide extends HTMLElement {
     this._onShown = () => (globalThis.document.hidden ? this._unwatch() : this._watch());
     this._choices = [];
     this._filter = "";
+    this._sort = "";
     // Counts the times the chooser was left, to drop a late reply.
     this._left = 0;
   }
@@ -541,6 +561,7 @@ class BermudaGuide extends HTMLElement {
       if (left !== this._left) return actions.abortFlow(this._hass, chooser.flowId);
       this._found = found;
       this._chooser = chooser;
+      this._sort = "";
       this._choices = [...chooser.chosen];
     } catch (err) {
       this._chooserFailed = actions.reason(err);
@@ -700,6 +721,7 @@ class BermudaGuide extends HTMLElement {
       chooser: this._chooser,
       choices: this._choices,
       filter: this._filter,
+      sort: this._sort,
       found: this._found,
       all: this._all,
       receiver: (id) => this._data.receivers.find((r) => r.device_id === id)?.name || "a proxy",
@@ -723,6 +745,7 @@ class BermudaGuide extends HTMLElement {
     else this._stopWalk();
     root.querySelector("ol").innerHTML = listHtml(this._data.steps, this._current);
     body.innerHTML = stepHtml(key, this._data, this._context());
+    root.querySelector(".sheet").toggleAttribute("data-choosing", Boolean(this._chooser));
     body.scrollTop = scroll;
     root.querySelector("[data-back]").toggleAttribute("disabled", this._current === 0);
     this._renderNext();
@@ -758,6 +781,10 @@ class BermudaGuide extends HTMLElement {
   }
 
   _onChange(event) {
+    if (event.target.dataset?.sort !== undefined) {
+      this._sort = event.target.value;
+      return this._render();
+    }
     const choice = event.target.dataset?.choice;
     if (choice !== undefined) {
       this._choices = [...this._choices.filter((other) => other !== choice), ...(event.target.checked ? [choice] : [])];

@@ -101,11 +101,13 @@ A home can have hundreds of Bluetooth devices, many of them your neighbours'. Th
 4. Devices that are probably one of those, with the reason.
 5. The rest, under the proxy that hears each best, strongest first.
 
-Each row says how strong the signal is and when it was last heard. The signal updates while the list is open. Rows only change places when you press **Check again**.
+Each row says how strong the signal is and when it was last heard. The signal updates while the list is open. Rows only change places when you press **Check again** or change the sort.
+
+To find a device, hold it next to a proxy, press **Check again** and sort by **Strongest signal**. **Last heard** is the other choice.
 
 Weak devices and those not heard lately are hidden behind **Show more**. So are devices that keep changing their address, counted by maker, because ticking one won't last. Searching finds everything, and a ticked device is never hidden.
 
-**Probably** and **Could be** are guesses. A neighbour's device can have the same name as yours, and a visitor's phone can be the same make as your speaker. Check before you tick. A maker is a guess too where the row says **Maybe**, and a "chip" is only the maker of the radio inside.
+**Probably** and **Could be** are guesses. A name alone counts only when a proxy hears the device reasonably well. A neighbour's device can have the same name as yours, and a visitor's phone can be the same make as your speaker. Check before you tick. A maker is a guess too where the row says **Maybe**, and a "chip" is only the maker of the radio inside.
 
 Your phone or watch isn't listed?
 
