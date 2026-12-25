@@ -91,6 +91,10 @@ def test_a_copy_is_found_through_others(
     )
     assert own_source(hass, "binary_sensor.outer", "study") == own
     assert own_source(hass, "light.x", "study") is None
+    # Nor when the ring holds nothing of AOD's.
+    hass.states.async_set("light.a", "on", {"entity_id": ["light.b"]})
+    hass.states.async_set("light.b", "on", {"entity_id": ["light.a"]})
+    assert own_source(hass, "light.a", "study") is None
 
 
 def test_helpers_are_read_and_other_integrations_are_not(
@@ -128,6 +132,9 @@ async def test_a_copy_is_a_repair_until_it_stops_following(
     copy = "binary_sensor.area_study"
     hass.states.async_set(copy, "on", {"presence_sensors": [own]})
     monitor = HealthMonitor("Study", "study", hass)
+    # Another room following the study's sensor is no loop.
+    elsewhere = HealthMonitor("Kitchen", "kitchen", hass)
+    assert elsewhere.check_health({copy: _motion(copy)}) == []
 
     issues = monitor.check_health({copy: _motion(copy)})
 
@@ -148,6 +155,9 @@ def test_copies_are_not_proposed(hass: HomeAssistant, aod: MockConfigEntry) -> N
     copy = _helper(hass, "group", {"entities": [own]})
     plain = _helper(hass, "group", {"entities": ["binary_sensor.pir"]})
     magic = _helper(hass, "magic_areas", {})
+    # Following a setting of AOD's is not following its answer.
+    threshold = _own(hass, aod, "study", "occupancy_threshold", "number")
+    setting = _helper(hass, "threshold", {"entity_id": threshold})
     offered = _entity_areas(hass)
-    assert plain in offered
+    assert {plain, setting} <= offered.keys()
     assert not {own, copy, magic} & offered.keys()
