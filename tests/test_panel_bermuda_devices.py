@@ -417,10 +417,20 @@ async def test_a_likely_device(ask: Any, hass: HomeAssistant) -> None:
 
 
 @pytest.mark.parametrize(
-    ("details", "guessed"), [({"address_type": 0}, True), ({}, False)]
+    ("details", "address", "guessed"),
+    [
+        ({"address_type": 0}, "00:00:5e:20:00:02", True),
+        ({}, "00:00:5e:20:00:02", False),
+        # A changing address is never guessed by its maker alone.
+        ({"address_type": 1}, "42:00:5e:20:00:02", False),
+    ],
 )
 async def test_an_unsure_maker_guesses_nothing(
-    ask: Any, hass: HomeAssistant, details: dict[str, Any], guessed: bool
+    ask: Any,
+    hass: HomeAssistant,
+    details: dict[str, Any],
+    address: str,
+    guessed: bool,
 ) -> None:
     hass.config.components.add("bluetooth")
     proxy, _ = _proxy(hass)
@@ -432,12 +442,17 @@ async def test_an_unsure_maker_guesses_nothing(
         dr.CONNECTION_NETWORK_MAC,
         "00:00:5e:10:00:10",
         area_id=area.id,
-        maker="Made-up Ltd",
+        maker="Samsung Electronics Co.,Ltd",
     )
-    address = "00:00:5e:20:00:02"
-    with patch(VENDOR, Mock(return_value="Made-up Ltd")):
+    with patch(VENDOR, Mock(return_value="Samsung Electronics Co.,Ltd")):
         rows = await ask(
-            [info(address, details=details)],
+            [
+                info(
+                    address,
+                    data={0x75: b""} if address[0] == "4" else {},
+                    details=details,
+                )
+            ],
             [Scanner(PROXY_SOURCE, {address: (-50, 1.0, {})})],
         )
     assert bool(rows[address.upper()]["likely"]) is guessed

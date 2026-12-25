@@ -311,7 +311,15 @@ async def bermuda_devices(hass: HomeAssistant) -> list[dict[str, Any]]:
                 "type": broadcast,
                 "likely": None
                 if match
-                else _likely(likely, row, heard, maker if certain else None, signals),
+                else _likely(
+                    likely,
+                    row,
+                    heard,
+                    # A changing address is a phone or a wearable, not a thing
+                    # of the same maker that stays put.
+                    maker if certain and row.changes is not True else None,
+                    signals,
+                ),
                 "signals": signals,
                 "age": None if row.age is None else round(row.age),
                 "changes": row.changes,
