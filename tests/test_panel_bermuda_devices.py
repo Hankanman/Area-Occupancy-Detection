@@ -9,6 +9,7 @@ from pytest_homeassistant.common import MockConfigEntry
 from custom_components.area_occupancy.const import DOMAIN
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.panel import async_register_panel
+from custom_components.area_occupancy.panel_bermuda_devices import _vendors
 from homeassistant import components
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import (
@@ -584,3 +585,12 @@ async def test_an_unknown_scanners_time_still_dates_a_row(
         [Scanner("02:00:00:00:00:ff", {address: (-50, 1.0, {})})],
     )
     assert (rows[address]["age"], rows[address]["signals"]) == (1, [])
+
+
+async def test_an_unreadable_maker_list_only_costs_the_makers() -> None:
+    with (
+        patch("aiooui.is_loaded", return_value=False),
+        patch("aiooui.async_load", side_effect=OSError("gone")),
+    ):
+        vendor = await _vendors()
+    assert vendor(PROXY_SOURCE) is None

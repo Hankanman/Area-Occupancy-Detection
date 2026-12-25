@@ -91,6 +91,12 @@ threshold. That's what stops a still person being cleared. The diagnostics
 show both levels under `room_tracker`, as `on_threshold` and
 `clear_threshold`. Learning these per room is planned (#499).
 
+Some motion sensors rarely notice someone after a quiet spell, for example a
+battery sensor with a long pause between triggers. Their silence says less, so
+an empty room's probability can settle near 3% or higher and never go lower. A
+room that settles at 2% or more turns off a little above that level, up to 15%. Bedrooms keep
+3% during sleep hours, when someone asleep is as quiet as an empty room.
+
 ## Your other sensors
 
 Appliances, doors, windows, environmental sensors and sleep sensors still

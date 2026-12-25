@@ -197,7 +197,11 @@ async def _vendors() -> Callable[[str], str | None]:
     except ImportError:
         return lambda _address: None
     if not aiooui.is_loaded():
-        await aiooui.async_load()
+        try:
+            await aiooui.async_load()
+        except OSError as err:
+            _LOGGER.debug("No makers from addresses: the list can't be read: %s", err)
+            return lambda _address: None
     return aiooui.get_vendor
 
 
