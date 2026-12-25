@@ -168,3 +168,11 @@ def test_only_a_public_address_is_kept_for_its_maker() -> None:
         None,
         None,
     ]
+
+
+def test_last_heard_is_the_newest_any_receiver_has() -> None:
+    """Home Assistant's own time can lag behind the proxies'."""
+    found = combine(
+        [advert("02:00:00:00:00:01", age=56.0, signals={"hall": (-70, 2.0)})]
+    )
+    assert found["02:00:00:00:00:01"].age == 2.0

@@ -133,10 +133,19 @@ def clean_name(name: str | None, address: str) -> str | None:
     return name
 
 
+def _last_heard(advert: Advert) -> float:
+    """Seconds since any receiver heard it.
+
+    Home Assistant keeps the best receiver's report, and keeps it for a while
+    when another hears the device more weakly, so its time can be well behind.
+    """
+    ages = [age for _, age in advert.signals.values() if age is not None]
+    return min([advert.age, *ages])
+
+
 def _fresh_signals(advert: Advert) -> dict[str, int]:
     """The strengths recent enough to compare with each other."""
-    ages = [age for _, age in advert.signals.values() if age is not None]
-    newest = min([advert.age, *ages])
+    newest = _last_heard(advert)
     return {
         receiver: rssi
         for receiver, (rssi, age) in advert.signals.items()
@@ -152,15 +161,16 @@ def combine(adverts: Iterable[Advert]) -> dict[str, Heard]:
     """
     found: dict[str, Heard] = {}
     # Newest first, so a beacon takes the name it went by last.
-    for advert in sorted(adverts, key=lambda a: (a.age, a.address)):
+    for advert in sorted(adverts, key=lambda a: (_last_heard(a), a.address)):
         address = advert.address.lower()
         signals = _fresh_signals(advert)
+        age = _last_heard(advert)
         name = clean_name(advert.name, address)
         beacon = beacon_address(advert.manufacturer_data)
         found[address] = Heard(
             address,
             name,
-            advert.age,
+            age,
             signals,
             address_changes(address, advert.address_type),
             address if advert.address_type == "public" else None,
@@ -170,7 +180,7 @@ def combine(adverts: Iterable[Advert]) -> dict[str, Heard]:
             continue
         row = found.setdefault(beacon, Heard(beacon, changes=False))
         row.name = row.name or name
-        row.age = advert.age if row.age is None else min(row.age, advert.age)
+        row.age = age if row.age is None else min(row.age, age)
         row.sent_by.append(address)
         for receiver, rssi in signals.items():
             row.signals[receiver] = max(rssi, row.signals.get(receiver, rssi))
