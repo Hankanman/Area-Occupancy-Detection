@@ -162,6 +162,11 @@ def from_prefix(
     """
     if kind == "random" or address.count(":") != 5:
         return None, False
-    if kind is None and int(address[:2], 16) & 0x02:
-        return None, False
+    if kind is None:
+        try:
+            local = int(address[:2], 16) & 0x02
+        except ValueError:
+            return None, False
+        if local:
+            return None, False
     return short_name(vendor(address)), kind == "public"

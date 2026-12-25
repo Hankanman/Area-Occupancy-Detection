@@ -191,3 +191,26 @@ def test_the_only_one_of_a_maker_in_the_room() -> None:
     assert guess([chip], **row | {"maker": "Espressif chip"}) is None
     # A strong rule comes before it.
     assert guess([SPEAKER, two], **row, name="Another") == ("two", "name")
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        {"addresses": ["02:11:22:33:44:12"]},
+        {"name": "Twin", "rssi": -50},
+    ],
+)
+def test_a_tie_is_not_settled_by_another_rule(row: dict) -> None:
+    """Two fit a strong rule: a third mustn't be named by maker."""
+    tied = [
+        device("a", "Twin", None, None, "02:11:22:33:44:10"),
+        device("b", "Twin", None, None, "02:11:22:33:44:11"),
+    ]
+    tv = device("tv", "TV", "Made-up", "lounge")
+    by_maker = {"maker": "Made-up", "area_id": "lounge", "rssi": -50}
+    assert guess([tv], **by_maker) == ("tv", "maker")
+    assert guess([*tied, tv], **by_maker | row) is None
+
+
+def test_a_malformed_address_has_no_maker() -> None:
+    assert from_prefix("zz:00:00:00:00:01", None, lambda _: "Made-up") == (None, False)

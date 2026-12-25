@@ -9,9 +9,10 @@ A guess, shown as one. Three rules, each silent unless exactly one device fits:
 - The same name (strong), ignoring case and spacing, unless every receiver
   hears it only faintly.
 - The same maker (weak), for the only such device in the room of the proxy that
-  hears the row best, and hears it strongly.
+  hears the row best, and hears it strongly. Only for an address known to
+  stay as it is.
 
-Strong guesses that disagree give no guess at all.
+A tie in a strong rule, or strong guesses that disagree, give no guess at all.
 """
 
 from __future__ import annotations
@@ -145,7 +146,10 @@ class Likely:
             ("name", self._names.get(_plain(name), set()) if name and near else set()),
         )
         for reason, fits in rules:
-            if len(fits) == 1:
+            # A tie says nothing, and no weaker rule may name a third.
+            if len(fits) > 1:
+                return None
+            if fits:
                 _ = strong.setdefault(next(iter(fits)), reason)
         if strong:
             if len(strong) > 1:

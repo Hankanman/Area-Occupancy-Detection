@@ -7,7 +7,9 @@ imported or asked.
 
 from __future__ import annotations
 
+import logging
 from typing import TYPE_CHECKING, Any
+from uuid import UUID
 
 import probatio as vol
 
@@ -44,6 +46,9 @@ if TYPE_CHECKING:
     from homeassistant.helpers.typing import VolDictType
 
 MOBILE_APP = "mobile_app"
+IBEACON = "ibeacon"
+
+_LOGGER = logging.getLogger(__name__)
 
 
 def _adverts(hass: HomeAssistant, registry: Registry) -> list[Advert]:
@@ -60,7 +65,7 @@ def _adverts(hass: HomeAssistant, registry: Registry) -> list[Advert]:
         receiver = receiver_at(
             registry.devices, scanner.source, registry.proxies, registry.shadows
         )
-        # Only a proxy says when it last heard each one.
+        # When it last heard each one.
         stamps: dict[str, float] = getattr(scanner, "discovered_device_timestamps", {})
         heard = scanner.discovered_devices_and_advertisement_data
         for address, (device, advert) in heard.items():
@@ -121,6 +126,21 @@ def _phones(hass: HomeAssistant) -> dict[str, dict[str, Any]]:
     return found
 
 
+def _ibeacon_ids(row: Heard) -> set[tuple[str, str]]:
+    """How Home Assistant's iBeacon Tracker may have registered a beacon.
+
+    By identifier only: ``<dashed uuid>_<major>_<minor>``, with ``_<address>``
+    after it for a beacon on a fixed address.
+    """
+    uuid, _, numbers = row.value.partition("_")
+    if not numbers:
+        return set()
+    group = f"{UUID(uuid)}_{numbers}"
+    return {(IBEACON, group)} | {
+        (IBEACON, f"{group}_{address.upper()}") for address in row.sent_by
+    }
+
+
 def _known(
     hass: HomeAssistant, registry: Registry, row: Heard
 ) -> dict[str, Any] | None:
@@ -131,15 +151,17 @@ def _known(
     """
     addresses = [row.value, *row.sent_by]
     matched = registry.devices.async_get_devices(
+        identifiers=_ibeacon_ids(row),
         connections={
             connection
             for address in addresses
             for connection in (
                 (dr.CONNECTION_BLUETOOTH, address.upper()),
                 (dr.CONNECTION_NETWORK_MAC, address),
-                ("ibeacon", address),
+                # Bermuda's own, for a beacon.
+                (IBEACON, address),
             )
-        }
+        },
     )
     ours: list[dr.DeviceEntry] = []
     theirs: list[dr.DeviceEntry] = []
@@ -266,6 +288,59 @@ def _likely(
     }
 
 
+def _row(
+    hass: HomeAssistant,
+    registry: Registry,
+    row: Heard,
+    heard: dict[str, Heard],
+    phone: dict[str, Any] | None,
+    areas: dict[str, str | None],
+    likely: Likely,
+    vendor: Callable[[str], str | None],
+) -> dict[str, Any]:
+    """One of Bermuda's addresses, as the page shows it."""
+    address = row.value
+    known = _known(hass, registry, row)
+    kind = "phone" if phone else "known" if known else "other"
+    if kind == "other" and row.sent_by:
+        kind = "beacon"
+    match = phone or known or {}
+    maker, certain, broadcast = _maker(row, known, heard, vendor)
+    signals = [
+        {"device_id": receiver, "area_id": areas[receiver], "rssi": rssi}
+        for receiver, rssi in sorted(row.signals.items(), key=lambda s: (-s[1], s[0]))
+    ]
+    return {
+        # As Bermuda's own list of choices has it.
+        "value": address.upper(),
+        "kind": kind,
+        "name": match.get("name") or row.name,
+        "device_id": match.get("device_id"),
+        "area_id": match.get("area_id"),
+        "maker": maker,
+        "maker_certain": certain,
+        "type": broadcast,
+        "likely": None
+        if match
+        else _likely(
+            likely,
+            row,
+            heard,
+            # A changing address, or one that may be, is a phone or a
+            # wearable, not a thing of the same maker that stays put.
+            maker if certain and row.changes is False else None,
+            signals,
+        ),
+        "signals": signals,
+        "age": None if row.age is None else round(row.age),
+        "changes": row.changes,
+        "beacon": row.beacon.upper() if row.beacon else None,
+        "people": phone["people"] if phone else [],
+        "transmitting": phone["transmitting"] if phone else None,
+        "power": phone["power"] if phone else None,
+    }
+
+
 async def bermuda_devices(hass: HomeAssistant) -> list[dict[str, Any]]:
     """One row for each address or beacon heard, and each phone."""
     if "bluetooth" not in hass.config.components:
@@ -285,50 +360,22 @@ async def bermuda_devices(hass: HomeAssistant) -> list[dict[str, Any]]:
     likely = _candidates(hass, registry)
     rows: list[dict[str, Any]] = []
     for address, row in heard.items():
-        phone = phones.get(address)
-        known = _known(hass, registry, row)
-        kind = "phone" if phone else "known" if known else "other"
-        if kind == "other" and row.sent_by:
-            kind = "beacon"
-        match = phone or known or {}
-        maker, certain, broadcast = _maker(row, known, heard, vendor)
-        signals = [
-            {"device_id": receiver, "area_id": areas[receiver], "rssi": rssi}
-            for receiver, rssi in sorted(
-                row.signals.items(), key=lambda s: (-s[1], s[0])
-            )
-        ]
-        rows.append(
-            {
-                # As Bermuda's own list of choices has it.
-                "value": address.upper(),
-                "kind": kind,
-                "name": match.get("name") or row.name,
-                "device_id": match.get("device_id"),
-                "area_id": match.get("area_id"),
-                "maker": maker,
-                "maker_certain": certain,
-                "type": broadcast,
-                "likely": None
-                if match
-                else _likely(
-                    likely,
+        try:
+            rows.append(
+                _row(
+                    hass,
+                    registry,
                     row,
                     heard,
-                    # A changing address is a phone or a wearable, not a thing
-                    # of the same maker that stays put.
-                    maker if certain and row.changes is not True else None,
-                    signals,
-                ),
-                "signals": signals,
-                "age": None if row.age is None else round(row.age),
-                "changes": row.changes,
-                "beacon": row.beacon.upper() if row.beacon else None,
-                "people": phone["people"] if phone else [],
-                "transmitting": phone["transmitting"] if phone else None,
-                "power": phone["power"] if phone else None,
-            }
-        )
+                    phones.get(address),
+                    areas,
+                    likely,
+                    vendor,
+                )
+            )
+        except Exception:
+            # What strangers' devices send shouldn't empty the whole list.
+            _LOGGER.debug("Left a Bluetooth device out of the list", exc_info=True)
     return rows
 
 
