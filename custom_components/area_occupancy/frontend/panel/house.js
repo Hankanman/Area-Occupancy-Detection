@@ -1,4 +1,5 @@
 /** People, sleep sensors, the sleep window, away mode and carried devices (#712), admins only. */
+import { GUIDE_BUTTON } from "./placement-edit.js";
 import { escape, sheetStyle } from "./setup.js";
 
 const NEW_PERSON = {
@@ -160,7 +161,7 @@ class HouseSetup extends HTMLElement {
       <h3>People</h3>
       ${draft.people.map((p, i) => this._person(p, i)).join("")}
       <ha-button appearance="plain" data-add-person>Add person</ha-button>
-      <div class="carried-head"><h3>Carried devices</h3><ha-button appearance="plain" data-bermuda>Set up Bermuda</ha-button></div>
+      <div class="carried-head"><h3>Carried devices</h3>${this._before.bermuda ? GUIDE_BUTTON : ""}</div>
       ${
         carriedHtml(this._before.devices, draft.carried_devices, this._before.areas, (id) => this._name(id)) ||
         `<p class="hint">Bermuda, a free integration, can say which room a phone, watch or tag is in.</p>`

@@ -71,7 +71,7 @@ import { connectionLost, errorText } from "./errors.js";
 import { neighbourHtml, neighbourRequest, neighbourRooms, neighbourStyle } from "./neighbours.js";
 import { NeighbourHistory } from "./neighbour-history.js";
 import "./floor-plan.js";
-import { receiverNote } from "./placement-edit.js";
+import { GUIDE_BUTTON, guideWanted, receiverNote } from "./placement-edit.js";
 import { lost, unsaved } from "./floor-plan-trace.js";
 import { coverageOn, sighted, toggleCoverage } from "./floor-plan-coverage.js";
 import { DEVICES_SLOT, holdFocus, onPlanDevice, planState, syncDevices } from "./device-tray.js";
@@ -468,7 +468,14 @@ class AreaOccupancyPanel extends HTMLElement {
     return this._narrow;
   }
 
-  set panel(_value) {}
+  /** `config` is what the server registered the page with. */
+  set panel(panel) {
+    const installed = Boolean(panel?.config?.bermuda);
+    if (installed === this._bermuda) return;
+    this._bermuda = installed;
+    if (this._plan?.data) this._plan.data.bermuda = installed;
+    if (this._data) this._renderContent();
+  }
 
   set route(_value) {}
 
@@ -985,7 +992,7 @@ class AreaOccupancyPanel extends HTMLElement {
     this._openSheet("aod-house-setup", "[data-house]", {
       load: { type: HOUSE },
       save: { type: HOUSE_SAVE },
-      show: (sheet, setup) => sheet.open(setup, this._hass),
+      show: (sheet, setup) => sheet.open({ ...setup, bermuda: this._bermuda }, this._hass),
       saved: () => this._fetchHome(),
     });
   }
@@ -1007,7 +1014,7 @@ class AreaOccupancyPanel extends HTMLElement {
       // Its ticks may have been saved.
       this._fetchHome();
       this._refreshPlan();
-      if (typeof opener === "string") this._body.querySelector(opener)?.focus();
+      if (typeof opener === "string") this._focusTarget(this._body, opener)?.focus();
       else opener.focusBermuda();
     });
     guide.addEventListener("setup-place", () => {
@@ -1709,6 +1716,8 @@ class AreaOccupancyPanel extends HTMLElement {
    */
   _focusTarget(content, selector) {
     const target = content.querySelector(selector);
+    // The guide's button goes from the plan once a device is ticked.
+    if (selector === "[data-bermuda]") return target ?? content.querySelector(".plan-card");
     const area = selector.match(/^\[data-set-threshold="(.*)"\]$/)?.[1];
     if (area === undefined || (target && !target.disabled)) return target;
     return content.querySelector(`[data-acc-toggle="acc-${area}"]`) ?? target;
@@ -1724,7 +1733,7 @@ class AreaOccupancyPanel extends HTMLElement {
     // The question redrawn as its count changed: back to the safe answer, or
     // with nothing left to lose, and so no question, to its button.
     if (el.closest?.(".plan-ask")) return '[data-plan-action="auto-keep"], [data-plan-action="auto"]';
-    for (const attr of ["data-series-toggle", "data-series-group", "data-tab", "data-range", "data-nav", "data-pick-date", "data-area", "data-acc-toggle", "data-set-threshold", "data-more", "data-check-area", "data-prompts-toggle", "data-neighbour-area"]) {
+    for (const attr of ["data-series-toggle", "data-series-group", "data-tab", "data-range", "data-nav", "data-pick-date", "data-area", "data-acc-toggle", "data-set-threshold", "data-more", "data-check-area", "data-prompts-toggle", "data-neighbour-area", "data-house", "data-auto", "data-bermuda"]) {
       if (el.hasAttribute(attr)) {
         const value = el.getAttribute(attr);
         return value ? `[${attr}="${CSS.escape(value)}"]` : `[${attr}]`;
@@ -1831,7 +1840,7 @@ class AreaOccupancyPanel extends HTMLElement {
       </section>
       ${
         this._hass?.user?.is_admin
-          ? `<div class="house-settings"><ha-button appearance="plain" data-house>People and house settings</ha-button><ha-button appearance="plain" data-auto>Auto setup</ha-button></div>`
+          ? `<div class="house-settings"><ha-button appearance="plain" data-house>People and house settings</ha-button><ha-button appearance="plain" data-auto>Auto setup</ha-button>${this._bermuda ? GUIDE_BUTTON : ""}</div>`
           : ""
       }`;
   }
@@ -2935,6 +2944,7 @@ class AreaOccupancyPanel extends HTMLElement {
       // Drawn or sketched is the fetched plan's: a save then rewrites the
       // rectangles before the next fetch, and mustn't flip the card.
       data.drawn = isDrawn(data);
+      data.bermuda = this._bermuda;
       // A reply older than an edit, or than a save still in flight, is
       // dropped and fetched again once the saves settle: it may hold news
       // the edit didn't (another tool's plan now being the one drawn, say).
@@ -3210,7 +3220,7 @@ class AreaOccupancyPanel extends HTMLElement {
     const state = this._plan;
     const data = state.data;
     if (!data) return "";
-    return JSON.stringify([data.source, data.drawn, Boolean(data.location_held), !state.outlines && this._sketchHidden(), state.saveError, state.suggestError, data.neighbour_suggestions ?? [], state.asking && this._arrangeLosses(), drawnBy(data) ? receiverNote(data) : ""]);
+    return JSON.stringify([data.source, data.drawn, Boolean(data.location_held), !state.outlines && this._sketchHidden(), state.saveError, state.suggestError, data.neighbour_suggestions ?? [], state.asking && this._arrangeLosses(), drawnBy(data) ? receiverNote(data) : "", guideWanted(data)]);
   }
 
   /**
@@ -3305,6 +3315,11 @@ class AreaOccupancyPanel extends HTMLElement {
         `<ha-button appearance="plain" data-plan-action="devices">${state.devices ? "Done" : "Place devices"}</ha-button>`
       );
     }
+    // Until a device is ticked: a note about receivers has its own button.
+    const note = tool && admin ? receiverNote(state.data) : "";
+    if (admin && !note && !state.editing && !state.outlines && !state.devices && guideWanted(state.data)) {
+      buttons.push(GUIDE_BUTTON);
+    }
     // Cones are of the drawn plan, and out of the way while rooms are edited.
     if ((drawn || state.devices) && !state.outlines && (state.devices || (state.data.placements || []).some(sighted))) {
       buttons.push(
@@ -3337,7 +3352,7 @@ class AreaOccupancyPanel extends HTMLElement {
                 ${noNeighbours ? `<ha-alert alert-type="info">No neighbours set, so rooms stand apart: add them in each area's Adjacent Areas.</ha-alert>` : ""}
               </div>
               ${tool ? `<p class="secondary" slot="side">To change the plan, edit it in ${tool}.</p>` : ""}
-              ${tool && admin ? receiverNote(state.data) : ""}
+              ${note}
               ${state.outlines ? `<p class="secondary" slot="side">Changes save for everyone at once, with no undo.</p>` : ""}
               ${admin && (state.outlines || (tool && state.data.location_held)) ? `<div data-osm-slot slot="side"></div>` : ""}
               ${state.devices ? DEVICES_SLOT : ""}

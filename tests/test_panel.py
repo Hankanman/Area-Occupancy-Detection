@@ -284,6 +284,26 @@ async def test_register_adds_the_sidebar_page(hass: HomeAssistant) -> None:
     )
 
 
+@pytest.mark.parametrize("installed", [{}, {"bermuda": Mock()}])
+async def test_the_page_is_told_whether_bermuda_is_installed(
+    hass: HomeAssistant, installed: dict[str, Mock]
+) -> None:
+    register = AsyncMock()
+    with (
+        patch.object(hass, "http", Mock()),
+        patch(
+            "custom_components.area_occupancy.panel.async_get_custom_components",
+            AsyncMock(return_value=installed),
+        ),
+        patch(
+            "custom_components.area_occupancy.panel.panel_custom.async_register_panel",
+            register,
+        ),
+    ):
+        await async_register_panel(hass)
+    assert register.await_args.kwargs["config"] == {"bermuda": bool(installed)}
+
+
 async def test_a_missing_page_is_skipped(hass: HomeAssistant) -> None:
     register = AsyncMock()
     with (
