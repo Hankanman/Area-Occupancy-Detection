@@ -70,6 +70,7 @@ def test_only_the_rooms_own_answer_is_a_loop(
     assert loop(study.id, "occupancy_status")
     assert loop(study.id, "occupancy_probability", "sensor")
     assert loop("all_areas", "occupancy_status")
+    assert loop(study.id, "detected_activity", "sensor")
     assert loop(f"floor_{floor.floor_id}", "occupancy_status")
     assert not loop("kitchen", "occupancy_status")
     assert not loop("floor_upstairs", "occupancy_status")
@@ -112,14 +113,33 @@ def test_helpers_are_read_and_other_integrations_are_not(
     assert own_source(hass, _helper(hass, "template", unrelated), "study") is None
 
 
-def _motion(entity_id: str) -> Entity:
+def test_only_what_can_keep_a_helper_on_counts(
+    hass: HomeAssistant, aod: MockConfigEntry
+) -> None:
+    own = _own(hass, aod, "study", "occupancy_status", "binary_sensor")
+
+    def follows(domain: str, options: dict[str, Any]) -> bool:
+        return own_source(hass, _helper(hass, domain, options), "study") == own
+
+    pir = "{{ is_state('binary_sensor.pir', 'on') }}"
+    assert not follows(
+        "template", {"state": pir, "availability": f"{{{{ has_value('{own}') }}}}"}
+    )
+    assert not follows("template", {"state": pir, "turn_on": [{"entity_id": own}]})
+    assert follows("template", {"state": f"{{{{ states.{own}.state == 'on' }}}}"})
+    members = {"entities": [own, "binary_sensor.pir"]}
+    assert follows("group", {**members, "all": False})
+    assert not follows("group", {**members, "all": True})
+
+
+def _motion(entity_id: str, state: str = STATE_ON) -> Entity:
     return Entity(
         entity_id=entity_id,
         type=EntityType(input_type=InputType.MOTION, weight=0.5, active_states=["on"]),
         prob_given_true=0.9,
         prob_given_false=0.1,
         decay=Decay(half_life=300),
-        state_provider=lambda _: type("S", (), {"state": STATE_ON})(),
+        state_provider=lambda _: type("S", (), {"state": state})(),
         last_updated=dt_util.utcnow(),
         previous_evidence=True,
     )
@@ -144,6 +164,10 @@ async def test_a_copy_is_a_repair_until_it_stops_following(
     assert repair.translation_key == "sensor_health_feedback_loop"
     assert repair.translation_placeholders is not None
     assert repair.translation_placeholders["source"] == own
+
+    # Offline it doesn't say what it follows, but the finding stands.
+    hass.states.async_set(copy, "unavailable")
+    assert monitor.check_health({copy: _motion(copy, "unavailable")}) == issues
 
     hass.states.async_set(copy, "on", {"presence_sensors": ["binary_sensor.pir"]})
     assert monitor.check_health({copy: _motion(copy)}) == []

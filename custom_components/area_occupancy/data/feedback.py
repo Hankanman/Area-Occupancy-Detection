@@ -49,9 +49,15 @@ _ANSWERS = (
     "_occupancy_probability",
     "_presence_confidence",
     "_wasp_in_box",
+    "_detected_activity",
+    "_activity_confidence",
 )
 
-_ENTITY_ID = re.compile(r"\b[a-z_]+\.[a-z0-9_]+\b")
+# What decides a template helper's state; its availability and actions don't.
+_TEMPLATE_STATES = ("state", "value_template")
+
+# Also as ``states.binary_sensor.hall``.
+_ENTITY_ID = re.compile(r"\b(?:states\.)?([a-z_]+\.[a-z0-9_]+)\b")
 
 
 def _strings(value: Any) -> Iterator[str]:
@@ -67,7 +73,12 @@ def _strings(value: Any) -> Iterator[str]:
 
 def _named_in(entry: ConfigEntry) -> Iterator[str]:
     """Everything a helper's settings name, templates included."""
-    stores = [entry.data, entry.options, *(s.data for s in entry.subentries.values())]
+    stores: list[Any]
+    if entry.domain == "template":
+        stores = [entry.options.get(key) for key in _TEMPLATE_STATES]
+    else:
+        stores = [entry.data, entry.options]
+        stores += [subentry.data for subentry in entry.subentries.values()]
     for text in _strings(stores):
         # Some helpers store the registry's own id instead of the entity id.
         yield text
@@ -78,15 +89,18 @@ def _follows(
     hass: HomeAssistant, registry: er.EntityRegistry, entity_id: str
 ) -> Iterator[str]:
     """The entities this one is made from, as far as that can be read."""
+    entity = registry.async_get(entity_id)
+    entry = None
+    if entity is not None and entity.config_entry_id is not None:
+        entry = hass.config_entries.async_get_entry(entity.config_entry_id)
+    if entry is not None and entry.domain == "group" and entry.options.get("all"):
+        # On only while every member is, so the room's sensors still end it.
+        return
     if state := hass.states.get(entity_id):
         for attribute in _MEMBER_ATTRIBUTES:
             members = state.attributes.get(attribute)
             if isinstance(members, list | tuple | set):
                 yield from (m for m in cast("list[Any]", members) if isinstance(m, str))
-    entity = registry.async_get(entity_id)
-    if entity is None or entity.config_entry_id is None:
-        return
-    entry = hass.config_entries.async_get_entry(entity.config_entry_id)
     if entry is not None and entry.domain in _HELPERS:
         yield from _named_in(entry)
 

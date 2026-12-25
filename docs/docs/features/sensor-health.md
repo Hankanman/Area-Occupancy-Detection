@@ -96,7 +96,7 @@ Sleep sensors are never cut.
 |-------|-----------|-------------|
 | Unavailable | 1 hour | Sensor has been offline (dead battery, connectivity loss) |
 | Never triggered | 7 days | Sensor has never been active since it was added to the integration |
-| Repeats AOD's own answer | At the next hourly check | Sensor is, or is made from, AOD's own sensor for that room, its floor or All Areas. Groups, helpers made in Home Assistant's settings and Magic Areas are recognised. Templates in YAML and other integrations aren't |
+| Repeats AOD's own answer | At the next hourly check | Sensor is, or is made from, AOD's own sensor for that room, its floor or All Areas. Groups, helpers made in Home Assistant's settings and Magic Areas are recognised. Templates in YAML and other integrations aren't. A template that only uses AOD's sensor to turn *off* is flagged too: ignore the repair |
 
 ### Away from home
 

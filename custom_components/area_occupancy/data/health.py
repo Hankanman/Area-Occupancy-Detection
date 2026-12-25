@@ -1334,9 +1334,21 @@ class HealthMonitor:
 
     def _check_feedback_loop(self, entity: Entity, now: datetime) -> HealthIssue | None:
         """Whether the sensor only repeats AOD's own answer (#925)."""
+        found = next(
+            (
+                issue
+                for issue in self._issues
+                if issue.entity_id == entity.entity_id
+                and issue.issue_type == HealthIssueType.FEEDBACK_LOOP
+            ),
+            None,
+        )
         source = own_source(self._hass, entity.entity_id, self._area_id)
         if source is None:
-            return None
+            # An offline group doesn't say what it is made from.
+            return None if entity.available else found
+        if found is not None and found.source == source:
+            return found
         return HealthIssue(
             entity_id=entity.entity_id,
             issue_type=HealthIssueType.FEEDBACK_LOOP,
