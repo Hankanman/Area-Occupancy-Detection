@@ -50,6 +50,7 @@ def _adverts(hass: HomeAssistant, registry: Registry) -> list[Advert]:
     now = bluetooth.MONOTONIC_TIME()
     signals: dict[str, dict[str, tuple[int, float | None]]] = {}
     types: dict[str, Any] = {}
+    latest: dict[str, float] = {}
     # Each scanner's list is read once. Asking by address would rebuild a local
     # adapter's whole list every time.
     for scanner in bluetooth.async_current_scanners(hass):
@@ -62,9 +63,13 @@ def _adverts(hass: HomeAssistant, registry: Registry) -> list[Advert]:
         for address, (device, advert) in heard.items():
             if kind := address_type(device.details):
                 types[address] = kind
+            at = stamps.get(address)
+            # Any scanner's time counts for the age, its strength only if the
+            # receiver is known.
+            if at is not None:
+                latest[address] = max(at, latest.get(address, at))
             if receiver is None:
                 continue
-            at = stamps.get(address)
             signals.setdefault(address, {})[receiver] = (
                 advert.rssi,
                 None if at is None else now - at,
@@ -75,7 +80,7 @@ def _adverts(hass: HomeAssistant, registry: Registry) -> list[Advert]:
             info.name,
             info.manufacturer_data,
             address_type(info.device.details) or types.get(info.address),
-            max(0.0, now - info.time),
+            max(0.0, now - max(info.time, latest.get(info.address, info.time))),
             signals.get(info.address, {}),
         )
         for info in bluetooth.async_discovered_service_info(hass, connectable=False)
