@@ -153,3 +153,11 @@ def test_a_receiver_that_stopped_hearing_is_left_out() -> None:
         "lately": -50,
         "unsaid": -90,
     }
+
+
+def test_last_heard_is_the_newest_any_receiver_has() -> None:
+    """Home Assistant's own time can lag behind the proxies'."""
+    found = combine(
+        [advert("02:00:00:00:00:01", age=56.0, signals={"hall": (-70, 2.0)})]
+    )
+    assert found["02:00:00:00:00:01"].age == 2.0
