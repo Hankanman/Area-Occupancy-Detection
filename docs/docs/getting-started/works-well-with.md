@@ -380,6 +380,8 @@ There are two ways to do it:
 | Controls | Lights, covers, media players and anything that turns on and off | Lights |
 | Needs | Recorder history for at least that many days | About two weeks of learning |
 
+[Import AOD's blueprint](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2FHankanman%2FArea-Occupancy-Detection%2Fblob%2Fmain%2Fblueprints%2Fpresence_simulation.yaml) into your Home Assistant, then follow [its set-up steps](https://github.com/Hankanman/Area-Occupancy-Detection/blob/main/blueprints/README.md#presence-simulation-empty-house-lights).
+
 With either, tell AOD you're away so the simulation doesn't count as time you were home. Choose an entity that is on while you're away as AOD's [**Away Mode Entity**](configuration.md). An `input_boolean` holiday switch that also starts the simulation works well. While it's on, that time is left out of what AOD learns about when each room is used. AOD still learns from it how far to trust each sensor and how people move between rooms.
 
 Pitfalls:
