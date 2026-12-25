@@ -6,6 +6,7 @@
  * choices are on screen, bermuda-list.js keeps their signals up to date.
  */
 import * as actions from "./bermuda-actions.js";
+import { findButton, findHtml, findSays, newFind, startFind, takeReading } from "./bermuda-find.js";
 import * as list from "./bermuda-list.js";
 import { follow, newWalk, walkDevices, walkHtml, walkNow } from "./bermuda-walk.js";
 import { errorText } from "./errors.js";
@@ -16,6 +17,8 @@ const SETUP = "area_occupancy/bermuda_setup";
 const HOUSE_SAVE = "area_occupancy/house/save";
 /** How often the signals are read while the choices are on screen. */
 const POLL_MS = 5000;
+/** And while finding which one a device is. */
+const FIND_MS = 2000;
 
 export const STEPS = [
   { key: "bermuda", title: "Bermuda" },
@@ -147,10 +150,11 @@ const devicesStep = (data, ctx) => {
   if (data.steps.devices === "blocked" && data.bermuda.state === "ready") {
     return para("Add a Bluetooth proxy first: without one, Bermuda hears nothing to choose from.");
   }
+  if (ctx.chooser && ctx.find && ctx.found) return notice(ctx) + findHtml(ctx.find, ctx.chooser, ctx.choices, ctx.found, ctx);
   if (ctx.chooser) {
     const view = { filter: ctx.filter, all: ctx.all, sort: ctx.sort, opened: ctx.opened };
     const found = ctx.found && list.foundHtml(ctx.chooser, ctx.choices, ctx.found, view, ctx);
-    return notice(ctx) + actions.chooserHtml(ctx.chooser, ctx.choices, ctx.filter, found, list.HELP, found ? list.sortHtml(ctx.sort) : "");
+    return notice(ctx) + actions.chooserHtml(ctx.chooser, ctx.choices, ctx.filter, found, list.HELP, found ? list.sortHtml(ctx.sort) + findButton : "");
   }
   const followed = data.devices.map((d) => ({
     name: d.name || "Unknown device",
@@ -373,6 +377,8 @@ details[open] > summary::before { content: "▾"; }
 .body section > ha-button, .body [data-more] { display: block; width: fit-content; }
 .check.carried { min-height: 44px; align-items: center; }
 .choose-bar { position: sticky; top: calc(-1 * var(--ha-space-4, 16px)); z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: var(--ha-space-2, 8px); padding-block: var(--ha-space-2, 8px); background: var(--card-background-color, #fff); }
+.say { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.find-actions { display: flex; flex-wrap: wrap; gap: var(--ha-space-2, 8px); margin-block-start: var(--ha-space-3, 12px); }
 .walk-who { display: flex; flex-wrap: wrap; gap: var(--ha-space-2, 8px); margin-block-end: var(--ha-space-3, 12px); }
 .walk-who button { min-height: 44px; padding-inline: var(--ha-space-4, 16px); font: inherit; color: inherit; background: none; cursor: pointer; border: 1px solid var(--divider-color, #0000001f); border-radius: var(--ha-border-radius-md, 8px); }
 .walk-who button[aria-pressed="true"] { border-color: var(--primary-color, #009ac7); background: color-mix(in srgb, var(--primary-color, #009ac7) 14%, transparent); }
@@ -398,6 +404,12 @@ ha-button { --ha-button-height: 44px; }
 `;
 const guideStyle = sheet(css);
 
+/** Home Assistant's button can't take focus until it has drawn itself. */
+const focusOn = (node) => {
+  if (node?.updateComplete) node.updateComplete.then(() => node.focus());
+  else node?.focus();
+};
+
 class BermudaGuide extends HTMLElement {
   constructor() {
     super();
@@ -410,6 +422,7 @@ class BermudaGuide extends HTMLElement {
           <button type="button" class="close" data-close aria-label="Close"><ha-icon icon="mdi:close"></ha-icon></button></header>
         <div class="columns"><ol aria-label="Steps"></ol><div class="body" tabindex="-1"><ha-spinner></ha-spinner></div></div>
         <p class="error" role="alert" hidden></p>
+        <p class="say" role="status"></p>
         <div class="actions">
           <ha-button appearance="plain" data-refresh>Check again</ha-button>
           <ha-button appearance="plain" data-back disabled>Back</ha-button>
@@ -423,7 +436,12 @@ class BermudaGuide extends HTMLElement {
       if (e.key === "Escape") this._emit("setup-close");
     });
     this._onFocus = () => this.refresh();
-    this._onShown = () => (globalThis.document.hidden ? this._unwatch() : this._watch());
+    this._onShown = () => {
+      if (globalThis.document.hidden) return this._unwatch();
+      // The device may have moved meanwhile: listen from away afresh.
+      if (this._find?.stage === "away") this._find = startFind();
+      this._watch();
+    };
     this._choices = [];
     this._filter = "";
     this._sort = "";
@@ -456,6 +474,7 @@ class BermudaGuide extends HTMLElement {
     this._chooser = null;
     this._unwatch();
     this._found = null;
+    this._find = null;
     this._filter = "";
     this._all = false;
     this._error("");
@@ -474,11 +493,12 @@ class BermudaGuide extends HTMLElement {
         this._poll = null;
         if (found) {
           this._found = found;
-          list.paint(this.shadowRoot, found, this._context());
+          if (this._find && takeReading(this._find, found)) this._render();
+          else list.paint(this.shadowRoot, found, this._context());
         }
       }
       this._watch();
-    }, POLL_MS));
+    }, this._find ? FIND_MS : POLL_MS));
   }
 
   _unwatch() {
@@ -617,6 +637,7 @@ class BermudaGuide extends HTMLElement {
     }
     // The flow is over either way.
     this._chooser = null;
+    this._find = null;
     this._unwatch();
     this._filter = "";
     this._all = false;
@@ -751,6 +772,7 @@ class BermudaGuide extends HTMLElement {
       filter: this._filter,
       sort: this._sort,
       found: this._found,
+      find: this._find,
       all: this._all,
       opened: this._opened,
       receiver: (id) => this._data.receivers.find((r) => r.device_id === id)?.name || "a proxy",
@@ -776,14 +798,15 @@ class BermudaGuide extends HTMLElement {
     else this._stopWalk();
     root.querySelector("ol").innerHTML = listHtml(this._data.steps, this._current);
     body.innerHTML = stepHtml(key, this._data, this._context());
+    const say = root.querySelector(".say");
+    const words = findSays(this._find, this._chooser, this._choices, this._found, this._context());
+    if (say.textContent !== words) say.textContent = words;
     root.querySelector(".sheet").toggleAttribute("data-choosing", Boolean(this._chooser));
     body.scrollTop = scroll;
     root.querySelector("[data-back]").toggleAttribute("disabled", this._current === 0);
     this._renderNext();
     const again = focused && root.querySelector(`[data-key="${focused}"]`);
-    // Home Assistant's button can't take focus until it has drawn itself.
-    if (again?.updateComplete) again.updateComplete.then(() => again.focus());
-    else again?.focus();
+    focusOn(again);
     // A control that went away takes focus with it, and Escape with that. One
     // still to draw itself takes it back from the body when it has.
     if (!root.activeElement) body.focus();
@@ -791,8 +814,16 @@ class BermudaGuide extends HTMLElement {
     else this._unwatch();
   }
 
+  /** Open, start or leave the finder; its readings begin afresh. */
+  _showFind(find, focus) {
+    this._find = find;
+    this._unwatch();
+    this._render();
+    this._focus(focus);
+  }
+
   _focus(selector) {
-    this.shadowRoot.querySelector(selector)?.focus();
+    focusOn(this.shadowRoot.querySelector(selector));
   }
 
   _renderNext() {
@@ -848,6 +879,9 @@ class BermudaGuide extends HTMLElement {
       return this.refresh();
     }
     if (t.closest("[data-choose]")) return this._choose();
+    if (t.closest("[data-find]")) return this._showFind(newFind(), "[data-find-start]");
+    if (t.closest("[data-find-start]")) return this._showFind(startFind(), "[data-find-start]");
+    if (t.closest("[data-find-back]")) return this._showFind(null, "[data-find]");
     if (t.closest("[data-more]")) {
       this._all = !this._all;
       return list.applyView(this.shadowRoot, { filter: this._filter, all: this._all });
