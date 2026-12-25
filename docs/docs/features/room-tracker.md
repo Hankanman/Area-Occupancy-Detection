@@ -102,8 +102,8 @@ room that settles at 2% or more turns off a little above that level, up to 15%. 
 Appliances, doors, windows, environmental sensors and sleep sensors still
 count as before, on top of what the tracker says, and an active sleep
 sensor still holds the room on its own. Once a sleep sensor turns off, its
-fading signal counts only during your sleep hours, and never while everyone
-is away. The **closed-door hold** (Wasp in
+fading signal counts only during your sleep hours or while someone's own
+sleep sensors still say they're asleep, and never while everyone is away. The **closed-door hold** (Wasp in
 Box) works on a room on the tracker too, once something moves (or a
 presence sensor is on) after the door shut behind someone. Then the room
 stays occupied while the door stays shut, even if they sit still. Just

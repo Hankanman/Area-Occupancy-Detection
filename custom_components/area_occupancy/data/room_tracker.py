@@ -231,6 +231,16 @@ def is_night(now: datetime, sleep_start: str | None, sleep_end: str | None) -> b
     return current >= start or current < end
 
 
+def in_sleep_window(
+    now: datetime, sleep_start: str | None, sleep_end: str | None
+) -> bool:
+    """Whether people may be asleep now: always, if no valid window is set."""
+    start, end = parse_time(sleep_start), parse_time(sleep_end)
+    if start is None or end is None or start == end:
+        return True
+    return is_night(now, sleep_start, sleep_end)
+
+
 # --- Parameters ----------------------------------------------------------------
 
 

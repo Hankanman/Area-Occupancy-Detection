@@ -450,6 +450,38 @@ class TestSleepPresenceSensor:
         with patch.object(type(area), "occupied_without_sleep", return_value=True):
             assert sensor._evaluate_sleep_state() is True
 
+    async def test_the_area_can_ask_whether_people_say_asleep(
+        self, hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        """Lying in past the window: off itself, but the phone says asleep (#1135)."""
+        person = PersonConfig(
+            person_entity="person.test",
+            sleep_sensors=["binary_sensor.in_bed"],
+            sleep_area_id="bedroom",
+        )
+        sensor = self._make_sensor(hass, coordinator, person)
+        sensor.entity_id = "binary_sensor.asleep"
+        self._asleep_outside_window(hass, sensor)
+        area = sensor._get_area()
+        assert area is not None
+        coordinator.data = {area.area_name: {}}
+        with (
+            patch.object(sensor, "async_get_last_state", AsyncMock(return_value=None)),
+            patch.object(sensor, "async_write_ha_state"),
+            patch.object(coordinator, "async_track_area_entities", AsyncMock()),
+            patch.object(type(area), "occupied_without_sleep", return_value=False),
+        ):
+            await sensor.async_added_to_hass()
+            assert sensor.is_on is False
+            assert area.people_say_asleep is not None
+            assert area.people_say_asleep() is True
+            hass.states.async_set("binary_sensor.in_bed", STATE_OFF)
+            assert area.people_say_asleep() is False
+            await sensor.async_will_remove_from_hass()
+        assert area.people_say_asleep is None
+        for remove in sensor._on_remove or []:
+            remove()
+
     def test_before_the_first_refresh_the_restored_state_stays(
         self, hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
     ) -> None:

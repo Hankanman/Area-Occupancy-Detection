@@ -31,7 +31,7 @@ from ..data.analysis import start_prior_analysis
 from ..data.door_hold import DoorHold
 from ..data.entity_type import InputType
 from ..data.health import HealthMonitor, delete_pipeline_repairs
-from ..data.room_tracker import RoomTracker, is_night
+from ..data.room_tracker import RoomTracker, in_sleep_window
 from ..utils import (
     activity_boost_fade,
     apply_activity_boost,
@@ -45,6 +45,8 @@ from ..utils import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from ..coordinator import AreaOccupancyCoordinator
     from ..data.config import AreaConfig
     from ..data.entity import Entity, EntityFactory, EntityManager
@@ -150,6 +152,8 @@ class Area:
         # Entity IDs for platform entities (set by platform modules)
         self.occupancy_entity_id: str | None = None
         self.sleep_entity_id: str | None = None
+        # Whether the people who sleep here read asleep, from the sleep sensor.
+        self.people_say_asleep: Callable[[], bool] | None = None
         self.carried_entity_id: str | None = None
 
         # Learned from the area's tags (#788); None until a fit finds an
@@ -408,7 +412,6 @@ class Area:
                 prior=prior_in_force,
                 correlations=correlations,
                 threshold=self.config.threshold,
-                count_fading_sleep=self._fading_sleep_counts(),
             )
 
         return calc_presence(
@@ -418,31 +421,45 @@ class Area:
             threshold=self.config.threshold,
         )
 
+    def counted_entities(self) -> dict[str, Entity]:
+        """The area's entities, without the ones that don't count for now.
+
+        A media player on by itself in a room whose own sensors have seen no
+        one, or paused for long (#1106, ``data/media_support.py``), nor its
+        fade after it goes off. On the room tracker, a sleep sensor that is no
+        longer on, unless :meth:`_fading_sleep_counts`.
+        """
+        entities = self.entities.entities
+        ignored = set(self.coordinator.silent_media(self.area_name))
+        fading = {
+            eid
+            for eid, e in entities.items()
+            if e.type.input_type == InputType.SLEEP and e.evidence is not True
+        }
+        if fading and self.room_tracker() and not self._fading_sleep_counts():
+            ignored |= fading
+        if not ignored:
+            return entities
+        return {eid: e for eid, e in entities.items() if eid not in ignored}
+
     def _fading_sleep_counts(self) -> bool:
         """Whether a sleep sensor that went off still counts on the tracker (#1135).
 
-        At night, as a sleeper's sensor can drop out for a while. Not while
-        the house is away, nor by day: its fade lasts hours, and an occupied
-        room clears so low that it held an empty bedroom for most of them.
-        The tracker's own sensors say when the room emptied.
+        At night, as a sleeper's sensor can drop out for a while, and while
+        the people's own sensors still say asleep: past the end of the sleep
+        window, ours turns off for someone lying in too still for the room's
+        sensors. Never while the house is away. Its strength grows as the
+        prior falls, and the tracker takes the prior out again, so away
+        mode's lower one made an old fade read 99%. Nor by day: the fade
+        lasts hours, and an occupied room clears so low that it held an empty
+        bedroom for most of them.
         """
         if self.coordinator.household_away():
             return False
+        if self.people_say_asleep is not None and self.people_say_asleep():
+            return True
         config = self.coordinator.integration_config
-        return is_night(dt_util.utcnow(), config.sleep_start, config.sleep_end)
-
-    def counted_entities(self) -> dict[str, Entity]:
-        """The area's entities, without the media players that don't count.
-
-        One on by itself in a room whose own sensors have seen no one, or
-        paused for long (#1106, ``data/media_support.py``), nor its fade
-        after it goes off.
-        """
-        entities = self.entities.entities
-        silent = self.coordinator.silent_media(self.area_name)
-        if not silent:
-            return entities
-        return {eid: e for eid, e in entities.items() if eid not in silent}
+        return in_sleep_window(dt_util.utcnow(), config.sleep_start, config.sleep_end)
 
     def room_tracker(self) -> RoomTracker | None:
         """The area's room tracker when it is engaged, else None.
