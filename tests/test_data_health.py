@@ -88,7 +88,14 @@ def mock_hass() -> Generator[Mock]:
     """Create a mock Home Assistant instance with no person entities."""
     hass = Mock()
     hass.states.async_all.return_value = []
-    with patch("custom_components.area_occupancy.data.health.Store"):
+    with (
+        patch("custom_components.area_occupancy.data.health.Store"),
+        # It reads registries, which this mock has none of (test_data_feedback).
+        patch(
+            "custom_components.area_occupancy.data.health.own_source",
+            return_value=None,
+        ),
+    ):
         yield hass
 
 

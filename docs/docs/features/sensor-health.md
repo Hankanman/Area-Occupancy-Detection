@@ -10,6 +10,7 @@ During the hourly analysis cycle, the integration checks each sensor for:
 - **Stuck inactive** — a binary sensor hasn't changed state for an unusually long time
 - **Unavailable** — a sensor has been offline (`unavailable`, or gone from Home Assistant) for more than 1 hour
 - **Never triggered** — a sensor has never been active since it was added (checked after 7 days)
+- **Repeats AOD's own answer** — the sensor follows AOD's occupancy sensor for the same room, so each can keep the other on (see [feedback loops](../getting-started/works-well-with.md#feedback-loops))
 
 When an issue is detected, a repair entry appears in **Settings → System → Repairs** with a description of the problem and actionable troubleshooting steps. Repairs are dismissed automatically as soon as the sensor recovers, without waiting for the next hourly check.
 
@@ -18,7 +19,7 @@ the problem is first detected. The repair lists the affected rooms. Each room's
 diagnostic health sensor still reports its own findings, using that room's
 thresholds and sensor settings. If those settings produce different problems
 for the same sensor, the repair shows the most urgent one: unavailable, stuck
-active, stuck inactive, then never triggered.
+active, repeating AOD's own answer, stuck inactive, then never triggered.
 
 Removing a room or clearing its finding updates the shared repair; it remains
 until no room reports the problem. Ignoring a sensor repair applies to that
@@ -95,6 +96,7 @@ Sleep sensors are never cut.
 |-------|-----------|-------------|
 | Unavailable | 1 hour | Sensor has been offline (dead battery, connectivity loss) |
 | Never triggered | 7 days | Sensor has never been active since it was added to the integration |
+| Repeats AOD's own answer | At the next hourly check | Sensor is, or is made from, AOD's own sensor for that room, its floor or All Areas. Groups, helpers made in Home Assistant's settings and Magic Areas are recognised. Templates in YAML and other integrations aren't |
 
 ### Away from home
 
@@ -142,6 +144,7 @@ Repair entries appear in **Settings → System → Repairs** and include:
 | Unavailable | Error | Sensor is offline — occupancy detection is degraded |
 | Stuck inactive | Warning | Sensor may be dead or misconfigured |
 | Never triggered | Warning | Sensor may be misconfigured or unnecessary |
+| Repeats AOD's own answer | Warning | The room can stay occupied after everyone has left. The sensor still counts until you remove it |
 
 ### Auto-Resolution
 
