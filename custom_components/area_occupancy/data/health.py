@@ -36,6 +36,7 @@ from ..const import (
     SENSOR_HEALTH_IGNORE_STORE_VERSION,
 )
 from .entity_type import BINARY_INPUT_TYPES, InputType
+from .feedback import own_source
 from .likelihood_statistics import rekey
 from .purpose import AreaPurpose
 
@@ -160,6 +161,7 @@ class HealthIssueType(StrEnum):
     STUCK_INACTIVE = "stuck_inactive"
     UNAVAILABLE = "unavailable"
     NEVER_TRIGGERED = "never_triggered"
+    FEEDBACK_LOOP = "feedback_loop"
 
     # Pipeline-scope (per-area, no entity_id)
     INSUFFICIENT_PRIORS = "insufficient_priors"
@@ -200,6 +202,8 @@ class HealthIssue:
     # A threshold that would resolve the issue (0-1), where there is one, so
     # the Occupancy page can offer it as a one-click fix (#824).
     suggested_threshold: float | None = None
+    # AOD's own entity that the sensor follows, for a feedback loop (#925).
+    source: str | None = None
 
 
 def _format_duration_human(hours: float) -> str:
@@ -500,8 +504,9 @@ class SensorHealthRepairs:
         priority = {
             HealthIssueType.UNAVAILABLE: 0,
             HealthIssueType.STUCK_ACTIVE: 1,
-            HealthIssueType.STUCK_INACTIVE: 2,
-            HealthIssueType.NEVER_TRIGGERED: 3,
+            HealthIssueType.FEEDBACK_LOOP: 2,
+            HealthIssueType.STUCK_INACTIVE: 3,
+            HealthIssueType.NEVER_TRIGGERED: 4,
         }
         _, issue = min(
             findings,
@@ -539,6 +544,7 @@ class SensorHealthRepairs:
                 "entity_id": entity_id,
                 "duration": str(round(issue.duration_hours)),
                 "sensor_type": issue.input_type.value if issue.input_type else "",
+                "source": issue.source or "",
             },
         )
         self._migrate_legacy_repairs(entity_id)
@@ -872,7 +878,10 @@ class HealthMonitor:
             return issue  # Skip other checks if unavailable
 
         issue = self._check_stuck_sensor(entity, now, check_inactive=not nobody_home)
-        if issue:
+        # Stuck on comes first: it also stops the sensor counting.
+        if issue and issue.issue_type == HealthIssueType.STUCK_ACTIVE:
+            return issue
+        if issue := self._check_feedback_loop(entity, now) or issue:
             return issue
 
         # Never-triggered uses persisted last_updated, so it survives
@@ -1321,6 +1330,38 @@ class HealthMonitor:
                 f"Sensor has been unavailable for {hours:.0f}h "
                 f"(possible dead battery or connectivity issue)"
             ),
+        )
+
+    def _check_feedback_loop(self, entity: Entity, now: datetime) -> HealthIssue | None:
+        """Whether the sensor only repeats AOD's own answer (#925)."""
+        found = next(
+            (
+                issue
+                for issue in self._issues
+                if issue.entity_id == entity.entity_id
+                and issue.issue_type == HealthIssueType.FEEDBACK_LOOP
+            ),
+            None,
+        )
+        source = own_source(self._hass, entity.entity_id, self._area_id)
+        if source is None:
+            # An offline group doesn't say what it is made from.
+            return None if entity.available else found
+        if found is not None and found.source == source:
+            return found
+        return HealthIssue(
+            entity_id=entity.entity_id,
+            issue_type=HealthIssueType.FEEDBACK_LOOP,
+            input_type=entity.type.input_type,
+            since=now,
+            duration_hours=0.0,
+            details=(
+                "This is AOD's own answer for the room"
+                if source == entity.entity_id
+                else f"This sensor follows {source}, AOD's own answer for the room"
+            )
+            + ", so each can keep the other on. Take it out of the room's sensors.",
+            source=source,
         )
 
     def _check_never_triggered(

@@ -40,6 +40,7 @@ from .const import (
     DOMAIN,
     SUBENTRY_TYPE_AREA,
 )
+from .data.feedback import own_source
 from .data.purpose import AreaPurpose, get_purpose_options
 from .panel_setup import SENSOR_KEYS, field_candidates, field_labels
 
@@ -106,7 +107,10 @@ def _entity_areas(hass: HomeAssistant) -> dict[str, str | None]:
     devices = dr.async_get(hass)
     result: dict[str, str | None] = {}
     for entry in er.async_get(hass).entities.values():
-        if entry.platform == DOMAIN or entry.disabled or entry.hidden:
+        # Magic Areas' sensors repeat the room's own, and perhaps AOD's (#925).
+        if entry.platform in (DOMAIN, "magic_areas") or entry.disabled or entry.hidden:
+            continue
+        if own_source(hass, entry.entity_id):
             continue
         area_id = entry.area_id
         if area_id is None and entry.device_id:

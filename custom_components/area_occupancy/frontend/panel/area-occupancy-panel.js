@@ -132,6 +132,7 @@ const ISSUE_LABELS = {
   stuck_inactive: "Not changing",
   unavailable: "Unavailable",
   never_triggered: "Never triggered",
+  feedback_loop: "Repeats AOD's own answer",
   insufficient_priors: "No learned baseline yet",
   slow_analysis: "Learning is slow",
   correlation_failures: "Sensors not learning",
