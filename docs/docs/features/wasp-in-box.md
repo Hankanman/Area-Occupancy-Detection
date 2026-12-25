@@ -47,7 +47,7 @@ The clear time is learned for each sensor. There is nothing to set.
 - It comes from the sensor's last 50 "on" periods, over the past 7 days of Home Assistant's recorder history. It is taken from the shortest ones, which are single detections.
 - At least 20 are needed. Until then, the hold behaves as described above.
 - It is updated each hour with the rest of the learning. After a restart, it is ready once the first update has run.
-- Only a sensor with one clear time is timed. **Groups, templates** and other sensors worked out from other entities (Bayesian, threshold, trend, Magic Areas) aren't, and nor are camera motion sensors or sensors no integration provides (set by a script or the API). Add the PIRs themselves to the area to have them timed.
+- Only a sensor with one clear time is timed. **Groups, templates** and other sensors worked out from other entities (Bayesian, threshold, trend, Magic Areas) aren't, and nor are camera motion sensors or sensors no integration provides (set by a script or the API). Add the PIRs themselves to the area to have them timed. A group made inside a Zigbee or Hue bridge looks like an ordinary sensor, so AOD does time it: add its members instead if they stay on for different lengths of time.
 - A sensor that stays on for minutes has a long clear time, so this rarely applies to it.
 - After a Home Assistant restart, it waits for the door to open and shut again.
 
