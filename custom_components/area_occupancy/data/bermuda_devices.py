@@ -7,7 +7,7 @@ iBeacon by ``<uuid>_<major>_<minor>``, both of which are kept in lower case.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 import re
 from typing import Any, Literal, cast
@@ -43,6 +43,8 @@ class Advert:
     """Seconds since it was last heard."""
     signals: Mapping[str, tuple[int, float | None]]
     """For each receiver: the strength, and how old it is if that is known."""
+    service_uuids: Sequence[str] = ()
+    """The services it announces, with or without data."""
 
 
 @dataclass(slots=True)
@@ -55,8 +57,9 @@ class Heard:
     signals: dict[str, int] = field(default_factory=dict)
     changes: bool | None = None
     """Whether the address changes; None if that can't be told."""
-    public_address: str | None = None
-    """Set only for an address its maker registered."""
+    address_type: AddressType | None = None
+    manufacturer_data: dict[int, bytes] = field(default_factory=dict)
+    service_uuids: set[str] = field(default_factory=set)
     sent_by: list[str] = field(default_factory=list)
     """For a beacon: the MAC addresses sending it."""
     beacon: str | None = None
@@ -173,7 +176,9 @@ def combine(adverts: Iterable[Advert]) -> dict[str, Heard]:
             age,
             signals,
             address_changes(address, advert.address_type),
-            address if advert.address_type == "public" else None,
+            advert.address_type,
+            dict(advert.manufacturer_data),
+            set(advert.service_uuids),
             beacon=beacon,
         )
         if beacon is None:
@@ -182,6 +187,8 @@ def combine(adverts: Iterable[Advert]) -> dict[str, Heard]:
         row.name = row.name or name
         row.age = age if row.age is None else min(row.age, age)
         row.sent_by.append(address)
+        row.manufacturer_data = {**advert.manufacturer_data, **row.manufacturer_data}
+        row.service_uuids.update(advert.service_uuids)
         # The 60 s limit again, against the beacon's newest report: newest
         # address first, so row.age is that already.
         for receiver, (rssi, heard) in advert.signals.items():
