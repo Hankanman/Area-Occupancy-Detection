@@ -189,6 +189,9 @@ def combine(adverts: Iterable[Advert]) -> dict[str, Heard]:
         row.sent_by.append(address)
         row.manufacturer_data = {**advert.manufacturer_data, **row.manufacturer_data}
         row.service_uuids.update(advert.service_uuids)
-        for receiver, rssi in signals.items():
-            row.signals[receiver] = max(rssi, row.signals.get(receiver, rssi))
+        # The 60 s limit again, against the beacon's newest report: newest
+        # address first, so row.age is that already.
+        for receiver, (rssi, heard) in advert.signals.items():
+            if (age if heard is None else heard) - row.age <= STALE_SIGNAL_SECONDS:
+                row.signals[receiver] = max(rssi, row.signals.get(receiver, rssi))
     return found

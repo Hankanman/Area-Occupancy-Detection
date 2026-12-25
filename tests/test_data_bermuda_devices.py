@@ -161,3 +161,21 @@ def test_last_heard_is_the_newest_any_receiver_has() -> None:
         [advert("02:00:00:00:00:01", age=56.0, signals={"hall": (-70, 2.0)})]
     )
     assert found["02:00:00:00:00:01"].age == 2.0
+
+
+@pytest.mark.parametrize("stamped", [True, False])
+def test_a_beacons_old_address_doesnt_outshout_its_new_one(stamped: bool) -> None:
+    """Each address is fresh by its own report; the beacon by its newest."""
+    old = advert(
+        "02:00:00:00:00:01",
+        age=90.0,
+        manufacturer_data={76: ibeacon()},
+        signals={"hall": (-30, 90.0 if stamped else None)},
+    )
+    new = advert(
+        "02:00:00:00:00:02",
+        age=2.0,
+        manufacturer_data={76: ibeacon()},
+        signals={"hall": (-70, 2.0 if stamped else None)},
+    )
+    assert combine([old, new])[BEACON].signals == {"hall": -70}
