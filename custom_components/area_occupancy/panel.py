@@ -45,7 +45,7 @@ from homeassistant.helpers import (
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.http import HomeAssistantView
 from homeassistant.helpers.typing import VolDictType
-from homeassistant.loader import async_get_integration
+from homeassistant.loader import async_get_custom_components, async_get_integration
 from homeassistant.util import dt as dt_util
 
 from .config_helpers import (
@@ -77,6 +77,7 @@ from .const import (
 )
 from .data.activity import ActivityId
 from .data.analysis import warnable_peak_prior
+from .data.bermuda import BERMUDA_PLATFORM
 from .data.entity_type import AnalysisStatus
 from .data.forecast import build_area_time_priors
 from .data.house_context import NEIGHBOUR_BIN_LABELS, parse_cell
@@ -200,6 +201,9 @@ async def async_register_panel(hass: HomeAssistant) -> None:
         # The app bar pads for the notch and home bar itself; HA's panel
         # host would pad again.
         handle_safe_area=True,
+        # The page offers Bermuda's guide only where Bermuda is. Installing it
+        # takes a restart, so what is there now holds until this runs again.
+        config={"bermuda": BERMUDA_PLATFORM in await async_get_custom_components(hass)},
     )
 
 

@@ -109,6 +109,12 @@ export function sensorsNote(data, cls = "hint", slot = "") {
     .join("");
 }
 
+/** Opens the step-by-step Bermuda setup (#1109). */
+export const GUIDE_BUTTON = `<ha-button appearance="plain" data-bermuda>Set up Bermuda</ha-button>`;
+
+/** Whether the plan should offer it: Bermuda is installed, and nobody carries anything yet. */
+export const guideWanted = (data) => Boolean(data.bermuda && !data.carried?.length);
+
 /**
  * What another tool's plan lacks or has wrong for Bermuda, to be put right
  * there or in Home Assistant: nothing is placed from here.
@@ -120,7 +126,7 @@ export function receiverNote(data) {
     .map((p) => `<p class="secondary" slot="side">${escape(describe(p).name)}: ${escape(p.bermuda_problem)} <a href="/config/devices/device/${encodeURIComponent(p.device_id)}" data-navigate>Open its device page</a></p>`);
   const off = sensorsNote(data, "secondary", ` slot="side"`);
   const note = (missing.length ? `<p class="secondary" slot="side">${MISSING} ${escape(missing.join(", "))}</p>` : "") + wrong.join("") + off;
-  return note && `${note}<ha-button appearance="plain" slot="side" data-bermuda>Set up Bermuda</ha-button>`;
+  return note && data.bermuda ? `${note}<div slot="side">${GUIDE_BUTTON}</div>` : note;
 }
 
 /** The plan's rooms with their floor's name, lowest floor first. */

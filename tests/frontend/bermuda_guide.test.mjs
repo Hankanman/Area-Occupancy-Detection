@@ -229,9 +229,12 @@ test("Place devices and Done hand back to the page", async () => {
 });
 
 test("another tool's plan note offers the guide only when it has something to say", () => {
-  const note = receiverNote({ placements: [], receivers: [{ device_id: "p", name: "Hall" }] });
-  assert.match(note, /<ha-button[^>]* data-bermuda>Set up Bermuda/);
-  assert.equal(receiverNote({ placements: [], receivers: [] }), "");
+  const data = { bermuda: true, placements: [], receivers: [{ device_id: "p", name: "Hall" }] };
+  assert.match(receiverNote(data), /<ha-button[^>]* data-bermuda>Set up Bermuda/);
+  assert.equal(receiverNote({ ...data, receivers: [] }), "");
+  // Without Bermuda there's nothing to set up.
+  assert.match(receiverNote({ ...data, bermuda: false }), /Hall/);
+  assert.doesNotMatch(receiverNote({ ...data, bermuda: false }), /Set up Bermuda/);
 });
 
 test("a placed scanner Bermuda doesn't know says why it doesn't count", () => {

@@ -79,7 +79,7 @@ Pitfalls:
 
 **Adds:** which room a phone, watch or tag is in, as extra evidence that somebody is there. **Direction:** [Bermuda](https://github.com/agittins/bermuda) to AOD.
 
-Administrators can follow a step-by-step guide: on the **Occupancy** page, open **People and house settings** and press **Set up Bermuda**. The floor plan has the same button beside its notes about receivers. The guide shows one step at a time and what is left to do, and opens at the first unfinished step when you come back:
+Once Bermuda is installed, administrators can follow a step-by-step guide: press **Set up Bermuda** at the bottom of the **Occupancy** page's **Overview** tab. The **Floor plan** tab has the same button until you've ticked a device, whichever tool your plan comes from. The guide shows one step at a time and what is left to do, and opens at the first unfinished step when you come back:
 
 1. **Bermuda:** installed, added and running, with a link to the page that fixes it.
 2. **Bluetooth proxies:** the proxies found, with their areas. A proxy without an area can't name a room. Rooms without a proxy are normal.

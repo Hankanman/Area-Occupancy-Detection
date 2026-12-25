@@ -464,7 +464,7 @@ class AodDeviceTray extends HTMLElement {
         : `<span>${escape(r.name)}</span>`
     );
     const note = (names.length ? `<p class="hint">${MISSING} ${names.join(" ")}</p>` : "") + sensorsNote(this.data);
-    const html = note && `${note}<button type="button" name="bermuda">Set up Bermuda</button>`;
+    const html = note && this.data.bermuda ? `${note}<button type="button" name="bermuda">Set up Bermuda</button>` : note;
     if (this._receivers !== html) node.innerHTML = this._receivers = html;
   }
 

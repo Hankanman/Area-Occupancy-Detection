@@ -115,6 +115,11 @@ test("each missing receiver that can be placed is a button, picked as a row is",
   assert.equal(scrolled, 1);
 });
 
+test("the tray offers the guide only where Bermuda is installed", () => {
+  assert.doesNotMatch(listing().node.innerHTML, /Set up Bermuda/);
+  assert.match(listing({ data: { ...DATA, receivers: RECEIVERS, bermuda: true } }).node.innerHTML, /name="bermuda">Set up Bermuda/);
+});
+
 test("with none missing nothing is said", () => {
   assert.equal(listing({ data: DATA }).node.innerHTML, "");
 });
@@ -163,8 +168,8 @@ test("another tool's plan says what's missing and wrong, with no way to place", 
 
 test("the page shows that note to admins, on another tool's plan alone, and redraws it", () => {
   const source = readFileSync(new URL(`${panel}/area-occupancy-panel.js`, import.meta.url), "utf8");
-  assert.match(source, /\$\{tool && admin \? receiverNote\(state\.data\) : ""\}/);
-  assert.match(source, /drawnBy\(data\) \? receiverNote\(data\) : ""\]\)/);
+  assert.match(source, /const note = tool && admin \? receiverNote\(state\.data\) : "";/);
+  assert.match(source, /drawnBy\(data\) \? receiverNote\(data\) : "", guideWanted\(data\)\]\)/);
 });
 
 test("the tray takes focus back to its button, or on a phone to its bar", () => {
