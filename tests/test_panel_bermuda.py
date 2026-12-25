@@ -272,9 +272,12 @@ async def test_a_home_part_way_through(
         "people": ["person.sam"],
         "area_id": hall,
         "area_sensor": sensor,
+        "address": "w",
+        "named": False,
     }
     assert listed["Tag"]["ticked"] is False
     assert listed[""]["status"] == "missing"
+    assert (listed[""]["address"], listed[""]["named"]) == (None, False)
     # Only the three on the plan are needed; the first is already on.
     assert result["distances"]["receivers"] == sorted(p.id for p in proxies[:3])
     (distances,) = result["distances"]["devices"]

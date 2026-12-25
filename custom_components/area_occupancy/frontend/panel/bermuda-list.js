@@ -4,6 +4,7 @@
  * once, when drawn; after that only their words change, so nothing moves under
  * a finger. Names are broadcast by strangers' devices: escape all of them.
  */
+import { nameField } from "./bermuda-names.js";
 import { escape } from "./setup.js";
 
 const DEVICES = "area_occupancy/bermuda_devices";
@@ -133,6 +134,8 @@ export function joinRows({ options, chosen }, ticks, found, ctx, also = new Set(
       data,
       saved: saved || ticked,
       ticked,
+      /** Ticked just now: it can be named. */
+      fresh: ticked && !saved,
       changing,
       address: label.address,
       own: data?.name || label.name,
@@ -230,7 +233,7 @@ export const rowHtml = (row, under, ctx, hidden) => {
     <input type="checkbox"${row.offered ? ` data-choice="${escape(row.value)}" data-key="choice-${escape(row.value)}"` : " disabled"}${row.ticked ? " checked" : ""}>
     <span class="about"><span class="top"><span class="name">${escape(row.title)}</span>
       <span class="signal" data-level="${signal.level}">${signalHtml(signal)}</span></span>
-      <small class="sub">${row.notes.length ? `${escape(row.notes.join(" "))} ` : ""}<span class="address">${escape(row.address)}</span></small></span></label>`;
+      <small class="sub">${row.notes.length ? `${escape(row.notes.join(" "))} ` : ""}<span class="address">${escape(row.address)}</span></small></span></label>${row.fresh ? nameField(row.value, row.title, ctx.names?.get(row.value)?.name ?? "") : ""}`;
 };
 
 export const moreText = (count, all) =>
