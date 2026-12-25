@@ -1490,6 +1490,12 @@ class AdaptResult:
 #: The default clear level until one is learned (matches the coordinator's
 #: ``ROOM_TRACKER_CLEAR_DEFAULT``).
 CLEAR_DEFAULT = 0.03
+#: A room whose own values settle near or above ``CLEAR_DEFAULT`` with nobody
+#: there clears this many times above where it settles (#1124)...
+REST_MARGIN = 1.5
+#: ...unless that is above this: settling so high, the tracker can't tell
+#: someone still from nobody, and the room is left as it is.
+REST_CLEAR_MAX = 0.15
 #: Learning needs this much history...
 THRESHOLD_LEARN_DAYS = HISTORY_DAYS
 #: ...with at least this many hours each of occupied and empty.
@@ -1508,8 +1514,46 @@ FALSE_CLEAR_COST_MINUTES = 30.0
 _FALSE_CLEAR_MIN_STEPS = round(60 / STEP_SECONDS)
 
 
-def hysteresis(p_occ: np.ndarray, on: float, clear: float) -> np.ndarray:
+def resting_probability(
+    params: TrackerParams, partial: list[bool], *, night: bool
+) -> float:
+    """P(occupied) an empty room settles at: every sensor off, no way in seen.
+
+    It never reaches 0, as someone may always have come in unseen
+    (``ARRIVAL_FLOOR``). The less readily the room's sensors have been seen to
+    react, the less their silence says and the higher it settles.
+    """
+    quiet = np.ones(STATES)
+    for table, covers_part in zip(params.emissions, partial, strict=True):
+        if not covers_part:  # a partial channel's "off" says nothing (#767)
+            quiet *= 1.0 - table[:, int(night), 0]
+    # The belief that a quiet step leaves as it was: the leading left
+    # eigenvector of a step's transitions times its evidence.
+    values, vectors = np.linalg.eig((params.transitions[int(night)] * quiet).T)
+    settled = np.abs(np.real(vectors[:, int(np.argmax(np.real(values)))]))
+    return float((settled[ACTIVE] + settled[STILL]) / settled.sum())
+
+
+def clear_level(
+    params: TrackerParams, partial: list[bool], group: str, *, night: bool
+) -> float:
+    """The level an occupied room clears below, until one is learned (#499).
+
+    ``CLEAR_DEFAULT``, or a little above where the room settles when that is
+    too high for the default ever to be reached (#1124). Not in a sleeping
+    room at night: it settles high because someone asleep is as quiet as
+    nobody.
+    """
+    if night and group == GROUP_SLEEPING:
+        return CLEAR_DEFAULT
+    level = REST_MARGIN * resting_probability(params, partial, night=night)
+    return level if CLEAR_DEFAULT < level <= REST_CLEAR_MAX else CLEAR_DEFAULT
+
+
+def hysteresis(p_occ: np.ndarray, on: float, clear: float | np.ndarray) -> np.ndarray:
     """Occupied from ``on`` or above until below ``clear``, vectorised.
+
+    ``clear`` is one level, or one for each step.
 
     Returns:
         ``(T,)`` bool decisions, starting unoccupied.
@@ -1673,10 +1717,17 @@ def run_adapt(
     silent = long_silences(steps, sleeping=job.group == GROUP_SLEEPING) & recent
     # Share of the long silences the area, deciding as it does live (on at
     # the switch-on level, held until below the clear level), let go.
+    clear: float | np.ndarray
+    if job.learned_clear is not None:
+        clear = job.learned_clear
+    else:
+        clear = np.where(
+            steps.night.astype(bool),
+            clear_level(fitted, partial, job.group, night=True),
+            clear_level(fitted, partial, job.group, night=False),
+        )
     held = hysteresis(
-        p_occ,
-        job.slider if job.learned_on is None else job.learned_on,
-        CLEAR_DEFAULT if job.learned_clear is None else job.learned_clear,
+        p_occ, job.slider if job.learned_on is None else job.learned_on, clear
     )
     agreement = float(1.0 - held[silent].mean()) if silent.any() else None
     # The learned threshold (#499) is not applied yet. Scored against the
@@ -1803,6 +1854,8 @@ class RoomTracker:
         #: coordinator, so a PIR on at the last look of the step before was
         #: still on when this step began (#841). Empty after a gap.
         self._last_look: list[bool] = []
+        #: Whether the last look was in the sleep window; None before one.
+        self._night: bool | None = None
         #: Whether this process has taken a step since it started (or since
         #: the room was reconfigured): the first one counts as an edge.
         self._started: bool = False
@@ -1951,6 +2004,7 @@ class RoomTracker:
                 a PIR isn't carried over from the last look (#841).
         """
         now = ensure_utc_datetime(now)
+        self._night = night
         if doors_open is None:
             doors_open = self._doors_open
         history = self.state.history
@@ -2267,6 +2321,17 @@ class RoomTracker:
     def probability(self) -> float:
         """P(occupied) now."""
         return self._belief[ACTIVE] + self._belief[STILL]
+
+    @property
+    def clear_level(self) -> float:
+        """The level the room clears below: learned, or :func:`clear_level`."""
+        if self.state.learned_clear is not None:
+            return self.state.learned_clear
+        if self._night is None or not self.state.channels:
+            return CLEAR_DEFAULT
+        return clear_level(
+            self.params, self.partial, self.state.group, night=self._night
+        )
 
     @property
     def belief(self) -> tuple[float, ...]:
