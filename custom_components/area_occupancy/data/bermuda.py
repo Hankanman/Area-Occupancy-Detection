@@ -96,7 +96,7 @@ def area_id_from_state(state: State | None) -> str | None:
     return area_id if isinstance(area_id, str) and area_id else None
 
 
-def _people_by_tracker(hass: HomeAssistant) -> dict[str, set[str]]:
+def people_by_tracker(hass: HomeAssistant) -> dict[str, set[str]]:
     """Who each device tracker belongs to."""
     people: dict[str, set[str]] = {}
     for state in hass.states.async_all("person"):
@@ -161,7 +161,7 @@ def carried_device_candidates(hass: HomeAssistant) -> list[CarriedDevice]:
         if entry.domain == "sensor"
     }
     devices = dr.async_get(hass)
-    people = _people_by_tracker(hass)
+    people = people_by_tracker(hass)
     found: dict[str, CarriedDevice] = {}
     for tracker in entries:
         if tracker.domain != "device_tracker" or tracker.device_id is None:
