@@ -93,8 +93,8 @@ show both levels under `room_tracker`, as `on_threshold` and
 
 Some motion sensors rarely notice someone after a quiet spell, for example a
 battery sensor with a long pause between triggers. Their silence says less, so
-an empty room's probability can settle at 3% or more and never go lower. Such a
-room turns off a little above the level it settles at, up to 15%. Bedrooms keep
+an empty room's probability can settle near 3% or higher and never go lower. A
+room that settles at 2% or more turns off a little above that level, up to 15%. Bedrooms keep
 3% during sleep hours, when someone asleep is as quiet as an empty room.
 
 ## Your other sensors

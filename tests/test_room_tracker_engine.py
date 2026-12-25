@@ -108,6 +108,18 @@ class TestDecision:
         # Cleared: it takes the threshold again to switch on.
         assert not decide(area_name, area, on - 0.01)
 
+    def test_an_area_clears_at_its_trackers_own_level(
+        self, coordinator: AreaOccupancyCoordinator, area_name: str
+    ) -> None:
+        # A room that settles above 3% clears a little above that (#1124).
+        area = coordinator.get_area(area_name)
+        _engage(coordinator, area_name, 0.5)
+        coordinator._occupied_latch[area_name] = True
+        with patch.object(rt.RoomTracker, "clear_level", 0.08):
+            assert coordinator.clear_threshold(area_name) == 0.08
+            assert coordinator._decide_occupied(area_name, area, 0.081)
+            assert not coordinator._decide_occupied(area_name, area, 0.079)
+
     def test_live_and_the_stuck_on_check_clear_at_the_same_level(self) -> None:
         # The stuck-on check replays the decision as it runs live.
         assert rt.CLEAR_DEFAULT == ROOM_TRACKER_CLEAR_DEFAULT

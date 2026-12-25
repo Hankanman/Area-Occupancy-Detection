@@ -1515,17 +1515,20 @@ _FALSE_CLEAR_MIN_STEPS = round(60 / STEP_SECONDS)
 
 
 def resting_probability(
-    params: TrackerParams, partial: list[bool], *, night: bool
+    params: TrackerParams, unheard: list[bool], *, night: bool
 ) -> float:
     """P(occupied) an empty room settles at: every sensor off, no way in seen.
+
+    ``unheard`` marks the channels whose "off" says nothing: one covering only
+    part of the room (#767), or one that can't be read.
 
     It never reaches 0, as someone may always have come in unseen
     (``ARRIVAL_FLOOR``). The less readily the room's sensors have been seen to
     react, the less their silence says and the higher it settles.
     """
     quiet = np.ones(STATES)
-    for table, covers_part in zip(params.emissions, partial, strict=True):
-        if not covers_part:  # a partial channel's "off" says nothing (#767)
+    for table, says_nothing in zip(params.emissions, unheard, strict=True):
+        if not says_nothing:
             quiet *= 1.0 - table[:, int(night), 0]
     # The belief that a quiet step leaves as it was: the leading left
     # eigenvector of a step's transitions times its evidence.
@@ -1535,7 +1538,7 @@ def resting_probability(
 
 
 def clear_level(
-    params: TrackerParams, partial: list[bool], group: str, *, night: bool
+    params: TrackerParams, unheard: list[bool], group: str, *, night: bool
 ) -> float:
     """The level an occupied room clears below, until one is learned (#499).
 
@@ -1546,8 +1549,28 @@ def clear_level(
     """
     if night and group == GROUP_SLEEPING:
         return CLEAR_DEFAULT
-    level = REST_MARGIN * resting_probability(params, partial, night=night)
+    level = REST_MARGIN * resting_probability(params, unheard, night=night)
     return level if CLEAR_DEFAULT < level <= REST_CLEAR_MAX else CLEAR_DEFAULT
+
+
+def clear_levels(
+    params: TrackerParams, steps: Steps, partial: list[bool], group: str
+) -> np.ndarray:
+    """``(T,)``: :func:`clear_level` at each step, for the channels read then."""
+    unheard = ~steps.readable | np.array(partial, dtype=bool)[:, None]
+    # One number for each mix of unheard channels and day or night.
+    case = steps.night.astype(np.int64)
+    for channel in unheard:
+        case = case * 2 + channel
+    levels = np.empty(steps.length)
+    for value, first in zip(*np.unique(case, return_index=True), strict=True):
+        levels[case == value] = clear_level(
+            params,
+            [bool(x) for x in unheard[:, first]],
+            group,
+            night=bool(steps.night[first]),
+        )
+    return levels
 
 
 def hysteresis(p_occ: np.ndarray, on: float, clear: float | np.ndarray) -> np.ndarray:
@@ -1721,11 +1744,7 @@ def run_adapt(
     if job.learned_clear is not None:
         clear = job.learned_clear
     else:
-        clear = np.where(
-            steps.night.astype(bool),
-            clear_level(fitted, partial, job.group, night=True),
-            clear_level(fitted, partial, job.group, night=False),
-        )
+        clear = clear_levels(fitted, steps, partial, job.group)
     held = hysteresis(
         p_occ, job.slider if job.learned_on is None else job.learned_on, clear
     )
@@ -1856,6 +1875,8 @@ class RoomTracker:
         self._last_look: list[bool] = []
         #: Whether the last look was in the sleep window; None before one.
         self._night: bool | None = None
+        #: Whether each channel could be read at the last step taken.
+        self._known: list[bool] = []
         #: Whether this process has taken a step since it started (or since
         #: the room was reconfigured): the first one counts as an edge.
         self._started: bool = False
@@ -2269,6 +2290,7 @@ class RoomTracker:
         self.state.belief = self._belief
 
     def _step(self, on: list[bool], night: bool, known: list[bool]) -> None:
+        self._known = list(known)
         params = self.params
         width = len(self._window)
         window_on = np.array([w[0] for w in self._window], dtype=bool).T.reshape(
@@ -2329,9 +2351,12 @@ class RoomTracker:
             return self.state.learned_clear
         if self._night is None or not self.state.channels:
             return CLEAR_DEFAULT
-        return clear_level(
-            self.params, self.partial, self.state.group, night=self._night
-        )
+        known = self._known
+        unheard = [
+            covers_part or (c < len(known) and not known[c])
+            for c, covers_part in enumerate(self.partial)
+        ]
+        return clear_level(self.params, unheard, self.state.group, night=self._night)
 
     @property
     def belief(self) -> tuple[float, ...]:
