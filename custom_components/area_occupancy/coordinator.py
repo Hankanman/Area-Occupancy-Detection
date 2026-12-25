@@ -1953,12 +1953,13 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """The level below which an engaged area's occupancy clears.
 
         It switches on at :meth:`on_threshold`. The learned level (#499)
-        once the area's tracker has learned one, else the default.
+        once the area's tracker has learned one, else the default, or a little
+        above where the empty room settles if that is higher (#1124).
         """
         tracker = self._room_trackers.get(area_name)
-        if tracker is not None and tracker.state.learned_clear is not None:
-            return tracker.state.learned_clear
-        return ROOM_TRACKER_CLEAR_DEFAULT
+        if tracker is None:
+            return ROOM_TRACKER_CLEAR_DEFAULT
+        return tracker.clear_level
 
     def on_threshold(self, area_name: str, area: Area) -> float:
         """The level at which the area switches on.
