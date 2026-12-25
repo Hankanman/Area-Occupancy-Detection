@@ -9,6 +9,10 @@ on:
       - "main"
       - "next"
 
+# The tests only read the code.
+permissions:
+  contents: read
+
 jobs:
   # The Occupancy page and cards, with Node's built-in runner: the tests have
   # no npm dependencies, so there is nothing to install.
