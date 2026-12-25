@@ -15,7 +15,8 @@ from custom_components.area_occupancy.const import ROOM_TRACKER_CLEAR_DEFAULT
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.data import room_tracker as rt
 from custom_components.area_occupancy.data.door_hold import DoorHold, DoorHoldState
-from custom_components.area_occupancy.utils import clamp_probability, logit
+from custom_components.area_occupancy.data.entity_type import InputType
+from custom_components.area_occupancy.utils import clamp_probability, logit, sigmoid
 from homeassistant.helpers.json import json_bytes
 from homeassistant.util import dt as dt_util
 
@@ -51,6 +52,89 @@ class TestPresence:
         area = coordinator.get_area(area_name)
         _engage(coordinator, area_name, 0.83)
         assert area.presence_probability() == pytest.approx(clamp_probability(0.83))
+
+    @staticmethod
+    def _sleep_reading(
+        coordinator: AreaOccupancyCoordinator,
+        area_name: str,
+        *,
+        on: bool = False,
+        hour: int = 15,
+        away: bool = False,
+        say_asleep: bool | None = False,
+        window: tuple[str, str] = ("23:00:00", "07:00:00"),
+    ) -> float:
+        """The area's presence with a sleep sensor that is on, or off and fading."""
+        area = coordinator.get_area(area_name)
+        sleep = Mock(
+            evidence=on,
+            is_stuck=False,
+            decay=Mock(is_decaying=not on),
+            decay_factor=1.0 if on else 0.65,
+            weight=0.9,
+            effective_weight=0.9,
+            prob_given_true=0.95,
+            device_id=None,
+        )
+        sleep.type.input_type = InputType.SLEEP
+        sleep.type.strength_multiplier = 3.0
+        now = datetime(2026, 11, 20, hour, tzinfo=dt_util.get_default_time_zone())
+        area.people_say_asleep = (
+            None if say_asleep is None else Mock(return_value=say_asleep)
+        )
+        with (
+            patch.dict(area.entities.entities, {"binary_sensor.asleep": sleep}),
+            patch.object(
+                coordinator,
+                "integration_config",
+                Mock(sleep_start=window[0], sleep_end=window[1]),
+            ),
+            patch.object(coordinator, "household_away", return_value=away),
+            patch.object(dt_util, "utcnow", return_value=dt_util.as_utc(now)),
+        ):
+            return area.presence_probability(prior=0.3)
+
+    @pytest.mark.parametrize(
+        ("case", "counts"),
+        [
+            ({"hour": 2}, True),  # a sleeper's sensor dropping out
+            ({"hour": 2, "away": True}, False),
+            ({}, False),  # up from a nap
+            ({"say_asleep": None}, False),  # the sleep sensor is gone
+            ({"away": True}, False),
+            ({"hour": 7, "say_asleep": True}, True),  # lying in, too still
+            ({"hour": 7, "say_asleep": True, "away": True}, False),
+            ({"window": ("00:00:00", "00:00:00")}, True),  # no window set
+        ],
+    )
+    def test_when_a_fading_sleep_sensor_counts(
+        self,
+        coordinator: AreaOccupancyCoordinator,
+        area_name: str,
+        case: dict[str, Any],
+        counts: bool,
+    ) -> None:
+        """#1135: only while someone may be asleep, and never while away."""
+        _engage(coordinator, area_name, 0.02)
+        presence = self._sleep_reading(coordinator, area_name, **case)
+        # hold = 2 * (logit(threshold) - logit(0.3)), faded to 0.65 at weight 0.9
+        threshold = coordinator.get_area(area_name).config.threshold
+        faded = 0.9 * 0.65 * 2 * (logit(threshold) - logit(0.3))
+        expected = sigmoid(logit(0.02) + (faded if counts else 0.0))
+        assert presence == pytest.approx(expected)
+
+    def test_a_sleep_sensor_that_is_on_always_counts(
+        self, coordinator: AreaOccupancyCoordinator, area_name: str
+    ) -> None:
+        _engage(coordinator, area_name, 0.02)
+        for away in (False, True):
+            assert self._sleep_reading(coordinator, area_name, on=True, away=away) > 0.7
+
+    def test_a_fading_sleep_sensor_counts_as_before_on_decay(
+        self, coordinator: AreaOccupancyCoordinator, area_name: str
+    ) -> None:
+        _engage(coordinator, area_name, 0.02).state.engaged = False
+        assert self._sleep_reading(coordinator, area_name) > 0.31
 
     def test_a_tracker_that_is_not_engaged_changes_nothing(
         self, coordinator: AreaOccupancyCoordinator, area_name: str

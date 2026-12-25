@@ -51,7 +51,7 @@ from .const import (
     NAME_SLEEP_PRESENCE,
     NAME_WASP_IN_BOX,
 )
-from .data.room_tracker import is_night, parse_time
+from .data.room_tracker import in_sleep_window
 from .utils import generate_entity_unique_id
 
 if TYPE_CHECKING:
@@ -373,6 +373,7 @@ class SleepPresenceSensor(RestoreEntity, BinarySensorEntity):
         # Register entity_id with the area and add to EntityManager
         if (area := self._get_area()) is not None:
             area.sleep_entity_id = self.entity_id
+            area.people_say_asleep = self._sleep_sensors_say_asleep
 
             # Add sleep entity to EntityManager so it's tracked for occupancy
             # calculation. EntityManager is created before platform setup, so
@@ -459,10 +460,7 @@ class SleepPresenceSensor(RestoreEntity, BinarySensorEntity):
     def _in_sleep_window(self) -> bool:
         """Whether now is in the configured sleep window (always, if none is set)."""
         config = self._coordinator.integration_config
-        start, end = config.sleep_start, config.sleep_end
-        if parse_time(start) is None or parse_time(end) is None or start == end:
-            return True
-        return is_night(dt_util.utcnow(), start, end)
+        return in_sleep_window(dt_util.utcnow(), config.sleep_start, config.sleep_end)
 
     def _evaluate_sleep_state(self) -> bool:
         """Evaluate whether any person is home and sleeping.
@@ -625,6 +623,7 @@ class SleepPresenceSensor(RestoreEntity, BinarySensorEntity):
         area = self._get_area()
         if area is not None and area.sleep_entity_id == self.entity_id:
             area.sleep_entity_id = None
+            area.people_say_asleep = None
             area.entities.deregister_entity(self.entity_id)
 
         await super().async_will_remove_from_hass()
