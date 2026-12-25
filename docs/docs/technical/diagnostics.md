@@ -54,6 +54,7 @@ The live calculation snapshot at the moment the diagnostic ran.
   - `held_since` is when the current hold began
   - `held_from` is what the maximum duration counts from: the last motion seen behind the closed door, or the arming time when a stronger signal (media, an appliance, mmWave) armed the hold without motion
   - `fade_from` is set while the hold fades after its maximum duration
+  - `clear_times` is each motion sensor's learned [clear time](../features/wasp-in-box.md#a-door-that-opens-again) in seconds; a sensor not listed has none yet
   - the last motion and door state it saw are included too
 - **`fusion`** (#501, live): learned per-sensor weights. `engaged` is whether the area uses them now, and `gate` says why: `collecting` (under a week of scores), `worse_agreement` or `worse_calibration` (the learned weights did worse over the last 14 days, so the configured ones apply), or `no_worse` (they apply). Once the area has `min_samples` ticks, `weights` lists each learnable sensor (not motion or sleep):
     - `configured_weight`: the configured weight × information gain (`0` when the sensor's learned likelihoods carry no information). It is where learning starts.

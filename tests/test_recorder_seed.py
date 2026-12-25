@@ -28,6 +28,7 @@ from custom_components.area_occupancy.data.room_tracker import KIND_PIR, KIND_PR
 from custom_components.area_occupancy.data.transition_shadow import Counts
 from custom_components.area_occupancy.recorder_seed import (
     RecorderSeed,
+    async_clear_times,
     numeric_samples,
     sensor_hours,
     state_rows,
@@ -755,3 +756,19 @@ async def test_a_failed_read_is_logged_and_tried_again(
     series = house.prior_statistics.series("Lounge")
     assert series is not None
     assert series.seeded
+
+
+async def test_clear_times_are_read_from_the_recorded_runs(
+    hass: HomeAssistant,
+) -> None:
+    """20 runs of 10 s, then one cut off by ``unavailable``: 10 s (#868)."""
+    states = [(ago(hours=2), "off")]
+    for index in range(20):
+        on = ago(hours=1) + timedelta(minutes=index)
+        states += [(on, "on"), (on + timedelta(seconds=10), "off")]
+    states += [(ago(minutes=5), "on"), (ago(minutes=4), "unavailable")]
+    await record(hass, {MOTION: states})
+    found = await async_clear_times(
+        hass, {MOTION: ["on"], "binary_sensor.never_recorded": ["on"]}, NOW
+    )
+    assert found == {MOTION: 10.0}

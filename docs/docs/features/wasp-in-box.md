@@ -23,7 +23,8 @@ While Wasp in Box is on:
 
 - **When it holds.** The area is **held** when the door closes after motion started *while it was open*: someone came in and shut it behind them. It's also held while a stronger signal confirms someone is there: an mmWave presence sensor, or an active media player, appliance, power, Wi-Fi client, button or custom sensor. Motion while the door is already shut holds it too. In an area with a motion or presence sensor, a media player confirms a hold only if those sensors have seen someone, from 10 minutes before it came on, or moving behind the door since it shut; a speaker waking in an empty room doesn't start one ([more](room-tracker.md#media-players)).
 - **When it doesn't.** It is **not** held when the motion sensor was already on before the door opened and is simply still on after it shuts. That looks the same as someone leaving and the sensor trailing off over its off-delay, and a closed door says nothing about who is behind it. In that case the hold arms only if:
-  - the sensor goes quiet and then fires again, meaning someone is moving about inside, or
+  - the sensor goes quiet and then fires again, meaning someone is moving about inside,
+  - a motion sensor [stays on longer than its clear time](#a-door-that-opens-again) after the door shuts, or
   - a stronger signal confirms someone is there.
 
   The cost is that someone who opens the door from inside, shuts it again and then keeps still is no longer held. A motion sensor that can see stationary people (mmWave) avoids that.
@@ -35,9 +36,28 @@ While Wasp in Box is on:
 
 **Arrivals.** Motion that began while the door was open counts as an arrival if the door closes within the area's **motion timeout** (90 seconds by default).
 
+### A door that opens again
+
+Someone comes in and the door shuts. Then a pet pushes it open, or they hold it for someone else, and it shuts again. Opening the door releases the hold, and at the second close the motion sensor is often still on.
+
+A motion sensor turns off a set time after it last saw movement. This is its **clear time**. Someone who has left can't keep a sensor inside the room on for longer than that. So if a sensor stays on for its clear time plus 5 seconds after the door shuts, someone is moving inside, and the area is held. This also confirms the hold.
+
+The clear time is learned for each sensor. There is nothing to set.
+
+- It comes from the sensor's last 50 "on" periods, over the past 7 days of Home Assistant's recorder history. It is taken from the shortest ones, which are single detections.
+- At least 20 are needed. Until then, the hold behaves as described above.
+- It is updated each hour with the rest of the learning. After a restart, it is ready once the first update has run.
+- Only a sensor with one clear time is timed. **Groups, templates** and other sensors worked out from other entities (Bayesian, threshold, trend, Magic Areas) aren't, and nor are camera motion sensors or sensors no integration provides (set by a script or the API). Add the PIRs themselves to the area to have them timed. A group made inside a Zigbee or Hue bridge looks like an ordinary sensor, so AOD does time it: add its members instead if they stay on for different lengths of time.
+- A sensor that stays on for minutes has a long clear time, so this rarely applies to it.
+- After a Home Assistant restart, it waits for the door to open and shut again.
+
+If you make a sensor's clear time longer on the device, AOD takes a while to catch up: about 5 "on" periods and the next hourly update. Until then the hold could start after someone has left.
+
+Motion sensors can't tell a pet from a person. A pet left inside a shut room can hold it.
+
 **Environmental sensors.** Humidity, temperature and other environmental readings don't confirm a hold. They lag, so they can't tell someone leaving a steamy room from someone staying in it.
 
-**Room tracker.** The hold applies to an area on the [room tracker](room-tracker.md) as well. The tracker only hears a door when it opens, so once it has decided the room emptied, someone keeping still behind the shut door can't bring it back on its own. The hold only floors a tracker area once it is **confirmed**: motion started behind the shut door (by any of the area's motion sensors, even while another is already on), or a stronger signal such as an mmWave presence sensor or media said someone is there. A hold armed only by an arrival (motion that began while the door was open, then the door shut) isn't confirmed, because someone shutting the door on their way out looks the same. Once confirmed, the area's probability stays above the level it switches on at for as long as the hold lasts. Confirmation isn't kept across a restart, since the door may have opened and shut while Home Assistant was down: after a restart the hold needs fresh motion or presence to floor a tracker area again. The Wasp in Box sensor reports the hold from the moment it arms, before it is confirmed.
+**Room tracker.** The hold applies to an area on the [room tracker](room-tracker.md) as well. The tracker only hears a door when it opens, so once it has decided the room emptied, someone keeping still behind the shut door can't bring it back on its own. The hold only floors a tracker area once it is **confirmed**: motion started behind the shut door (by any of the area's motion sensors, even while another is already on), a sensor [stayed on past its clear time](#a-door-that-opens-again), or a stronger signal such as an mmWave presence sensor or media said someone is there. A hold armed only by an arrival (motion that began while the door was open, then the door shut) isn't confirmed, because someone shutting the door on their way out looks the same. Once confirmed, the area's probability stays above the level it switches on at for as long as the hold lasts. Confirmation isn't kept across a restart, since the door may have opened and shut while Home Assistant was down: after a restart the hold needs fresh motion or presence to floor a tracker area again. The Wasp in Box sensor reports the hold from the moment it arms, before it is confirmed.
 
 **Learning.** Held time is never learned as real occupancy. The hold floors the probability; it isn't an input to it.
 

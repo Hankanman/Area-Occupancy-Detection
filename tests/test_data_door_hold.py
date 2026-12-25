@@ -2,10 +2,11 @@
 
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
-from unittest.mock import patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
+from sqlalchemy.exc import SQLAlchemyError
 
 from custom_components.area_occupancy.config_flow import _closed_door_hold_default
 from custom_components.area_occupancy.coordinator import (
@@ -15,12 +16,15 @@ from custom_components.area_occupancy.coordinator import (
 from custom_components.area_occupancy.data.door_hold import (
     DoorHold,
     DoorHoldState,
+    clear_time,
     hold_logit,
 )
 from custom_components.area_occupancy.data.entity_type import EntityType, InputType
 from custom_components.area_occupancy.data.room_tracker import KIND_PRESENCE
 from custom_components.area_occupancy.utils import logit, sigmoid
 from homeassistant.const import STATE_OFF, STATE_ON, STATE_OPEN
+from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.setup import async_setup_component
 from tests.test_data_entity import create_test_entity
 
 T0 = datetime(2026, 10, 6, 12, 0, 0, tzinfo=UTC)
@@ -612,6 +616,203 @@ class TestInvalidSettings:
         assert hold.held
 
 
+def _rows(runs: list[float], *, gap: float = 60.0) -> list[tuple[datetime, str]]:
+    """Recorded states for "on" runs of these lengths, quiet ``gap`` apart."""
+    rows = [(T0, STATE_OFF)]
+    at = T0
+    for length in runs:
+        on = at + timedelta(seconds=gap)
+        at = on + timedelta(seconds=length)
+        rows += [(on, STATE_ON), (at, STATE_OFF)]
+    return rows
+
+
+class TestClearTime:
+    """A sensor's clear time, learned from its own recorded runs (#868)."""
+
+    def test_too_few_runs_is_unknown(self) -> None:
+        assert clear_time(_rows([10.0] * 19), [STATE_ON]) is None
+        assert clear_time(_rows([10.0] * 20), [STATE_ON]) == 10.0
+
+    def test_low_percentile_of_the_runs(self) -> None:
+        """50 runs: the 5th shortest. Four short ones aren't enough."""
+        assert clear_time(_rows([60.0] * 45 + [10.0] * 5), [STATE_ON]) == 10.0
+        assert clear_time(_rows([60.0] * 46 + [10.0] * 4), [STATE_ON]) == 60.0
+
+    def test_only_the_last_50_runs_count(self) -> None:
+        rows = _rows([10.0] * 30 + [60.0] * 46 + [10.0] * 4)
+        assert clear_time(rows, [STATE_ON]) == 60.0
+
+    def test_a_longer_off_delay_is_taken_up_after_five_runs(self) -> None:
+        """Delay raised from 10 s to 120 s: the old short runs don't linger."""
+        assert clear_time(_rows([10.0] * 45 + [120.0] * 4), [STATE_ON]) == 10.0
+        assert clear_time(_rows([10.0] * 45 + [120.0] * 5), [STATE_ON]) == 120.0
+
+    def test_blips_under_5_seconds_are_dropped(self) -> None:
+        assert clear_time(_rows([30.0, 1.0] * 20), [STATE_ON]) == 30.0
+
+    @pytest.mark.parametrize("gap_state", ["unavailable", "unknown"])
+    def test_runs_cut_by_a_gap_are_dropped(self, gap_state: str) -> None:
+        """On -> unavailable and unavailable -> on are only part of a run."""
+        rows = _rows([30.0] * 20)
+        at = rows[-1][0]
+        for _ in range(10):
+            rows += [
+                (at + timedelta(seconds=10), STATE_ON),
+                (at + timedelta(seconds=17), gap_state),
+                (at + timedelta(seconds=30), STATE_ON),
+                (at + timedelta(seconds=37), STATE_OFF),
+            ]
+            at += timedelta(seconds=100)
+        assert clear_time(rows, [STATE_ON]) == 30.0
+
+    def test_a_run_already_on_at_the_start_is_dropped(self) -> None:
+        rows = [(T0, STATE_ON), (T0 + timedelta(seconds=7), STATE_OFF)]
+        assert clear_time(rows + _rows([30.0] * 20)[1:], [STATE_ON]) == 30.0
+
+    def test_a_repeated_on_row_does_not_restart_the_run(self) -> None:
+        rows = _rows([30.0] * 20)
+        repeats = [
+            (at + timedelta(seconds=20), STATE_ON)
+            for at, state in rows
+            if state == STATE_ON
+        ]
+        assert clear_time(sorted(rows + repeats), [STATE_ON]) == 30.0
+
+
+class TestOutlastsClearTime:
+    """A PIR on past its clear time after the close is movement inside (#868).
+
+    Both PIRs clear 10 s after their last trigger; with the 5 s margin one
+    must stay on more than 15 s after the close.
+    """
+
+    @staticmethod
+    def _look(
+        hold: DoorHold,
+        seconds: float,
+        doors_open: bool | None,
+        on: dict[str, float],
+        clear: dict[str, float] | None = None,
+    ) -> None:
+        """``on`` is each active sensor and when it came on."""
+        clear = {"a": 10.0, "b": 10.0} if clear is None else clear
+        hold.observe(
+            T0 + timedelta(seconds=seconds),
+            doors_open=doors_open,
+            motion_on=bool(on),
+            active_motion=list(on),
+            motion_runs={
+                e: (T0 + timedelta(seconds=since), clear[e])
+                for e, since in on.items()
+                if e in clear
+            },
+            motion_window=90.0,
+            max_hold=MAX_HOLD,
+            fade_half_life=HALF_LIFE,
+        )
+
+    def _reopened(self, hold: DoorHold, clear: dict[str, float] | None = None) -> None:
+        """Arrive at 4 s, door shut at 8 s; a pet has it open from 30 to 40 s."""
+        on = {"a": 4.0, "b": 4.0}
+        self._look(hold, 0, False, {}, clear)
+        self._look(hold, 2, True, {}, clear)
+        self._look(hold, 4, True, on, clear)
+        self._look(hold, 8, False, on, clear)
+        assert hold.held
+        self._look(hold, 30, True, on, clear)
+        assert not hold.held
+        self._look(hold, 40, False, on, clear)
+        assert not hold.held
+
+    def test_reported_reopen_arms_past_the_clear_time(self) -> None:
+        hold = DoorHold()
+        self._reopened(hold)
+        on = {"a": 4.0, "b": 4.0}
+        self._look(hold, 55, False, on)  # 15 s: within clear time + margin
+        assert not hold.held
+        self._look(hold, 56, False, on)
+        assert hold.held
+        assert hold.state.confirmed
+        self._look(hold, 65, False, {"b": 4.0})  # a off 25 s after the close
+        self._look(hold, 76, False, {})  # b off 36 s after
+        assert hold.held
+
+    def test_leaving_with_the_pir_retriggered_at_the_close_does_not_arm(self) -> None:
+        """Last trigger at the close, off 15 s later (10 s plus 5 s of jitter)."""
+        hold = DoorHold()
+        self._reopened(hold)
+        self._look(hold, 50, False, {"a": 4.0, "b": 4.0})
+        self._look(hold, 55, False, {"a": 4.0, "b": 4.0})
+        self._look(hold, 55.5, False, {})
+        self._look(hold, 600, False, {})
+        assert not hold.held
+
+    def test_long_hold_sensor_does_not_arm(self) -> None:
+        """A sensor holding 300 s is still on 305 s after the close."""
+        hold = DoorHold()
+        clear = {"a": 300.0}
+        self._look(hold, 0, False, {"a": 0.0}, clear)
+        self._look(hold, 2, True, {"a": 0.0}, clear)
+        self._look(hold, 30, False, {"a": 0.0}, clear)
+        self._look(hold, 335, False, {"a": 0.0}, clear)
+        assert not hold.held
+
+    def test_nothing_learned_behaves_as_before(self) -> None:
+        hold = DoorHold()
+        self._reopened(hold, clear={})
+        self._look(hold, 1000, False, {"a": 4.0, "b": 4.0}, clear={})
+        assert not hold.held
+
+    def test_each_sensor_is_held_to_its_own_clear_time(self) -> None:
+        """A clears in 10 s, b in 300 s: b alone at 100 s arms nothing."""
+        clear = {"a": 10.0, "b": 300.0}
+        hold = DoorHold()
+        self._reopened(hold, clear)
+        self._look(hold, 50, False, {"b": 4.0}, clear)
+        self._look(hold, 100, False, {"b": 4.0}, clear)
+        assert not hold.held
+
+    def test_a_sensor_that_came_back_on_after_the_close_is_not_timed(self) -> None:
+        """A blip (unavailable and back) resets when it came on: no arm from it.
+
+        b, with nothing learned, keeps the room "trailing" throughout.
+        """
+        hold = DoorHold()
+        self._look(hold, 0, False, {"a": 0.0, "b": 0.0}, {"a": 10.0})
+        self._look(hold, 2, True, {"a": 0.0, "b": 0.0}, {"a": 10.0})
+        self._look(hold, 30, False, {"a": 0.0, "b": 0.0}, {"a": 10.0})
+        # a's state was re-set at 35 s without the hold seeing it go.
+        self._look(hold, 100, False, {"a": 35.0, "b": 0.0}, {"a": 10.0})
+        assert not hold.held
+
+    def test_timed_from_the_latest_close(self) -> None:
+        hold = DoorHold()
+        on = {"a": 4.0, "b": 4.0}
+        self._reopened(hold)
+        self._look(hold, 50, True, on)
+        self._look(hold, 60, False, on)
+        self._look(hold, 74, False, on)  # 34 s after the first close, 14 s now
+        assert not hold.held
+
+    def test_door_unknown_stops_the_timing(self) -> None:
+        hold = DoorHold()
+        on = {"a": 4.0, "b": 4.0}
+        self._reopened(hold)
+        self._look(hold, 45, None, on)
+        self._look(hold, 48, False, on)
+        self._look(hold, 600, False, on)
+        assert not hold.held
+
+    def test_restart_stops_the_timing(self) -> None:
+        """The door may have opened and shut while Home Assistant was down."""
+        hold = DoorHold()
+        self._reopened(hold)
+        restored = DoorHold(DoorHoldState.from_dict(hold.state.to_dict()))
+        self._look(restored, 600, False, {"a": 4.0, "b": 4.0})
+        assert not restored.held
+
+
 class TestDoorsOpen:
     """How the coordinator reads door states (open wins, unreadable is None)."""
 
@@ -709,7 +910,6 @@ class TestDoorDeviceMotion:
     @pytest.fixture
     def area_name(self, coordinator: AreaOccupancyCoordinator) -> str:
         """The first area: a door device (contact, moving, presence), a PIR."""
-        from homeassistant.helpers import device_registry as dr, entity_registry as er  # noqa: PLC0415
 
         hass = coordinator.hass
         owner = MockConfigEntry(domain="test")
@@ -883,6 +1083,202 @@ class TestDoorDeviceMotion:
         self._tick(coordinator, area_name, 1, door=STATE_ON, moving=STATE_ON)
         assert area.entities.entities[self.DOOR_MOVING].evidence is True
         assert area.probability() > before
+
+
+class TestClearTimeWiring:
+    """The coordinator learns clear times and times each PIR by ``last_changed``."""
+
+    DOOR = "binary_sensor.wc_door"
+    PIR = "binary_sensor.wc_motion"
+
+    @pytest.fixture
+    def area_name(self, coordinator: AreaOccupancyCoordinator) -> str:
+        door_type = EntityType(
+            input_type=InputType.DOOR,
+            weight=0.0,
+            prob_given_true=0.2,
+            prob_given_false=0.02,
+            active_states=[STATE_OPEN],
+        )
+        er.async_get(coordinator.hass).async_get_or_create(
+            "binary_sensor", "test", "wc_motion", suggested_object_id="wc_motion"
+        )
+        for other in coordinator.areas.values():
+            other.config.closed_door_hold = False
+        name = coordinator.get_area_names()[0]
+        area = coordinator.get_area(name)
+        area.config.closed_door_hold = True
+        area.entities._entities = {  # noqa: SLF001
+            self.DOOR: create_test_entity(
+                entity_id=self.DOOR, entity_type=door_type, coordinator=coordinator
+            ),
+            self.PIR: create_test_entity(entity_id=self.PIR, coordinator=coordinator),
+        }
+        return name
+
+    async def _learn(self, coordinator: AreaOccupancyCoordinator) -> None:
+        coordinator.hass.config.components.add("recorder")
+        instance = Mock()
+        instance.async_add_executor_job = AsyncMock(side_effect=lambda job: job())
+        with (
+            patch("homeassistant.helpers.recorder.get_instance", return_value=instance),
+            patch(
+                "custom_components.area_occupancy.recorder_seed._read_states",
+                return_value=_rows([10.0] * 20),
+            ),
+        ):
+            await coordinator.async_learn_clear_times()
+
+    async def test_learned_and_applied(
+        self, coordinator: AreaOccupancyCoordinator, area_name: str
+    ) -> None:
+        await self._learn(coordinator)
+        assert coordinator.motion_clear_times == {self.PIR: 10.0}
+        hass = coordinator.hass
+        area = coordinator.get_area(area_name)
+
+        def tick(seconds: float, door: str, motion: str) -> bool:
+            at = T0 + timedelta(seconds=seconds)
+            hass.states.async_set(self.DOOR, door, timestamp=at.timestamp())
+            hass.states.async_set(self.PIR, motion, timestamp=at.timestamp())
+            coordinator._observe_door_hold(area_name, area, at)  # noqa: SLF001
+            hold = coordinator.door_hold_for(area_name)
+            assert hold is not None
+            return hold.held
+
+        assert not tick(0, STATE_OFF, STATE_OFF)
+        tick(1, STATE_OFF, STATE_ON)
+        tick(2, STATE_ON, STATE_ON)
+        assert not tick(30, STATE_OFF, STATE_ON)
+        hold = coordinator.door_hold_for(area_name)
+        assert hold.waiting_on_trailing
+        assert not tick(45, STATE_OFF, STATE_ON)
+        assert tick(46, STATE_OFF, STATE_ON)
+        assert not hold.waiting_on_trailing
+
+    async def _asked(self, coordinator: AreaOccupancyCoordinator) -> list[str]:
+        """The sensors whose history a learn would read."""
+        coordinator.hass.config.components.add("recorder")
+        with patch(
+            "custom_components.area_occupancy.coordinator.async_clear_times",
+            return_value={},
+        ) as read:
+            await coordinator.async_learn_clear_times()
+        return sorted(read.call_args.args[1])
+
+    async def test_only_areas_with_a_hold_and_a_door_are_read(
+        self, coordinator: AreaOccupancyCoordinator, area_name: str
+    ) -> None:
+        area = coordinator.get_area(area_name)
+        assert await self._asked(coordinator) == [self.PIR]
+        area.config.closed_door_hold = False
+        assert await self._asked(coordinator) == []
+        area.config.closed_door_hold = True
+        del area.entities.entities[self.DOOR]
+        assert await self._asked(coordinator) == []
+
+    async def test_the_door_devices_own_motion_is_not_read(
+        self, coordinator: AreaOccupancyCoordinator, area_name: str
+    ) -> None:
+        hass = coordinator.hass
+        owner = MockConfigEntry(domain="test")
+        owner.add_to_hass(hass)
+        device = dr.async_get(hass).async_get_or_create(
+            config_entry_id=owner.entry_id, identifiers={("test", "wc_door")}
+        )
+        registry = er.async_get(hass)
+        for object_id in ("wc_door", "wc_door_moving"):
+            registry.async_get_or_create(
+                "binary_sensor",
+                "test",
+                object_id,
+                suggested_object_id=object_id,
+                device_id=device.id,
+            )
+        entities = coordinator.get_area(area_name).entities.entities
+        for entity_id, kind in (
+            (self.DOOR, entities[self.DOOR].type),
+            ("binary_sensor.wc_door_moving", entities[self.PIR].type),
+        ):
+            entities[entity_id] = create_test_entity(
+                entity_id=entity_id, entity_type=kind, coordinator=coordinator
+            )
+        assert await self._asked(coordinator) == [self.PIR]
+
+    async def test_groups_and_templates_are_not_timed(
+        self, coordinator: AreaOccupancyCoordinator, area_name: str
+    ) -> None:
+        """Real YAML ones with no unique id, so no registry entry (#868)."""
+        hass = coordinator.hass
+        assert await async_setup_component(
+            hass,
+            "binary_sensor",
+            {
+                "binary_sensor": {
+                    "platform": "group",
+                    "name": "both",
+                    "device_class": "motion",
+                    "entities": [self.PIR],
+                }
+            },
+        )
+        assert await async_setup_component(
+            hass,
+            "template",
+            {"template": {"binary_sensor": {"name": "copy", "state": "off"}}},
+        )
+        await hass.async_block_till_done()
+        entities = coordinator.get_area(area_name).entities.entities
+        for entity_id in ("binary_sensor.both", "binary_sensor.copy"):
+            assert hass.states.get(entity_id) is not None
+            assert er.async_get(hass).async_get(entity_id) is None
+            entities[entity_id] = create_test_entity(
+                entity_id=entity_id, coordinator=coordinator
+            )
+        assert await self._asked(coordinator) == [self.PIR]
+
+    async def test_the_hourly_analysis_learns_them(
+        self, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        with (
+            patch("custom_components.area_occupancy.coordinator.run_full_analysis"),
+            patch("custom_components.area_occupancy.coordinator.async_sweep_removed"),
+            patch("custom_components.area_occupancy.coordinator.one_wait"),
+            patch(
+                "custom_components.area_occupancy.coordinator.async_track_point_in_time"
+            ),
+            patch.object(coordinator, "async_learn_clear_times") as learn,
+        ):
+            await coordinator.run_analysis(T0)
+        learn.assert_awaited_once()
+
+    async def test_the_timer_ticks_while_a_pir_is_being_timed(
+        self, coordinator: AreaOccupancyCoordinator, area_name: str
+    ) -> None:
+        """With no area decaying, only the timer would see the time pass."""
+        for area in coordinator.areas.values():
+            area.config.decay.enabled = False
+        coordinator._door_holds[area_name] = DoorHold(  # noqa: SLF001
+            DoorHoldState(awaiting="trailing", closed_at=T0, doors_open=False)
+        )
+        coordinator.motion_clear_times = {self.PIR: 10.0}
+        with (
+            patch.object(coordinator, "async_refresh") as refresh,
+            patch.object(coordinator, "_start_decay_timer"),
+        ):
+            await coordinator._handle_decay_timer(T0)  # noqa: SLF001
+        refresh.assert_awaited_once()
+
+    async def test_a_failed_read_keeps_what_was_learned(
+        self, coordinator: AreaOccupancyCoordinator, area_name: str
+    ) -> None:
+        await self._learn(coordinator)
+        with patch(
+            "custom_components.area_occupancy.coordinator.async_clear_times",
+            side_effect=SQLAlchemyError,
+        ):
+            await coordinator.async_learn_clear_times()
+        assert coordinator.motion_clear_times == {self.PIR: 10.0}
 
 
 class TestSettingDefaults:

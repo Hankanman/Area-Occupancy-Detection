@@ -12,7 +12,7 @@ not the house's.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 import logging
@@ -35,6 +35,7 @@ from .const import (
     OBSERVED_GAP_TOLERANCE_SECONDS,
     RETENTION_RAW_NUMERIC_SAMPLES_DAYS,
 )
+from .data.door_hold import clear_time
 from .data.entity_type import InputType
 from .data.ground_truth import extend_pulses
 from .data.health import stuck_active_threshold
@@ -74,6 +75,9 @@ _LOGGER = logging.getLogger(__name__)
 
 PriorSeed = tuple[HourlyTotals, HourTotals]
 SensorSeed = tuple[dict[datetime, SensorHours], SensorHours]
+
+# History read to learn a motion sensor's clear time (#868).
+CLEAR_TIME_HISTORY_DAYS = 7
 
 # What tells occupancy; everything else is only learned from.
 GROUND_TRUTH_TYPES = (InputType.MOTION, InputType.MEDIA, InputType.SLEEP)
@@ -304,6 +308,34 @@ def _read_states(
         )
         for row in cast("list[dict[str, Any]]", found.get(entity_id, []))
     ]
+
+
+async def async_clear_times(
+    hass: HomeAssistant, sensors: Mapping[str, Collection[str]], now: datetime
+) -> dict[str, float]:
+    """Each motion sensor's clear time, from its recent history (#868).
+
+    Args:
+        hass: Home Assistant.
+        sensors: entity_id -> the states that count as on.
+        now: The end of the history read.
+
+    Returns:
+        The sensors with enough runs to say (see ``door_hold.clear_time``).
+    """
+    from homeassistant.helpers.recorder import get_instance  # noqa: PLC0415
+
+    start = now - timedelta(days=CLEAR_TIME_HISTORY_DAYS)
+
+    def read() -> dict[str, float]:
+        found: dict[str, float] = {}
+        for entity_id, active_states in sensors.items():
+            rows = _read_states(hass, entity_id, start, now, state_at_start=False)
+            if (seconds := clear_time(rows, active_states)) is not None:
+                found[entity_id] = seconds
+        return found
+
+    return await get_instance(hass).async_add_executor_job(read)
 
 
 @dataclass(frozen=True)
