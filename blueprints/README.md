@@ -265,6 +265,7 @@ Happy automating!
 - After the latest time, or once it's light, the lights go off at the next decision rather than all at once.
 - When somebody comes home, it switches off the lights it switched on. A light that was already on is never touched.
 - A light somebody else switches (a guest, a wall switch, another automation) is left alone until you come home or the evening is over.
+- The home zone only counts people Home Assistant tracks. A guest or child without a phone doesn't count, and with nobody tracked the house always looks empty. If that's you, choose a switch as **Away**.
 - A new install, or a room that hasn't learned that hour yet, stays dark. The service reports 50% before anything is learned, which the blueprint ignores.
 - A light going unavailable and coming back, as after a restart, is not taken for somebody using it.
 - If you turn the automation off while the house is empty, its lights stay as they are.
