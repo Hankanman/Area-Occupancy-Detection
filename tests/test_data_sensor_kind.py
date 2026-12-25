@@ -16,12 +16,14 @@ from custom_components.area_occupancy.data.sensor_kind import (
     SensorFacts,
     classify,
     facts_for,
+    has_fixed_tail,
     sensor_kind,
     with_behaviour,
 )
 from custom_components.area_occupancy.data.sensor_models import SENSOR_MODELS
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers.entity import entity_sources
 
 # Real devices, as Home Assistant reported them (siblings by object id).
 HUE_SML001 = SensorFacts(
@@ -839,3 +841,65 @@ class TestKindChangeRefits:
         tracker = rt.RoomTracker(rt.TrackerState.from_dict(state.to_dict()))
         tracker.configure(["binary_sensor.a"], [KIND_PRESENCE], rt.GROUP_OTHER)
         assert tracker.state.fitted_at is not None
+
+
+class TestFixedTail:
+    """Which sensors can have a clear time learned (#868)."""
+
+    PIR = "binary_sensor.pir"
+
+    def _register(
+        self, hass: HomeAssistant, platform: str, device_id: str | None = None
+    ) -> str:
+        return (
+            er.async_get(hass)
+            .async_get_or_create("binary_sensor", platform, "one", device_id=device_id)
+            .entity_id
+        )
+
+    @pytest.mark.parametrize(
+        ("platform", "expected"),
+        [
+            ("zha", True),
+            ("mqtt", True),
+            ("area_occupancy", False),
+            ("bayesian", False),
+            ("frigate", False),
+            ("group", False),
+            ("magic_areas", False),
+            ("nodered", False),
+            ("template", False),
+            ("threshold", False),
+            ("trend", False),
+        ],
+    )
+    def test_by_platform(
+        self, hass: HomeAssistant, platform: str, expected: bool
+    ) -> None:
+        assert has_fixed_tail(hass, self._register(hass, platform)) is expected
+
+    def test_a_list_of_members_marks_a_group(self, hass: HomeAssistant) -> None:
+        entity_id = self._register(hass, "zha")
+        hass.states.async_set(entity_id, "off", {"entity_id": [self.PIR]})
+        assert not has_fixed_tail(hass, entity_id)
+
+    def test_a_sensor_no_integration_provides(self, hass: HomeAssistant) -> None:
+        hass.states.async_set(self.PIR, "off", {"device_class": "motion"})
+        assert not has_fixed_tail(hass, self.PIR)
+
+    def test_yaml_mqtt_without_a_unique_id(self, hass: HomeAssistant) -> None:
+        entity_sources(hass)[self.PIR] = {"domain": "mqtt", "custom_component": False}
+        assert has_fixed_tail(hass, self.PIR)
+
+    def test_a_cameras_motion_sensor(self, hass: HomeAssistant) -> None:
+        owner = MockConfigEntry(domain="test")
+        owner.add_to_hass(hass)
+        device = dr.async_get(hass).async_get_or_create(
+            config_entry_id=owner.entry_id, identifiers={("test", "cam")}
+        )
+        entity_id = self._register(hass, "reolink", device.id)
+        assert has_fixed_tail(hass, entity_id)
+        er.async_get(hass).async_get_or_create(
+            "camera", "reolink", "stream", device_id=device.id
+        )
+        assert not has_fixed_tail(hass, entity_id)

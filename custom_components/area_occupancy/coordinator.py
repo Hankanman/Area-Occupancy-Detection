@@ -133,7 +133,7 @@ from .data.room_tracker import (
     run_adapt,
 )
 from .data.room_tracker_backfill import RoomInputs, RoomMedia, Series, replay
-from .data.sensor_kind import sensor_kind, with_behaviour
+from .data.sensor_kind import has_fixed_tail, sensor_kind, with_behaviour
 from .data.sensor_statistics import (
     LearnableSensors,
     SensorStatistics,
@@ -147,7 +147,7 @@ from .data.transition_shadow import (
     TransitionShadowState,
 )
 from .old_database import delete_files, old_database_path, seed_copy_files
-from .recorder_seed import RecorderSeed
+from .recorder_seed import RecorderSeed, async_clear_times
 from .time_utils import to_local
 from .utils import evidence_value, format_area_names, fusion_logit, logit, sigmoid
 
@@ -510,6 +510,8 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._occupied_latch: dict[str, bool] = {}
         # Closed-door holds (#558), persisted so a restart keeps a hold.
         self._door_holds: dict[str, DoorHold] = {}
+        # Motion sensors' clear times in seconds (#868), from the recorder.
+        self.motion_clear_times: dict[str, float] = {}
         # Areas whose Wasp in Box sensor the platform created; when the
         # setting changes, the entry reloads to add or remove it (#705).
         self.wasp_sensor_areas: set[str] = set()
@@ -1599,6 +1601,13 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             for entity in sensors
             if entity.evidence is True and entity.type.input_type == InputType.MOTION
         ]
+        motion_runs = {
+            entity.entity_id: (since, self.motion_clear_times[entity.entity_id])
+            for entity in sensors
+            if entity.entity_id in active_motion
+            and entity.entity_id in self.motion_clear_times
+            and (since := entity.state_changed_at) is not None
+        }
         self._door_holds.setdefault(area_name, DoorHold()).observe(
             now,
             doors_open=_doors_open(str(door.state) for door in doors),
@@ -1606,6 +1615,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # Per sensor, so a second PIR starting while the first is still
             # on counts as fresh motion behind the shut door.
             active_motion=active_motion,
+            motion_runs=motion_runs,
             presence_on=any(
                 entity.evidence is True
                 # A player that came on by itself confirms no one (#1106).
@@ -1627,6 +1637,31 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             max_hold=float(area.config.wasp_in_box.max_duration),
             fade_half_life=decay.half_life,
         )
+
+    async def async_learn_clear_times(self) -> None:
+        """Learn the clear times the closed-door holds use (#868).
+
+        From the recorder's history of each motion sensor in an area with a
+        hold. Without them (no recorder yet, too little history) a hold arms
+        as it would without this.
+        """
+        if "recorder" not in self.hass.config.components:
+            return
+        sensors = {
+            entity.entity_id: entity.active_states or [STATE_ON]
+            for area in self.areas.values()
+            if area.config.closed_door_hold and _doors(area)
+            for entity in area.entities.entities.values()
+            if entity.type.input_type == InputType.MOTION
+            and entity.entity_id not in _door_motion(area)
+            and has_fixed_tail(self.hass, entity.entity_id)
+        }
+        try:
+            self.motion_clear_times = await async_clear_times(
+                self.hass, sensors, dt_util.utcnow()
+            )
+        except SQLAlchemyError as err:
+            _LOGGER.warning("Could not read motion sensor history: %s", err)
 
     async def _restore_door_state(
         self, names_then: Mapping[str, str] | None = None
@@ -3344,7 +3379,9 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # A Wasp in Box hold must expire and fade on time even where no
             # area decays (#705): nothing else refreshes a quiet closed room.
             hold_running = any(
-                hold.state.held_from is not None or hold.state.fade_from is not None
+                hold.state.held_from is not None
+                or hold.state.fade_from is not None
+                or (hold.waiting_on_trailing and self.motion_clear_times)
                 for hold in self._door_holds.values()
             )
             if decay_enabled or hold_running:
@@ -3493,6 +3530,8 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # Run the full analysis chain
             with one_wait(self.hass):
                 await run_full_analysis(self, _now)
+                if not self._stop_requested:
+                    await self.async_learn_clear_times()
                 if not self._stop_requested:
                     await async_sweep_removed(self)
         except (HomeAssistantError, OSError, RuntimeError) as err:

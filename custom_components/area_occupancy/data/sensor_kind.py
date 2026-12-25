@@ -45,6 +45,7 @@ import re
 from typing import TYPE_CHECKING
 
 from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers.entity import entity_sources
 
 from .room_tracker import KIND_PIR, KIND_PRESENCE
 from .sensor_models import SENSOR_MODELS
@@ -265,6 +266,58 @@ def _same_device(devices: dr.DeviceRegistry, device: dr.DeviceEntry) -> str | No
     ):
         return None
     return via.id
+
+
+#: Integrations whose motion sensors are worked out from others, or from
+#: pictures, so they don't stay on for one set time after the last movement.
+_NO_FIXED_TAIL: frozenset[str] = frozenset(
+    {
+        "area_occupancy",
+        "bayesian",
+        "frigate",
+        "group",
+        "magic_areas",
+        "nodered",
+        "template",
+        "threshold",
+        "trend",
+    }
+)
+
+
+def has_fixed_tail(hass: HomeAssistant, entity_id: str) -> bool:
+    """Whether a motion sensor can be trusted to have one clear time (#868).
+
+    A group of a 30 s and a 180 s PIR mostly shows 30 s runs, then stays on
+    for 180 s. So anything that combines other entities is left out, as are
+    cameras (their events last as long as the camera or recorder decides).
+    A sensor no integration provides (set through the API or a script) is
+    left out too: nothing says what it is.
+    """
+    state = hass.states.get(entity_id)
+    # A group of any kind lists its members.
+    if state is not None and isinstance(
+        state.attributes.get("entity_id"), list | tuple | set
+    ):
+        return False
+    entities = er.async_get(hass)
+    entry = entities.async_get(entity_id)
+    # The source covers sensors with no registry entry (YAML, no unique id).
+    source = entity_sources(hass).get(entity_id)
+    platforms = {
+        entry.platform if entry is not None else None,
+        source["domain"] if source is not None else None,
+    } - {None}
+    if not platforms or platforms & _NO_FIXED_TAIL:
+        return False
+    if entry is None or entry.device_id is None:
+        return True
+    return not any(
+        other.domain == "camera"
+        for other in er.async_entries_for_device(
+            entities, entry.device_id, include_disabled_entities=True
+        )
+    )
 
 
 def facts_for(hass: HomeAssistant, entity_id: str) -> SensorFacts:

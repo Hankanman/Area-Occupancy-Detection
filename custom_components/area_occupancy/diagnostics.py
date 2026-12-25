@@ -338,6 +338,12 @@ def area_snapshot(
         current["door_hold"] = {
             "enabled": area.config.closed_door_hold,
             **(door_hold.state.to_dict() if door_hold is not None else {}),
+            # Learned from the recorder (#868); a sensor not listed has none.
+            "clear_times": {
+                entity_id: seconds
+                for entity_id, seconds in coordinator.motion_clear_times.items()
+                if entity_id in area.entities.entities
+            },
         }
         fusion = coordinator.fusion_learner_for(area_name)
         if fusion is not None:
