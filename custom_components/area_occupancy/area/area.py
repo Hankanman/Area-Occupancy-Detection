@@ -31,7 +31,7 @@ from ..data.analysis import start_prior_analysis
 from ..data.door_hold import DoorHold
 from ..data.entity_type import InputType
 from ..data.health import HealthMonitor, delete_pipeline_repairs
-from ..data.room_tracker import RoomTracker
+from ..data.room_tracker import RoomTracker, is_night
 from ..utils import (
     activity_boost_fade,
     apply_activity_boost,
@@ -408,6 +408,7 @@ class Area:
                 prior=prior_in_force,
                 correlations=correlations,
                 threshold=self.config.threshold,
+                count_fading_sleep=self._fading_sleep_counts(),
             )
 
         return calc_presence(
@@ -416,6 +417,19 @@ class Area:
             correlations=correlations,
             threshold=self.config.threshold,
         )
+
+    def _fading_sleep_counts(self) -> bool:
+        """Whether a sleep sensor that went off still counts on the tracker (#1135).
+
+        At night, as a sleeper's sensor can drop out for a while. Not while
+        the house is away, nor by day: its fade lasts hours, and an occupied
+        room clears so low that it held an empty bedroom for most of them.
+        The tracker's own sensors say when the room emptied.
+        """
+        if self.coordinator.household_away():
+            return False
+        config = self.coordinator.integration_config
+        return is_night(dt_util.utcnow(), config.sleep_start, config.sleep_end)
 
     def counted_entities(self) -> dict[str, Entity]:
         """The area's entities, without the media players that don't count.

@@ -67,7 +67,7 @@ The sleep presence sensor feeds into the occupancy calculation as an `InputType.
 - **P(Active \| Not Occupied):** 0.02
 - **Decay half-life:** 2 hours (7200 seconds)
 
-This means that when sleep is detected, the area will be held at a high occupancy probability. When sleep ends, the probability decays gradually over roughly 2 hours rather than dropping instantly.
+This means that when sleep is detected, the area will be held at a high occupancy probability. When sleep ends, the probability decays gradually over roughly 2 hours rather than dropping instantly. In a room on its [room tracker](room-tracker.md), that fade counts only during your sleep hours and while someone is home: at other times, the room's own sensors decide as soon as the sleep sensor turns off.
 
 ## Requirements
 

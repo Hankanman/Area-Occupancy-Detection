@@ -15,6 +15,7 @@ from custom_components.area_occupancy.const import ROOM_TRACKER_CLEAR_DEFAULT
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.data import room_tracker as rt
 from custom_components.area_occupancy.data.door_hold import DoorHold, DoorHoldState
+from custom_components.area_occupancy.data.entity_type import InputType
 from custom_components.area_occupancy.utils import clamp_probability, logit
 from homeassistant.helpers.json import json_bytes
 from homeassistant.util import dt as dt_util
@@ -51,6 +52,54 @@ class TestPresence:
         area = coordinator.get_area(area_name)
         _engage(coordinator, area_name, 0.83)
         assert area.presence_probability() == pytest.approx(clamp_probability(0.83))
+
+    @pytest.mark.parametrize(
+        ("hour", "away", "sleep_on", "counts"),
+        [
+            (2, False, False, True),  # a sleeper's sensor dropping out
+            (2, True, False, False),
+            (15, False, False, False),  # up from a nap
+            (15, True, False, False),
+            (15, False, True, True),  # napping
+        ],
+    )
+    def test_when_a_sleep_sensor_counts(
+        self,
+        coordinator: AreaOccupancyCoordinator,
+        area_name: str,
+        hour: int,
+        away: bool,
+        sleep_on: bool,
+        counts: bool,
+    ) -> None:
+        """#1135: off and fading, only at night with the house not away."""
+        area = coordinator.get_area(area_name)
+        _engage(coordinator, area_name, 0.02)
+        sleep = Mock(
+            evidence=sleep_on,
+            is_stuck=False,
+            decay=Mock(is_decaying=not sleep_on),
+            decay_factor=1.0 if sleep_on else 0.65,
+            weight=0.9,
+            effective_weight=0.9,
+            prob_given_true=0.95,
+            device_id=None,
+        )
+        sleep.type.input_type = InputType.SLEEP
+        sleep.type.strength_multiplier = 3.0
+        config = Mock(sleep_start="23:00:00", sleep_end="07:00:00")
+        now = datetime(2026, 11, 20, hour, tzinfo=dt_util.get_default_time_zone())
+        with (
+            patch.dict(area.entities.entities, {"binary_sensor.asleep": sleep}),
+            patch.object(coordinator, "integration_config", config),
+            patch.object(coordinator, "household_away", return_value=away),
+            patch.object(dt_util, "utcnow", return_value=dt_util.as_utc(now)),
+        ):
+            presence = area.presence_probability(prior=0.3)
+        if counts:
+            assert presence > 0.05
+        else:
+            assert presence == pytest.approx(0.02)
 
     def test_a_tracker_that_is_not_engaged_changes_nothing(
         self, coordinator: AreaOccupancyCoordinator, area_name: str

@@ -1380,6 +1380,40 @@ class TestTrackerPresenceSleepFloor:
         )
         assert result < 0.05
 
+    def _fading(self, prior: float, **kwargs: Any) -> float:
+        fading = self._sleep(evidence=False, is_decaying=True, decay_factor=0.65)
+        return tracker_presence_probability(
+            {"s": fading}, 0.02, [], prior=prior, threshold=0.8, **kwargs
+        )
+
+    def test_a_fade_that_counts_adds_to_the_tracker(self) -> None:
+        # hold = 2 * (logit(0.8) - logit(0.58)) = 2.127; faded: 1.383
+        #   z = logit(0.02) + 1.383 = -2.509 -> 7.5%
+        assert self._fading(0.58) == pytest.approx(0.0752, abs=1e-3)
+
+    @pytest.mark.parametrize("prior", [0.58, 0.02])
+    def test_a_fade_that_does_not_count_leaves_the_tracker_alone(
+        self, prior: float
+    ) -> None:
+        """#1135: at the away prior the same fade read 90%."""
+        assert self._fading(0.02) > 0.5
+        assert self._fading(prior, count_fading_sleep=False) == pytest.approx(0.02)
+
+    def test_an_active_sleep_sensor_counts_either_way(self) -> None:
+        results = {
+            tracker_presence_probability(
+                {"s": self._sleep()},
+                0.02,
+                [],
+                prior=self.PRIOR,
+                threshold=0.8,
+                count_fading_sleep=counts,
+            )
+            for counts in (True, False)
+        }
+        assert len(results) == 1
+        assert results.pop() >= 0.8
+
 
 def _evidence_logit_of(entities: dict[str, Mock], prior: float) -> float:
     from custom_components.area_occupancy.utils import evidence_logit  # noqa: PLC0415

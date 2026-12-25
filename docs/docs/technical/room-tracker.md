@@ -317,7 +317,13 @@ $$
 where *z*<sub>others</sub> is the usual evidence logit of the area's other
 presence sensors (appliances, doors, windows, covers, power, Wi-Fi, sleep)
 against the prior in force. An active sleep sensor keeps its floor: the
-area reads at least what the active sleep sensors alone would give it. Media
+area reads at least what the active sleep sensors alone would give it. A
+sleep sensor that is off and fading counts only inside the sleep window with
+the household not away (#1135). Its strength, a hold of
+2(logit(threshold) − logit(prior)), grows as the prior falls, and the prior is
+taken out again here: when away mode lowered it, an empty bedroom went from 6%
+to 99%. By day the two-hour half-life kept a room above its clear level for
+hours after someone got up. Media
 players can count in any state configured active (playing and paused by
 default), under the rule above. Environmental evidence and the activity boost apply on top as
 before. The closed-door floor (#866) applies only once the hold is

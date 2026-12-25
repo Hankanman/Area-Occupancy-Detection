@@ -369,6 +369,8 @@ def tracker_presence_probability(
     prior: float = 0.5,
     correlations: dict[str, float] | None = None,
     threshold: float | None = None,
+    *,
+    count_fading_sleep: bool = True,
 ) -> float:
     """Presence probability for an area on its room tracker (#743).
 
@@ -387,6 +389,10 @@ def tracker_presence_probability(
     tracker (``GROUND_TRUTH_ACTIVE_FLOOR``, and the threshold, at full
     weight), however low the tracker is.
 
+    A fading one is not. Its contribution grows as the prior falls, which on
+    decay the lower starting point offsets; here the prior is taken out again,
+    so the fade read *more* occupied when away mode lowered the prior (#1135).
+
     Args:
         entities: The area's entities.
         tracker_probability: The tracker's P(occupied).
@@ -395,6 +401,8 @@ def tracker_presence_probability(
             are measured against.
         correlations: As :func:`presence_probability`.
         threshold: As :func:`presence_probability`.
+        count_fading_sleep: Whether a sleep sensor that is no longer on
+            counts while it fades.
 
     Returns:
         Probability in range MIN_PROBABILITY to MAX_PROBABILITY
@@ -405,7 +413,13 @@ def tracker_presence_probability(
     others = {
         eid: e
         for eid, e in entities.items()
-        if e.type.input_type in PRESENCE_INPUT_TYPES and eid not in channels
+        if e.type.input_type in PRESENCE_INPUT_TYPES
+        and eid not in channels
+        and (
+            count_fading_sleep
+            or e.type.input_type != InputType.SLEEP
+            or e.evidence is True
+        )
     }
     z = logit(tracker_probability)
     if others:
