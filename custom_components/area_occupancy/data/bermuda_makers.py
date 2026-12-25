@@ -23,7 +23,7 @@ _TEST_ONLY = 0xFFFF  # reserved by the SIG for testing
 # The kinds that say what a device is. Apple's "Find My" advert (type 0x12) is
 # also sent by other makers' tags: Heinrich et al., "Who Can Find My Devices?",
 # PoPETs 2021. Microsoft's beacon is sent by any maker's Windows PC: [MS-CDP].
-_FIND_MY = "Find My tracker or device"
+_FIND_MY = "Find My device"
 _WINDOWS = "Windows or Microsoft device"
 
 # service id -> (kind, maker)

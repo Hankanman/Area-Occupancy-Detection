@@ -46,7 +46,7 @@ def test_legal_names_are_shortened(legal: str | None, short: str | None) -> None
         # An iBeacon's Apple id says nothing, and another id beats Apple's.
         ({0x004C: b"\x02\x15" + bytes(21)}, [], (None, None)),
         ({0x004C: b"\x10", 0x038F: b"\x01"}, [], ("Xiaomi", None)),
-        ({0x004C: b"\x12\x19"}, [], (None, "Find My tracker or device")),
+        ({0x004C: b"\x12\x19"}, [], (None, "Find My device")),
         ({0x0006: b"\x01"}, [], (None, "Windows or Microsoft device")),
         ({0xFFFF: b"\x01"}, [], (None, None)),
         ({}, [service("feed")], ("Tile", "Tile tracker")),
