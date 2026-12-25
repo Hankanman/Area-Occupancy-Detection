@@ -572,3 +572,15 @@ async def test_one_bad_row_leaves_the_others(ask: Any, hass: HomeAssistant) -> N
             ]
         )
     assert list(rows) == [good]
+
+
+async def test_an_unknown_scanners_time_still_dates_a_row(
+    ask: Any, hass: HomeAssistant
+) -> None:
+    hass.config.components.add("bluetooth")
+    address = "02:00:00:00:00:01"
+    rows = await ask(
+        [info(address, age=56.0)],
+        [Scanner("02:00:00:00:00:ff", {address: (-50, 1.0, {})})],
+    )
+    assert (rows[address]["age"], rows[address]["signals"]) == (1, [])
