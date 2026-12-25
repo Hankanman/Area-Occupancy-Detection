@@ -152,10 +152,19 @@ def test_two_entries_for_one_device_are_one() -> None:
 
 
 def test_the_same_name() -> None:
-    assert guess([SPEAKER], name="LOUNGE  soundbar") == ("speaker", "name")
-    assert guess([SPEAKER], name="Lounge") is None
+    near = {"rssi": -50}
+    assert guess([SPEAKER], name="LOUNGE  soundbar", **near) == ("speaker", "name")
+    assert guess([SPEAKER], name="Lounge", **near) is None
     twin = device("twin", "lounge soundbar", None, None, "02:99:00:00:00:01")
-    assert guess([SPEAKER, twin], name="Lounge Soundbar") is None
+    assert guess([SPEAKER, twin], name="Lounge Soundbar", **near) is None
+
+
+@pytest.mark.parametrize(
+    ("rssi", "fits"), [(-79, True), (-80, True), (-81, False), (None, False)]
+)
+def test_a_name_heard_only_faintly_is_no_guess(rssi: int | None, fits: bool) -> None:
+    found = guess([SPEAKER], name="Lounge Soundbar", rssi=rssi)
+    assert found == (("speaker", "name") if fits else None)
 
 
 def test_strong_guesses_that_disagree_say_nothing() -> None:
@@ -164,7 +173,7 @@ def test_strong_guesses_that_disagree_say_nothing() -> None:
     near = {"area_id": "lounge", "rssi": -40}
     assert guess([SPEAKER, tv], name="Den TV", **row, **near) is None
     # And agreeing ones say the first reason.
-    assert guess([SPEAKER, tv], name="Lounge Soundbar", **row) == (
+    assert guess([SPEAKER, tv], name="Lounge Soundbar", rssi=-70, **row) == (
         "speaker",
         "address",
     )

@@ -389,7 +389,7 @@ async def test_a_likely_device(ask: Any, hass: HomeAssistant) -> None:
         "00:00:5e:20:00:02",
     )
     random = "00:00:5e:10:00:11"
-    heard = {maker: (-50, 1.0, {})}
+    heard = {maker: (-50, 1.0, {}), named: (-80, 1.0, {})}
     with patch(VENDOR, Mock(return_value=None)):
         rows = await ask(
             [

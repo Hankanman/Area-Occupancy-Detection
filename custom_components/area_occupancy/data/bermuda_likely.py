@@ -6,7 +6,8 @@ A guess, shown as one. Three rules, each silent unless exactly one device fits:
   addresses from one block, so only the last byte differs, by a little. An
   ESP32 gives Wi-Fi, its access point, Bluetooth and Ethernet base to base + 3:
   https://docs.espressif.com/projects/esp-idf/en/stable/esp32/api-reference/system/misc_system_api.html
-- The same name (strong), ignoring case and spacing.
+- The same name (strong), ignoring case and spacing, unless every receiver
+  hears it only faintly.
 - The same maker (weak), for the only such device in the room of the proxy that
   hears the row best, and hears it strongly.
 
@@ -27,6 +28,9 @@ Reason = Literal["address", "name", "maker"]
 ADDRESS_STEP = 3
 """How far apart two last bytes can be for one chip."""
 STRONG_RSSI = -65
+# Fainter than this at every proxy, a device with your device's name is as
+# likely a neighbour's.
+NAME_RSSI = -80
 """At or above this a proxy hears something well: a few metres away."""
 
 
@@ -135,9 +139,10 @@ class Likely:
         that is certain, ``area_id`` and ``rssi`` the best receiver's.
         """
         strong: dict[int, Reason] = {}
+        near = rssi is not None and rssi >= NAME_RSSI
         rules: tuple[tuple[Reason, set[int]], ...] = (
             ("address", self._by_address(addresses)),
-            ("name", self._names.get(_plain(name), set()) if name else set()),
+            ("name", self._names.get(_plain(name), set()) if name and near else set()),
         )
         for reason, fits in rules:
             if len(fits) == 1:
