@@ -34,15 +34,19 @@ Select the model on the plan and choose the entity in the field named below.
 | Vibration sensor | on furniture | **State from** | its vibration `binary_sensor` |
 | Temperature and humidity sensor | wall, 1.4 m | **Device temperature** | its temperature `sensor` (shown on the plan) |
 | Light level sensor | wall, 1.6 m | **State from** | its illuminance `sensor` |
-| Bluetooth proxy (plug-in) | wall, 0.3 m | **State from** | the proxy's connectivity or status entity |
-| Bluetooth proxy (shelf) | on furniture | **State from** | the proxy's connectivity or status entity |
-| Smart home hub | on furniture | **State from** | the hub's connectivity or status entity |
+| Bluetooth proxy (plug-in) | wall, 0.3 m | **State from** | any sensor or switch of the proxy itself, such as its status or Wi-Fi signal |
+| Bluetooth proxy (shelf) | on furniture | **State from** | any sensor or switch of the proxy itself, such as its status or Wi-Fi signal |
+| Smart home hub | on furniture | **State from** | any sensor or switch of the hub itself, such as its status |
 
 - A model linked with **State from** glows while the entity is on. Pick a colour
   under it to tint the whole model, which is much easier to see on a small
   sensor. A numeric sensor, such as a light level, never glows.
-- The proxies and the hub also have a **Device (switch, plug …)** field, for a
-  proxy built into a smart plug, say, and a **Power sensor** field.
+- For a proxy, don't pick one of Bermuda's **Distance to** sensors: those belong
+  to the phone or tag being followed.
+- Release 1 of this pack also showed a **Device (switch, plug …)** and a **Power
+  sensor** field on the proxies and the hub. The first doesn't list connectivity
+  entities, so release 2 leaves both out. If you filled them in, set them to none
+  before you import release 2: the links would stay, with no field to clear them.
 - The bed mat and the seat pad are set to the height of NextFloor's own bed and
   armchair. Change **Height above the floor (m)** for other
   furniture.

@@ -137,7 +137,6 @@ def item(
     *,
     mount: str,
     wall_y: float | None = None,
-    electric: bool = False,
 ) -> dict[str, Any]:
     """One furniture item."""
     out: dict[str, Any] = {
@@ -148,8 +147,6 @@ def item(
     }
     if wall_y is not None:
         out["wall_y"] = wall_y
-    if electric:
-        out["electric"] = True
     out["parts"] = [_scale(part, size) for part in parts]
     out["symbol"] = symbol
     return out
@@ -334,7 +331,7 @@ def proxy_plug() -> dict[str, Any]:
             disc(0.0, 0.0303, 0.015, 0.06, 0.0026, "accent", edges="faint"),
             disc(0.0, 0.031, 0.022, 0.046, 0.004, "white"),
             disc(0.0, 0.0317, 0.03, 0.03, 0.0054, "accent", edges="faint"),
-            disc(0.0, 0.0323, 0.037, 0.016, 0.0054, "white", glow=True),
+            disc(0.0, 0.0323, 0.037, 0.016, 0.0054, "white"),
         ],
         [
             rect(0.0, -0.2, 1.0, 0.6, fill=True),
@@ -343,7 +340,6 @@ def proxy_plug() -> dict[str, Any]:
         ],
         mount="wall",
         wall_y=0.3,
-        electric=True,
     )
 
 
@@ -359,7 +355,7 @@ def proxy_shelf() -> dict[str, Any]:
             post(0.037, -0.018, 0.032, 0.018, 0.012, "metal"),
             post(0.037, -0.018, 0.044, 0.011, 0.076, "dark", edges="faint"),
             box(-0.018, 0.005, 0.032, 0.045, 0.035, 0.003, "dark", edges="faint"),
-            box(-0.025, 0.032, 0.012, 0.028, 0.002, 0.008, "accent", glow=True),
+            box(-0.025, 0.032, 0.012, 0.028, 0.002, 0.008, "accent"),
         ],
         [
             rect(0.0, 0.0, 1.0, 1.0),
@@ -367,7 +363,6 @@ def proxy_shelf() -> dict[str, Any]:
             ring(0.34, -0.25, 0.25),
         ],
         mount="surface",
-        electric=True,
     )
 
 
@@ -510,8 +505,7 @@ def vibration() -> dict[str, Any]:
 def hub() -> dict[str, Any]:
     """A flat hub with two aerials and a row of status lights."""
     lights = [
-        box(x, 0.066, 0.014, 0.012, 0.002, 0.009, "accent", glow=True)
-        for x in (-0.03, 0.0, 0.03)
+        box(x, 0.066, 0.014, 0.012, 0.002, 0.009, "accent") for x in (-0.03, 0.0, 0.03)
     ]
     aerials = [
         post(x, -0.052, 0.035, 0.013, 0.105, "dark", edges="faint")
@@ -542,7 +536,6 @@ def hub() -> dict[str, Any]:
             *path((-0.2, 0.15), (0.2, 0.15), (0.0, -0.18), (-0.2, 0.15)),
         ],
         mount="surface",
-        electric=True,
     )
 
 
@@ -554,7 +547,7 @@ def build_pack() -> dict[str, Any]:
         "id": "aod.sensors",
         "name": "Occupancy sensors",
         "publisher": "Area Occupancy Detection",
-        "release": 1,
+        "release": 2,
         "description": (
             "Motion, presence, contact, pressure, climate, light and vibration "
             "sensors, Bluetooth proxies and a hub, for placing on your plan."
