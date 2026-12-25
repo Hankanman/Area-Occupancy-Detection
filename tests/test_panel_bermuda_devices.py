@@ -395,7 +395,7 @@ async def test_a_likely_device(ask: Any, hass: HomeAssistant) -> None:
             [
                 info(near),
                 info(named, "lounge soundbar"),
-                info(maker, data={0x75: b"x"}),
+                info(maker, data={0x75: b"x"}, details={"address_type": 0}),
                 info(random, details={"address_type": 1}),
                 # Next to the proxy's own network address, which isn't offered.
                 info("aa:bb:cc:11:22:33"),
@@ -417,12 +417,14 @@ async def test_a_likely_device(ask: Any, hass: HomeAssistant) -> None:
 
 
 @pytest.mark.parametrize(
-    ("details", "address", "guessed"),
+    ("details", "address", "data", "guessed"),
     [
-        ({"address_type": 0}, "00:00:5e:20:00:02", True),
-        ({}, "00:00:5e:20:00:02", False),
+        ({"address_type": 0}, "00:00:5e:20:00:02", {}, True),
+        ({}, "00:00:5e:20:00:02", {}, False),
+        # Sure of the maker, but not that the address stays.
+        ({}, "00:00:5e:20:00:02", {0x75: b""}, False),
         # A changing address is never guessed by its maker alone.
-        ({"address_type": 1}, "42:00:5e:20:00:02", False),
+        ({"address_type": 1}, "42:00:5e:20:00:02", {0x75: b""}, False),
     ],
 )
 async def test_an_unsure_maker_guesses_nothing(
@@ -430,6 +432,7 @@ async def test_an_unsure_maker_guesses_nothing(
     hass: HomeAssistant,
     details: dict[str, Any],
     address: str,
+    data: dict[int, bytes],
     guessed: bool,
 ) -> None:
     hass.config.components.add("bluetooth")
@@ -446,13 +449,7 @@ async def test_an_unsure_maker_guesses_nothing(
     )
     with patch(VENDOR, Mock(return_value="Samsung Electronics Co.,Ltd")):
         rows = await ask(
-            [
-                info(
-                    address,
-                    data={0x75: b""} if address[0] == "4" else {},
-                    details=details,
-                )
-            ],
+            [info(address, data=data, details=details)],
             [Scanner(PROXY_SOURCE, {address: (-50, 1.0, {})})],
         )
     assert bool(rows[address.upper()]["likely"]) is guessed
@@ -467,3 +464,111 @@ async def test_no_guess_for_what_is_matched_exactly(
     _device(hass, "made_up_two", dr.CONNECTION_NETWORK_MAC, "00:00:5e:00:00:02")
     rows = await ask([info(address)])
     assert rows[address.upper()]["likely"] is None
+
+
+@pytest.mark.parametrize(
+    ("domain", "updates", "guessed"),
+    [
+        ("made_up", {}, True),
+        ("bluetooth", {}, False),
+        ("bermuda", {}, False),
+        (DOMAIN, {}, False),
+        ("made_up", {"disabled_by": dr.DeviceEntryDisabler.USER}, False),
+        ("made_up", {"entry_type": dr.DeviceEntryType.SERVICE}, False),
+    ],
+)
+async def test_what_can_be_guessed_at(
+    ask: Any,
+    hass: HomeAssistant,
+    domain: str,
+    updates: dict[str, Any],
+    guessed: bool,
+) -> None:
+    hass.config.components.add("bluetooth")
+    proxy, _ = _proxy(hass)
+    # Home Assistant's own Bluetooth device for a proxy isn't the proxy.
+    stands_for = {"source_config_entry_id": "x", "source_device_id": proxy.id}
+    entry = MockConfigEntry(
+        domain=domain, data=stands_for if domain == "bluetooth" else {}
+    )
+    entry.add_to_hass(hass)
+    devices = dr.async_get(hass)
+    thing = devices.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={(domain, "thing")},
+        name="Thing",
+        entry_type=updates.get("entry_type"),
+    )
+    if "disabled_by" in updates:
+        devices.async_update_device(thing.id, disabled_by=updates["disabled_by"])
+    address = "02:00:00:00:00:01"
+    rows = await ask(
+        [info(address, "Thing")],
+        [Scanner(PROXY_SOURCE, {address: (-50, 1.0, {})})],
+    )
+    assert bool(rows[address]["likely"]) is guessed
+
+
+async def test_a_device_of_ours_is_not_a_match(ask: Any, hass: HomeAssistant) -> None:
+    hass.config.components.add("bluetooth")
+    address = "02:00:00:00:00:01"
+    _device(hass, DOMAIN, dr.CONNECTION_BLUETOOTH, address.upper(), name="An area")
+    assert (await ask([info(address)]))[address]["kind"] == "other"
+
+
+@pytest.mark.parametrize("suffix", ["", "_02:00:00:00:00:0A"])
+async def test_a_beacon_the_ibeacon_tracker_has(
+    ask: Any, hass: HomeAssistant, suffix: str
+) -> None:
+    hass.config.components.add("bluetooth")
+    entry = MockConfigEntry(domain="ibeacon")
+    entry.add_to_hass(hass)
+    uuid, major, minor = BEACON.split("_")
+    dashed = f"{uuid[:8]}-{uuid[8:12]}-{uuid[12:16]}-{uuid[16:20]}-{uuid[20:]}"
+    device = dr.async_get(hass).async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={("ibeacon", f"{dashed}_{major}_{minor}{suffix}")},
+        name="Tracked beacon",
+    )
+    rows = await ask([info("02:00:00:00:00:0a", data={76: ibeacon()})])
+    row = rows[BEACON.upper()]
+    assert (row["kind"], row["name"], row["device_id"]) == (
+        "known",
+        "Tracked beacon",
+        device.id,
+    )
+
+
+async def test_a_sure_maker_of_a_beacons_senders_comes_first(
+    ask: Any, hass: HomeAssistant
+) -> None:
+    hass.config.components.add("bluetooth")
+    unsure, sure = "00:00:5e:00:00:01", "00:00:5e:00:00:02"
+    names = {unsure: "Unsure", sure: "Sure"}
+    with patch(VENDOR, Mock(side_effect=lambda a: names[a.lower()])):
+        rows = await ask(
+            [
+                info(unsure, data={76: ibeacon()}),
+                info(sure, data={76: ibeacon()}, details={"address_type": 0}),
+            ]
+        )
+    row = rows[BEACON.upper()]
+    assert (row["maker"], row["maker_certain"]) == ("Sure", True)
+
+
+async def test_one_bad_row_leaves_the_others(ask: Any, hass: HomeAssistant) -> None:
+    hass.config.components.add("bluetooth")
+    good, bad = "02:00:00:00:00:01", "02:00:00:00:00:02"
+
+    def vendor(address: str) -> None:
+        if address.lower() == bad:
+            raise ValueError("Made-up trouble")
+
+    with patch(VENDOR, Mock(side_effect=vendor)):
+        rows = await ask(
+            [
+                info(good, details={"address_type": 0}),
+                info(bad, details={"address_type": 0}),
+            ]
+        )
+    assert list(rows) == [good]
