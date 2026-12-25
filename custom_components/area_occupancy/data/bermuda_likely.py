@@ -29,10 +29,10 @@ Reason = Literal["address", "name", "maker"]
 ADDRESS_STEP = 3
 """How far apart two last bytes can be for one chip."""
 STRONG_RSSI = -65
-# Fainter than this at every proxy, a device with your device's name is as
-# likely a neighbour's.
-NAME_RSSI = -80
 """At or above this a proxy hears something well: a few metres away."""
+NAME_RSSI = -80
+"""Fainter than this at every proxy, a device with your device's name is as
+likely a neighbour's."""
 
 
 @dataclass(frozen=True, slots=True)
