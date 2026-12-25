@@ -70,7 +70,7 @@ def test_pack_header() -> None:
     assert not PACK["id"].startswith("nextfloor.")
     assert PACK["name"] == "Occupancy sensors"
     assert PACK["publisher"] == "Area Occupancy Detection"
-    assert PACK["release"] == 1
+    assert PACK["release"] == 2
     assert len(PACK["description"]) <= 400
     assert 1 <= len(PACK["items"]) <= 200
     assert len((EXTRAS / "aod.sensors.json").read_text(encoding="utf-8")) <= 1_000_000
@@ -138,11 +138,12 @@ def test_symbol_is_within_limits(item: dict[str, Any]) -> None:
 
 
 @pytest.mark.parametrize("item", ITEMS)
-def test_glow_only_where_it_can_light(item: dict[str, Any]) -> None:
-    """NextFloor lights glow parts only for electric items.
+def test_state_from_is_the_only_device_link(item: dict[str, Any]) -> None:
+    """No model is electric, so none asks for a device before "State from".
 
-    A sensor linked by "State from" glows as a whole, so a glow part on one
-    would never light.
+    NextFloor's device field on an electric item leaves out binary sensors, so
+    a proxy's connectivity can't be picked there. Only electric items light
+    their glow parts, so there are none of those either.
     """
-    glows = any(part.get("glow") for part in item["parts"])
-    assert glows == item.get("electric", False)
+    assert "electric" not in item
+    assert not any("glow" in part for part in item["parts"])

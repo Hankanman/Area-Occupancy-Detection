@@ -4,7 +4,7 @@
  "id": "aod.sensors",
  "name": "Occupancy sensors",
  "publisher": "Area Occupancy Detection",
- "release": 1,
+ "release": 2,
  "description": "Motion, presence, contact, pressure, climate, light and vibration sensors, Bluetooth proxies and a hub, for placing on your plan.",
  "items": [
   {
@@ -784,7 +784,6 @@
    ],
    "mount": "wall",
    "wall_y": 0.3,
-   "electric": true,
    "parts": [
     {
      "shape": "sweep",
@@ -928,7 +927,6 @@
      "d": 0.0771,
      "h": 0.1778,
      "color": "white",
-     "glow": true,
      "exp": 2.0,
      "n": 24,
      "stations": [
@@ -982,7 +980,6 @@
     0.12
    ],
    "mount": "surface",
-   "electric": true,
    "parts": [
     {
      "shape": "box",
@@ -1035,8 +1032,7 @@
      "w": 0.2545,
      "d": 0.0286,
      "h": 0.0667,
-     "color": "accent",
-     "glow": true
+     "color": "accent"
     }
    ],
    "symbol": [
@@ -1720,7 +1716,6 @@
     0.14
    ],
    "mount": "surface",
-   "electric": true,
    "parts": [
     {
      "shape": "box",
@@ -1825,8 +1820,7 @@
      "w": 0.0857,
      "d": 0.0149,
      "h": 0.0643,
-     "color": "accent",
-     "glow": true
+     "color": "accent"
     },
     {
      "shape": "box",
@@ -1836,8 +1830,7 @@
      "w": 0.0857,
      "d": 0.0149,
      "h": 0.0643,
-     "color": "accent",
-     "glow": true
+     "color": "accent"
     },
     {
      "shape": "box",
@@ -1847,8 +1840,7 @@
      "w": 0.0857,
      "d": 0.0149,
      "h": 0.0643,
-     "color": "accent",
-     "glow": true
+     "color": "accent"
     }
    ],
    "symbol": [
