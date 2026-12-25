@@ -83,13 +83,36 @@ Once Bermuda is installed, administrators can follow a step-by-step guide: press
 
 1. **Bermuda:** installed, added and running, with a link to the page that fixes it.
 2. **Bluetooth proxies:** the proxies found, with their areas. A proxy without an area can't name a room. Rooms without a proxy are normal.
-3. **Devices:** what Bermuda follows. **Choose devices** lists what Bermuda offers; tick and save without leaving the guide. It goes through Bermuda's own settings, and Bermuda restarts, so new devices take up to a minute to appear. If that doesn't work, the guide links to Bermuda's page instead.
+3. **Devices:** what Bermuda follows. **Choose devices** lists what Bermuda offers; tick and save without leaving the guide. It goes through Bermuda's own settings, and Bermuda restarts, so new devices take up to a minute to appear. If that doesn't work, the guide links to Bermuda's page instead. [Finding your device](#finding-your-device) says what the list shows.
 4. **People:** tick the devices people carry.
 5. **Placement** (optional): put at least three proxies of one floor on the floor plan, or in NextFloor or NeonPlan if your plan comes from there. In NextFloor, a proxy model from AOD's [sensor pack](https://github.com/Hankanman/Area-Occupancy-Detection/tree/main/extras/nextfloor) counts once you pick the proxy's status entity under **State from**.
 6. **Distance sensors** (optional): which **Distance to** sensors are off, and a button that turns on the ones named. A sensor you turned off yourself stays off. Home Assistant reloads Bermuda about 30 seconds later.
 7. **Walk test** (optional): carry a ticked device from room to room, with the screen on, and watch which room Bermuda gives it and for how long. Visits too short for AOD to count are marked brief. Nothing is saved, so you can run it whenever you like.
 
 **Placement** and **Distance sensors** only add [roughly where in the room](../features/floor-plan.md#roughly-where-in-the-room) a device is. Press **Check again** after changing something elsewhere.
+
+#### Finding your device
+
+A home can have hundreds of Bluetooth devices, many of them your neighbours'. The list puts the likely ones first:
+
+1. What you have already chosen.
+2. Phones running the Home Assistant Android app, by name. A phone is listed even before a proxy hears it.
+3. Devices Home Assistant already has, with their area.
+4. Devices that are probably one of those, with the reason.
+5. The rest, under the proxy that hears each best, strongest first.
+
+Each row says how strong the signal is and when it was last heard. The signal updates while the list is open. Rows only change places when you press **Check again**.
+
+Weak devices and those not heard lately are hidden behind **Show more**. So are devices that keep changing their address, counted by maker, because ticking one won't last. Searching finds everything, and a ticked device is never hidden.
+
+**Probably** and **Could be** are guesses. A neighbour's device can have the same name as yours, and a visitor's phone can be the same make as your speaker. Check before you tick. A maker is a guess too where the row says **Maybe**, and a "chip" is only the maker of the radio inside.
+
+Your phone or watch isn't listed?
+
+- **Android phone:** turn on the **BLE transmitter** sensor in the Home Assistant app. If its **Transmitting power** is ultra low or low, a higher setting helps proxies hear it, but uses more battery.
+- **iPhone or watch:** set it up with Home Assistant's **Private BLE Device**. Bermuda picks it up by itself. The iOS app has no transmitter sensor that we know of.
+
+The list comes from Home Assistant's own Bluetooth integration. It's only read while the list is on screen, only for administrators, and nothing is stored or sent online.
 
 Or do it by hand:
 

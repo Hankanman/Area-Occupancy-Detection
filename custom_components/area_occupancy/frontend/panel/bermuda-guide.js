@@ -2,9 +2,11 @@
  * The step-by-step Bermuda setup (#1109), admins only. It shows what the
  * bermuda_setup command says, one step at a time; the server works out each
  * step's state. It saves the Carried devices setting, and through
- * bermuda-actions.js Bermuda's device choice and distance sensors.
+ * bermuda-actions.js Bermuda's device choice and distance sensors. While the
+ * choices are on screen, bermuda-list.js keeps their signals up to date.
  */
 import * as actions from "./bermuda-actions.js";
+import * as list from "./bermuda-list.js";
 import { follow, newWalk, walkDevices, walkHtml, walkNow } from "./bermuda-walk.js";
 import { errorText } from "./errors.js";
 import { escape, sheetStyle } from "./setup.js";
@@ -12,6 +14,8 @@ import { sheet } from "./styles.js";
 
 const SETUP = "area_occupancy/bermuda_setup";
 const HOUSE_SAVE = "area_occupancy/house/save";
+/** How often the signals are read while the choices are on screen. */
+const POLL_MS = 5000;
 
 export const STEPS = [
   { key: "bermuda", title: "Bermuda" },
@@ -136,10 +140,6 @@ const byHand = (ctx) =>
   para("To choose devices, open Bermuda, press <strong>Configure</strong>, then <strong>Select Devices</strong>.") +
   haLink(ctx, BERMUDA_PAGE, "Open Bermuda");
 
-const PRIVATE_BLE = hint(
-  "Phones often change their Bluetooth address. Add one with Home Assistant's Private BLE Device and Bermuda follows it by itself."
-);
-
 const notice = (ctx) => (ctx.notice ? `<ha-alert alert-type="info" role="status">${escape(ctx.notice)}</ha-alert>` : "");
 
 const devicesStep = (data, ctx) => {
@@ -147,8 +147,11 @@ const devicesStep = (data, ctx) => {
   if (data.steps.devices === "blocked" && data.bermuda.state === "ready") {
     return para("Add a Bluetooth proxy first: without one, Bermuda hears nothing to choose from.");
   }
-  if (ctx.chooser) return actions.chooserHtml(ctx.chooser, ctx.choices, ctx.filter);
-  const list = data.devices.map((d) => ({
+  if (ctx.chooser) {
+    const found = ctx.found && list.foundHtml(ctx.chooser, ctx.choices, ctx.found, { filter: ctx.filter, all: ctx.all }, ctx);
+    return actions.chooserHtml(ctx.chooser, ctx.choices, ctx.filter, found, list.HELP);
+  }
+  const followed = data.devices.map((d) => ({
     name: d.name || "Unknown device",
     detail: deviceDetail(d, ctx),
     link: d.status === "sensor_off" ? haLink(ctx, devicePage(d.device_id), "Open its page") : "",
@@ -164,10 +167,10 @@ const devicesStep = (data, ctx) => {
   return (
     notice(ctx) +
     (lead ? para(lead) : "") +
-    rows(list) +
+    rows(followed) +
     (ctx.notice ? "" : startingHint(data)) +
     choose +
-    PRIVATE_BLE
+    hint(escape(list.HELP))
   );
 };
 
@@ -341,6 +344,16 @@ a { color: var(--primary-color, #009ac7); }
 .check.carried { margin: 0; }
 .check.carried input { width: 20px; height: 20px; }
 .check[hidden] { display: none; }
+.check.found { align-items: flex-start; padding-block: var(--ha-space-2, 8px); margin: 0; border-block-end: 1px solid var(--divider-color, #0000001f); }
+.check.found input { flex: none; margin-block-start: 1px; }
+.found > span { min-width: 0; }
+.found .name { display: block; font-weight: var(--ha-font-weight-medium, 500); }
+.found .address { font-size: 11px; font-family: var(--ha-font-family-code, monospace); }
+.body h4 { margin: var(--ha-space-4, 16px) 0 0; }
+.body summary { min-height: 44px; display: flex; align-items: center; gap: var(--ha-space-2, 8px); cursor: pointer; }
+.body summary::before { content: "▸"; }
+details[open] > summary::before { content: "▾"; }
+.body section > ha-button, .body [data-more] { display: block; width: fit-content; }
 .check.carried { min-height: 44px; align-items: center; }
 .choose-bar { position: sticky; top: calc(-1 * var(--ha-space-4, 16px)); z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: var(--ha-space-2, 8px); padding-block: var(--ha-space-2, 8px); background: var(--card-background-color, #fff); }
 .walk-who { display: flex; flex-wrap: wrap; gap: var(--ha-space-2, 8px); margin-block-end: var(--ha-space-3, 12px); }
@@ -391,6 +404,7 @@ class BermudaGuide extends HTMLElement {
       if (e.key === "Escape") this._emit("setup-close");
     });
     this._onFocus = () => this.refresh();
+    this._onShown = () => (globalThis.document.hidden ? this._unwatch() : this._watch());
     this._choices = [];
     this._filter = "";
     // Counts the times the chooser was left, to drop a late reply.
@@ -399,6 +413,7 @@ class BermudaGuide extends HTMLElement {
 
   connectedCallback() {
     globalThis.addEventListener?.("focus", this._onFocus);
+    globalThis.document?.addEventListener("visibilitychange", this._onShown);
   }
 
   /** The page passes states on: what the walk test reads. */
@@ -410,6 +425,7 @@ class BermudaGuide extends HTMLElement {
   disconnectedCallback() {
     this._stopWalk();
     globalThis.removeEventListener?.("focus", this._onFocus);
+    globalThis.document?.removeEventListener("visibilitychange", this._onShown);
     this._drop();
   }
 
@@ -418,7 +434,54 @@ class BermudaGuide extends HTMLElement {
     this._left++;
     if (this._chooser) actions.abortFlow(this._hass, this._chooser.flowId);
     this._chooser = null;
+    this._unwatch();
+    this._found = null;
     this._filter = "";
+    this._all = false;
+  }
+
+  /** Read the signals again shortly, while the choices are on screen. */
+  _watch() {
+    if (this._poll || !this._chooser || !this._found || globalThis.document?.hidden) return;
+    const poll = (this._poll = setTimeout(async () => {
+      const found = await list.fetchDevices(this._hass);
+      // Stopped while it was read.
+      if (this._poll !== poll) return;
+      this._poll = null;
+      if (found) {
+        this._found = found;
+        list.paint(this.shadowRoot, found, this._context());
+      }
+      this._watch();
+    }, POLL_MS));
+  }
+
+  _unwatch() {
+    clearTimeout(this._poll);
+    this._poll = null;
+  }
+
+  /**
+   * "Check again" with the choices open: ask Bermuda and Bluetooth again and
+   * put the rows in order afresh, keeping what is ticked and searched for.
+   */
+  async _recheck() {
+    const left = this._left;
+    this._busy = true;
+    const [next, found] = await Promise.all([
+      actions.openChooser(this._hass, this._data.bermuda.entry_id).catch(() => null),
+      list.fetchDevices(this._hass),
+    ]);
+    this._busy = false;
+    if (left !== this._left) return next && actions.abortFlow(this._hass, next.flowId);
+    if (next) {
+      actions.abortFlow(this._hass, this._chooser.flowId);
+      this._chooser = next;
+      this._choices = this._choices.filter((v) => next.options.some((o) => o.value === v));
+    }
+    if (found) this._found = found;
+    this._unwatch();
+    this._render();
   }
 
   focusDialog() {
@@ -471,9 +534,12 @@ class BermudaGuide extends HTMLElement {
     button?.setAttribute("disabled", "");
     this._notice = "";
     try {
+      const reading = list.fetchDevices(this._hass);
       const chooser = await actions.openChooser(this._hass, this._data.bermuda.entry_id);
+      const found = await reading;
       // Closed or moved on while it loaded.
       if (left !== this._left) return actions.abortFlow(this._hass, chooser.flowId);
+      this._found = found;
       this._chooser = chooser;
       this._choices = [...chooser.chosen];
     } catch (err) {
@@ -506,6 +572,7 @@ class BermudaGuide extends HTMLElement {
     }
     // The flow is over either way.
     this._chooser = null;
+    this._unwatch();
     this._filter = "";
     return saved;
   }
@@ -530,6 +597,7 @@ class BermudaGuide extends HTMLElement {
   _onFilter(event) {
     if (event.target.dataset?.filter === undefined) return;
     this._filter = event.target.value;
+    if (this._found) return list.applyView(this.shadowRoot, { filter: this._filter, all: this._all });
     for (const row of this.shadowRoot.querySelectorAll("[data-label]")) {
       row.hidden = !actions.matches(row.dataset.label, this._filter);
     }
@@ -632,6 +700,9 @@ class BermudaGuide extends HTMLElement {
       chooser: this._chooser,
       choices: this._choices,
       filter: this._filter,
+      found: this._found,
+      all: this._all,
+      receiver: (id) => this._data.receivers.find((r) => r.device_id === id)?.name || "a proxy",
       chooserFailed: this._chooserFailed,
       notice: this._notice,
       walk: this._walk,
@@ -662,6 +733,8 @@ class BermudaGuide extends HTMLElement {
     // A control that went away takes focus with it, and Escape with that. One
     // still to draw itself takes it back from the body when it has.
     if (!root.activeElement) body.focus();
+    if (this._chooser) this._watch();
+    else this._unwatch();
   }
 
   _focus(selector) {
@@ -710,12 +783,17 @@ class BermudaGuide extends HTMLElement {
     if (t.closest("[data-close]")) return this._emit("setup-close");
     if (!this._data || this._busy) return t.closest("[data-refresh]") ? this.refresh() : undefined;
     if (t.closest("[data-refresh]")) {
+      if (this._chooser && this._found) return this._recheck();
       this._drop();
       this._notice = "";
       this._chooserFailed = "";
       return this.refresh();
     }
     if (t.closest("[data-choose]")) return this._choose();
+    if (t.closest("[data-more]")) {
+      this._all = !this._all;
+      return list.applyView(this.shadowRoot, { filter: this._filter, all: this._all });
+    }
     if (t.closest("[data-cancel]")) {
       this._drop();
       this._render();
