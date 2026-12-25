@@ -340,6 +340,18 @@ until the probability falls below the clear level. On the harness this
 trade (switch on at the threshold, clear low) is what brought false clears
 below decay's while keeping most of the phantom-hour reduction.
 
+**Where an empty room settles** (#1124). With every sensor off, the belief
+doesn't go to 0: someone may always have come in unseen (at least
+`ARRIVAL_FLOOR`, 0.001 per step), and the sensors' silence argues against it
+only as strongly as they usually notice someone. A room whose sensor has
+learned to be hard to trigger settled above 3% and stayed occupied until its
+night values took over. `resting_probability` works that level out from the
+room's values (the leading eigenvector of a quiet step), and the clear level is
+the larger of 3% and 1.5 times it. It stays at 3% when that would be above 15%,
+as the tracker then can't tell someone still from nobody, and in a sleeping
+room during the sleep window. Rooms that settle below 2% are unaffected, which
+was every tracker learned in our test homes outside sleeping rooms at night.
+
 ## The learned threshold (#499): not yet
 
 The switch-on level is the slider and the clear level 3%. It was 5% until

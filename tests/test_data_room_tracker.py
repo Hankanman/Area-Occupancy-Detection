@@ -1952,3 +1952,150 @@ class TestOneDeadSensor:
         self, readings: list[bool | None], expected: bool | None
     ) -> None:
         assert rt.any_reading(readings) is expected
+
+
+class TestClearsWhereItSettles:
+    """An empty room whose own values settle above 3% still clears (#1124)."""
+
+    @staticmethod
+    def _dull(group: str, sensitivity: float) -> rt.TrackerParams:
+        """The defaults with a PIR that rarely notices anyone after a quiet."""
+        params = rt.default_params(group, [rt.KIND_PIR])
+        params.emissions[0][: rt.EMPTY, :, 0] *= sensitivity
+        return params
+
+    def _leave(self, group: str, sensitivity: float, *, night: bool = False) -> Room:
+        """Half an hour of movement, then eight hours of nothing."""
+        room = Room(group)
+        room.tracker.state.params = self._dull(group, sensitivity)
+        for i in range(round(1800 / STEP)):
+            room.step(pir=i % 12 < 6, hall=i < 2, night=night)
+        for _ in range(round(8 * 3600 / STEP)):
+            room.step(night=night)
+        return room
+
+    def test_a_room_that_settles_above_the_default_clears(self) -> None:
+        tracker = self._leave(rt.GROUP_SLEEPING, 0.2).tracker
+        # Where it was stuck: as empty as it gets, and still above 3%.
+        assert tracker.probability > ROOM_TRACKER_CLEAR_DEFAULT
+        assert tracker.probability < tracker.clear_level <= rt.REST_CLEAR_MAX
+
+    @pytest.mark.parametrize("night", [False, True])
+    @pytest.mark.parametrize("group", [rt.GROUP_OTHER, rt.GROUP_BATHROOM])
+    def test_the_resting_level_is_where_the_live_tracker_ends_up(
+        self, group: str, night: bool
+    ) -> None:
+        tracker = self._leave(group, 0.3, night=night).tracker
+        resting = rt.resting_probability(tracker.params, [False], night=night)
+        assert tracker.probability == pytest.approx(resting, rel=0.01)
+
+    @pytest.mark.parametrize(
+        "group",
+        [rt.GROUP_SLEEPING, rt.GROUP_PASSAGEWAY, rt.GROUP_BATHROOM, rt.GROUP_OTHER],
+    )
+    def test_an_ordinary_room_keeps_the_default(self, group: str) -> None:
+        for night in (False, True):
+            room = Room(group)
+            room.step(night=night)
+            assert room.tracker.clear_level == ROOM_TRACKER_CLEAR_DEFAULT
+
+    def test_a_bedroom_at_night_keeps_the_default(self) -> None:
+        # It settles high because someone asleep is as quiet as nobody.
+        params = self._dull(rt.GROUP_SLEEPING, 0.2)
+        # Low enough at night to be raised, if the room weren't a bedroom.
+        params.emissions[0][:, 1] = params.emissions[0][:, 0]
+        params.transitions[1] = params.transitions[0]
+        rt.floor_arrival(params)
+        at = {
+            group: rt.clear_level(params, [False], group, night=True)
+            for group in (rt.GROUP_SLEEPING, rt.GROUP_OTHER)
+        }
+        assert at[rt.GROUP_SLEEPING] == ROOM_TRACKER_CLEAR_DEFAULT
+        assert at[rt.GROUP_OTHER] > ROOM_TRACKER_CLEAR_DEFAULT
+
+    def test_a_room_that_settles_too_high_is_left_alone(self) -> None:
+        params = self._dull(rt.GROUP_SLEEPING, 0.1)
+        rt.floor_arrival(params)
+        resting = rt.resting_probability(params, [False], night=False)
+        # Only just too high.
+        assert rt.REST_CLEAR_MAX < resting * rt.REST_MARGIN < 0.25
+        level = rt.clear_level(params, [False], rt.GROUP_SLEEPING, night=False)
+        assert level == ROOM_TRACKER_CLEAR_DEFAULT
+
+    def test_a_partial_sensor_says_nothing_about_an_empty_room(self) -> None:
+        params = rt.default_params(rt.GROUP_OTHER, [rt.KIND_PIR, rt.KIND_PRESENCE])
+        alone = rt.default_params(rt.GROUP_OTHER, [rt.KIND_PIR])
+        assert rt.resting_probability(
+            params, [False, True], night=False
+        ) == pytest.approx(rt.resting_probability(alone, [False], night=False))
+
+    @pytest.mark.parametrize("group", [rt.GROUP_OTHER, rt.GROUP_BATHROOM])
+    def test_a_room_with_a_dead_sensor_clears(self, group: str) -> None:
+        # The working PIR is dull and the presence sensor can't be read, so
+        # its silence mustn't count towards where the room settles.
+        presence = "binary_sensor.room_presence"
+        kinds = [rt.KIND_PIR, rt.KIND_PRESENCE]
+        tracker = rt.RoomTracker()
+        tracker.configure([PIR, presence], kinds, group)
+        params = rt.default_params(group, kinds)
+        params.emissions[0][: rt.EMPTY, :, 0] *= 0.1
+        tracker.state.params = params
+        for i in range(round(8 * 3600 / STEP)):
+            tracker.observe(
+                T0 + timedelta(seconds=i * STEP),
+                channel_on={PIR: i < 180 and i % 12 < 6, presence: None},
+                doors_open=False,
+                neighbour_present={"Hall": i < 2},
+                night=False,
+            )
+        assert tracker.probability > ROOM_TRACKER_CLEAR_DEFAULT
+        assert tracker.probability < tracker.clear_level
+
+    def test_the_level_follows_each_step(self) -> None:
+        # By day or night, and by which channels could be read at the time.
+        kinds = [rt.KIND_PIR, rt.KIND_PRESENCE]
+        params = rt.default_params(rt.GROUP_OTHER, kinds)
+        params.emissions[0][: rt.EMPTY, :, 0] *= 0.1
+        rt.floor_arrival(params)
+        steps = _steps([[0] * 4, [0] * 4], [0] * 4, known=[[1] * 4, [1, 0, 1, 0]])
+        steps.night[2:] = 1
+        levels = rt.clear_levels(params, steps, [False, False], rt.GROUP_OTHER)
+        expected = [
+            rt.clear_level(params, [False, dead], rt.GROUP_OTHER, night=night)
+            for night in (False, True)
+            for dead in (False, True)
+        ]
+        assert levels.tolist() == pytest.approx(expected)
+        assert expected[0] < expected[1]
+
+    def test_the_live_level_follows_the_sleep_window(self) -> None:
+        room = Room(rt.GROUP_SLEEPING)
+        room.tracker.state.params = self._dull(rt.GROUP_SLEEPING, 0.2)
+        # Values that would raise the level at night too, but for the window.
+        rt.floor_arrival(room.tracker.state.params)
+        room.step(night=False)
+        assert room.tracker.clear_level > ROOM_TRACKER_CLEAR_DEFAULT
+        room.step(night=True)
+        assert room.tracker.clear_level == ROOM_TRACKER_CLEAR_DEFAULT
+
+    def test_a_learned_level_wins(self) -> None:
+        tracker = self._leave(rt.GROUP_SLEEPING, 0.2).tracker
+        tracker.state.learned_clear = 0.01
+        assert tracker.clear_level == 0.01
+
+    def test_the_stuck_on_check_clears_at_the_same_level(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Settled just above 3%: stuck on by the default, clear by its own.
+        dull = self._dull(rt.GROUP_SLEEPING, 0.2)
+        rt.floor_arrival(dull)
+        monkeypatch.setattr(
+            rt,
+            "fit",
+            lambda _start, steps, *_, **__: (dull, np.zeros((steps.length, 4))),
+        )
+        job = TestTracker._week_job()  # noqa: SLF001
+        job.group = rt.GROUP_SLEEPING
+        result = rt.run_adapt(job, None, None)
+        assert result.empty_agreement == 1.0
+        assert result.engaged is True
