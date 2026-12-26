@@ -134,11 +134,11 @@ AreaOccupancyCoordinator (global singleton)
 - Result: A probability (1-99%) that updates continuously
 
 **Where Learning Is Kept**: hourly totals in Home Assistant's long-term statistics, live state and results in JSON Stores (see `docs/docs/technical/learning-storage.md`). The old SQLite database (`area_occupancy.db`) went in 2027.1.1 (#721): nothing reads it, and only removing the integration deletes it.
-- `data/occupancy_statistics.py`, `data/prior_statistics.py`: occupied and observed time per hour, and the priors computed from them
-- `data/likelihood_statistics.py`, `data/sensor_statistics.py`: each sensor's hourly sums, and the likelihoods computed from them
-- `data/statistics_store.py`: reading and writing the recorder's statistics
-- `data/learned_state.py`: the Store that restores priors, likelihoods, decay and evidence at startup
-- `recorder_seed.py`: seeds a new area or sensor from the recorder's history
+- `learning/occupancy_statistics.py`, `learning/prior_statistics.py`: occupied and observed time per hour, and the priors computed from them
+- `learning/likelihood_statistics.py`, `learning/sensor_statistics.py`: each sensor's hourly sums, and the likelihoods computed from them
+- `learning/statistics_store.py`: reading and writing the recorder's statistics
+- `learning/learned_state.py`: the Store that restores priors, likelihoods, decay and evidence at startup
+- `learning/recorder_seed.py`: seeds a new area or sensor from the recorder's history
 
 **Analysis Pipeline**: Every hour, `run_full_analysis()` runs 10 steps in order. A step that fails is logged and the rest still run:
 1. Sensor health check → per-entity anomalies raised as HA repair issues
@@ -157,13 +157,13 @@ AreaOccupancyCoordinator (global singleton)
 - `coordinator.py`: Main coordinator managing lifecycle, timers, and multi-area orchestration
 - `area/area.py`: Per-area logic, encapsulates configuration, entities, priors, and calculations
 - `data/entity.py`: Entity tracking, state management, evidence detection (380+ lines)
-- `data/analysis.py`: Orchestrates the full analysis pipeline
-- `data/prior.py`: Prior probability calculations from historical patterns
+- `learning/analysis.py`: Orchestrates the full analysis pipeline
+- `learning/prior.py`: Prior probability calculations from historical patterns
 - `data/config.py`: Configuration management for both integration-level and area-level settings
 - `data/decay.py`: Time-based probability decay implementation
 - `data/purpose.py`: Room purpose definitions (social, work, sleep, etc.) with default decay settings
-- `data/adjacency.py` + `data/trajectory.py` + `data/transition_shadow.py`: Adjacent-areas transition learning — Bayesian boost and decay modifier from learned room-to-room movement
-- `recorder_seed.py`, `data/prior_statistics.py`, `data/sensor_statistics.py`: What is learned and where it is kept
+- `learning/adjacency.py` + `learning/trajectory.py` + `learning/transitions.py`: Adjacent-areas transition learning — Bayesian boost and decay modifier from learned room-to-room movement
+- `learning/recorder_seed.py`, `learning/prior_statistics.py`, `learning/sensor_statistics.py`: What is learned and where it is kept
 - `utils.py`: Sigmoid/logit-space probability calculations, state mapping utilities
 
 ### Configuration Flow
@@ -324,7 +324,7 @@ Pre-commit runs ruff formatting and linting automatically. If it fails:
 ### Modifying Probability Calculation
 
 1. Core calculation is a sigmoid/logit-space model in `utils.py::sigmoid_probability()`, combined via `presence_probability()`, `environmental_confidence()`, and `combined_probability()`; entrypoint is `Area._base_probability()` in `area/area.py`
-2. Prior calculation in `data/prior.py`
+2. Prior calculation in `learning/prior.py`
 3. Decay implementation in `data/decay.py`
 4. Evidence detection in `data/entity.py::Entity.has_new_evidence()`
 5. Update tests in `tests/test_utils.py` or similar

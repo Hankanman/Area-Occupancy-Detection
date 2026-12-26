@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from custom_components.area_occupancy.data.prompts import (
+from custom_components.area_occupancy.activity.prompts import (
     MAX_PROMPTS,
     pick_prompts,
     prompt_worth,

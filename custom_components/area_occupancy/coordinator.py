@@ -84,11 +84,7 @@ from .const import (
     TRANSITION_SHADOW_STORE_KEY_PREFIX,
     TRANSITION_SHADOW_STORE_VERSION,
 )
-from .data.adjacency import AdjacencySnapshot, Trajectory
-from .data.analysis import run_full_analysis
-from .data.away import AwayPrior, AwayPriorState, Home, HouseholdAway, anyone_home
 from .data.config import IntegrationConfig
-from .data.door_hold import DOOR_HOLD_CONFIRMING_TYPES, DoorHold, DoorHoldState
 from .data.entity import Entity, entity_signature
 from .data.entity_type import (
     BINARY_INPUT_TYPES,
@@ -98,16 +94,22 @@ from .data.entity_type import (
     PRESENCE_INPUT_TYPES,
     InputType,
 )
-from .data.fusion import FusionLearner, FusionState, FusionTick
-from .data.ground_truth import LabelerState, LiveLabeler, holds_like_presence
-from .data.health import SensorHealthRepairs
-from .data.house_context import HOUSE_STATISTICS_KEY, HouseContext
-from .data.learned_state import LearnedState, correlation_strength
-from .data.likelihood_statistics import SensorHours, rekey
 from .data.media_support import MediaSupport, PlayerLook, WayIn
-from .data.metrics import AccuracyMetrics, AccuracyTally, TickSample
-from .data.occupancy_statistics import HourlyTotals, HourTotals
-from .data.prior_statistics import (
+from .data.purpose import AreaPurpose
+from .data.sensor_kind import has_fixed_tail, sensor_kind, with_behaviour
+from .health.monitor import SensorHealthRepairs
+from .learning.adjacency import AdjacencySnapshot, Trajectory
+from .learning.analysis import run_full_analysis
+from .learning.away import AwayPrior, AwayPriorState, Home, HouseholdAway, anyone_home
+from .learning.fusion import FusionLearner, FusionState, FusionTick
+from .learning.ground_truth import LabelerState, LiveLabeler, holds_like_presence
+from .learning.house_context import HOUSE_STATISTICS_KEY, HouseContext
+from .learning.learned_state import LearnedState, correlation_strength
+from .learning.likelihood_statistics import SensorHours, rekey
+from .learning.metrics import AccuracyMetrics, AccuracyTally, TickSample
+from .learning.occupancy_statistics import HourlyTotals, HourTotals
+from .learning.old_database import delete_files, old_database_path, seed_copy_files
+from .learning.prior_statistics import (
     KEYED_BY_STATISTICS_KEY,
     KEYED_MARKER,
     ZONE_STORE_KEY_PREFIX,
@@ -115,9 +117,20 @@ from .data.prior_statistics import (
     keyed_store_data,
     zone_statistics_key,
 )
-from .data.purpose import AreaPurpose
-from .data.removal import async_statistic_ids, async_sweep_removed
-from .data.room_tracker import (
+from .learning.recorder_seed import RecorderSeed, async_clear_times
+from .learning.removal import async_statistic_ids, async_sweep_removed
+from .learning.sensor_statistics import (
+    LearnableSensors,
+    SensorStatistics,
+    learnable_sensors,
+)
+from .learning.statistics_store import one_wait
+from .learning.trajectory import TrajectoryTracker
+from .learning.transitions import UNCONFIGURED, TransitionShadow, TransitionShadowState
+from .time_utils import to_local
+from .tracker.backfill import RoomInputs, RoomMedia, Series, replay
+from .tracker.door_hold import DOOR_HOLD_CONFIRMING_TYPES, DoorHold, DoorHoldState
+from .tracker.room_tracker import (
     GROUP_BATHROOM,
     GROUP_OTHER,
     GROUP_PASSAGEWAY,
@@ -132,23 +145,6 @@ from .data.room_tracker import (
     is_night,
     run_adapt,
 )
-from .data.room_tracker_backfill import RoomInputs, RoomMedia, Series, replay
-from .data.sensor_kind import has_fixed_tail, sensor_kind, with_behaviour
-from .data.sensor_statistics import (
-    LearnableSensors,
-    SensorStatistics,
-    learnable_sensors,
-)
-from .data.statistics_store import one_wait
-from .data.trajectory import TrajectoryTracker
-from .data.transition_shadow import (
-    UNCONFIGURED,
-    TransitionShadow,
-    TransitionShadowState,
-)
-from .old_database import delete_files, old_database_path, seed_copy_files
-from .recorder_seed import RecorderSeed, async_clear_times
-from .time_utils import to_local
 from .utils import evidence_value, format_area_names, fusion_logit, logit, sigmoid
 
 _LOGGER = logging.getLogger(__name__)
@@ -491,7 +487,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             f"{GROUND_TRUTH_STORE_KEY_PREFIX}.{self.entry_id}",
         )
         # The room tracker (#743): each area's "is anyone still here?" in
-        # place of its decay, once engaged (data/room_tracker.py).
+        # place of its decay, once engaged (tracker/room_tracker.py).
         self._room_trackers: dict[str, RoomTracker] = {}
         self._room_tracker_store: Store[dict[str, dict[str, Any]]] = Store(
             hass,

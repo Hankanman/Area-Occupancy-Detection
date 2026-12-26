@@ -23,8 +23,9 @@ from ..const import (
     TIME_PRIOR_MAX_BOUND,
     TIME_PRIOR_MIN_BOUND,
 )
+from ..data.entity import entity_signature
+from ..data.types import ZonePriors
 from ..time_utils import ensure_utc_datetime, to_local, to_utc
-from .entity import entity_signature
 from .intervals import (
     intersect_intervals,
     merge_overlapping_intervals,
@@ -33,7 +34,6 @@ from .intervals import (
 from .likelihood_statistics import CORRELATION_FAILURE_ERRORS
 from .prior import DEFAULT_SLOT_MINUTES, Prior
 from .sensor_statistics import get_correlatable_entities_by_area
-from .types import ZonePriors
 
 if TYPE_CHECKING:
     from ..area.area import Area
@@ -129,7 +129,7 @@ async def run_full_analysis(
 
     async def _learn_activities() -> None:
         # Lazy: recorder history is only needed here.
-        from .activity_learning import async_fit_area  # noqa: PLC0415
+        from ..activity.learning import async_fit_area  # noqa: PLC0415
 
         for area in coordinator.areas.values():
             area.activity_model = await async_fit_area(coordinator.hass, area)

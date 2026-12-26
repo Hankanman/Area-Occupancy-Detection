@@ -50,7 +50,7 @@ from .const import (
     DOMAIN,
 )
 from .data.entity_type import InputType
-from .data.fusion import blend_weight
+from .learning.fusion import blend_weight
 from .utils import combined_probability, environmental_confidence, presence_probability
 
 if TYPE_CHECKING:

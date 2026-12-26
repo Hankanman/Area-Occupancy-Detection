@@ -21,7 +21,6 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from ..const import DOMAIN
-from ..data.room_tracker import KIND_PRESENCE
 from ..data.sensor_kind import sensor_kind
 from ..floor_plan.device_kind import (
     ENVIRONMENT_CLASSES,
@@ -32,6 +31,7 @@ from ..floor_plan.device_kind import (
 )
 from ..floor_plan.links import dicts
 from ..floor_plan.placements import number, room_at, text
+from ..tracker.room_tracker import KIND_PRESENCE
 
 # The binary sensors data.sensor_kind tells a PIR from a presence sensor by.
 _SENSING: Final = frozenset({"motion", "occupancy", "presence"})

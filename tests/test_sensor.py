@@ -1576,7 +1576,7 @@ class TestAccuracySensor:
     def _metrics():
         from datetime import UTC, datetime
 
-        from custom_components.area_occupancy.data.metrics import (
+        from custom_components.area_occupancy.learning.metrics import (
             AccuracyMetrics,
             CalibrationBin,
         )

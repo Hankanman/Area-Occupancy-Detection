@@ -35,7 +35,7 @@ from .house_context import HOUSE_STATISTICS_KEY, house_statistic_ids
 from .prior_statistics import recorder_ready, zone_statistics_keys
 from .sensor_statistics import statistic_ids as sensor_statistic_ids
 from .statistics_store import KINDS, async_recorder_settled, clear_series, statistic_id
-from .transition_shadow import UNCONFIGURED
+from .transitions import UNCONFIGURED
 
 if TYPE_CHECKING:
     from ..coordinator import AreaOccupancyCoordinator

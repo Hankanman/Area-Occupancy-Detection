@@ -34,7 +34,7 @@ from custom_components.area_occupancy.const import (
     SUBENTRY_TYPE_AREA,
     TRANSITION_SHADOW_STORE_KEY_PREFIX,
 )
-from custom_components.area_occupancy.data.learned_state import (
+from custom_components.area_occupancy.learning.learned_state import (
     STORE_KEY_PREFIX as LEARNED_STATE_STORE_KEY_PREFIX,
 )
 

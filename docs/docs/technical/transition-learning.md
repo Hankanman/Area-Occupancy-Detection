@@ -20,12 +20,12 @@ Only chains where every link is a currently-configured adjacent pair are recorde
 
 ## Detection
 
-Transitions are counted as they happen, on every coordinator tick. The coordinator labels each area's ground truth and passes the labels to `TransitionShadow.observe` (`data/transition_shadow.py`), together with the areas' configured neighbours (`AreaOccupancyCoordinator.adjacency_index()`). An area's label going on is a start, and going off an end:
+Transitions are counted as they happen, on every coordinator tick. The coordinator labels each area's ground truth and passes the labels to `TransitionShadow.observe` (`learning/transitions.py`), together with the areas' configured neighbours (`AreaOccupancyCoordinator.adjacency_index()`). An area's label going on is a start, and going off an end:
 
 - A 1-hop transition `X → Y` is counted when `Y` starts within **`ADJACENCY_TRANSITION_WINDOW_S` (60s)** of `X` ending, and `Y` is one of `X`'s configured neighbours.
 - A 2-hop transition `W → X → Y` is counted as well when `W` ended no more than **`ADJACENCY_TRAJECTORY_WINDOW_S` (300s)** before `X` did, and `W → X` is itself an adjacent pair.
 
-At the first analysis the counts are seeded, once, by running the same detector over the recorder's history (`recorder_seed.py`). If the live counts already hold more than that, they are kept instead.
+At the first analysis the counts are seeded, once, by running the same detector over the recorder's history (`learning/recorder_seed.py`). If the live counts already hold more than that, they are kept instead.
 
 ### Hour-of-week bucketing
 
@@ -43,7 +43,7 @@ With the default half-life of **30 days**, a count roughly halves every month it
 
 ## Lookup: six-level smoothing fallback
 
-`AdjacencySnapshot.lookup()` in `data/adjacency.py` answers `P(to_area | from_area, mid_area, hour_of_week)`. Sparse data is the norm — most chain/hour combinations won't have enough observations to trust — so the lookup progressively widens its scope until a level has enough total observations, walking through:
+`AdjacencySnapshot.lookup()` in `learning/adjacency.py` answers `P(to_area | from_area, mid_area, hour_of_week)`. Sparse data is the norm — most chain/hour combinations won't have enough observations to trust — so the lookup progressively widens its scope until a level has enough total observations, walking through:
 
 | Level | Scope | Threshold constant | Value |
 |---|---|---|---|
@@ -64,7 +64,7 @@ The lookup reads a snapshot of the counts in memory. The coordinator rebuilds it
 
 Until 2026.12.1 two consumers read that lookup every tick: an adjacency **boost** that nudged the area just entered, and a **decay modifier** that slowed a room's decay while its usual exits stayed quiet, both with hand-picked gains. [House context](../features/adjacent-areas.md) (#690) replaced them: each room learns, from its own history, how much a neighbour occupied under a minute, 1–3, 3–10 or over 10 minutes ago shifts its prior, alongside whether anyone is home and how many other rooms are occupied.
 
-Transitions are still learned, for the learners that read the household's moves (sojourn, prediction). A shared `TrajectoryTracker` (`data/trajectory.py`) keeps a rolling deque of recent departures household-wide and hands back a `Trajectory(prev_area, prev_prev_area, hour_of_week, prev_end_time)` for any target area.
+Transitions are still learned, for the learners that read the household's moves (sojourn, prediction). A shared `TrajectoryTracker` (`learning/trajectory.py`) keeps a rolling deque of recent departures household-wide and hands back a `Trajectory(prev_area, prev_prev_area, hour_of_week, prev_end_time)` for any target area.
 
 A departure is an area's ground-truth sensors (motion, media, sleep) going quiet: the same event transitions are learned from. The coordinator records departures at the start of each `update()`. An area's probability dropping below its threshold is **not** a departure. That happens minutes after the sensors go quiet, as the decay tail runs out, and treating it as one made every fading area in an empty house look like someone moving on to its neighbours. An area that ends again while it is already the newest entry refreshes that entry's time, as the detector does.
 

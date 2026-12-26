@@ -9,9 +9,6 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
-from custom_components.area_occupancy.data import room_tracker as rt
-from custom_components.area_occupancy.data.ground_truth import LabelerState, LiveLabeler
-from custom_components.area_occupancy.data.room_tracker import KIND_PIR, KIND_PRESENCE
 from custom_components.area_occupancy.data.sensor_kind import (
     SensorFacts,
     classify,
@@ -21,6 +18,15 @@ from custom_components.area_occupancy.data.sensor_kind import (
     with_behaviour,
 )
 from custom_components.area_occupancy.data.sensor_models import SENSOR_MODELS
+from custom_components.area_occupancy.learning.ground_truth import (
+    LabelerState,
+    LiveLabeler,
+)
+from custom_components.area_occupancy.tracker import room_tracker as rt
+from custom_components.area_occupancy.tracker.room_tracker import (
+    KIND_PIR,
+    KIND_PRESENCE,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.entity import entity_sources

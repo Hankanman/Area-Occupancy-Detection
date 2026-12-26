@@ -10,11 +10,11 @@ import random
 import pytest
 
 from custom_components.area_occupancy.data.entity_type import CorrelationType
-from custom_components.area_occupancy.data.intervals import (
+from custom_components.area_occupancy.learning.intervals import (
     merge_with_tolerance,
     subtract_intervals,
 )
-from custom_components.area_occupancy.data.likelihood_statistics import (
+from custom_components.area_occupancy.learning.likelihood_statistics import (
     BinaryHour,
     NumericHour,
     SensorHourAccumulator,
@@ -23,7 +23,7 @@ from custom_components.area_occupancy.data.likelihood_statistics import (
     watched_seconds,
     window_totals,
 )
-from custom_components.area_occupancy.data.occupancy_statistics import (
+from custom_components.area_occupancy.learning.occupancy_statistics import (
     hour_start,
     seconds_per_hour,
     utc,

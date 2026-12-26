@@ -1,6 +1,6 @@
 ---
 name: aod-architecture-and-config
-description: Use when you need to understand WHY Area Occupancy Detection is built the way it is before changing coordinator.py, area/area.py, utils.py, data/analysis.py, data/decay.py, data/entity.py, or where learning is kept — the single-coordinator-many-areas design, the exact probability pipeline order, the three timers, the recorder/executor rules, or the list of invariants a change must not violate. Load this before any PR that touches Bayesian math, timers, Stores, or entity evidence, and whenever asked "why does this work this way" or "is it safe to change X". Also use when adding, renaming, removing, or debugging any CONF_* / DEFAULT_* configuration key, config_flow.py schema, strings.json/translations entry, migrations.py version bump, or sensor default in Area Occupancy Detection; when a user reports a setting "not sticking", reverting, or silently overwritten (e.g. decay half-life, threshold, sensor precision); or when deciding whether a change needs a CONF_VERSION bump. Covers the full CONF_* catalog with defaults/ranges/stability, the decay half-life 0-sentinel, the #440 normalisation rule, and the add-a-new-option checklist.
+description: Use when you need to understand WHY Area Occupancy Detection is built the way it is before changing coordinator.py, area/area.py, utils.py, learning/analysis.py, data/decay.py, data/entity.py, or where learning is kept — the single-coordinator-many-areas design, the exact probability pipeline order, the three timers, the recorder/executor rules, or the list of invariants a change must not violate. Load this before any PR that touches Bayesian math, timers, Stores, or entity evidence, and whenever asked "why does this work this way" or "is it safe to change X". Also use when adding, renaming, removing, or debugging any CONF_* / DEFAULT_* configuration key, config_flow.py schema, strings.json/translations entry, migrations.py version bump, or sensor default in Area Occupancy Detection; when a user reports a setting "not sticking", reverting, or silently overwritten (e.g. decay half-life, threshold, sensor precision); or when deciding whether a change needs a CONF_VERSION bump. Covers the full CONF_* catalog with defaults/ranges/stability, the decay half-life 0-sentinel, the #440 normalisation rule, and the add-a-new-option checklist.
 ---
 
 # AOD Architecture and Config
@@ -82,7 +82,7 @@ Analysis timer retry-on-failure backoff is **15 minutes**, not the normal hourly
 
 ### The hourly analysis pipeline — exact order (10 steps)
 
-`data/analysis.py::run_full_analysis()`, `total_steps = 9`:
+`learning/analysis.py::run_full_analysis()`, `total_steps = 9`:
 
 | # | Step name (as logged) | What it does |
 |---|---|---|
@@ -117,13 +117,13 @@ Each step is wrapped by an internal `_run_step()` helper that times it independe
 
 | Module | Responsibility |
 |---|---|
-| `data/statistics_store.py` | Read and write HA long-term statistics |
-| `data/occupancy_statistics.py`, `data/prior_statistics.py` | Occupied and observed time per hour; priors from them |
-| `data/likelihood_statistics.py`, `data/sensor_statistics.py` | Each sensor's hourly sums; likelihoods from them |
-| `data/transition_shadow.py`, `data/adjacency.py` | Live transition counts, and the lookup snapshot |
-| `data/learned_state.py` | The Store that restores priors, likelihoods, decay and evidence at startup |
-| `recorder_seed.py` | Seeds a new series from the recorder's history |
-| `old_database.py` | The paths of the pre-2026.12 `area_occupancy.db`: never read, deleted only with the last config entry |
+| `learning/statistics_store.py` | Read and write HA long-term statistics |
+| `learning/occupancy_statistics.py`, `learning/prior_statistics.py` | Occupied and observed time per hour; priors from them |
+| `learning/likelihood_statistics.py`, `learning/sensor_statistics.py` | Each sensor's hourly sums; likelihoods from them |
+| `learning/transitions.py`, `learning/adjacency.py` | Live transition counts, and the lookup snapshot |
+| `learning/learned_state.py` | The Store that restores priors, likelihoods, decay and evidence at startup |
+| `learning/recorder_seed.py` | Seeds a new series from the recorder's history |
+| `learning/old_database.py` | The paths of the pre-2026.12 `area_occupancy.db`: never read, deleted only with the last config entry |
 
 Read `docs/docs/technical/learning-storage.md` before changing any of these.
 
@@ -137,13 +137,13 @@ Read `docs/docs/technical/learning-storage.md` before changing any of these.
 |---|---|
 | Probability and prior always clamped to `[0.01, 0.99]` | `utils.py::clamp_probability`; `const.py: MIN_PROBABILITY, MAX_PROBABILITY, MIN_PRIOR, MAX_PRIOR` |
 | Time-priors bucketed tighter: `[0.03, 0.9]` | `const.py: TIME_PRIOR_MIN_BOUND, TIME_PRIOR_MAX_BOUND` |
-| UTC stored; local wall-clock used for the 168 (day-of-week × hour) time-prior buckets, DST-safe by keeping UTC half-hours and deriving bucket keys from local time | `data/occupancy_statistics.py::priors_from_hours` — this exact bug class (timezone/DST) is one of the two costliest historical failure modes; see `aod-debugging-and-history` |
-| Correlation analysis requires ≥50 samples before it's trusted | `const.py: MIN_CORRELATION_SAMPLES = 50`; used in `data/likelihood_statistics.py` (sample-count gate, confidence discount) and `data/learned_state.py` (re-check on restore) |
-| A configured/purpose prior floor can never by itself push probability above the occupancy threshold | `data/prior.py`; floor capped at `max(MIN_PRIOR, threshold - 0.01)` — fix for issue #435, don't regress it |
+| UTC stored; local wall-clock used for the 168 (day-of-week × hour) time-prior buckets, DST-safe by keeping UTC half-hours and deriving bucket keys from local time | `learning/occupancy_statistics.py::priors_from_hours` — this exact bug class (timezone/DST) is one of the two costliest historical failure modes; see `aod-debugging-and-history` |
+| Correlation analysis requires ≥50 samples before it's trusted | `const.py: MIN_CORRELATION_SAMPLES = 50`; used in `learning/likelihood_statistics.py` (sample-count gate, confidence discount) and `learning/learned_state.py` (re-check on restore) |
+| A configured/purpose prior floor can never by itself push probability above the occupancy threshold | `learning/prior.py`; floor capped at `max(MIN_PRIOR, threshold - 0.01)` — fix for issue #435, don't regress it |
 | Purpose half-life matching only compares against the **selected** purpose's own default, never "any purpose whose default happens to match" | `data/purpose.py::Purpose.is_purpose_half_life` — fix for issue #439/#440; the same bug class recurred for Bedroom/SLEEPING (#481, fixed in PR #493, merged 2026-07-06: `data/decay.py::_resolve_purpose_half_life()` now guards `_base_half_life != purpose.half_life → return base` before applying the adjacency modifier) |
 | Decay-modifier is clamped to `≥1.0` — adjacency silence can only *slow* decay, never speed it up (merged PR #454, 2026-07-06) | `data/decay.py::set_modifier_factor` — `max(1.0, float(factor))`, current on `main` |
 | Adjacency math reads the *previous* tick's lagged probability snapshot, never the in-flight recompute, to avoid a same-tick feedback loop between neighbouring areas (merged PR #454, 2026-07-06) | `coordinator.py::_lagged_probabilities` — current on `main`; verify with `grep -n lagged custom_components/area_occupancy/coordinator.py` |
-| The adjacency boost only ever raises a probability, needs learned data, and applies only to the area whose own presence sensor turned on within 60 s of a departure. Departures are motion/media/sleep sensors going quiet, never threshold crossings, so no boost can cause the next departure (#565 — before it, decay spiked in empty houses) | `data/adjacency.py::compute_adjacency_boost` (`max(0.0, …)`, early return at `LEVEL_STATIC_DEFAULT`); `coordinator.py::_ground_truth_present` / `_arrived_after`; `tests/test_coordinator_adjacency.py::TestHouse` |
+| The adjacency boost only ever raises a probability, needs learned data, and applies only to the area whose own presence sensor turned on within 60 s of a departure. Departures are motion/media/sleep sensors going quiet, never threshold crossings, so no boost can cause the next departure (#565 — before it, decay spiked in empty houses) | `learning/adjacency.py::compute_adjacency_boost` (`max(0.0, …)`, early return at `LEVEL_STATIC_DEFAULT`); `coordinator.py::_ground_truth_present` / `_arrived_after`; `tests/test_coordinator_adjacency.py::TestHouse` |
 | A decay-modifier change alters the decay rate from then on, never the decay already made (#565) | `data/decay.py::set_modifier_factor` moves `decay_start` while decaying; `tests/test_data_decay.py::TestDecayModifierFactor` |
 
 ## Purpose system as the config-surface strategy
@@ -175,7 +175,7 @@ Re-verification commands, by volatile fact:
 | Single state listener | `grep -n "_area_state_listeners\[.\"_all\"" custom_components/area_occupancy/coordinator.py` |
 | Probability pipeline order | `sed -n '1,300p' custom_components/area_occupancy/area/area.py` on `main` |
 | `occupied()` uses raw float | `grep -n "def occupied" -A3 custom_components/area_occupancy/area/area.py` |
-| Analysis pipeline steps | `grep -n "total_steps\|_run_step(" custom_components/area_occupancy/data/analysis.py` |
+| Analysis pipeline steps | `grep -n "total_steps\|_run_step(" custom_components/area_occupancy/learning/analysis.py` |
 | Timer intervals | `grep -n "DECAY_INTERVAL\|ANALYSIS_INTERVAL\|SAVE_INTERVAL" custom_components/area_occupancy/const.py` |
 | Analysis retry backoff | `grep -n "minutes=15" custom_components/area_occupancy/coordinator.py` |
 | DOOR active_states gotcha | `grep -n "InputType.DOOR" -A6 custom_components/area_occupancy/data/entity_type.py` |
@@ -258,7 +258,7 @@ Motion is the **only** InputType with a user-configurable `prob_given_true`/`pro
 
 `MIN_PRIOR`/`MAX_PRIOR`/`MIN_PROBABILITY`/`MAX_PROBABILITY` = 0.01/0.99 (const.py:173-176) are the hard safety clamp everywhere in the Bayesian pipeline — see `aod-math-reference` for how `clamp_probability()` uses them. `TIME_PRIOR_MIN_BOUND`/`MAX_BOUND` = 0.03/0.9 (const.py:186-187) are a separate, tighter bound applied only to time-of-day priors.
 
-Prior floor mechanism (issue #435, fixed): `Prior.value` (`data/prior.py:78-140`) applies `area.purpose.min_prior` and `config.min_prior_override` as floors, but both are capped at `floor_cap = max(MIN_PRIOR, config.threshold - PRIOR_FLOOR_THRESHOLD_MARGIN)`. A configured/purpose floor alone can never push a stale, no-evidence area's prior up to or above its own occupancy threshold — only a genuinely learned prior can cross the threshold.
+Prior floor mechanism (issue #435, fixed): `Prior.value` (`learning/prior.py:78-140`) applies `area.purpose.min_prior` and `config.min_prior_override` as floors, but both are capped at `floor_cap = max(MIN_PRIOR, config.threshold - PRIOR_FLOOR_THRESHOLD_MARGIN)`. A configured/purpose floor alone can never push a stale, no-evidence area's prior up to or above its own occupancy threshold — only a genuinely learned prior can cross the threshold.
 
 ### Decay
 
@@ -293,7 +293,7 @@ Purpose drives the decay half-life default (45s Passageway → 1200s Sleeping) a
 |---|---|---|---|
 | `CONF_HEALTH_ENABLED` | `DEFAULT_HEALTH_ENABLED`=True | `IntegrationConfig` (global, not per-area) | production (landed PR #472) |
 
-When False, `data/analysis.py` short-circuits both sensor-health and pipeline-health checks and calls `area.health_monitor.clear_all_issues()`, but leaves the in-memory `_unavailable_since` clock intact so re-enabling doesn't instantly trip every currently-unavailable sensor.
+When False, `learning/analysis.py` short-circuits both sensor-health and pipeline-health checks and calls `area.health_monitor.clear_all_issues()`, but leaves the in-memory `_unavailable_since` clock intact so re-enabling doesn't instantly trip every currently-unavailable sensor.
 
 ### Adjacency (config keys) — still experimental pending real-home validation
 

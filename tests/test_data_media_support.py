@@ -17,7 +17,6 @@ from custom_components.area_occupancy.coordinator import (
     _doors_open,
     _raw_activity,
 )
-from custom_components.area_occupancy.data import room_tracker as rt
 from custom_components.area_occupancy.data.decay import Decay
 from custom_components.area_occupancy.data.entity import Entity
 from custom_components.area_occupancy.data.entity_type import EntityType, InputType
@@ -29,7 +28,8 @@ from custom_components.area_occupancy.data.media_support import (
     PlayerLook,
     WayIn,
 )
-from custom_components.area_occupancy.data.room_tracker_backfill import (
+from custom_components.area_occupancy.tracker import room_tracker as rt
+from custom_components.area_occupancy.tracker.backfill import (
     RoomInputs,
     RoomMedia,
     Series,

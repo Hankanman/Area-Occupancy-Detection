@@ -15,7 +15,7 @@ from pytest_homeassistant.common import async_fire_time_changed
 from custom_components.area_occupancy.area import Area
 from custom_components.area_occupancy.const import CONF_SENSOR_PRECISION, DOMAIN
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
-from custom_components.area_occupancy.data.forecast_hours import (
+from custom_components.area_occupancy.learning.forecast_hours import (
     hourly_forecast,
     next_hour,
 )

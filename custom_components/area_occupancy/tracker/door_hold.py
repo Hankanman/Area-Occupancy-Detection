@@ -46,10 +46,10 @@ import math
 from typing import Any, cast
 
 from ..const import DEFAULT_WASP_MAX_DURATION, GROUND_TRUTH_ACTIVE_FLOOR
+from ..data.entity_type import InputType
+from ..learning.intervals import is_active_state, is_valid_state
 from ..time_utils import ensure_utc_datetime
 from ..utils import clamp_probability, logit
-from .entity_type import InputType
-from .intervals import is_active_state, is_valid_state
 
 # Input types that, while active, say more about someone being in the room
 # right now than a PIR that has gone quiet: they can confirm a hold on their

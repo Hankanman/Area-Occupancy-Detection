@@ -23,15 +23,15 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from ..const import DOMAIN, MIN_CORRELATION_SAMPLES
+from ..data.entity_type import InputType
+from ..data.types import GaussianParams
 from ..time_utils import to_utc
-from .entity_type import InputType
-from .types import GaussianParams
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
 
     from ..area.area import Area
-    from .entity import Entity
+    from ..data.entity import Entity
     from .prior import Prior
 
 _LOGGER = logging.getLogger(__name__)

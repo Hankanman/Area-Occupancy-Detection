@@ -1,4 +1,4 @@
-"""Tests for the read-side forecast helpers (data/forecast.py)."""
+"""Tests for the read-side forecast helpers (learning/forecast.py)."""
 
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -13,11 +13,12 @@ from custom_components.area_occupancy.const import (
     TIME_PRIOR_MIN_BOUND,
 )
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
-from custom_components.area_occupancy.data.analysis import (
+from custom_components.area_occupancy.data.types import ZonePriors
+from custom_components.area_occupancy.learning.analysis import (
     compute_slot_priors,
     compute_zone_priors,
 )
-from custom_components.area_occupancy.data.forecast import (
+from custom_components.area_occupancy.learning.forecast import (
     build_aggregate_time_priors,
     build_area_time_priors,
     conditioned_forecast,
@@ -26,11 +27,10 @@ from custom_components.area_occupancy.data.forecast import (
     shrink_slot_prior,
     slots_ahead_of,
 )
-from custom_components.area_occupancy.data.prior import (
+from custom_components.area_occupancy.learning.prior import (
     DEFAULT_SLOT_MINUTES,
     PRIOR_FACTOR,
 )
-from custom_components.area_occupancy.data.types import ZonePriors
 from custom_components.area_occupancy.time_utils import to_local
 from custom_components.area_occupancy.utils import combine_priors
 

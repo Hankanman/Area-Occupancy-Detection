@@ -18,8 +18,8 @@ from custom_components.area_occupancy.const import (
     TIME_PRIOR_MIN_BOUND,
 )
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
-from custom_components.area_occupancy.data.prior import PRIOR_FACTOR, Prior
 from custom_components.area_occupancy.data.purpose import AreaPurpose, Purpose
+from custom_components.area_occupancy.learning.prior import PRIOR_FACTOR, Prior
 from custom_components.area_occupancy.utils import combine_priors
 from homeassistant.util import dt as dt_util
 
@@ -158,7 +158,7 @@ def test_value_property_with_time_prior_combination(
     prior._cached_time_priors = {slot_key: time_prior_value}
 
     with patch(
-        "custom_components.area_occupancy.data.prior.combine_priors",
+        "custom_components.area_occupancy.learning.prior.combine_priors",
         return_value=combined_prior,
     ) as mock_combine:
         result = prior.value
@@ -266,14 +266,14 @@ def test_value_property_complex_clamping(
     if clamp_return_value is not None:
         patches.append(
             patch(
-                "custom_components.area_occupancy.data.prior.clamp_probability",
+                "custom_components.area_occupancy.learning.prior.clamp_probability",
                 return_value=clamp_return_value,
             )
         )
     if combine_return_value is not None:
         patches.append(
             patch(
-                "custom_components.area_occupancy.data.prior.combine_priors",
+                "custom_components.area_occupancy.learning.prior.combine_priors",
                 return_value=combine_return_value,
             )
         )
@@ -377,7 +377,8 @@ def test_set_global_prior(coordinator: AreaOccupancyCoordinator):
     now = dt_util.utcnow()
 
     with patch(
-        "custom_components.area_occupancy.data.prior.dt_util.utcnow", return_value=now
+        "custom_components.area_occupancy.learning.prior.dt_util.utcnow",
+        return_value=now,
     ):
         # Populate the time-prior cache so the assertion below proves
         # set_global_prior keeps it, rather than just confirming it was
@@ -497,7 +498,7 @@ def test_time_prior_property(coordinator: AreaOccupancyCoordinator):
         other_dt = datetime(2024, 1, 1 + other_day, other_slot, 0, 0, tzinfo=UTC)
         prior._cached_time_priors = {k: v[0] for k, v in test_cache.items()}
         with patch(
-            "custom_components.area_occupancy.data.prior.dt_util.utcnow",
+            "custom_components.area_occupancy.learning.prior.dt_util.utcnow",
             return_value=other_dt,
         ):
             result3 = prior.time_prior
@@ -508,7 +509,7 @@ def test_time_prior_property(coordinator: AreaOccupancyCoordinator):
         missing_dt = datetime(2024, 1, 1 + missing_day, missing_slot, 0, 0, tzinfo=UTC)
         prior._cached_time_priors = {k: v[0] for k, v in test_cache.items()}
         with patch(
-            "custom_components.area_occupancy.data.prior.dt_util.utcnow",
+            "custom_components.area_occupancy.learning.prior.dt_util.utcnow",
             return_value=missing_dt,
         ):
             assert prior.global_prior is None

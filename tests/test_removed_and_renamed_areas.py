@@ -50,25 +50,23 @@ from custom_components.area_occupancy.const import (
     TAGS_STORE_KEY,
 )
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
-from custom_components.area_occupancy.data import removal
-from custom_components.area_occupancy.data.away import AwayPriorState
-from custom_components.area_occupancy.data.door_hold import DoorHoldState
-from custom_components.area_occupancy.data.fusion import FusionState
-from custom_components.area_occupancy.data.ground_truth import LabelerState
-from custom_components.area_occupancy.data.metrics import AccuracyTally
-from custom_components.area_occupancy.data.occupancy_statistics import utc
-from custom_components.area_occupancy.data.room_tracker import TrackerState
-from custom_components.area_occupancy.data.sensor_statistics import series_for
-from custom_components.area_occupancy.data.statistics_store import (
+from custom_components.area_occupancy.learning import removal
+from custom_components.area_occupancy.learning.away import AwayPriorState
+from custom_components.area_occupancy.learning.fusion import FusionState
+from custom_components.area_occupancy.learning.ground_truth import LabelerState
+from custom_components.area_occupancy.learning.metrics import AccuracyTally
+from custom_components.area_occupancy.learning.occupancy_statistics import utc
+from custom_components.area_occupancy.learning.sensor_statistics import series_for
+from custom_components.area_occupancy.learning.statistics_store import (
     KINDS,
     Series,
     object_id,
     statistic_id,
     write_series,
 )
-from custom_components.area_occupancy.data.transition_shadow import (
-    TransitionShadowState,
-)
+from custom_components.area_occupancy.learning.transitions import TransitionShadowState
+from custom_components.area_occupancy.tracker.door_hold import DoorHoldState
+from custom_components.area_occupancy.tracker.room_tracker import TrackerState
 from homeassistant.components.recorder import Recorder, get_instance
 from homeassistant.components.recorder.statistics import (
     async_add_external_statistics,

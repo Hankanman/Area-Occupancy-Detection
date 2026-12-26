@@ -14,8 +14,8 @@ from custom_components.area_occupancy.const import (
     CONTEXT_PSEUDO_SECONDS,
 )
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
-from custom_components.area_occupancy.data.adjacency import AdjacencySnapshot
-from custom_components.area_occupancy.data.house_context import (
+from custom_components.area_occupancy.learning.adjacency import AdjacencySnapshot
+from custom_components.area_occupancy.learning.house_context import (
     ANYONE_HOME,
     COUNTED,
     PRESENCE_KNOWN,
@@ -27,7 +27,7 @@ from custom_components.area_occupancy.data.house_context import (
     neighbour_bin,
     parse_cell,
 )
-from custom_components.area_occupancy.data.occupancy_statistics import utc
+from custom_components.area_occupancy.learning.occupancy_statistics import utc
 from custom_components.area_occupancy.utils import logit
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util

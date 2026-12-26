@@ -14,32 +14,32 @@ import pytest
 from pytest_homeassistant.components.recorder.common import async_wait_recording_done
 from sqlalchemy.exc import OperationalError
 
-from custom_components.area_occupancy.data import statistics_store as store
-from custom_components.area_occupancy.data.house_context import (
+from custom_components.area_occupancy.learning import statistics_store as store
+from custom_components.area_occupancy.learning.house_context import (
     COUNTED,
     HouseContext,
     house_series,
     house_statistic_ids,
 )
-from custom_components.area_occupancy.data.likelihood_statistics import (
+from custom_components.area_occupancy.learning.likelihood_statistics import (
     BinaryHour,
     NumericHour,
     SensorHours,
     merge_sensor_hours,
 )
-from custom_components.area_occupancy.data.occupancy_statistics import (
+from custom_components.area_occupancy.learning.occupancy_statistics import (
     HourlyTotals,
     HourTotals,
     hour_start,
     utc,
 )
-from custom_components.area_occupancy.data.prior_statistics import PriorStatistics
-from custom_components.area_occupancy.data.sensor_statistics import (
+from custom_components.area_occupancy.learning.prior_statistics import PriorStatistics
+from custom_components.area_occupancy.learning.sensor_statistics import (
     LearnableSensors,
     SensorStatistics,
     series_for,
 )
-from custom_components.area_occupancy.data.statistics_store import prior_series
+from custom_components.area_occupancy.learning.statistics_store import prior_series
 from homeassistant.components.recorder import Recorder, get_instance, statistics as rs
 from homeassistant.components.recorder.tasks import RecorderTask
 from homeassistant.core import HomeAssistant
@@ -980,7 +980,9 @@ async def test_a_purged_area_stopped_before_its_seed_was_written(
     new = Seed(48, occupied=0.0)
     with (
         patch.object(store, "clear_series"),
-        patch("custom_components.area_occupancy.data.sensor_statistics.clear_series"),
+        patch(
+            "custom_components.area_occupancy.learning.sensor_statistics.clear_series"
+        ),
         patch.object(store, "async_add_external_statistics"),
     ):
         stats.remove("A", "a")
@@ -1155,7 +1157,7 @@ async def test_purged_while_its_statistics_are_read(
         sensors.remove("A", "a", [DOOR, CO2])
         return await real_series(*args)
 
-    module = "custom_components.area_occupancy.data.sensor_statistics"
+    module = "custom_components.area_occupancy.learning.sensor_statistics"
     with (
         patch.object(store, "async_read_hours", hours),
         patch(f"{module}.async_read_series", series),

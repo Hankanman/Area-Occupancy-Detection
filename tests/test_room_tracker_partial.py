@@ -20,7 +20,7 @@ from custom_components.area_occupancy.const import (
     CONF_WHOLE_ROOM_SENSORS,
 )
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
-from custom_components.area_occupancy.data import room_tracker as rt
+from custom_components.area_occupancy.tracker import room_tracker as rt
 
 T0 = datetime(2026, 12, 6, 11, 0, 0, tzinfo=UTC)
 STEP = rt.STEP_SECONDS

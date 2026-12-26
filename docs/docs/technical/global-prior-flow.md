@@ -14,7 +14,7 @@ global_prior = clamp(occupied_seconds / observed_seconds, 0.01, 0.99)
 Both are summed over the last 60 days, the hour in progress included:
 
 - **Occupied**: the area's live ground-truth label
-  (`data/ground_truth.py`) was on. It comes from the motion, media and sleep
+  (`learning/ground_truth.py`) was on. It comes from the motion, media and sleep
   sensors, with the area's motion timeout added to PIR-style motion sensors.
 - **Observed**: a motion sensor was reporting (gaps under
   `OBSERVED_GAP_TOLERANCE_SECONDS`, 600 s, are bridged) or the area was
@@ -53,11 +53,11 @@ sequenceDiagram
 
 | Step | Code |
 | --- | --- |
-| Count each tick into the hour in progress | `data/prior_statistics.py`, `HourAccumulator` in `data/occupancy_statistics.py` |
-| Seed a new area from the recorder's history | `recorder_seed.py` |
-| Compute the prior and the weekly slots | `priors_from_hours()` in `data/occupancy_statistics.py` |
-| Publish them | `Prior.apply_statistics()` in `data/prior.py` |
-| Keep them over a restart | `data/learned_state.py` |
+| Count each tick into the hour in progress | `learning/prior_statistics.py`, `HourAccumulator` in `learning/occupancy_statistics.py` |
+| Seed a new area from the recorder's history | `learning/recorder_seed.py` |
+| Compute the prior and the weekly slots | `priors_from_hours()` in `learning/occupancy_statistics.py` |
+| Publish them | `Prior.apply_statistics()` in `learning/prior.py` |
+| Keep them over a restart | `learning/learned_state.py` |
 
 The analysis runs every hour, and when the `run_analysis` service is called.
 If reading the statistics fails, the area keeps its last prior. See

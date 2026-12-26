@@ -20,6 +20,7 @@ from ..const import (
     SLEEP_PRESENCE_HALF_LIFE,
     get_sensor_type_mapping,
 )
+from ..learning.fusion import blend_weight
 from ..time_utils import to_utc
 from ..utils import map_binary_state_to_semantic
 from .decay import Decay
@@ -30,7 +31,6 @@ from .entity_type import (
     EntityType,
     InputType,
 )
-from .fusion import blend_weight
 from .purpose import AreaPurpose, get_default_decay_half_life
 from .types import GaussianParams
 

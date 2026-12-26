@@ -5,12 +5,12 @@ from datetime import timedelta
 import pytest
 from pytest_homeassistant.components.recorder.common import async_wait_recording_done
 
-from custom_components.area_occupancy.data.occupancy_statistics import (
+from custom_components.area_occupancy.learning.occupancy_statistics import (
     HourlyTotals,
     HourTotals,
     utc,
 )
-from custom_components.area_occupancy.data.statistics_store import (
+from custom_components.area_occupancy.learning.statistics_store import (
     FIRST_OBSERVED,
     FIRST_OCCUPIED,
     OBSERVED,

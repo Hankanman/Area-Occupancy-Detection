@@ -24,18 +24,20 @@ from custom_components.area_occupancy.coordinator import (
     AreaOccupancyCoordinator,
     _ground_truth_present,
 )
-from custom_components.area_occupancy.data.door_hold import DOOR_HOLD_CONFIRMING_TYPES
 from custom_components.area_occupancy.data.entity import entity_signature
 from custom_components.area_occupancy.data.entity_type import (
     DEFAULT_TYPES,
     GROUND_TRUTH_INPUT_TYPES,
     InputType,
 )
-from custom_components.area_occupancy.data.fusion import FusionLearner, FusionState
 from custom_components.area_occupancy.diagnostics import (
     async_get_config_entry_diagnostics,
 )
+from custom_components.area_occupancy.learning.fusion import FusionLearner, FusionState
 from custom_components.area_occupancy.panel.page import overview
+from custom_components.area_occupancy.tracker.door_hold import (
+    DOOR_HOLD_CONFIRMING_TYPES,
+)
 from homeassistant.components.recorder import Recorder, get_instance
 from homeassistant.components.recorder.history import get_significant_states
 from homeassistant.config_entries import ConfigEntryState

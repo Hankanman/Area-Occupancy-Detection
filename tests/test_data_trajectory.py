@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
-from custom_components.area_occupancy.data.adjacency import Trajectory
-from custom_components.area_occupancy.data.trajectory import TrajectoryTracker
+from custom_components.area_occupancy.learning.adjacency import Trajectory
+from custom_components.area_occupancy.learning.trajectory import TrajectoryTracker
 
 
 def _t(seconds: int = 0) -> datetime:

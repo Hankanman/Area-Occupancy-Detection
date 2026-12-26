@@ -13,35 +13,35 @@ import pytest
 
 from custom_components.area_occupancy.const import MAX_PRIOR, MIN_CORRELATION_SAMPLES
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
-from custom_components.area_occupancy.data import statistics_store
-from custom_components.area_occupancy.data.analysis import compute_zone_priors
-from custom_components.area_occupancy.data.door_hold import DoorHold, DoorHoldState
 from custom_components.area_occupancy.data.entity import entity_signature
 from custom_components.area_occupancy.data.entity_type import InputType
-from custom_components.area_occupancy.data.fusion import (
+from custom_components.area_occupancy.learning import statistics_store
+from custom_components.area_occupancy.learning.analysis import compute_zone_priors
+from custom_components.area_occupancy.learning.fusion import (
     FusionLearner,
     FusionState,
     FusionTick,
 )
-from custom_components.area_occupancy.data.learned_state import (
+from custom_components.area_occupancy.learning.learned_state import (
     LearnedState,
     correlation_strength,
     entity_snapshot,
     restore_entity,
 )
-from custom_components.area_occupancy.data.occupancy_statistics import (
+from custom_components.area_occupancy.learning.occupancy_statistics import (
     HourAccumulator,
     HourTotals,
     priors_from_hours,
     utc,
 )
-from custom_components.area_occupancy.data.prior_statistics import (
+from custom_components.area_occupancy.learning.prior_statistics import (
     zone_statistics_key,
     zone_statistics_keys,
 )
-from custom_components.area_occupancy.data.statistics_store import object_id
-from custom_components.area_occupancy.recorder_seed import zone_hours
+from custom_components.area_occupancy.learning.recorder_seed import zone_hours
+from custom_components.area_occupancy.learning.statistics_store import object_id
 from custom_components.area_occupancy.service import async_purge_area_data
+from custom_components.area_occupancy.tracker.door_hold import DoorHold, DoorHoldState
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 

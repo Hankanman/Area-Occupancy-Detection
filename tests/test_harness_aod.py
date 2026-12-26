@@ -36,7 +36,7 @@ from custom_components.area_occupancy.const import (
     RETIRED_STORES,
     SUBENTRY_TYPE_AREA,
 )
-from custom_components.area_occupancy.data.ground_truth import holds_like_presence
+from custom_components.area_occupancy.learning.ground_truth import holds_like_presence
 import harness_aod
 from harness_aod import upgrade
 

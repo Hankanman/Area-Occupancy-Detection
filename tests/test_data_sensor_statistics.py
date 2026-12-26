@@ -7,18 +7,21 @@ from typing import Any
 import pytest
 from pytest_homeassistant.components.recorder.common import async_wait_recording_done
 
-from custom_components.area_occupancy.data import (
+from custom_components.area_occupancy.data.entity_type import InputType
+from custom_components.area_occupancy.learning import (
     sensor_statistics,
     statistics_store as store,
 )
-from custom_components.area_occupancy.data.entity_type import InputType
-from custom_components.area_occupancy.data.likelihood_statistics import (
+from custom_components.area_occupancy.learning.likelihood_statistics import (
     BinaryHour,
     NumericHour,
     SensorHours,
 )
-from custom_components.area_occupancy.data.occupancy_statistics import hour_start, utc
-from custom_components.area_occupancy.data.sensor_statistics import (
+from custom_components.area_occupancy.learning.occupancy_statistics import (
+    hour_start,
+    utc,
+)
+from custom_components.area_occupancy.learning.sensor_statistics import (
     AreaSensors,
     LearnableSensors,
     SensorStatistics,
@@ -27,7 +30,7 @@ from custom_components.area_occupancy.data.sensor_statistics import (
     series_for,
     statistic_ids,
 )
-from custom_components.area_occupancy.data.statistics_store import async_move_series
+from custom_components.area_occupancy.learning.statistics_store import async_move_series
 from homeassistant.components.recorder import Recorder
 from homeassistant.core import HomeAssistant
 

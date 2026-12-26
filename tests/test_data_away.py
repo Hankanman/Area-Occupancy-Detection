@@ -15,7 +15,7 @@ from custom_components.area_occupancy.const import (
     MIN_PRIOR,
 )
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
-from custom_components.area_occupancy.data.away import (
+from custom_components.area_occupancy.learning.away import (
     AwayPrior,
     AwayPriorState,
     HouseholdAway,

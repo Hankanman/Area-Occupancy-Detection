@@ -3,7 +3,7 @@
 The [room tracker](../features/room-tracker.md) replaces an area's
 half-life decay with a learned model of the room (#743, #734). This page
 is for those who want the detail. The code is
-`custom_components/area_occupancy/data/room_tracker.py`.
+`custom_components/area_occupancy/tracker/room_tracker.py`.
 
 ## Why not decay?
 
@@ -296,7 +296,7 @@ doesn't flip it. Areas with decay turned off never engage.
 The week can come from the recorder instead: the `backfill_room_tracker`
 service replays the room's recorded states through the same live step, one
 10 s step at a time, and fits the result at once
-(`data/room_tracker_backfill.py`).
+(`tracker/backfill.py`).
 
 An earlier design asked for 95% agreement with the hindsight empty labels.
 In some rooms those labels are only 74-87% right (two people sharing a

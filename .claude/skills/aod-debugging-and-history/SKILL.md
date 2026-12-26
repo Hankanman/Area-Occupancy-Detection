@@ -1,6 +1,6 @@
 ---
 name: aod-debugging-and-history
-description: Use when triaging a live Area Occupancy Detection symptom report — occupancy stuck on/won't clear, occupancy won't turn on, probability pinned at 0.99 or 0.01, wrong or spammy repair issues, a config setting that seems to be "ignored" (especially decay half-life or min_prior_override), the recorder growing/slow, config-flow errors, or entities showing 100% occupied right after a restart. Also load this before touching timezone/DST datetime handling, decay half-life resolution, or prior/global_prior calculation code — these are the project's three most expensive historical bug classes and this skill has the exact traps. Also use before touching decay half-life, prior/global-prior calculation, sensor-health repairs, sleep-presence detection, recorder write volume, adjacent-areas, timezone/DST-sensitive datetime code, or the config-flow advanced-options gating — to check whether the bug you're about to fix (or the fix you're about to write) already happened before (root-cause investigation, "why did X happen historically", stale branches). Load this when a symptom rhymes with "custom value silently reverted to a default", "repairs fire spuriously / return after Ignore", "prior pinned near 0.99 or 0.01", "TypeError offset-naive and offset-aware", or "recorder database growing too fast". Also covers the executable, decision-gated campaign for making learned priors and likelihoods (global prior, 168 time-priors, per-sensor P(E|H) from correlation analysis, decay half-life resolution) trustworthy on real homes — load this when a user reports "prior stuck at 0.99/0.01", "occupancy probability doesn't match reality", "false transitions", "decay clears too fast/slow", "correlation/likelihood looks wrong", or when asked to touch data/prior.py, data/occupancy_statistics.py, data/likelihood_statistics.py, or data/decay.py half-life resolution (prior/likelihood accuracy work). This is the flagship operation order for the project's hardest live problem — treat that part as a runbook, not background reading.
+description: Use when triaging a live Area Occupancy Detection symptom report — occupancy stuck on/won't clear, occupancy won't turn on, probability pinned at 0.99 or 0.01, wrong or spammy repair issues, a config setting that seems to be "ignored" (especially decay half-life or min_prior_override), the recorder growing/slow, config-flow errors, or entities showing 100% occupied right after a restart. Also load this before touching timezone/DST datetime handling, decay half-life resolution, or prior/global_prior calculation code — these are the project's three most expensive historical bug classes and this skill has the exact traps. Also use before touching decay half-life, prior/global-prior calculation, sensor-health repairs, sleep-presence detection, recorder write volume, adjacent-areas, timezone/DST-sensitive datetime code, or the config-flow advanced-options gating — to check whether the bug you're about to fix (or the fix you're about to write) already happened before (root-cause investigation, "why did X happen historically", stale branches). Load this when a symptom rhymes with "custom value silently reverted to a default", "repairs fire spuriously / return after Ignore", "prior pinned near 0.99 or 0.01", "TypeError offset-naive and offset-aware", or "recorder database growing too fast". Also covers the executable, decision-gated campaign for making learned priors and likelihoods (global prior, 168 time-priors, per-sensor P(E|H) from correlation analysis, decay half-life resolution) trustworthy on real homes — load this when a user reports "prior stuck at 0.99/0.01", "occupancy probability doesn't match reality", "false transitions", "decay clears too fast/slow", "correlation/likelihood looks wrong", or when asked to touch learning/prior.py, learning/occupancy_statistics.py, learning/likelihood_statistics.py, or data/decay.py half-life resolution (prior/likelihood accuracy work). This is the flagship operation order for the project's hardest live problem — treat that part as a runbook, not background reading.
 ---
 
 # AOD Debugging and History
@@ -16,7 +16,7 @@ Finally, it contains the end-to-end loop for diagnosing and fixing bad learned v
 ## When NOT to use this
 
 - You need the Bayesian formula itself (sigmoid/logit pipeline, exact constants, clamping) rather than "why is my number wrong" → `aod-math-reference`.
-- You want the *current*, authoritative semantics of decay/prior/health calculations (not their history) → `aod-math-reference` (calculation) or read `data/decay.py`, `data/prior.py`, `data/health.py` directly.
+- You want the *current*, authoritative semantics of decay/prior/health calculations (not their history) → `aod-math-reference` (calculation) or read `data/decay.py`, `learning/prior.py`, `health/monitor.py` directly.
 - For the underlying formulas themselves (sigmoid/logit math, clamps, `combine_priors` derivation) → `aod-math-reference`.
 - You're deciding whether a proposed code change is safe to ship / needs a migration / could break configs → `aod-change-and-validation`.
 - You're deciding whether a fix is safe to ship (silent-math-change / config-break rules) → `aod-change-and-validation`.
@@ -88,7 +88,7 @@ The hourly totals behind the numbers are long-term statistics, and the results a
 
 Fix pattern: identify which of the above five mechanisms (decay disabled, sentinel resolution, wasp/sleep bypass, purpose-vs-custom half-life bug, prior floor) is actually in play before touching code — they produce visually identical "won't clear" symptoms but have completely different fixes.
 
-Verified: `custom_components/area_occupancy/data/decay.py` (half-life resolution, `decay_factor` floors to 0.0 below a 5% threshold); `data/entity.py` lines ~763-774 and ~859-870 (wasp/sleep half-life overrides, `SLEEP_PRESENCE_HALF_LIFE` import); `data/prior.py` (floor capped at `threshold - PRIOR_FLOOR_THRESHOLD_MARGIN`, `const.py:180` `PRIOR_FLOOR_THRESHOLD_MARGIN = 0.01`).
+Verified: `custom_components/area_occupancy/data/decay.py` (half-life resolution, `decay_factor` floors to 0.0 below a 5% threshold); `data/entity.py` lines ~763-774 and ~859-870 (wasp/sleep half-life overrides, `SLEEP_PRESENCE_HALF_LIFE` import); `learning/prior.py` (floor capped at `threshold - PRIOR_FLOOR_THRESHOLD_MARGIN`, `const.py:180` `PRIOR_FLOOR_THRESHOLD_MARGIN = 0.01`).
 
 ### 2. Occupancy won't turn on
 
@@ -109,12 +109,12 @@ Verified: `custom_components/area_occupancy/data/entity.py` lines ~335-360 (`evi
 | First checks | Discriminating experiment |
 |---|---|
 | Both are hard clamps, not calculation artifacts: `MIN_PROBABILITY=0.01`, `MAX_PROBABILITY=0.99` (same bounds for `MIN_PRIOR`/`MAX_PRIOR`) | `const.py` lines 170-173 — these are floors/ceilings applied by `clamp_probability()`, so "pinned at 0.99" always means *something upstream* pushed the logit very high, not that 0.99 is a calculated value in its own right |
-| Is `0.01` actually a **safe-fallback** value rather than a learned prior? | `data/analysis.py` sets `global_prior = 0.01` explicitly on invalid interval bounds or clock-skew guards, logging `"fallback due to invalid interval bounds"` / `"fallback due to clock skew"` — check the log line, don't assume it was learned |
+| Is `0.01` actually a **safe-fallback** value rather than a learned prior? | `learning/analysis.py` sets `global_prior = 0.01` explicitly on invalid interval bounds or clock-skew guards, logging `"fallback due to invalid interval bounds"` / `"fallback due to clock skew"` — check the log line, don't assume it was learned |
 | Is `0.99` from **global-prior denominator inflation** during a long quiet stretch? | See § SAGA 4 below (issue #483, fixed by PR #491, merged 2026-07-06) — `actual_period_end` is now always `now`, so this should no longer reproduce; if `global_prior` still keeps climbing every hourly recalculation during quiet periods, the fix has regressed |
 
-Fix pattern: don't chase weight/threshold config first — pinned values almost always trace to the prior-calculation denominator or a fallback path, both in `data/analysis.py`, not to sensor configuration.
+Fix pattern: don't chase weight/threshold config first — pinned values almost always trace to the prior-calculation denominator or a fallback path, both in `learning/analysis.py`, not to sensor configuration.
 
-Verified: `const.py` lines 170-176 (`MIN/MAX_PROBABILITY`, `MIN/MAX_PRIOR`); `data/analysis.py` (`calculate_and_update_prior`, fallback `set_global_prior(0.01)` call sites).
+Verified: `const.py` lines 170-176 (`MIN/MAX_PROBABILITY`, `MIN/MAX_PRIOR`); `learning/analysis.py` (`calculate_and_update_prior`, fallback `set_global_prior(0.01)` call sites).
 
 ### 4. Repair issues that are wrong (false positives / spam / won't stay dismissed)
 
@@ -130,9 +130,9 @@ Repair issue ID format (useful for grepping `core.issue_registry`): sensor-scope
 
 Fix pattern: check the toggle first (fastest), then the purpose/threshold table, then the ignore-state mechanics — in that order of likelihood.
 
-Verified: `custom_components/area_occupancy/data/health.py` lines 39-116 (thresholds/multipliers/exemption), 293-323 (`_is_ignored`), 824-901 (`_update_repair_issues` partitioning) — identical on `main` and this working tree; `const.py:93,138` (`CONF_HEALTH_ENABLED`/`DEFAULT_HEALTH_ENABLED`, verified against `main`); `data/config.py:189-198` (`IntegrationConfig.health_enabled`); commits `3471e7a` (#474), `b9df513` (#473), `67e53ac` (#472).
+Verified: `custom_components/area_occupancy/health/monitor.py` lines 39-116 (thresholds/multipliers/exemption), 293-323 (`_is_ignored`), 824-901 (`_update_repair_issues` partitioning) — identical on `main` and this working tree; `const.py:93,138` (`CONF_HEALTH_ENABLED`/`DEFAULT_HEALTH_ENABLED`, verified against `main`); `data/config.py:189-198` (`IntegrationConfig.health_enabled`); commits `3471e7a` (#474), `b9df513` (#473), `67e53ac` (#472).
 
-⚠️ **Docs trap**: `docs/docs/features/sensor-health.md` is stale as of 2026-07-06 — it still says the motion stuck-active threshold is 2 hours and doesn't mention the purpose multipliers, the `media_player.*` exemption, the `health_enabled` toggle, or the sticky-ignore fix. Trust the code (`data/health.py`) over that page. (Re-check before relying on this: `grep -n "2 hours" docs/docs/features/sensor-health.md`.)
+⚠️ **Docs trap**: `docs/docs/features/sensor-health.md` is stale as of 2026-07-06 — it still says the motion stuck-active threshold is 2 hours and doesn't mention the purpose multipliers, the `media_player.*` exemption, the `health_enabled` toggle, or the sticky-ignore fix. Trust the code (`health/monitor.py`) over that page. (Re-check before relying on this: `grep -n "2 hours" docs/docs/features/sensor-health.md`.)
 
 ### 5. Custom setting ignored / silently reset
 
@@ -196,7 +196,7 @@ Re-verification commands by volatile fact category:
 - **Clamp/threshold constants** (`MIN/MAX_PROBABILITY`, `MIN/MAX_PRIOR`, `TIME_PRIOR_*_BOUND`, `PRIOR_FLOOR_THRESHOLD_MARGIN`, `MIN_CORRELATION_SAMPLES`, `DEFAULT_THRESHOLD`, `DEFAULT_HEALTH_ENABLED`, `DEFAULT_MIN_PRIOR_OVERRIDE`): `git show main:custom_components/area_occupancy/const.py | grep -n "MIN_PROBABILITY\|MAX_PROBABILITY\|MIN_PRIOR\|MAX_PRIOR\|MIN_CORRELATION_SAMPLES\|DEFAULT_THRESHOLD\|HEALTH_ENABLED\|MIN_PRIOR_OVERRIDE"`
 - **Purpose half-life table**: `git show main:custom_components/area_occupancy/data/purpose.py | grep -n "_half_life="`
 - **Decay half-life sentinel resolution and sleep/awake switch**: `git show main:custom_components/area_occupancy/data/decay.py` and `git show main:custom_components/area_occupancy/data/entity.py | grep -n "half_life"`
-- **Health-check thresholds/exemptions/toggle**: `git show main:custom_components/area_occupancy/data/health.py | sed -n '39,120p'`
+- **Health-check thresholds/exemptions/toggle**: `git show main:custom_components/area_occupancy/health/monitor.py | sed -n '39,120p'`
 - **Config-flow error keys and half-life validation range**: `git show main:custom_components/area_occupancy/config_flow.py | grep -n 'errors\[.*\] = "'` and `grep -n "10 or decay_window > 3600" custom_components/area_occupancy/config_flow.py`
 - **strings.json / translations drift**: `diff <(grep -o '"[a-z_]*":' custom_components/area_occupancy/strings.json) <(grep -o '"[a-z_]*":' custom_components/area_occupancy/translations/en.json)`
 - **Diagnostic-sensor default-disabled list**: `grep -n "set_enabled_default(False)" custom_components/area_occupancy/sensor.py`
@@ -233,7 +233,7 @@ Do not describe anything marked OPEN below as shipped. Re-check merge state befo
 
 **Current mechanism (verified, `custom_components/area_occupancy/time_utils.py:1-8`):** a policy stated in the module docstring — runtime arithmetic uses timezone-aware UTC; wall-clock bucketing (time priors, daily/weekly grouping) uses HA's local timezone via `dt_util.as_local()`. Helpers: `to_utc()`, `to_local()`, `assert_utc_aware()` (debug-only invariant check).
 
-**Symptom (round 2, April 2026 — the bug class recurred in a *different* module):** Issues #444/#445, "TypeError: can't subtract offset-naive and offset-aware datetimes in `_check_stuck_sensor`" — `data/health.py` line 257, ~87–116 failures over 21 hours on real installs. `now = dt_util.utcnow()` (aware) minus `entity.last_updated` (naive when restored from storage) raised `TypeError`, failing `sensor_health_check` on every analysis cycle.
+**Symptom (round 2, April 2026 — the bug class recurred in a *different* module):** Issues #444/#445, "TypeError: can't subtract offset-naive and offset-aware datetimes in `_check_stuck_sensor`" — `health/monitor.py` line 257, ~87–116 failures over 21 hours on real installs. `now = dt_util.utcnow()` (aware) minus `entity.last_updated` (naive when restored from storage) raised `TypeError`, failing `sensor_health_check` on every analysis cycle.
 
 **Fix:** PR #446 "Fix TypeError on naive vs aware datetime in health checks" (merged 2026-04-27) normalizes via `dt_util.as_utc(entity.last_updated)` in both `_check_stuck_sensor` and `_check_unavailable`, plus normalizes on entity restore from DB.
 
@@ -275,7 +275,7 @@ Evidence: issue #301 (closed 2025-12-29); PR #304 (merged 2025-12-12, `time_util
 
 **The lesson:** Health-check false positives are a *defaults and UX* problem more than a *detection-logic* problem — three of the four shipped fixes (#459's unavailable clock, #472's toggle, #473's sticky-ignore, #474's thresholds) all worked around the same underlying tension: a single global timeout can't be right for every sensor type, purpose, and household schedule simultaneously. When you get a new "false positive repair" report, first check whether it fits an existing per-purpose/per-type carve-out before adding a new global threshold — and check #466/#485 before designing a new per-sensor mechanism, since both are explicitly requested and unclaimed.
 
-Evidence: PR #429 (merged 2026-03-31); issue #455 (closed 2026-05-04); PR #459 (merged 2026-05-04, commit `368c03a`); `origin/hotfix-repairs-455` branch (`git log origin/main..origin/hotfix-repairs-455`, 6 commits, last 3 dropped); issues #463, #465, #466 (open), #468; PRs #472, #473, #474 (all merged 2026-05-16/17); `custom_components/area_occupancy/data/health.py:40-80` (current, read directly); issue #485 (open).
+Evidence: PR #429 (merged 2026-03-31); issue #455 (closed 2026-05-04); PR #459 (merged 2026-05-04, commit `368c03a`); `origin/hotfix-repairs-455` branch (`git log origin/main..origin/hotfix-repairs-455`, 6 commits, last 3 dropped); issues #463, #465, #466 (open), #468; PRs #472, #473, #474 (all merged 2026-05-16/17); `custom_components/area_occupancy/health/monitor.py:40-80` (current, read directly); issue #485 (open).
 
 ---
 
@@ -307,7 +307,7 @@ Evidence: issue #439 (closed 2026-04-17); PR #440 (merged 2026-04-17); issue #48
 
 **Symptom (issue #483, 2026-05-29):** A kitchen area with a single mmWave sensor had `global_prior` pinned at the hard cap **0.99**, despite a true occupancy rate of ~28–35% measured over 7 days of recorder history.
 
-**Root cause (found by the reporter, @mscharwere, and confirmed by direct code read):** `PriorAnalyzer.calculate_and_update_prior()` in `data/analysis.py` contained:
+**Root cause (found by the reporter, @mscharwere, and confirmed by direct code read):** `PriorAnalyzer.calculate_and_update_prior()` in `learning/analysis.py` contained:
 ```python
 if (now - last_interval_end).total_seconds() > 3600:
     actual_period_end = last_interval_end  # drops the quiet tail from the denominator
@@ -318,7 +318,7 @@ The comment's intent ("use it if very recent") was meant to guard against a near
 
 **The test that encoded the bug:** `tests/test_data_analysis.py::TestPriorAnalyzerCalculateAndUpdatePrior::test_valid_calculation_sets_correct_prior` asserted, for a scenario of "2h occupied, ending 6h ago" (an 8h total window): `assert area.prior.global_prior == 0.99`. The correct value for that scenario is `2h / 8h = 0.25`. The test wasn't testing correctness — it was pinned to the bug's own output, so the bug shipped, and any refactor that preserved the buggy behavior would keep passing CI. This is a load-bearing lesson for `aod-change-and-validation` and for anyone reviewing prior-calculation PRs: **a green test suite does not mean the math is right if a test's expected value was itself derived from running the buggy code.**
 
-**Fix — PR #491 "keep quiet tail in global prior denominator" (merged 2026-07-06, commit `3f0895a`):** `actual_period_end` is now unconditionally `now`; the pre-existing `actual_period_duration <= 0` guard already covers the degenerate-denominator case the old conditional was trying to protect. The corrected test now asserts `0.25`, and a new regression test `test_quiet_tail_included_in_denominator` was added for the overnight-quiet scenario specifically. Verified directly on `main` (`custom_components/area_occupancy/data/analysis.py:515-518`): `actual_period_end = now`, unconditional, exactly as the pre-merge PR diff showed.
+**Fix — PR #491 "keep quiet tail in global prior denominator" (merged 2026-07-06, commit `3f0895a`):** `actual_period_end` is now unconditionally `now`; the pre-existing `actual_period_duration <= 0` guard already covers the degenerate-denominator case the old conditional was trying to protect. The corrected test now asserts `0.25`, and a new regression test `test_quiet_tail_included_in_denominator` was added for the overnight-quiet scenario specifically. Verified directly on `main` (`custom_components/area_occupancy/learning/analysis.py:515-518`): `actual_period_end = now`, unconditional, exactly as the pre-merge PR diff showed.
 
 **Status: SETTLED** (merged 2026-07-06; confirmed live on `main`). Note this bug directly matched the maintainer's stated "costliest past failure": prior pinned at 0.99.
 
@@ -326,7 +326,7 @@ The comment's intent ("use it if very recent") was meant to guard against a near
 
 **The lesson:** When fixing prior/likelihood math, (1) recompute the expected test value by hand from the stated scenario before trusting an existing test's assertion, especially for edge-case tests around cap/floor values (0.01, 0.99) — a test asserting a boundary value is exactly where a "the bug is the spec" trap hides; (2) any conditional that special-cases "denominator would be small/degenerate" needs its trigger condition audited against *all* the real-world situations that could set it off, not just the one motivating case in the original commit message.
 
-Evidence: issue #483 (closed 2026-07-06, root-cause credit to @mscharwere); PR #491 (merged 2026-07-06, commit `3f0895a`, body cites #483, "Credit to @mscharwere for the precise root-cause analysis"); `custom_components/area_occupancy/data/analysis.py:515-538` on `main` (read directly, confirms the conditional is gone and the corrected test assertion 0.99→0.25 landed).
+Evidence: issue #483 (closed 2026-07-06, root-cause credit to @mscharwere); PR #491 (merged 2026-07-06, commit `3f0895a`, body cites #483, "Credit to @mscharwere for the precise root-cause analysis"); `custom_components/area_occupancy/learning/analysis.py:515-538` on `main` (read directly, confirms the conditional is gone and the corrected test assertion 0.99→0.25 landed).
 
 ---
 
@@ -441,8 +441,8 @@ Re-verification commands, one per volatile fact category in this section:
 
 - **PR/issue merge state (any SAGA marked OPEN):** `gh pr view <number> --json state,mergedAt,baseRefName`
 - **Current decay half-life logic:** `git show origin/main:custom_components/area_occupancy/data/decay.py | sed -n '55,92p'`
-- **Current prior calculation logic:** `git show origin/main:custom_components/area_occupancy/data/analysis.py | grep -n "actual_period_end" -A3 -B3`
-- **Current health-check thresholds:** `git show origin/main:custom_components/area_occupancy/data/health.py | grep -n "STUCK_ACTIVE_THRESHOLDS\|_PURPOSE_STUCK_ACTIVE_MULTIPLIER\|_UNAVAILABLE_EXEMPT_PREFIXES" -A8`
+- **Current prior calculation logic:** `git show origin/main:custom_components/area_occupancy/learning/analysis.py | grep -n "actual_period_end" -A3 -B3`
+- **Current health-check thresholds:** `git show origin/main:custom_components/area_occupancy/health/monitor.py | grep -n "STUCK_ACTIVE_THRESHOLDS\|_PURPOSE_STUCK_ACTIVE_MULTIPLIER\|_UNAVAILABLE_EXEMPT_PREFIXES" -A8`
 - **Timezone policy module:** `git show origin/main:custom_components/area_occupancy/time_utils.py | head -10`
 - **Adjacent-areas merge status and tunables:** `gh pr view 454 --json state,mergedAt` (now returns `MERGED`, 2026-07-06); `git show origin/main:custom_components/area_occupancy/const.py | grep -n ADJACENCY_`
 - **Recorder-load measured numbers:** `gh pr view 486 --json body -q .body` (table is in the PR body verbatim)
@@ -463,7 +463,7 @@ The end-to-end loop for diagnosing and fixing bad learned values on a **real** H
 
 2. **Hand-recompute the global prior**: sum occupied and observed seconds over the last 60 days, the hour in progress included. `occupied / observed`, clamped to `[0.01, 0.99]`, must equal the claimed prior. An hour's value is its row's `state`, never its running `sum`. The window must end at "now": one that stops short is the #483 pattern (§ SAGA 4).
 
-3. **Hand-recompute one weekly slot** the same way, from completed hours only, in the home's own time zone, clamped to `[0.03, 0.9]`. `priors_from_hours` (`data/occupancy_statistics.py`) is the code to compare with; pick a slot beside a clock change if DST is the suspect.
+3. **Hand-recompute one weekly slot** the same way, from completed hours only, in the home's own time zone, clamped to `[0.03, 0.9]`. `priors_from_hours` (`learning/occupancy_statistics.py`) is the code to compare with; pick a slot beside a clock change if DST is the suspect.
 
 4. **If the stored value differs from your hand value**: you found a bug in the period-selection, bucketing, or denominator logic, not a rounding artifact — branch to this skill's Symptom → Triage Table section above, treating it as a "#483-class" bug (systematic denominator/period truncation, see § SAGA 4 above), and come back here once fixed to re-verify before moving to Phase 1.
 
@@ -490,14 +490,14 @@ Work top-down; each branch has a discriminating query so you don't have to guess
 
 #### If priors look wrong (calibration error large)
 
-1. **Is the occupied time itself wrong?** Compare the area's hourly occupied seconds with its motion, media and sleep sensors' history. The label is `data/ground_truth.py`'s; the motion timeout extends PIR-style motion only, never media. If they disagree, fix the label: priors and likelihoods both come from it.
+1. **Is the occupied time itself wrong?** Compare the area's hourly occupied seconds with its motion, media and sleep sensors' history. The label is `learning/ground_truth.py`'s; the motion timeout extends PIR-style motion only, never media. If they disagree, fix the label: priors and likelihoods both come from it.
 2. **Is the denominator wrong (the #483 class)?** The window must end at now, and observed time must include quiet time but not outages or away time.
 3. **Is the bucketing wrong (weekly slots only)?** If only slots beside a clock change are off, look at how `priors_from_hours` turns UTC half-hours into local hours.
 
 #### If likelihoods look wrong (a sensor's contribution to probability feels off)
 
 1. Confirm sample sufficiency first: below `MIN_CORRELATION_SAMPLES` (50) a numeric sensor isn't learned at all, and just above it the confidence is close to zero (`1 - 50/n`).
-2. For **binary** sensors, likelihoods are durations, not samples (`binary_likelihood`, `data/likelihood_statistics.py`): seconds active while occupied over occupied seconds, and the same while empty. The occupied time is the one the prior uses, so an error there distorts every sensor in the area.
+2. For **binary** sensors, likelihoods are durations, not samples (`binary_likelihood`, `learning/likelihood_statistics.py`): seconds active while occupied over occupied seconds, and the same while empty. The occupied time is the one the prior uses, so an error there distorts every sensor in the area.
 3. Check for the clamp: both are kept within `[0.05, 0.95]`, so exactly 0.05 or 0.95 may hide a more extreme ratio. If `analysis_error` is set, the type's default was used instead.
 4. For **numeric/environmental** sensors, plot the recorder's history against the learned mean and standard deviation before trusting `correlation_strength`.
 
@@ -519,7 +519,7 @@ Work top-down; each branch has a discriminating query so you don't have to guess
 | 1 | Interval-merge / motion-timeout tuning | `apply_motion_timeout`/`merge_overlapping_intervals` (`utils.py`) control how raw motion edges become "occupied" intervals; `DEFAULT_MOTION_TIMEOUT=300s` (`const.py:132`) | For a specific area's raw motion log, hand-compute the merged interval set at the current timeout vs. a candidate timeout; state the predicted change in total occupied seconds and interval count | Changes ground truth for BOTH priors and likelihoods simultaneously (shared label) — a "fix" here silently re-derives every downstream learned value for that area | Add a fixture with known raw motion edges + expected merged intervals at both timeouts; run `tests/test_data_likelihood_statistics.py` and the ground-truth tests before/after |
 | 2 | Min-sample gate before trusting learned priors/likelihoods (fallback to default below threshold) | Mirror `MIN_CORRELATION_SAMPLES` (used for likelihoods) — thin slots are shrunk toward the global prior (`shrink_slot_prior`) but not gated | State the exact threshold (e.g. weeks-of-data or `data_points` count) and predict which currently-populated buckets in your real home would flip to "insufficient data → use global/default prior" at that threshold | Sacred config surface risk is low (no user-facing config change needed) but changes silent behavior for every area with sparse history — could visibly change existing installs' probability on upgrade | Unit test: a bucket with `data_points` below threshold must fall back to global_prior/purpose default, not its own (possibly noisy) `prior_value`; regression test with hand-picked before/after `data_points` values at the boundary |
 | 3 | Time-prior smoothing across adjacent buckets | Currently each of the 168 buckets is independent — no borrowing from neighboring hours/days | Predict the smoothed value for one sparse bucket given its neighbors (e.g. simple weighted average with 2 adjacent hours) and confirm it moves calibration error in the right direction for a real sparse bucket, not just in theory | Changes math for literally every area — this is the highest blast-radius item on this list; touches the "no silent math changes" unwritten law hardest | Full regression suite on `tests/test_data_prior.py` + `tests/test_data_analysis.py`; hand-computed expected values for at least 3 real buckets (dense, sparse, DST-boundary) before merging |
-| 4 | Likelihood learning improvements from correlation data (e.g. confidence-weighted blending with type defaults instead of hard `analysis_error` fallback) | `binary_likelihood`/`numeric_likelihood` (`data/likelihood_statistics.py`) currently either use a fully-learned clamped value or fully fall back to type defaults — no blend | Predict, for one real entity with borderline sample count (just above/below 50), how a confidence-weighted blend changes its effective `prob_given_true` vs. today's binary choice | Same shared-ground-truth risk as #1; also touches the `strength_multiplier`/`effective_weight` pipeline in `utils.py` which is otherwise stable | Unit tests with sample_count fixed at 49/50/51/100 boundary values; confirm blend continuity (no discontinuous jump at the threshold) |
+| 4 | Likelihood learning improvements from correlation data (e.g. confidence-weighted blending with type defaults instead of hard `analysis_error` fallback) | `binary_likelihood`/`numeric_likelihood` (`learning/likelihood_statistics.py`) currently either use a fully-learned clamped value or fully fall back to type defaults — no blend | Predict, for one real entity with borderline sample count (just above/below 50), how a confidence-weighted blend changes its effective `prob_given_true` vs. today's binary choice | Same shared-ground-truth risk as #1; also touches the `strength_multiplier`/`effective_weight` pipeline in `utils.py` which is otherwise stable | Unit tests with sample_count fixed at 49/50/51/100 boundary values; confirm blend continuity (no discontinuous jump at the threshold) |
 | 5 | Purpose-floor recalibration (per-purpose `min_prior` values) | `Purpose.min_prior` table (`data/purpose.py`) currently: PASSAGEWAY=0.1, DRIVEWAY=0.05, all others=0.0 — capped below `config.threshold - PRIOR_FLOOR_THRESHOLD_MARGIN(0.01)` per issue #435 | Predict which real areas' effective prior floor would change and by how much; this is the lowest-leverage item since it only ever raises the floor, never fixes a systematically wrong learned value | Lowest risk of the five (bounded, capped-below-threshold by construction) but easy to convince yourself it "fixed" a bug that was actually elsewhere — a floor change can mask a still-broken denominator | `tests/test_data_prior.py::test_min_prior_override_scenarios`-style parametrized cases; explicitly verify a genuinely-wrong learned prior still surfaces as wrong (floor doesn't hide it) |
 
 Rank order above is intentional: fix interval/denominator truth (mechanical, shared-ground-truth) before adding smoothing or blending logic on top of it — smoothing a wrong signal just gives you a smoother wrong signal.
@@ -558,8 +558,8 @@ Merged since the prior sweep, all confirmed on `main` as of 2026-07-06:
 
 Re-verification commands for every volatile fact category in this section:
 - Clamp/threshold constants (`MIN_PROBABILITY`, `MIN_PRIOR`, `TIME_PRIOR_MIN_BOUND`, `MIN_CORRELATION_SAMPLES`, etc.): `grep -n "MIN_PROBABILITY\|MAX_PROBABILITY\|MIN_PRIOR\|MAX_PRIOR\|TIME_PRIOR_MIN_BOUND\|TIME_PRIOR_MAX_BOUND\|MIN_CORRELATION_SAMPLES\|PRIOR_FLOOR_THRESHOLD_MARGIN\|DEFAULT_MOTION_TIMEOUT" custom_components/area_occupancy/const.py`
-- Prior and weekly slot arithmetic: read `priors_from_hours` in `custom_components/area_occupancy/data/occupancy_statistics.py`
-- Likelihood computation and clamps: `grep -n "def binary_likelihood\|BINARY_M" custom_components/area_occupancy/data/likelihood_statistics.py`
+- Prior and weekly slot arithmetic: read `priors_from_hours` in `custom_components/area_occupancy/learning/occupancy_statistics.py`
+- Likelihood computation and clamps: `grep -n "def binary_likelihood\|BINARY_M" custom_components/area_occupancy/learning/likelihood_statistics.py`
 - Decay half-life resolution: read `custom_components/area_occupancy/data/decay.py`'s `_resolve_purpose_half_life` in full; purpose defaults in `custom_components/area_occupancy/data/purpose.py`
 - PR/issue merge state for anything cited above: `gh pr view <n> --json state,mergedAt,statusCheckRollup` / `gh issue view <n> --json state`
 - Coverage gate: `grep -n "fail_under" pyproject.toml` (currently 85%, comment claims 90% — believe the number, not the comment)

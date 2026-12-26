@@ -298,7 +298,7 @@ MAX_WEIGHT: Final[float] = 0.99
 PRIOR_FLOOR_THRESHOLD_MARGIN: Final[float] = 0.01
 
 # The away prior an area starts from while the house is away (#584), before
-# it has learned its own (data/away.py). With it, one active motion sensor
+# it has learned its own (learning/away.py). With it, one active motion sensor
 # (its hold floor scales with the prior) still reads ~99%; a TV left
 # playing reads ~3%.
 AWAY_PRIOR: Final[float] = 0.01
@@ -320,7 +320,7 @@ TIME_PRIOR_PSEUDO_WEEKS: Final[float] = 2.0
 # occupied/elapsed ratio is dominated by sampling noise (e.g. a single short
 # occupied interval minutes after a sensor swap or "Reset learning" computes
 # occupied/elapsed ~= 1.0, which clamps to MAX_PRIOR every time — issue
-# #520 Bug B). 25h mirrors ``PRIOR_RECALCULATION_STALE_THRESHOLD`` in data/health.py: both
+# #520 Bug B). 25h mirrors ``PRIOR_RECALCULATION_STALE_THRESHOLD`` in health/monitor.py: both
 # describe "one full day plus buffer for a missed hourly analysis cycle" for
 # data fed by the same occupied-intervals pipeline, so reusing the value
 # keeps the two thresholds conceptually aligned instead of introducing an
@@ -378,7 +378,7 @@ RETENTION_RAW_NUMERIC_SAMPLES_DAYS: Final = (
 # ────────────────────────────────────── The old database ─────────────────────────────
 
 # The SQLite file AOD learned in before 2026.12, in .storage. Never opened;
-# deleted only with the integration (old_database.py, #721).
+# deleted only with the integration (learning/old_database.py, #721).
 DB_NAME: Final = "area_occupancy.db"
 # The throwaway copy of it that 2026.12's upgrade made; deleted at startup.
 SEED_DB_NAME: Final = "area_occupancy.seed.db"
@@ -462,7 +462,7 @@ FLOOR_PLAN_STORE_KEY: Final = f"{DOMAIN}.floor_plan"
 TAGS_STORE_VERSION: Final = 1
 TAGS_STORE_KEY: Final = f"{DOMAIN}.tags"
 
-# --- The room tracker (#743, data/room_tracker.py) ---
+# --- The room tracker (#743, tracker/room_tracker.py) ---
 # Each area's tracker: its recent steps and its own fitted values.
 ROOM_TRACKER_STORE_VERSION: Final = 1
 ROOM_TRACKER_STORE_KEY_PREFIX: Final = f"{DOMAIN}.room_tracker"

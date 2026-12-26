@@ -14,8 +14,8 @@ from custom_components.area_occupancy.binary_sensor import (
 from custom_components.area_occupancy.const import MIN_PROBABILITY, NAME_WASP_IN_BOX
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.data.config import PersonConfig
-from custom_components.area_occupancy.data.door_hold import DoorHold
 from custom_components.area_occupancy.data.entity_type import InputType
+from custom_components.area_occupancy.tracker.door_hold import DoorHold
 from custom_components.area_occupancy.utils import generate_entity_unique_id
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass
 from homeassistant.const import STATE_OFF, STATE_ON

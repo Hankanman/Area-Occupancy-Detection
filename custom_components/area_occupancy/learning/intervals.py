@@ -12,13 +12,13 @@ import itertools
 from typing import TYPE_CHECKING, Any
 
 from ..const import INVALID_STATES, MAX_INTERVAL_SECONDS
+from ..data.entity_type import DEFAULT_TYPES, InputType
 from ..time_utils import ensure_utc_datetime, to_utc
 from ..utils import map_binary_state_to_semantic
-from .entity_type import DEFAULT_TYPES, InputType
 
 if TYPE_CHECKING:
     from ..coordinator import AreaOccupancyCoordinator
-    from .config import SensorStates
+    from ..data.config import SensorStates
 
 Span = tuple[datetime, datetime]
 Row = tuple[str, datetime, datetime]

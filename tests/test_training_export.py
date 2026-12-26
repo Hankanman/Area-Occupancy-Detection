@@ -13,9 +13,9 @@ import pytest
 
 from custom_components.area_occupancy.const import DOMAIN
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
-from custom_components.area_occupancy.data.metrics import AccuracyTally
-from custom_components.area_occupancy.data.occupancy_statistics import HourTotals
-from custom_components.area_occupancy.data.training_export import (
+from custom_components.area_occupancy.learning.metrics import AccuracyTally
+from custom_components.area_occupancy.learning.occupancy_statistics import HourTotals
+from custom_components.area_occupancy.learning.training_export import (
     RawArea,
     RawSensor,
     build_export,

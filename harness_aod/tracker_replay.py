@@ -1,6 +1,6 @@
 """Replay a harness instance's recording as room tracker steps.
 
-The room tracker (``custom_components/area_occupancy/data/room_tracker.py``)
+The room tracker (``custom_components/area_occupancy/tracker/room_tracker.py``)
 steps every ``STEP_SECONDS`` on each room's channels, its door and
 neighbour edges, and the sleep window. This rebuilds those steps from an
 instance's recorder, together with the truth, so the integration's own
@@ -27,7 +27,7 @@ from custom_components.area_occupancy.const import (
     DEFAULT_SLEEP_END,
     DEFAULT_SLEEP_START,
 )
-from custom_components.area_occupancy.data import room_tracker as rt
+from custom_components.area_occupancy.tracker import room_tracker as rt
 
 Span = tuple[datetime, datetime]
 

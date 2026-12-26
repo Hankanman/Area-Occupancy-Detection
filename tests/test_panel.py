@@ -12,18 +12,20 @@ from unittest.mock import AsyncMock, Mock, PropertyMock, patch
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
+from custom_components.area_occupancy.activity.detection import (
+    ActivityId,
+    DetectedActivity,
+)
 from custom_components.area_occupancy.const import (
     DOMAIN,
     FLOOR_PLAN_STORE_KEY,
     SIGNAL_LOADED,
 )
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
-from custom_components.area_occupancy.data import room_tracker as rt
-from custom_components.area_occupancy.data.activity import ActivityId, DetectedActivity
 from custom_components.area_occupancy.data.entity_type import AnalysisStatus
-from custom_components.area_occupancy.data.health import HealthIssue, HealthIssueType
-from custom_components.area_occupancy.data.metrics import AccuracyTally
+from custom_components.area_occupancy.health.monitor import HealthIssue, HealthIssueType
 from custom_components.area_occupancy.integrations.external_plan import NEONPLAN
+from custom_components.area_occupancy.learning.metrics import AccuracyTally
 from custom_components.area_occupancy.panel.floor_plan import (
     _floor_plan_store,
     _saved_measured,
@@ -47,6 +49,7 @@ from custom_components.area_occupancy.panel.page import (
     overview,
     ws_overview,
 )
+from custom_components.area_occupancy.tracker import room_tracker as rt
 from homeassistant.components import frontend
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er

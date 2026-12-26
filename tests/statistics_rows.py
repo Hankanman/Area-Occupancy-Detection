@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 
 from pytest_homeassistant.components.recorder.common import async_wait_recording_done
 
-from custom_components.area_occupancy.data.statistics_store import Series
+from custom_components.area_occupancy.learning.statistics_store import Series
 from homeassistant.components.recorder import get_instance
 from homeassistant.components.recorder.statistics import statistics_during_period
 from homeassistant.core import HomeAssistant

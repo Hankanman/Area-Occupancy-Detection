@@ -21,14 +21,16 @@ import pytest
 
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.data.entity_type import InputType
-from custom_components.area_occupancy.data.occupancy_statistics import utc
-from custom_components.area_occupancy.data.sensor_statistics import learnable_sensors
-from custom_components.area_occupancy.data.transition_shadow import Counts
-from custom_components.area_occupancy.recorder_seed import (
+from custom_components.area_occupancy.learning.occupancy_statistics import utc
+from custom_components.area_occupancy.learning.recorder_seed import (
     PriorSeed,
     RecorderSeed,
     SensorSeed,
 )
+from custom_components.area_occupancy.learning.sensor_statistics import (
+    learnable_sensors,
+)
+from custom_components.area_occupancy.learning.transitions import Counts
 from homeassistant.components.recorder import Recorder
 from homeassistant.core import HomeAssistant
 

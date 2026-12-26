@@ -8,10 +8,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 
-from custom_components.area_occupancy.const import DOMAIN, TAGS_STORE_KEY
-from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
-from custom_components.area_occupancy.data.purpose import AreaPurpose
-from custom_components.area_occupancy.data.tags import (
+from custom_components.area_occupancy.activity.tags import (
     ACTIVITIES,
     MAX_TAGS_PER_AREA,
     OVERLAP_COMBINE,
@@ -24,6 +21,9 @@ from custom_components.area_occupancy.data.tags import (
     activities_for,
     score_tags_by_source,
 )
+from custom_components.area_occupancy.const import DOMAIN, TAGS_STORE_KEY
+from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
+from custom_components.area_occupancy.data.purpose import AreaPurpose
 from custom_components.area_occupancy.panel.page import async_register_panel
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
@@ -1137,7 +1137,7 @@ class TestScoreTags:
     """Checked by you (#773): AOD's own state against the tags."""
 
     def test_periods_are_scored_by_time_and_moments_by_instant(self) -> None:
-        from custom_components.area_occupancy.data.tags import score_tags  # noqa: PLC0415
+        from custom_components.area_occupancy.activity.tags import score_tags  # noqa: PLC0415
 
         t0 = _ago(hours=10)
         at = lambda minutes: t0 + timedelta(minutes=minutes)  # noqa: E731
@@ -1165,7 +1165,7 @@ class TestScoreTags:
         assert (score["moments"], score["moments_agreed"]) == (1, 1)
 
     def test_nothing_scorable_is_none(self) -> None:
-        from custom_components.area_occupancy.data.tags import score_tags  # noqa: PLC0415
+        from custom_components.area_occupancy.activity.tags import score_tags  # noqa: PLC0415
 
         assert score_tags([], [], _ago(hours=1)) is None
         tag = Tag("a", _ago(hours=2), _ago(hours=1), True)
@@ -1290,7 +1290,7 @@ async def test_a_tag_older_than_a_full_area_is_refused(hass: HomeAssistant) -> N
     """At the cap, a backfilled tag that would be dropped is refused (#887)."""
     store = TagStore(hass)
     start = _ago(days=6)
-    with patch("custom_components.area_occupancy.data.tags.MAX_TAGS_PER_AREA", 3):
+    with patch("custom_components.area_occupancy.activity.tags.MAX_TAGS_PER_AREA", 3):
         for i in range(3):
             moment = start + timedelta(minutes=10 + i)
             await store.async_save(AREA, start=moment, end=moment, occupied=True)
@@ -1308,7 +1308,7 @@ async def test_accepted_suggestions_go_before_the_households_own_tags(
     """At the cap, accepting suggestions never pushes out a hand-made tag (#1066)."""
     store = TagStore(hass)
     start = _ago(days=6)
-    with patch("custom_components.area_occupancy.data.tags.MAX_TAGS_PER_AREA", 3):
+    with patch("custom_components.area_occupancy.activity.tags.MAX_TAGS_PER_AREA", 3):
         for i, source in enumerate(("manual", "accepted", "accepted", "accepted")):
             moment = start + timedelta(minutes=i)
             await store.async_save(
@@ -1333,7 +1333,7 @@ async def test_a_combine_inside_an_old_tag_at_the_cap_is_refused(
     store = TagStore(hass)
     base = _ago(days=5)
     act = next(iter(ACTIVITIES))
-    with patch("custom_components.area_occupancy.data.tags.MAX_TAGS_PER_AREA", 3):
+    with patch("custom_components.area_occupancy.activity.tags.MAX_TAGS_PER_AREA", 3):
         await store.async_save(
             AREA, start=base, end=base + timedelta(hours=1), occupied=True
         )
@@ -1364,7 +1364,7 @@ async def test_a_combine_spanning_an_old_tag_at_the_cap_is_refused(
     store = TagStore(hass)
     base = _ago(days=5)
     act = next(iter(ACTIVITIES))
-    with patch("custom_components.area_occupancy.data.tags.MAX_TAGS_PER_AREA", 3):
+    with patch("custom_components.area_occupancy.activity.tags.MAX_TAGS_PER_AREA", 3):
         await store.async_save(
             AREA, start=base, end=base + timedelta(hours=1), occupied=True
         )

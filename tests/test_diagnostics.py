@@ -9,13 +9,13 @@ import pytest
 
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.data.entity_type import InputType
-from custom_components.area_occupancy.data.room_tracker import (
+from custom_components.area_occupancy.diagnostics import (
+    async_get_config_entry_diagnostics,
+)
+from custom_components.area_occupancy.tracker.room_tracker import (
     GROUP_OTHER,
     KIND_PIR,
     RoomTracker,
-)
-from custom_components.area_occupancy.diagnostics import (
-    async_get_config_entry_diagnostics,
 )
 from homeassistant.core import HomeAssistant
 
@@ -251,7 +251,7 @@ class TestDiagnosticsExport:
         """
         # Seed a pipeline-scope issue on every area so the serializer hits
         # the null input_type branch.
-        with patch("custom_components.area_occupancy.data.health.ir"):
+        with patch("custom_components.area_occupancy.health.monitor.ir"):
             for area in coordinator.areas.values():
                 area.health_monitor.check_pipeline_health(
                     area_age_hours=24 * 14,

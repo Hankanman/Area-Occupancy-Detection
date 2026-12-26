@@ -8,7 +8,7 @@ import sqlite3
 
 from harness.score import TRUTH_FILE, TruthLog
 
-from custom_components.area_occupancy.data import room_tracker as rt
+from custom_components.area_occupancy.tracker import room_tracker as rt
 from harness_aod.tracker_replay import _mark, replay
 
 

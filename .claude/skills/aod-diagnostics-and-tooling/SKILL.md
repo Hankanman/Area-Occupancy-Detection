@@ -108,7 +108,7 @@ used as a real probability (a −0.42 logit boost, and a 0.3 exit weight in
 
 #### `prior`
 
-From `Prior.diagnostic_snapshot()` (`data/prior.py`) — surfaces which term
+From `Prior.diagnostic_snapshot()` (`learning/prior.py`) — surfaces which term
 is driving occupancy, most useful when an area looks "stuck" with no active
 evidence:
 
@@ -121,7 +121,7 @@ evidence:
 | `threshold` | Configured occupancy threshold for the area |
 
 A floor can never push the prior to or above `threshold` by itself (capped
-at `threshold - 0.01`, see `data/prior.py`, fix for issue #435) — so if the
+at `threshold - 0.01`, see `learning/prior.py`, fix for issue #435) — so if the
 area actually reads *occupied* purely from prior with no evidence, that came
 from a genuinely learned value, not the floor.
 
@@ -144,7 +144,7 @@ One row per configured sensor:
 | `evidence` | Current state contribution: `true` / `false` / `null` (unavailable/unknown) |
 | `previous_evidence` | What it was before the last transition — used by `has_new_evidence()` to decide whether to start/stop decay |
 | `last_updated` | ISO-8601 UTC timestamp of the last evidence transition |
-| `analysis_error` | Why correlation analysis was skipped or failed. Verified exact values (`data/entity_type.py::AnalysisStatus`): `not_analyzed` (hasn't run yet), `motion_sensor_excluded` (by design — motion always uses configured priors, never learned correlation), `analyzed` (ran; check `correlation_type`/`correlation_strength` for the result). Correlation-*failure* strings (`too_few_samples`, `no_occupied_intervals`, etc.) live in `data/likelihood_statistics.py::CORRELATION_FAILURE_ERRORS`, a different, larger set than the 3-value `AnalysisStatus` enum — don't conflate the two when reading this field |
+| `analysis_error` | Why correlation analysis was skipped or failed. Verified exact values (`data/entity_type.py::AnalysisStatus`): `not_analyzed` (hasn't run yet), `motion_sensor_excluded` (by design — motion always uses configured priors, never learned correlation), `analyzed` (ran; check `correlation_type`/`correlation_strength` for the result). Correlation-*failure* strings (`too_few_samples`, `no_occupied_intervals`, etc.) live in `learning/likelihood_statistics.py::CORRELATION_FAILURE_ERRORS`, a different, larger set than the 3-value `AnalysisStatus` enum — don't conflate the two when reading this field |
 | `correlation_strength` | Cached learned Pearson correlation or binary-likelihood strength (`null` if not learned) |
 | `correlation_type` | `strong_positive`, `positive`, `strong_negative`, `negative`, `none`, or `binary_likelihood` |
 | `learned_active_range` | Learned numeric active-range override for environmental sensors (`null` if not learned; a `null` end is open) |
@@ -181,7 +181,7 @@ user-identifying strings — review before attaching to a public issue.
 
 ## 2. Health / repairs as a diagnostic
 
-Implemented in `custom_components/area_occupancy/data/health.py`. Two
+Implemented in `custom_components/area_occupancy/health/monitor.py`. Two
 independent check families, both surfaced as HA repair issues
 (Settings → Repairs) and both cached into the diagnostics export's
 `health` section without re-running:
@@ -262,7 +262,7 @@ logger:
 ### Step timings (every hourly analysis cycle)
 
 Each pipeline step logs its own timing
-(`data/analysis.py::_run_step`):
+(`learning/analysis.py::_run_step`):
 
 ```
 Step 2: recalculate_priors completed in 842.13 ms
@@ -281,11 +281,11 @@ or, with failures: `Analysis completed: 9/10 steps succeeded (FAILED: learn_like
 deliberately not counted toward the slow-analysis health threshold.
 
 The 10 steps are listed in `aod-architecture-and-config`. Re-verify:
-`grep -n "total_steps" custom_components/area_occupancy/data/analysis.py`.
+`grep -n "total_steps" custom_components/area_occupancy/learning/analysis.py`.
 
 ### Prior calculation
 
-One line per area says what the last analysis did (`data/analysis.py::start_prior_analysis`):
+One line per area says what the last analysis did (`learning/analysis.py::start_prior_analysis`):
 
 ```
 Prior for area %s from statistics: %.4f
@@ -322,10 +322,10 @@ signal, not ground truth, until it's watched running for a while).
 Re-verification commands, by volatile fact category:
 
 - **Diagnostics export shape**: `sed -n '1,410p' custom_components/area_occupancy/diagnostics.py` (re-read `_area_snapshot`, `_entity_snapshot`, `_adjacency_snapshot`)
-- **Health thresholds**: `grep -n "THRESHOLD\|MULTIPLIER" custom_components/area_occupancy/data/health.py`
+- **Health thresholds**: `grep -n "THRESHOLD\|MULTIPLIER" custom_components/area_occupancy/health/monitor.py`
 - **Adjacent-areas / PR #454 merge state**: `gh pr view 454 --json state,mergeStateStatus,mergeable` (confirmed MERGED 2026-07-06)
 - **Prior quiet-tail fix / PR #491 merge state**: `gh pr view 491 --json state,mergeable`
 - **`AnalysisStatus` exact values**: `grep -n "NOT_ANALYZED\|MOTION_EXCLUDED\|ANALYZED =" custom_components/area_occupancy/data/entity_type.py`
-- **Correlation failure-error set**: `grep -n "CORRELATION_FAILURE_ERRORS" -A 20 custom_components/area_occupancy/data/likelihood_statistics.py`
+- **Correlation failure-error set**: `grep -n "CORRELATION_FAILURE_ERRORS" -A 20 custom_components/area_occupancy/learning/likelihood_statistics.py`
 - **Adjacency constants**: `grep -n "ADJACENCY_" custom_components/area_occupancy/const.py`
 - **Open per-sensor-suppression / vacation-suppression issues**: `gh issue view 466`, `gh issue view 485`

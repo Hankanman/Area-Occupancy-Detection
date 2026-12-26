@@ -4,6 +4,11 @@ from unittest.mock import AsyncMock, Mock, PropertyMock, patch
 
 import pytest
 
+from custom_components.area_occupancy.activity.detection import ActivityId
+from custom_components.area_occupancy.activity.learning import (
+    ActivityModel,
+    LearnedActivity,
+)
 from custom_components.area_occupancy.area.area import Area
 from custom_components.area_occupancy.const import (
     DEVICE_MANUFACTURER,
@@ -13,11 +18,6 @@ from custom_components.area_occupancy.const import (
     MIN_PROBABILITY,
 )
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
-from custom_components.area_occupancy.data.activity import ActivityId
-from custom_components.area_occupancy.data.activity_learning import (
-    ActivityModel,
-    LearnedActivity,
-)
 from custom_components.area_occupancy.data.entity_type import DEFAULT_TYPES, InputType
 from custom_components.area_occupancy.data.purpose import AreaPurpose
 

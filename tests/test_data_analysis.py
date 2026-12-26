@@ -15,7 +15,11 @@ from custom_components.area_occupancy.const import (
     TIME_PRIOR_MIN_BOUND,
 )
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
-from custom_components.area_occupancy.data.analysis import (
+from custom_components.area_occupancy.data.decay import Decay
+from custom_components.area_occupancy.data.entity import Entity
+from custom_components.area_occupancy.data.entity_type import EntityType, InputType
+from custom_components.area_occupancy.health.monitor import HealthIssueType
+from custom_components.area_occupancy.learning.analysis import (
     _run_pipeline_health_check,
     _run_sensor_health_check,
     compute_slot_priors,
@@ -25,23 +29,21 @@ from custom_components.area_occupancy.data.analysis import (
     start_prior_analysis,
     truth_intervals,
 )
-from custom_components.area_occupancy.data.decay import Decay
-from custom_components.area_occupancy.data.entity import Entity
-from custom_components.area_occupancy.data.entity_type import EntityType, InputType
-from custom_components.area_occupancy.data.health import HealthIssueType
-from custom_components.area_occupancy.data.intervals import merge_overlapping_intervals
-from custom_components.area_occupancy.data.likelihood_statistics import (
+from custom_components.area_occupancy.learning.intervals import (
+    merge_overlapping_intervals,
+)
+from custom_components.area_occupancy.learning.likelihood_statistics import (
     CORRELATION_FAILURE_ERRORS,
 )
-from custom_components.area_occupancy.data.metrics import TickSample
-from custom_components.area_occupancy.data.occupancy_statistics import (
+from custom_components.area_occupancy.learning.metrics import TickSample
+from custom_components.area_occupancy.learning.occupancy_statistics import (
     PriorsFromHours,
     priors_from_hours,
 )
-from custom_components.area_occupancy.data.sensor_statistics import (
+from custom_components.area_occupancy.learning.recorder_seed import prior_hours
+from custom_components.area_occupancy.learning.sensor_statistics import (
     get_correlatable_entities_by_area,
 )
-from custom_components.area_occupancy.recorder_seed import prior_hours
 from homeassistant.const import STATE_ON
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -548,7 +550,7 @@ class TestRunFullAnalysisCancellation:
                 new=AsyncMock(),
             ),
             patch(
-                "custom_components.area_occupancy.data.analysis._LOGGER"
+                "custom_components.area_occupancy.learning.analysis._LOGGER"
             ) as mock_logger,
         ):
             await run_full_analysis(coordinator)
@@ -651,7 +653,7 @@ class TestSensorHealthAwayMode:
         )
 
     async def _issue_types(self, coordinator: AreaOccupancyCoordinator) -> list:
-        with patch("custom_components.area_occupancy.data.health.ir"):
+        with patch("custom_components.area_occupancy.health.monitor.ir"):
             await _run_sensor_health_check(coordinator)
         return [
             issue.issue_type

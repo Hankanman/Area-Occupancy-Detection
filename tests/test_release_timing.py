@@ -9,7 +9,7 @@ from custom_components.area_occupancy.const import PRESENCE_RELEASE_HALF_LIFE
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.data.decay import Decay
 from custom_components.area_occupancy.data.entity_type import InputType
-from custom_components.area_occupancy.data.room_tracker import KIND_PRESENCE
+from custom_components.area_occupancy.tracker.room_tracker import KIND_PRESENCE
 
 T0 = datetime(2026, 10, 22, 12, 0, 0, tzinfo=UTC)
 

@@ -40,8 +40,8 @@ from ..const import (
     DOMAIN,
     SUBENTRY_TYPE_AREA,
 )
-from ..data.feedback import own_source
 from ..data.purpose import AreaPurpose, get_purpose_options
+from ..health.feedback import own_source
 from .setup import SENSOR_KEYS, field_candidates, field_labels
 
 if TYPE_CHECKING:

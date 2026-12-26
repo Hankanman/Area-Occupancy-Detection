@@ -28,7 +28,7 @@ from .const import (
     DEVICE_SW_VERSION,
 )
 from .data.entity_type import InputType
-from .data.metrics import (
+from .learning.metrics import (
     ACCURACY_MIN_CLASS_SECONDS,
     accuracy_summary,
     metrics_from_tally,

@@ -24,7 +24,7 @@ from datetime import datetime, timedelta
 import itertools
 from typing import Any, Final
 
-from .activity import NON_ACTIVITY_STATES
+from .detection import NON_ACTIVITY_STATES
 from .tags import ACTIVITIES, Tag
 
 MIN_RUN: Final = timedelta(seconds=30)

@@ -62,7 +62,7 @@ flowchart TD
 
 ### Phase 1: Data Collection (Continuous)
 
-On every coordinator tick, `data/sensor_statistics.py` credits the time since
+On every coordinator tick, `learning/sensor_statistics.py` credits the time since
 the last one to the hour in progress, split by whether the area was occupied:
 
 - **Binary sensors**: seconds active while occupied, seconds active while
@@ -79,7 +79,7 @@ sensor seen for the first time is seeded from the recorder's history. See
 
 ### Phase 2: Hourly Analysis Cycle (Scheduled)
 
-`run_full_analysis()` in `data/analysis.py` runs every hour, and when the
+`run_full_analysis()` in `learning/analysis.py` runs every hour, and when the
 `run_analysis` service is called:
 
 | Step | What it does |
@@ -107,7 +107,7 @@ they decide what counts as occupied.
 
 #### Binary Sensors
 
-`binary_likelihood()` in `data/likelihood_statistics.py`:
+`binary_likelihood()` in `learning/likelihood_statistics.py`:
 
 - `prob_given_true = seconds active while occupied / occupied seconds`
 - `prob_given_false = seconds active while empty / empty seconds`

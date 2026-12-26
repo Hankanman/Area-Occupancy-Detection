@@ -49,6 +49,22 @@ from homeassistant.helpers.typing import VolDictType
 from homeassistant.loader import async_get_custom_components, async_get_integration
 from homeassistant.util import dt as dt_util
 
+from ..activity.detection import ActivityId
+from ..activity.prompts import MAX_PROMPTS, pick_prompts
+from ..activity.suggestions import MAX_SUGGEST_WINDOW, suggest_tags
+from ..activity.tags import (
+    ACTIVITIES,
+    MAX_ACTIVITIES,
+    MAX_NOTE_LENGTH,
+    OVERLAP_MODES,
+    OVERLAP_REFUSE,
+    TAG_SOURCES,
+    Tag,
+    TagError,
+    activities_for,
+    score_tags_by_source,
+    tag_store,
+)
 from ..config_helpers import (
     DECAY_HALF_LIFE_MAX,
     DECAY_HALF_LIFE_MIN,
@@ -76,40 +92,24 @@ from ..const import (
     SIGNAL_LOADED,
     SIGNAL_PLAN_SAVED,
 )
-from ..data.activity import ActivityId
-from ..data.analysis import warnable_peak_prior
 from ..data.entity_type import AnalysisStatus
-from ..data.forecast import build_area_time_priors
-from ..data.house_context import NEIGHBOUR_BIN_LABELS, parse_cell
-from ..data.metrics import (
+from ..data.purpose import get_default_decay_half_life
+from ..diagnostics import area_snapshot
+from ..floor_plan.api import ws_floor_plan_get
+from ..integrations.bermuda.devices import BERMUDA_PLATFORM
+from ..integrations.bermuda.distance_repair import distance_problem
+from ..learning.analysis import warnable_peak_prior
+from ..learning.forecast import build_area_time_priors
+from ..learning.house_context import NEIGHBOUR_BIN_LABELS, parse_cell
+from ..learning.metrics import (
     ACCURACY_MIN_CLASS_SECONDS,
     accuracy_summary,
     metrics_from_tally,
     pool_days,
     threshold_cost,
 )
-from ..data.prior import DEFAULT_SLOT_MINUTES
-from ..data.prompts import MAX_PROMPTS, pick_prompts
-from ..data.purpose import get_default_decay_half_life
-from ..data.room_tracker import ENGAGE_DAYS, STEP_SECONDS, STUCK_SHARE
-from ..data.suggestions import MAX_SUGGEST_WINDOW, suggest_tags
-from ..data.tags import (
-    ACTIVITIES,
-    MAX_ACTIVITIES,
-    MAX_NOTE_LENGTH,
-    OVERLAP_MODES,
-    OVERLAP_REFUSE,
-    TAG_SOURCES,
-    Tag,
-    TagError,
-    activities_for,
-    score_tags_by_source,
-    tag_store,
-)
-from ..diagnostics import area_snapshot
-from ..floor_plan.api import ws_floor_plan_get
-from ..integrations.bermuda.devices import BERMUDA_PLATFORM
-from ..integrations.bermuda.distance_repair import distance_problem
+from ..learning.prior import DEFAULT_SLOT_MINUTES
+from ..tracker.room_tracker import ENGAGE_DAYS, STEP_SECONDS, STUCK_SHARE
 from ..utils import clamp_probability, evidence_value, logit
 from .bermuda import ws_bermuda_setup
 from .bermuda_devices import ws_bermuda_devices

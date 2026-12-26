@@ -8,8 +8,11 @@ import pytest
 
 from custom_components.area_occupancy.const import ACCURACY_HISTORY_DAYS
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
-from custom_components.area_occupancy.data.analysis import _run_shadow_metrics
-from custom_components.area_occupancy.data.metrics import (
+from custom_components.area_occupancy.diagnostics import (
+    async_get_config_entry_diagnostics,
+)
+from custom_components.area_occupancy.learning.analysis import _run_shadow_metrics
+from custom_components.area_occupancy.learning.metrics import (
     SUGGEST_THRESHOLD_MIN_SAMPLES,
     AccuracyMetrics,
     AccuracyTally,
@@ -22,9 +25,6 @@ from custom_components.area_occupancy.data.metrics import (
     suggest_threshold,
     tally_by_day,
     threshold_cost,
-)
-from custom_components.area_occupancy.diagnostics import (
-    async_get_config_entry_diagnostics,
 )
 from homeassistant.core import HomeAssistant
 

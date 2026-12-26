@@ -62,7 +62,7 @@ clean tree. **Verify, don't trust**: `git status` and `git branch
 --show-current`. This was a live trap through 2026-07-06: the repo was
 checked out on `feat/adjacent-areas` (PR #454) for an extended period, and an
 entire feature's worth of code (adjacency boost/decay-modifier,
-`db/transitions.py`, `data/adjacency.py`, ~10 `ADJACENCY_*` constants in
+`db/transitions.py`, `learning/adjacency.py`, ~10 `ADJACENCY_*` constants in
 `const.py`) existed only on that branch and was invisible if you assumed the
 banner was correct. **PR #454 merged to `main` on 2026-07-06** (main HEAD is
 now `17b71d2`, "feat: adjacent-areas — learned next-door room influence
@@ -96,7 +96,7 @@ changes specifically.)
 **Incidents**:
 
 - **Prior inflation (issue #483 → PR #491, merged 2026-07-06, SETTLED)**:
-  `PriorAnalyzer.calculate_and_update_prior()` (`data/analysis.py`) truncated
+  `PriorAnalyzer.calculate_and_update_prior()` (`learning/analysis.py`) truncated
   the observation window at `last_interval_end` whenever an area had been
   quiet more than an hour — dropping the known-unoccupied tail from the
   denominator while the numerator kept all occupied time. Every hourly
@@ -133,8 +133,8 @@ changes specifically.)
 not evidence a math change is safe — it's evidence nobody predicted the
 correct number independently before the test was written. A green test suite
 proves nothing if the assertions themselves are wrong. When you touch
-`utils.py` (sigmoid/logit pipeline), `data/prior.py`, `data/decay.py`, or
-likelihood code in `data/likelihood_statistics.py`, compute the expected
+`utils.py` (sigmoid/logit pipeline), `learning/prior.py`, `data/decay.py`, or
+likelihood code in `learning/likelihood_statistics.py`, compute the expected
 output by hand or by replaying real data *before* trusting the test suite's green
 checkmark.
 
@@ -251,7 +251,7 @@ and review depth is required.
 | **Docs-only** | `docs/docs/**`, `README.md`, docstring wording | Standard PR + CI; no math/behavior review needed. Note: `docs/docs/features/sensor-health.md` is *already* known-stale vs code (thresholds) — don't propagate their numbers into a new doc without re-verifying against the source file |
 | **Test-only** | New/changed test cases, fixtures, no production code touched | Standard PR + CI; if the test encodes a previously-buggy expected value, treat it as a math-affecting change in disguise (see Law 1's #483 lesson) |
 | **Behavior-affecting, non-math** | Health-check thresholds, repair-issue UX, service schemas, entity registry defaults | Standard PR + CI + manual verification of the specific behavior changed (e.g. `scripts/develop` + the synthetic sensor rig in `config/configuration.yaml`) |
-| **Math-affecting** | Anything touching `utils.py` (sigmoid/logit pipeline), `data/prior.py`, `data/decay.py`, likelihood code in `data/likelihood_statistics.py`, adjacency boost/decay-modifier math | Law 1 applies: predicted numbers before running, a replay of real data, no reliance on tests alone |
+| **Math-affecting** | Anything touching `utils.py` (sigmoid/logit pipeline), `learning/prior.py`, `data/decay.py`, likelihood code in `learning/likelihood_statistics.py`, adjacency boost/decay-modifier math | Law 1 applies: predicted numbers before running, a replay of real data, no reliance on tests alone |
 | **Config-schema-affecting** | New `CONF_*`/`DEFAULT_*` in `const.py`, new options-flow field, new per-area setting | Law 3 applies: justify why a smart default can't cover it first; if shipped, `.get()`-based defaulting is mandatory, plus a migration-ladder entry if the key needs a version-gated introduction |
 | **Storage-affecting** | A Store key, a long-term statistics series | Law 2 applies: readable by the previous release, optional when read, and an upgrade test that starts from what that release wrote (`scripts/harness upgrade`) |
 
@@ -426,7 +426,7 @@ counts as proof for docs vs. behavior vs. math changes.
 |---|---|---|
 | Docs only (`docs/`, README, docstrings) | CI green (`lint.yml` + `test.yml` unaffected/pass) | No new tests required. Verify links/build via `aod-docs-and-positioning`. |
 | Behavior change (config flow, sensors, coordinator wiring, health monitor, Stores) | A unit test that exercises the **real code path** — the actual entry point a user/HA would hit — not a shortcut that manipulates internal state to force the assertion true | See anti-pattern #1 below. Must pass locally (`uv run pytest <file> -v`) and coverage gate must still pass. |
-| Math change (anything touching `utils.py`'s sigmoid/logit pipeline, `data/prior.py`, `data/decay.py`, `data/analysis.py` prior/period logic, `data/adjacency.py`) | (1) Hand-computed expected number(s) written down **before** running the code, (2) cross-check via a replay of real data or a test on real interval data, not synthetic zeros, (3) a regression test that encodes the **correct** behavior with the hand-computed number in the assertion | See anti-pattern #2 below. This is the highest-stakes class in the project — the maintainer's stated hardest problem is prior/likelihood learning accuracy on real homes. |
+| Math change (anything touching `utils.py`'s sigmoid/logit pipeline, `learning/prior.py`, `data/decay.py`, `learning/analysis.py` prior/period logic, `learning/adjacency.py`) | (1) Hand-computed expected number(s) written down **before** running the code, (2) cross-check via a replay of real data or a test on real interval data, not synthetic zeros, (3) a regression test that encodes the **correct** behavior with the hand-computed number in the assertion | See anti-pattern #2 below. This is the highest-stakes class in the project — the maintainer's stated hardest problem is prior/likelihood learning accuracy on real homes. |
 
 Never make a silent math change — any modification to a probability/decay/prior formula must be called out explicitly in the PR description with before/after numbers, per the project's unwritten law "no silent math changes" (see §1, Law 1 above).
 
@@ -510,11 +510,11 @@ Each row is the file(s) that guard a specific invariant — if you touch the nam
 |---|---|---|
 | `utils.py` sigmoid/combine pipeline (`sigmoid_probability`, `presence_probability`, `environmental_confidence`, `combined_probability`) | `test_utils.py` | Core probability math: combining priors, sigmoid transforms, activity boost application, presence/environmental split. The now-dead `bayesian_probability()` and its `TestBayesianProbability` test class were removed in PR #529 (2026.8.1) — don't expect to find them. 93% file coverage as of 2026-07-06, pre-removal; re-measure if this matters to you. |
 | `data/decay.py` | `test_data_decay.py` (`TestDecay`, `TestDecayHalfLife`, `TestDecayModifierFactor`) | Decay curve correctness, invalid/very-large half-life handling, timezone-naive datetime handling (`test_timezone_naive_datetime_handling`), purpose-half-life compounding with adjacency decay-modifier factor via `_resolve_purpose_half_life()` (PR #493, merged 2026-07-06 — see `aod-debugging-and-history` for the #481 guard story). 100% file coverage. This file is the direct descendant of the costly historical "decay half-life config bug" — see `aod-debugging-and-history`. |
-| `data/prior.py` | `test_data_prior.py` | Prior class computation/update semantics. 99% file coverage. |
-| `data/analysis.py` (full hourly pipeline, 9 steps) | `test_data_analysis.py` (`TestTimePriorsDST`, `TestSlotPriors`, `TestOrchestrationFunctions`, `TestRunFullAnalysisCancellation`, interval-merging classes) | The prior/period-window arithmetic (site of the #483 quiet-tail bug, fixed by PR #491, merged 2026-07-06), DST-safe time-of-day bucketing (`TestTimePriorsDST` — this project's costliest historical bug class), motion-interval segmentation/timeout logic, pipeline cancellation safety. 91% file coverage. |
-| `data/adjacency.py` + coordinator wiring | `test_data_adjacency.py` (`TestComputeAdjacencyBoost`, `TestApplyLogitBoost`, `TestComputeDecayModifier`), `test_coordinator_adjacency.py` (`TestLaggedProbabilities`, `TestAdjacencyBoostWiring`, `TestDecayModifierWiring`, `TestTrajectoryBookkeeping`) | Adjacent-areas Bayesian boost and decay-modifier math (Phase 4) and its coordinator-level wiring. PR #454 merged 2026-07-06 (#456 closed as merged into it) — on `main` now, but the feature remains unvalidated on real homes (still a candidate feature). 99% file coverage on `data/adjacency.py`. |
-| `data/trajectory.py` | `test_data_trajectory.py` | Household trajectory tracker (Phase 4b) used by adjacency boost. |
-| `data/health.py` | `test_data_health.py` (21 classes incl. `TestStuckActive`, `TestStuckInactive`, `TestPurposeAwareStuckActive`, `TestSanerDefaults`, `TestStickyIgnore`, `TestNaiveLastUpdatedRegression`, `TestPipelineHealth`) | Sensor health/repair-issue detection, purpose-aware stuck-active thresholds (#474), sticky-ignore preservation across condition flaps (#473), naive-datetime regression guard. |
+| `learning/prior.py` | `test_data_prior.py` | Prior class computation/update semantics. 99% file coverage. |
+| `learning/analysis.py` (full hourly pipeline, 9 steps) | `test_data_analysis.py` (`TestTimePriorsDST`, `TestSlotPriors`, `TestOrchestrationFunctions`, `TestRunFullAnalysisCancellation`, interval-merging classes) | The prior/period-window arithmetic (site of the #483 quiet-tail bug, fixed by PR #491, merged 2026-07-06), DST-safe time-of-day bucketing (`TestTimePriorsDST` — this project's costliest historical bug class), motion-interval segmentation/timeout logic, pipeline cancellation safety. 91% file coverage. |
+| `learning/adjacency.py` + coordinator wiring | `test_data_adjacency.py` (`TestComputeAdjacencyBoost`, `TestApplyLogitBoost`, `TestComputeDecayModifier`), `test_coordinator_adjacency.py` (`TestLaggedProbabilities`, `TestAdjacencyBoostWiring`, `TestDecayModifierWiring`, `TestTrajectoryBookkeeping`) | Adjacent-areas Bayesian boost and decay-modifier math (Phase 4) and its coordinator-level wiring. PR #454 merged 2026-07-06 (#456 closed as merged into it) — on `main` now, but the feature remains unvalidated on real homes (still a candidate feature). 99% file coverage on `learning/adjacency.py`. |
+| `learning/trajectory.py` | `test_data_trajectory.py` | Household trajectory tracker (Phase 4b) used by adjacency boost. |
+| `health/monitor.py` | `test_data_health.py` (21 classes incl. `TestStuckActive`, `TestStuckInactive`, `TestPurposeAwareStuckActive`, `TestSanerDefaults`, `TestStickyIgnore`, `TestNaiveLastUpdatedRegression`, `TestPipelineHealth`) | Sensor health/repair-issue detection, purpose-aware stuck-active thresholds (#474), sticky-ignore preservation across condition flaps (#473), naive-datetime regression guard. |
 | `data/purpose.py` | `test_data_purpose.py` | Room-purpose default decay/behavior settings. |
 | `data/config.py` | `test_data_config.py` (71 tests) | Config validation/normalization for both integration- and area-level settings. |
 | `data/entity.py` | `test_data_entity.py` | Entity evidence detection (`has_new_evidence`), state tracking. 96% file coverage. |
@@ -524,13 +524,13 @@ Each row is the file(s) that guard a specific invariant — if you touch the nam
 | `area/area.py` | `test_area_area.py`, `test_area_all_areas.py` | Per-area config/entity/prior/calculation encapsulation. |
 | `config_flow.py` | `test_config_flow.py` | Wizard steps, options flow, schema construction/validation, sensor-keyword classification (door/window/weather detection). 74% file coverage — one of the lowest-covered files; a good place to add tests if you're looking for high-value coverage work. Note: PR #489 (merged 2026-07-06) removed `show_advanced_options` from this file. |
 | `migrations.py` | `test_migrations.py` | Config-entry migration idempotency and data preservation across `CONF_VERSION` bumps. 80% file coverage. |
-| `data/occupancy_statistics.py`, `data/prior_statistics.py`, `data/sensor_statistics.py`, `data/likelihood_statistics.py`, `data/statistics_store.py` | `test_data_*.py` of the same name, `test_statistics_only.py` | Hourly totals, and the priors and likelihoods computed from them. |
-| `recorder_seed.py` | `test_recorder_seed.py` | Seeding from the recorder's history. |
-| `data/learned_state.py`, `old_database.py` | `test_learning_survives_reload.py`, `test_old_database.py` | What survives a restart; the old file is never read or deleted. |
+| `learning/occupancy_statistics.py`, `learning/prior_statistics.py`, `learning/sensor_statistics.py`, `learning/likelihood_statistics.py`, `learning/statistics_store.py` | `test_data_*.py` of the same name, `test_statistics_only.py` | Hourly totals, and the priors and likelihoods computed from them. |
+| `learning/recorder_seed.py` | `test_recorder_seed.py` | Seeding from the recorder's history. |
+| `learning/learned_state.py`, `learning/old_database.py` | `test_learning_survives_reload.py`, `test_old_database.py` | What survives a restart; the old file is never read or deleted. |
 | `sensor.py`, `binary_sensor.py`, `number.py` | `test_sensor.py` (82 tests), `test_binary_sensor.py`, `test_number.py` | Entity platform state/attribute correctness, diagnostic-default registration (#488, merged 2026-07-06) and sensor precision (#486, merged 2026-07-06). `binary_sensor.py` at 85% coverage. |
 | `diagnostics.py` | `test_diagnostics.py` | Config-entry diagnostics export shape/redaction. 77% coverage. |
 | `service.py` | `test_service.py` | Service call handlers. |
-| `data/activity.py` | `test_activity.py` (61 tests) | Detected-activity scoring. 94% file coverage. |
+| `activity/detection.py` | `test_activity.py` (61 tests) | Detected-activity scoring. 94% file coverage. |
 | Whole-integration setup | `test_init.py` | `async_setup_entry`/unload smoke test. |
 
 Regenerate this table's coverage numbers with `scripts/test` (or `uv run pytest --cov=custom_components/area_occupancy --cov-report=term-missing`) — the percentages above are a snapshot, not a contract.
@@ -539,7 +539,7 @@ Regenerate this table's coverage numbers with `scripts/test` (or `uv run pytest 
 
 - **Enforced (CI-blocking):** `pyproject.toml [tool.coverage.report] fail_under = 85` — the whole-project global gate. `scripts/test` and `.github/workflows/test.yml` both run `pytest --cov=custom_components/area_occupancy --cov-report=xml --cov-report=term-missing`; pytest-cov fails the run if total coverage drops below 85%. As of 2026-07-06 (`main` HEAD `17b71d2`), actual total coverage is **88.23% (1779 tests passing)** — comfortable headroom, but a large low-coverage change can still eat through it.
 - **The former repo inconsistency is resolved:** the `fail_under = 85` line in `pyproject.toml` now carries the trailing comment `# Enforced global minimum; aim for 90%+ on core calculation modules (AGENTS.md)`, which agrees with the enforced value (85) instead of contradicting it. Historically the comment read `# Enforce 90% coverage minimum` and disagreed with the number — that mismatch has been fixed as part of the 2026-07-06 merge wave; trust the number (85) either way.
-- **Aspirational (not separately enforced by any tool):** AGENTS.md states "85%+ coverage requirement (90% for core calculations)." There is no per-module coverage gate, `.coveragerc`, or codecov config anywhere in the repo enforcing a separate 90% threshold on `utils.py`, `data/prior.py`, `data/decay.py`, or `data/analysis.py` — verified by `grep -rn "90" pyproject.toml` (no separate coverage-config hit beyond the comment above) and no `codecov.yml`/`.coveragerc` file present. In practice the core-calculation files already run 90-100% (`data/decay.py` 100%, `data/prior.py` 99%, `utils.py` 93%, `data/analysis.py` 91%) — treat 90%+ on these specific files as a review expectation you self-enforce (check `--cov-report=term-missing` output for the file you touched), not something CI will catch for you if it slips.
+- **Aspirational (not separately enforced by any tool):** AGENTS.md states "85%+ coverage requirement (90% for core calculations)." There is no per-module coverage gate, `.coveragerc`, or codecov config anywhere in the repo enforcing a separate 90% threshold on `utils.py`, `learning/prior.py`, `data/decay.py`, or `learning/analysis.py` — verified by `grep -rn "90" pyproject.toml` (no separate coverage-config hit beyond the comment above) and no `codecov.yml`/`.coveragerc` file present. In practice the core-calculation files already run 90-100% (`data/decay.py` 100%, `learning/prior.py` 99%, `utils.py` 93%, `learning/analysis.py` 91%) — treat 90%+ on these specific files as a review expectation you self-enforce (check `--cov-report=term-missing` output for the file you touched), not something CI will catch for you if it slips.
 
 ## Lint gates
 

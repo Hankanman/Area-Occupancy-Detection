@@ -11,8 +11,11 @@ from custom_components.area_occupancy.const import DOMAIN
 from custom_components.area_occupancy.data.decay import Decay
 from custom_components.area_occupancy.data.entity import Entity
 from custom_components.area_occupancy.data.entity_type import EntityType, InputType
-from custom_components.area_occupancy.data.feedback import own_source
-from custom_components.area_occupancy.data.health import HealthIssueType, HealthMonitor
+from custom_components.area_occupancy.health.feedback import own_source
+from custom_components.area_occupancy.health.monitor import (
+    HealthIssueType,
+    HealthMonitor,
+)
 from custom_components.area_occupancy.panel.discover import _entity_areas
 from homeassistant.const import STATE_ON
 from homeassistant.core import HomeAssistant

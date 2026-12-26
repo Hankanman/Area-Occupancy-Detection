@@ -29,7 +29,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from ..const import TAGS_STORE_KEY, TAGS_STORE_VERSION
-from .purpose import AreaPurpose
+from ..data.purpose import AreaPurpose
 
 # Per area; past this the oldest tags are dropped, accepted suggestions first.
 MAX_TAGS_PER_AREA: Final = 1000

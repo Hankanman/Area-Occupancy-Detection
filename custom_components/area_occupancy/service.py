@@ -21,6 +21,14 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.util import dt as dt_util
 
+from .activity.prompts import MAX_PROMPTS
+from .activity.tags import (
+    ACTIVITIES,
+    MAX_ACTIVITIES,
+    MAX_NOTE_LENGTH,
+    TagError,
+    tag_store,
+)
 from .config_helpers import (
     apply_purpose_based_decay_default,
     iter_area_subentries,
@@ -43,16 +51,14 @@ from .const import (
     ROOM_TRACKER_BACKFILL_DAYS,
     ROOM_TRACKER_BACKFILL_MAX_DAYS,
 )
-from .data import statistics_store
-from .data.forecast import build_aggregate_time_priors, build_area_time_priors
-from .data.forecast_hours import floor_hour, hourly_forecast, next_hour
-from .data.house_context import HOUSE_STATISTICS_KEY, house_series
-from .data.prior import DEFAULT_SLOT_MINUTES, PRIOR_FACTOR
-from .data.prompts import MAX_PROMPTS
 from .data.purpose import get_default_decay_half_life
-from .data.tags import ACTIVITIES, MAX_ACTIVITIES, MAX_NOTE_LENGTH, TagError, tag_store
-from .data.training_export import Point, RawArea, RawSensor, build_export
 from .floor_plan.api import GET_FLOOR_PLAN_SCHEMA, UnknownFloor, async_floor_plan
+from .learning import statistics_store
+from .learning.forecast import build_aggregate_time_priors, build_area_time_priors
+from .learning.forecast_hours import floor_hour, hourly_forecast, next_hour
+from .learning.house_context import HOUSE_STATISTICS_KEY, house_series
+from .learning.prior import DEFAULT_SLOT_MINUTES, PRIOR_FACTOR
+from .learning.training_export import Point, RawArea, RawSensor, build_export
 from .panel.page import async_area_prompts, tagged_areas
 from .time_utils import to_local
 from .utils import get_coordinator
@@ -600,7 +606,7 @@ async def _export_training_data(
     """Service handler: write an anonymised training export (#690).
 
     Reads the recorder's history for every area's sensors and occupancy
-    label, strips every name and date (see ``data/training_export.py``) and
+    label, strips every name and date (see ``learning/training_export.py``) and
     writes one JSON file to the config folder for the household to check and
     attach to an issue. Nothing is sent anywhere.
     """

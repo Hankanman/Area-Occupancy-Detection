@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from custom_components.area_occupancy.data.adjacency import (
+from custom_components.area_occupancy.learning.adjacency import (
     LEVEL_1HOP_HOUR_OF_WEEK,
     LEVEL_1HOP_UNBUCKETED,
     LEVEL_2HOP_HOUR_OF_DAY,

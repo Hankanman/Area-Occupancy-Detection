@@ -23,14 +23,20 @@ from custom_components.area_occupancy.const import (
     SUBENTRY_TYPE_AREA,
 )
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
-from custom_components.area_occupancy.data.away import AwayPrior, AwayPriorState
-from custom_components.area_occupancy.data.door_hold import DoorHold, DoorHoldState
-from custom_components.area_occupancy.data.fusion import FusionLearner, FusionState
-from custom_components.area_occupancy.data.ground_truth import LabelerState, LiveLabeler
-from custom_components.area_occupancy.data.house_context import ContextCounts, cell_key
-from custom_components.area_occupancy.data.metrics import AccuracyTally
-from custom_components.area_occupancy.data.prior_statistics import AreaSeries
-from custom_components.area_occupancy.data.sensor_statistics import AreaSensors
+from custom_components.area_occupancy.learning.away import AwayPrior, AwayPriorState
+from custom_components.area_occupancy.learning.fusion import FusionLearner, FusionState
+from custom_components.area_occupancy.learning.ground_truth import (
+    LabelerState,
+    LiveLabeler,
+)
+from custom_components.area_occupancy.learning.house_context import (
+    ContextCounts,
+    cell_key,
+)
+from custom_components.area_occupancy.learning.metrics import AccuracyTally
+from custom_components.area_occupancy.learning.prior_statistics import AreaSeries
+from custom_components.area_occupancy.learning.sensor_statistics import AreaSensors
+from custom_components.area_occupancy.tracker.door_hold import DoorHold, DoorHoldState
 from homeassistant.components.recorder import Recorder
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import HomeAssistant

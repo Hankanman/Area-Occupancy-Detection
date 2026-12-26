@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
-from custom_components.area_occupancy.data.suggestions import suggest_tags
-from custom_components.area_occupancy.data.tags import Tag
+from custom_components.area_occupancy.activity.suggestions import suggest_tags
+from custom_components.area_occupancy.activity.tags import Tag
 
 T0 = datetime(2026, 12, 8, 18, 0, tzinfo=UTC)
 
