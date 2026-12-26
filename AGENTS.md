@@ -175,6 +175,8 @@ Home Assistant looks for some files by name (`config_flow.py`, `diagnostics.py`,
 ### Critical Files
 
 - `coordinator.py`: Main coordinator managing lifecycle, timers, and multi-area orchestration
+- `source_entities.py`: Listens to every area's sensors, and follows their entity id changes
+- `tracker/room_trackers.py`, `tracker/door_holds.py`: Each area's room tracker and decision, and its closed-door holds
 - `area/area.py`: Per-area logic, encapsulates configuration, entities, priors, and calculations
 - `data/entity.py`: Entity tracking, state management, evidence detection (380+ lines)
 - `learning/analysis.py`: Orchestrates the full analysis pipeline
@@ -200,7 +202,7 @@ The integration uses Home Assistant's config flow with a **subentry-per-area arc
 ### State Management
 
 **Entity State Tracking**:
-- Single state listener for all entities across all areas (`_area_state_listeners`)
+- Single state listener for all entities across all areas (`SourceEntities.async_track` in `source_entities.py`)
 - On state change, finds affected areas and checks if entity has new evidence
 - Triggers coordinator refresh only if setup is complete and evidence detected
 

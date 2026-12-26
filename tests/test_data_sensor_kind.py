@@ -748,7 +748,7 @@ class TestCoordinatorCache:
             KIND_PRESENCE,
             "cached",
         )
-        await coordinator.track_entity_state_changes(["binary_sensor.x"])
+        await coordinator.source_entities.async_track(["binary_sensor.x"])
         coordinator.ground_truth.sensor_kinds["binary_sensor.x"] = (
             KIND_PRESENCE,
             "cached",
@@ -759,7 +759,7 @@ class TestCoordinatorCache:
         )
         await hass.async_block_till_done()
         assert "binary_sensor.x" not in coordinator.ground_truth.sensor_kinds
-        await coordinator.track_entity_state_changes([])
+        await coordinator.source_entities.async_track([])
 
 
 class TestBehaviourDecidesOnlyTheUnknown:
