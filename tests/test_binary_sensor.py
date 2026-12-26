@@ -86,20 +86,19 @@ class TestOccupancy:
         assert area.occupancy_entity_id is None
 
     @pytest.mark.parametrize(
-        ("occupied", "expected_icon", "expected_is_on"),
+        ("occupied", "expected_is_on"),
         [
-            (True, "mdi:home-account", True),
-            (False, "mdi:home-outline", False),
+            (True, True),
+            (False, False),
         ],
     )
     def test_state_properties(
         self,
         coordinator: AreaOccupancyCoordinator,
         occupied: bool,
-        expected_icon: str,
         expected_is_on: bool,
     ) -> None:
-        """Test icon and is_on properties based on occupancy state."""
+        """Test is_on based on occupancy state."""
         area_name = coordinator.get_area_names()[0]
         area = coordinator.get_area(area_name)
         handle = coordinator.get_area_handle(area_name)
@@ -107,7 +106,6 @@ class TestOccupancy:
         # Mock area.occupied method
         area.occupied = Mock(return_value=occupied)
 
-        assert entity.icon == expected_icon
         assert entity.is_on is expected_is_on
 
 

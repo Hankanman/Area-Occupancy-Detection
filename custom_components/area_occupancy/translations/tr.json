@@ -30,6 +30,9 @@
                 "description": "Düzenlemek veya kaldırmak için bir alan seçin.",
                 "data": {
                     "selected_option": "Bir alan seçin"
+                },
+                "data_description": {
+                    "selected_option": "Düzenlenecek veya kaldırılacak alan."
                 }
             },
             "area_action": {
@@ -116,7 +119,10 @@
                             "weight_window": "Doluluk hesaplamasında pencere sensörü girdilerine verilen ağırlık.",
                             "cover_sensors": "Durumu değiştiğinde doluluğu gösteren kapak varlıkları (jaluzi, stor, garaj kapısı, panjur).",
                             "cover_active_states": "Doluluğu gösteren kapak durumları (ör. açık, açılıyor, kapanıyor).",
-                            "weight_cover": "Doluluk hesaplamasında kapak sensörü girdilerine verilen ağırlık."
+                            "weight_cover": "Doluluk hesaplamasında kapak sensörü girdilerine verilen ağırlık.",
+                            "door_sensors": "Odanın kapılarındaki sensörler. Seçilen durumdaki bir kapı, içeride birinin olduğuna dair kanıt sayılır.",
+                            "lock_sensors": "Odanın kapılarındaki kilitler. Seçilen durumdaki bir kilit, içeride birinin olduğuna dair kanıt sayılır.",
+                            "window_sensors": "Odanın pencerelerindeki sensörler. Seçilen durumdaki bir pencere, içeride birinin olduğuna dair kanıt sayılır."
                         }
                     },
                     "wasp_in_box": {
@@ -141,7 +147,8 @@
                         },
                         "data_description": {
                             "media_active_states": "Doluluk algılamak için kullanılacak medya oynatıcı durumlarıdır.",
-                            "weight_media": "Doluluk hesaplamasında medya oynatıcı girdilerine verilen ağırlık."
+                            "weight_media": "Doluluk hesaplamasında medya oynatıcı girdilerine verilen ağırlık.",
+                            "media_devices": "Odadaki televizyonlar, hoparlörler ve diğer medya oynatıcılar."
                         }
                     },
                     "appliances": {
@@ -159,7 +166,9 @@
                             "appliance_active_states": "Doluluk algılamak için kullanılacak ev aleti durumlarıdır.",
                             "weight_appliance": "Doluluk hesaplamasında ev aleti girdilerine verilen ağırlık.",
                             "weight_button": "Doluluk hesaplamasında düğme basışlarına verilen ağırlık.",
-                            "button_pulse_duration": "Bir düğme basışının bulunma kanıtı olarak ne kadar süre katkı sağlayacağı (5 saniye ile 10 dakika arası)."
+                            "button_pulse_duration": "Bir düğme basışının bulunma kanıtı olarak ne kadar süre katkı sağlayacağı (5 saniye ile 10 dakika arası).",
+                            "appliances": "İnsanların odadayken açtığı cihazlar; örneğin vantilatör, lamba veya su ısıtıcısı.",
+                            "button_sensors": "Odada birinin olduğunu gösteren düğmeler ve olaylar. Her basış, aşağıda ayarlanan süre boyunca sayılır."
                         }
                     },
                     "environmental": {
@@ -188,7 +197,10 @@
                             "voc_sensors": "İnsan varlığının kimyasal izlerini algılayarak doluluğu gösteren uçucu organik bileşik sensörleri.",
                             "pm25_sensors": "İnsan faaliyetlerinden kaynaklanan ince partikülleri algılayarak doluluğu gösteren PM2.5 partikül madde sensörleri.",
                             "pm10_sensors": "İnsan faaliyetlerinden kaynaklanan kaba partikülleri algılayarak doluluğu gösteren PM10 partikül madde sensörleri.",
-                            "weight_environmental": "Doluluk hesaplamasında çevresel sensör girdilerine verilen ağırlık."
+                            "weight_environmental": "Doluluk hesaplamasında çevresel sensör girdilerine verilen ağırlık.",
+                            "illuminance_sensors": "Odadaki ışık seviyesi sensörleri. Bir lambanın açılması gibi değişiklikleri fark ederler.",
+                            "humidity_sensors": "Odadaki nem sensörleri. Duş veya yemek pişirme gibi durumları fark ederler.",
+                            "temperature_sensors": "Odadaki sıcaklık sensörleri. İnsanlar ve kullandıkları cihazlar odayı biraz ısıtır."
                         }
                     },
                     "power": {
@@ -321,7 +333,10 @@
                             "weight_window": "Doluluk hesaplamasında pencere sensörü girdilerine verilen ağırlık.",
                             "cover_sensors": "Durumu değiştiğinde doluluğu gösteren kapak varlıkları (jaluzi, stor, garaj kapısı, panjur).",
                             "cover_active_states": "Doluluğu gösteren kapak durumları (ör. açık, açılıyor, kapanıyor).",
-                            "weight_cover": "Doluluk hesaplamasında kapak sensörü girdilerine verilen ağırlık."
+                            "weight_cover": "Doluluk hesaplamasında kapak sensörü girdilerine verilen ağırlık.",
+                            "door_sensors": "Odanın kapılarındaki sensörler. Seçilen durumdaki bir kapı, içeride birinin olduğuna dair kanıt sayılır.",
+                            "lock_sensors": "Odanın kapılarındaki kilitler. Seçilen durumdaki bir kilit, içeride birinin olduğuna dair kanıt sayılır.",
+                            "window_sensors": "Odanın pencerelerindeki sensörler. Seçilen durumdaki bir pencere, içeride birinin olduğuna dair kanıt sayılır."
                         }
                     },
                     "media": {
@@ -334,7 +349,8 @@
                         },
                         "data_description": {
                             "media_active_states": "Doluluk algılamak için kullanılacak medya oynatıcı durumlarıdır.",
-                            "weight_media": "Doluluk hesaplamasında medya oynatıcı girdilerine verilen ağırlık."
+                            "weight_media": "Doluluk hesaplamasında medya oynatıcı girdilerine verilen ağırlık.",
+                            "media_devices": "Odadaki televizyonlar, hoparlörler ve diğer medya oynatıcılar."
                         }
                     },
                     "appliances": {
@@ -352,7 +368,9 @@
                             "appliance_active_states": "Doluluk algılamak için kullanılacak ev aleti durumlarıdır.",
                             "weight_appliance": "Doluluk hesaplamasında ev aleti girdilerine verilen ağırlık.",
                             "weight_button": "Doluluk hesaplamasında düğme basışlarına verilen ağırlık.",
-                            "button_pulse_duration": "Bir düğme basışının bulunma kanıtı olarak ne kadar süre katkı sağlayacağı (5 saniye ile 10 dakika arası)."
+                            "button_pulse_duration": "Bir düğme basışının bulunma kanıtı olarak ne kadar süre katkı sağlayacağı (5 saniye ile 10 dakika arası).",
+                            "appliances": "İnsanların odadayken açtığı cihazlar; örneğin vantilatör, lamba veya su ısıtıcısı.",
+                            "button_sensors": "Odada birinin olduğunu gösteren düğmeler ve olaylar. Her basış, aşağıda ayarlanan süre boyunca sayılır."
                         }
                     },
                     "environmental": {
@@ -381,7 +399,10 @@
                             "voc_sensors": "İnsan varlığının kimyasal izlerini algılayarak doluluğu gösteren uçucu organik bileşik sensörleri.",
                             "pm25_sensors": "İnsan faaliyetlerinden kaynaklanan ince partikülleri algılayarak doluluğu gösteren PM2.5 partikül madde sensörleri.",
                             "pm10_sensors": "İnsan faaliyetlerinden kaynaklanan kaba partikülleri algılayarak doluluğu gösteren PM10 partikül madde sensörleri.",
-                            "weight_environmental": "Doluluk hesaplamasında çevresel sensör girdilerine verilen ağırlık."
+                            "weight_environmental": "Doluluk hesaplamasında çevresel sensör girdilerine verilen ağırlık.",
+                            "illuminance_sensors": "Odadaki ışık seviyesi sensörleri. Bir lambanın açılması gibi değişiklikleri fark ederler.",
+                            "humidity_sensors": "Odadaki nem sensörleri. Duş veya yemek pişirme gibi durumları fark ederler.",
+                            "temperature_sensors": "Odadaki sıcaklık sensörleri. İnsanlar ve kullandıkları cihazlar odayı biraz ısıtır."
                         }
                     },
                     "power": {
@@ -554,6 +575,9 @@
                 "description": "Düzenlemek veya kaldırmak için bir alan seçin.",
                 "data": {
                     "selected_option": "Bir alan seçin"
+                },
+                "data_description": {
+                    "selected_option": "Düzenlenecek veya kaldırılacak alan."
                 }
             },
             "area_action": {
@@ -642,7 +666,10 @@
                             "weight_window": "Doluluk hesaplamasında pencere sensörü girdilerine verilen ağırlık.",
                             "cover_sensors": "Durumu değiştiğinde doluluğu gösteren kapak varlıkları (jaluzi, stor, garaj kapısı, panjur).",
                             "cover_active_states": "Doluluğu gösteren kapak durumları (ör. açık, açılıyor, kapanıyor).",
-                            "weight_cover": "Doluluk hesaplamasında kapak sensörü girdilerine verilen ağırlık."
+                            "weight_cover": "Doluluk hesaplamasında kapak sensörü girdilerine verilen ağırlık.",
+                            "door_sensors": "Odanın kapılarındaki sensörler. Seçilen durumdaki bir kapı, içeride birinin olduğuna dair kanıt sayılır.",
+                            "lock_sensors": "Odanın kapılarındaki kilitler. Seçilen durumdaki bir kilit, içeride birinin olduğuna dair kanıt sayılır.",
+                            "window_sensors": "Odanın pencerelerindeki sensörler. Seçilen durumdaki bir pencere, içeride birinin olduğuna dair kanıt sayılır."
                         }
                     },
                     "wasp_in_box": {
@@ -667,7 +694,8 @@
                         },
                         "data_description": {
                             "media_active_states": "Doluluk algılamak için kullanılacak medya oynatıcı durumlarıdır.",
-                            "weight_media": "Doluluk hesaplamasında medya oynatıcı girdilerine verilen ağırlık."
+                            "weight_media": "Doluluk hesaplamasında medya oynatıcı girdilerine verilen ağırlık.",
+                            "media_devices": "Odadaki televizyonlar, hoparlörler ve diğer medya oynatıcılar."
                         }
                     },
                     "appliances": {
@@ -685,7 +713,9 @@
                             "appliance_active_states": "Doluluk algılamak için kullanılacak ev aleti durumlarıdır.",
                             "weight_appliance": "Doluluk hesaplamasında ev aleti girdilerine verilen ağırlık.",
                             "weight_button": "Doluluk hesaplamasında düğme basışlarına verilen ağırlık.",
-                            "button_pulse_duration": "Bir düğme basışının bulunma kanıtı olarak ne kadar süre katkı sağlayacağı (5 saniye ile 10 dakika arası)."
+                            "button_pulse_duration": "Bir düğme basışının bulunma kanıtı olarak ne kadar süre katkı sağlayacağı (5 saniye ile 10 dakika arası).",
+                            "appliances": "İnsanların odadayken açtığı cihazlar; örneğin vantilatör, lamba veya su ısıtıcısı.",
+                            "button_sensors": "Odada birinin olduğunu gösteren düğmeler ve olaylar. Her basış, aşağıda ayarlanan süre boyunca sayılır."
                         }
                     },
                     "environmental": {
@@ -714,7 +744,10 @@
                             "voc_sensors": "İnsan varlığının kimyasal izlerini algılayarak doluluğu gösteren uçucu organik bileşik sensörleri.",
                             "pm25_sensors": "İnsan faaliyetlerinden kaynaklanan ince partikülleri algılayarak doluluğu gösteren PM2.5 partikül madde sensörleri.",
                             "pm10_sensors": "İnsan faaliyetlerinden kaynaklanan kaba partikülleri algılayarak doluluğu gösteren PM10 partikül madde sensörleri.",
-                            "weight_environmental": "Doluluk hesaplamasında çevresel sensör girdilerine verilen ağırlık."
+                            "weight_environmental": "Doluluk hesaplamasında çevresel sensör girdilerine verilen ağırlık.",
+                            "illuminance_sensors": "Odadaki ışık seviyesi sensörleri. Bir lambanın açılması gibi değişiklikleri fark ederler.",
+                            "humidity_sensors": "Odadaki nem sensörleri. Duş veya yemek pişirme gibi durumları fark ederler.",
+                            "temperature_sensors": "Odadaki sıcaklık sensörleri. İnsanlar ve kullandıkları cihazlar odayı biraz ısıtır."
                         }
                     },
                     "power": {
@@ -847,7 +880,10 @@
                             "weight_window": "Doluluk hesaplamasında pencere sensörü girdilerine verilen ağırlık.",
                             "cover_sensors": "Durumu değiştiğinde doluluğu gösteren kapak varlıkları (jaluzi, stor, garaj kapısı, panjur).",
                             "cover_active_states": "Doluluğu gösteren kapak durumları (ör. açık, açılıyor, kapanıyor).",
-                            "weight_cover": "Doluluk hesaplamasında kapak sensörü girdilerine verilen ağırlık."
+                            "weight_cover": "Doluluk hesaplamasında kapak sensörü girdilerine verilen ağırlık.",
+                            "door_sensors": "Odanın kapılarındaki sensörler. Seçilen durumdaki bir kapı, içeride birinin olduğuna dair kanıt sayılır.",
+                            "lock_sensors": "Odanın kapılarındaki kilitler. Seçilen durumdaki bir kilit, içeride birinin olduğuna dair kanıt sayılır.",
+                            "window_sensors": "Odanın pencerelerindeki sensörler. Seçilen durumdaki bir pencere, içeride birinin olduğuna dair kanıt sayılır."
                         }
                     },
                     "media": {
@@ -860,7 +896,8 @@
                         },
                         "data_description": {
                             "media_active_states": "Doluluk algılamak için kullanılacak medya oynatıcı durumlarıdır.",
-                            "weight_media": "Doluluk hesaplamasında medya oynatıcı girdilerine verilen ağırlık."
+                            "weight_media": "Doluluk hesaplamasında medya oynatıcı girdilerine verilen ağırlık.",
+                            "media_devices": "Odadaki televizyonlar, hoparlörler ve diğer medya oynatıcılar."
                         }
                     },
                     "appliances": {
@@ -878,7 +915,9 @@
                             "appliance_active_states": "Doluluk algılamak için kullanılacak ev aleti durumlarıdır.",
                             "weight_appliance": "Doluluk hesaplamasında ev aleti girdilerine verilen ağırlık.",
                             "weight_button": "Doluluk hesaplamasında düğme basışlarına verilen ağırlık.",
-                            "button_pulse_duration": "Bir düğme basışının bulunma kanıtı olarak ne kadar süre katkı sağlayacağı (5 saniye ile 10 dakika arası)."
+                            "button_pulse_duration": "Bir düğme basışının bulunma kanıtı olarak ne kadar süre katkı sağlayacağı (5 saniye ile 10 dakika arası).",
+                            "appliances": "İnsanların odadayken açtığı cihazlar; örneğin vantilatör, lamba veya su ısıtıcısı.",
+                            "button_sensors": "Odada birinin olduğunu gösteren düğmeler ve olaylar. Her basış, aşağıda ayarlanan süre boyunca sayılır."
                         }
                     },
                     "environmental": {
@@ -907,7 +946,10 @@
                             "voc_sensors": "İnsan varlığının kimyasal izlerini algılayarak doluluğu gösteren uçucu organik bileşik sensörleri.",
                             "pm25_sensors": "İnsan faaliyetlerinden kaynaklanan ince partikülleri algılayarak doluluğu gösteren PM2.5 partikül madde sensörleri.",
                             "pm10_sensors": "İnsan faaliyetlerinden kaynaklanan kaba partikülleri algılayarak doluluğu gösteren PM10 partikül madde sensörleri.",
-                            "weight_environmental": "Doluluk hesaplamasında çevresel sensör girdilerine verilen ağırlık."
+                            "weight_environmental": "Doluluk hesaplamasında çevresel sensör girdilerine verilen ağırlık.",
+                            "illuminance_sensors": "Odadaki ışık seviyesi sensörleri. Bir lambanın açılması gibi değişiklikleri fark ederler.",
+                            "humidity_sensors": "Odadaki nem sensörleri. Duş veya yemek pişirme gibi durumları fark ederler.",
+                            "temperature_sensors": "Odadaki sıcaklık sensörleri. İnsanlar ve kullandıkları cihazlar odayı biraz ısıtır."
                         }
                     },
                     "power": {
@@ -1053,6 +1095,9 @@
                 "description": "Uyku bulunma algılaması için kişileri yapılandırın. Her kişi için bir Home Assistant kişi varlığı ve Companion App'ten bir uyku güven sensörü gerekir.",
                 "data": {
                     "selected_option": "Bir kişi seçin"
+                },
+                "data_description": {
+                    "selected_option": "Düzenlenecek veya kaldırılacak kişi."
                 }
             },
             "person_action": {
@@ -1545,7 +1590,10 @@
                                 "weight_window": "Doluluk hesaplamasında pencere sensörü girdilerine verilen ağırlık.",
                                 "cover_sensors": "Durumu değiştiğinde doluluğu gösteren kapak varlıkları (jaluzi, stor, garaj kapısı, panjur).",
                                 "cover_active_states": "Doluluğu gösteren kapak durumları (ör. açık, açılıyor, kapanıyor).",
-                                "weight_cover": "Doluluk hesaplamasında kapak sensörü girdilerine verilen ağırlık."
+                                "weight_cover": "Doluluk hesaplamasında kapak sensörü girdilerine verilen ağırlık.",
+                                "door_sensors": "Odanın kapılarındaki sensörler. Seçilen durumdaki bir kapı, içeride birinin olduğuna dair kanıt sayılır.",
+                                "lock_sensors": "Odanın kapılarındaki kilitler. Seçilen durumdaki bir kilit, içeride birinin olduğuna dair kanıt sayılır.",
+                                "window_sensors": "Odanın pencerelerindeki sensörler. Seçilen durumdaki bir pencere, içeride birinin olduğuna dair kanıt sayılır."
                             }
                         },
                         "media": {
@@ -1558,7 +1606,8 @@
                             },
                             "data_description": {
                                 "media_active_states": "Doluluk algılamak için kullanılacak medya oynatıcı durumlarıdır.",
-                                "weight_media": "Doluluk hesaplamasında medya oynatıcı girdilerine verilen ağırlık."
+                                "weight_media": "Doluluk hesaplamasında medya oynatıcı girdilerine verilen ağırlık.",
+                                "media_devices": "Odadaki televizyonlar, hoparlörler ve diğer medya oynatıcılar."
                             }
                         },
                         "appliances": {
@@ -1576,7 +1625,9 @@
                                 "appliance_active_states": "Doluluk algılamak için kullanılacak ev aleti durumlarıdır.",
                                 "weight_appliance": "Doluluk hesaplamasında ev aleti girdilerine verilen ağırlık.",
                                 "weight_button": "Doluluk hesaplamasında düğme basışlarına verilen ağırlık.",
-                                "button_pulse_duration": "Bir düğme basışının bulunma kanıtı olarak ne kadar süre katkı sağlayacağı (5 saniye ile 10 dakika arası)."
+                                "button_pulse_duration": "Bir düğme basışının bulunma kanıtı olarak ne kadar süre katkı sağlayacağı (5 saniye ile 10 dakika arası).",
+                                "appliances": "İnsanların odadayken açtığı cihazlar; örneğin vantilatör, lamba veya su ısıtıcısı.",
+                                "button_sensors": "Odada birinin olduğunu gösteren düğmeler ve olaylar. Her basış, aşağıda ayarlanan süre boyunca sayılır."
                             }
                         },
                         "environmental": {
@@ -1605,7 +1656,10 @@
                                 "voc_sensors": "İnsan varlığının kimyasal izlerini algılayarak doluluğu gösteren uçucu organik bileşik sensörleri.",
                                 "pm25_sensors": "İnsan faaliyetlerinden kaynaklanan ince partikülleri algılayarak doluluğu gösteren PM2.5 partikül madde sensörleri.",
                                 "pm10_sensors": "İnsan faaliyetlerinden kaynaklanan kaba partikülleri algılayarak doluluğu gösteren PM10 partikül madde sensörleri.",
-                                "weight_environmental": "Doluluk hesaplamasında çevresel sensör girdilerine verilen ağırlık."
+                                "weight_environmental": "Doluluk hesaplamasında çevresel sensör girdilerine verilen ağırlık.",
+                                "illuminance_sensors": "Odadaki ışık seviyesi sensörleri. Bir lambanın açılması gibi değişiklikleri fark ederler.",
+                                "humidity_sensors": "Odadaki nem sensörleri. Duş veya yemek pişirme gibi durumları fark ederler.",
+                                "temperature_sensors": "Odadaki sıcaklık sensörleri. İnsanlar ve kullandıkları cihazlar odayı biraz ısıtır."
                             }
                         },
                         "power": {

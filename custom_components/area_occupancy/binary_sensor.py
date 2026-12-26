@@ -62,6 +62,9 @@ if TYPE_CHECKING:
 
 _LOGGER = logging.getLogger(__name__)
 
+# Entities only read what the coordinator has: nothing to limit.
+PARALLEL_UPDATES = 0
+
 NAME_BINARY_SENSOR = "Occupancy Status"
 
 # Door state constants
@@ -188,11 +191,6 @@ class Occupancy(
             and area.occupancy_entity_id == old_entity_id
         ):
             area.occupancy_entity_id = self.entity_id
-
-    @property
-    def icon(self) -> str:
-        """Return the icon to use in the frontend."""
-        return "mdi:home-account" if self.is_on else "mdi:home-outline"
 
     @property
     def is_on(self) -> bool:
@@ -351,7 +349,6 @@ class SleepPresenceSensor(RestoreEntity, BinarySensorEntity):
         )
         self._attr_translation_key = "sleeping"
         self._attr_device_class = BinarySensorDeviceClass.OCCUPANCY
-        self._attr_icon = "mdi:sleep"
         self._attr_device_info: DeviceInfo | None = area.device_info()
         self._attr_available = True
         self._attr_is_on = False

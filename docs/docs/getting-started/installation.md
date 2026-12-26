@@ -99,6 +99,16 @@ The **Manage People** option lets you add and configure people associated with y
 
 ![Manage Person](../images/config_manage_person.png)
 
+## Removing the Integration
+
+1. Go to **Settings** > **Devices & Services** > **Area Occupancy Detection**.
+2. Open the ⋮ menu beside the entry, select **Delete** and confirm. AOD's devices, entities and Occupancy page go, and so does everything it has learned.
+3. To remove the code too, go to **Settings** > **Marketplace** > **Area Occupancy Detection**, open the ⋮ menu, select **Remove**, then restart Home Assistant.
+
+Your own automations, dashboards and blueprints aren't changed, so remove what used AOD's entities yourself.
+
+Your tags and floor plan are kept in case you add AOD again. [Where learning is kept](../technical/learning-storage.md#removing-areas-sensors-and-aod) says how to delete them.
+
 ## Getting Help
 
 If you encounter issues:

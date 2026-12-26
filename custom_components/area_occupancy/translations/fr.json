@@ -30,6 +30,9 @@
                 "description": "Sélectionnez une pièce à modifier ou à supprimer.",
                 "data": {
                     "selected_option": "Sélectionnez une pièce"
+                },
+                "data_description": {
+                    "selected_option": "La zone à modifier ou à supprimer."
                 }
             },
             "area_action": {
@@ -116,7 +119,10 @@
                             "weight_window": "La pondération appliquée aux capteurs de fenêtre dans le calcul d'occupation.",
                             "cover_sensors": "Entités de type volet (stores, rideaux, portes de garage, volets roulants) qui signalent une occupation lorsque leur état change.",
                             "cover_active_states": "États des volets qui signalent une occupation (par exemple : ouvert, en ouverture, en fermeture).",
-                            "weight_cover": "La pondération appliquée aux volets dans le calcul d'occupation."
+                            "weight_cover": "La pondération appliquée aux volets dans le calcul d'occupation.",
+                            "door_sensors": "Capteurs des portes de la pièce. Une porte dans l'état choisi indique que quelqu'un est probablement là.",
+                            "lock_sensors": "Serrures des portes de la pièce. Une serrure dans l'état choisi indique que quelqu'un est probablement là.",
+                            "window_sensors": "Capteurs des fenêtres de la pièce. Une fenêtre dans l'état choisi indique que quelqu'un est probablement là."
                         }
                     },
                     "wasp_in_box": {
@@ -141,7 +147,8 @@
                         },
                         "data_description": {
                             "media_active_states": "États des lecteurs multimédias utilisés pour détecter l'occupation.",
-                            "weight_media": "La pondération appliquée aux lecteurs multimédias dans le calcul d'occupation."
+                            "weight_media": "La pondération appliquée aux lecteurs multimédias dans le calcul d'occupation.",
+                            "media_devices": "Téléviseurs, enceintes et autres lecteurs multimédias de la pièce."
                         }
                     },
                     "appliances": {
@@ -159,7 +166,9 @@
                             "appliance_active_states": "États des appareils utilisés pour détecter l'occupation.",
                             "weight_appliance": "La pondération appliquée aux appareils dans le calcul d'occupation.",
                             "weight_button": "La pondération appliquée aux appuis sur les boutons dans le calcul d'occupation.",
-                            "button_pulse_duration": "Durée pendant laquelle un appui sur un bouton constitue un indice de présence (de 5 secondes à 10 minutes)."
+                            "button_pulse_duration": "Durée pendant laquelle un appui sur un bouton constitue un indice de présence (de 5 secondes à 10 minutes).",
+                            "appliances": "Appareils que l'on allume quand on est dans la pièce, comme un ventilateur, une lampe ou une bouilloire.",
+                            "button_sensors": "Boutons et événements qui montrent que quelqu'un est dans la pièce. Chaque appui compte pendant la durée réglée ci-dessous."
                         }
                     },
                     "environmental": {
@@ -188,7 +197,10 @@
                             "voc_sensors": "Capteurs de composés organiques volatils détectant les signatures chimiques de la présence humaine, signe d'occupation.",
                             "pm25_sensors": "Capteurs de particules PM2,5 détectant les particules fines issues de l'activité humaine, signe d'occupation.",
                             "pm10_sensors": "Capteurs de particules PM10 détectant les particules grossières issues de l'activité humaine, signe d'occupation.",
-                            "weight_environmental": "La pondération appliquée aux capteurs environnementaux dans le calcul d'occupation."
+                            "weight_environmental": "La pondération appliquée aux capteurs environnementaux dans le calcul d'occupation.",
+                            "illuminance_sensors": "Capteurs de luminosité de la pièce. Ils remarquent les changements, par exemple une lampe qu'on allume.",
+                            "humidity_sensors": "Capteurs d'humidité de la pièce. Ils remarquent par exemple une douche ou la cuisson.",
+                            "temperature_sensors": "Capteurs de température de la pièce. Les personnes et les appareils qu'elles utilisent la réchauffent un peu."
                         }
                     },
                     "power": {
@@ -321,7 +333,10 @@
                             "weight_window": "La pondération appliquée aux capteurs de fenêtre dans le calcul d'occupation.",
                             "cover_sensors": "Entités de type volet (stores, rideaux, portes de garage, volets roulants) qui signalent une occupation lorsque leur état change.",
                             "cover_active_states": "États des volets qui signalent une occupation (par exemple : ouvert, en ouverture, en fermeture).",
-                            "weight_cover": "La pondération appliquée aux volets dans le calcul d'occupation."
+                            "weight_cover": "La pondération appliquée aux volets dans le calcul d'occupation.",
+                            "door_sensors": "Capteurs des portes de la pièce. Une porte dans l'état choisi indique que quelqu'un est probablement là.",
+                            "lock_sensors": "Serrures des portes de la pièce. Une serrure dans l'état choisi indique que quelqu'un est probablement là.",
+                            "window_sensors": "Capteurs des fenêtres de la pièce. Une fenêtre dans l'état choisi indique que quelqu'un est probablement là."
                         }
                     },
                     "media": {
@@ -334,7 +349,8 @@
                         },
                         "data_description": {
                             "media_active_states": "États des lecteurs multimédias utilisés pour détecter l'occupation.",
-                            "weight_media": "La pondération appliquée aux lecteurs multimédias dans le calcul d'occupation."
+                            "weight_media": "La pondération appliquée aux lecteurs multimédias dans le calcul d'occupation.",
+                            "media_devices": "Téléviseurs, enceintes et autres lecteurs multimédias de la pièce."
                         }
                     },
                     "appliances": {
@@ -352,7 +368,9 @@
                             "appliance_active_states": "États des appareils utilisés pour détecter l'occupation.",
                             "weight_appliance": "La pondération appliquée aux appareils dans le calcul d'occupation.",
                             "weight_button": "La pondération appliquée aux appuis sur les boutons dans le calcul d'occupation.",
-                            "button_pulse_duration": "Durée pendant laquelle un appui sur un bouton constitue un indice de présence (de 5 secondes à 10 minutes)."
+                            "button_pulse_duration": "Durée pendant laquelle un appui sur un bouton constitue un indice de présence (de 5 secondes à 10 minutes).",
+                            "appliances": "Appareils que l'on allume quand on est dans la pièce, comme un ventilateur, une lampe ou une bouilloire.",
+                            "button_sensors": "Boutons et événements qui montrent que quelqu'un est dans la pièce. Chaque appui compte pendant la durée réglée ci-dessous."
                         }
                     },
                     "environmental": {
@@ -381,7 +399,10 @@
                             "voc_sensors": "Capteurs de composés organiques volatils détectant les signatures chimiques de la présence humaine, signe d'occupation.",
                             "pm25_sensors": "Capteurs de particules PM2,5 détectant les particules fines issues de l'activité humaine, signe d'occupation.",
                             "pm10_sensors": "Capteurs de particules PM10 détectant les particules grossières issues de l'activité humaine, signe d'occupation.",
-                            "weight_environmental": "La pondération appliquée aux capteurs environnementaux dans le calcul d'occupation."
+                            "weight_environmental": "La pondération appliquée aux capteurs environnementaux dans le calcul d'occupation.",
+                            "illuminance_sensors": "Capteurs de luminosité de la pièce. Ils remarquent les changements, par exemple une lampe qu'on allume.",
+                            "humidity_sensors": "Capteurs d'humidité de la pièce. Ils remarquent par exemple une douche ou la cuisson.",
+                            "temperature_sensors": "Capteurs de température de la pièce. Les personnes et les appareils qu'elles utilisent la réchauffent un peu."
                         }
                     },
                     "power": {
@@ -554,6 +575,9 @@
                 "description": "Sélectionnez une pièce à modifier ou à supprimer.",
                 "data": {
                     "selected_option": "Sélectionnez une pièce"
+                },
+                "data_description": {
+                    "selected_option": "La zone à modifier ou à supprimer."
                 }
             },
             "area_action": {
@@ -642,7 +666,10 @@
                             "weight_window": "La pondération appliquée aux capteurs de fenêtre dans le calcul d'occupation.",
                             "cover_sensors": "Entités de type volet (stores, rideaux, portes de garage, volets roulants) qui signalent une occupation lorsque leur état change.",
                             "cover_active_states": "États des volets qui signalent une occupation (par exemple : ouvert, en ouverture, en fermeture).",
-                            "weight_cover": "La pondération appliquée aux volets dans le calcul d'occupation."
+                            "weight_cover": "La pondération appliquée aux volets dans le calcul d'occupation.",
+                            "door_sensors": "Capteurs des portes de la pièce. Une porte dans l'état choisi indique que quelqu'un est probablement là.",
+                            "lock_sensors": "Serrures des portes de la pièce. Une serrure dans l'état choisi indique que quelqu'un est probablement là.",
+                            "window_sensors": "Capteurs des fenêtres de la pièce. Une fenêtre dans l'état choisi indique que quelqu'un est probablement là."
                         }
                     },
                     "wasp_in_box": {
@@ -667,7 +694,8 @@
                         },
                         "data_description": {
                             "media_active_states": "États des lecteurs multimédias utilisés pour détecter l'occupation.",
-                            "weight_media": "La pondération appliquée aux lecteurs multimédias dans le calcul d'occupation."
+                            "weight_media": "La pondération appliquée aux lecteurs multimédias dans le calcul d'occupation.",
+                            "media_devices": "Téléviseurs, enceintes et autres lecteurs multimédias de la pièce."
                         }
                     },
                     "appliances": {
@@ -685,7 +713,9 @@
                             "appliance_active_states": "États des appareils utilisés pour détecter l'occupation.",
                             "weight_appliance": "La pondération appliquée aux appareils dans le calcul d'occupation.",
                             "weight_button": "La pondération appliquée aux appuis sur les boutons dans le calcul d'occupation.",
-                            "button_pulse_duration": "Durée pendant laquelle un appui sur un bouton constitue un indice de présence (de 5 secondes à 10 minutes)."
+                            "button_pulse_duration": "Durée pendant laquelle un appui sur un bouton constitue un indice de présence (de 5 secondes à 10 minutes).",
+                            "appliances": "Appareils que l'on allume quand on est dans la pièce, comme un ventilateur, une lampe ou une bouilloire.",
+                            "button_sensors": "Boutons et événements qui montrent que quelqu'un est dans la pièce. Chaque appui compte pendant la durée réglée ci-dessous."
                         }
                     },
                     "environmental": {
@@ -714,7 +744,10 @@
                             "voc_sensors": "Capteurs de composés organiques volatils détectant les signatures chimiques de la présence humaine, signe d'occupation.",
                             "pm25_sensors": "Capteurs de particules PM2,5 détectant les particules fines issues de l'activité humaine, signe d'occupation.",
                             "pm10_sensors": "Capteurs de particules PM10 détectant les particules grossières issues de l'activité humaine, signe d'occupation.",
-                            "weight_environmental": "La pondération appliquée aux capteurs environnementaux dans le calcul d'occupation."
+                            "weight_environmental": "La pondération appliquée aux capteurs environnementaux dans le calcul d'occupation.",
+                            "illuminance_sensors": "Capteurs de luminosité de la pièce. Ils remarquent les changements, par exemple une lampe qu'on allume.",
+                            "humidity_sensors": "Capteurs d'humidité de la pièce. Ils remarquent par exemple une douche ou la cuisson.",
+                            "temperature_sensors": "Capteurs de température de la pièce. Les personnes et les appareils qu'elles utilisent la réchauffent un peu."
                         }
                     },
                     "power": {
@@ -847,7 +880,10 @@
                             "weight_window": "La pondération appliquée aux capteurs de fenêtre dans le calcul d'occupation.",
                             "cover_sensors": "Entités de type volet (stores, rideaux, portes de garage, volets roulants) qui signalent une occupation lorsque leur état change.",
                             "cover_active_states": "États des volets qui signalent une occupation (par exemple : ouvert, en ouverture, en fermeture).",
-                            "weight_cover": "La pondération appliquée aux volets dans le calcul d'occupation."
+                            "weight_cover": "La pondération appliquée aux volets dans le calcul d'occupation.",
+                            "door_sensors": "Capteurs des portes de la pièce. Une porte dans l'état choisi indique que quelqu'un est probablement là.",
+                            "lock_sensors": "Serrures des portes de la pièce. Une serrure dans l'état choisi indique que quelqu'un est probablement là.",
+                            "window_sensors": "Capteurs des fenêtres de la pièce. Une fenêtre dans l'état choisi indique que quelqu'un est probablement là."
                         }
                     },
                     "media": {
@@ -860,7 +896,8 @@
                         },
                         "data_description": {
                             "media_active_states": "États des lecteurs multimédias utilisés pour détecter l'occupation.",
-                            "weight_media": "La pondération appliquée aux lecteurs multimédias dans le calcul d'occupation."
+                            "weight_media": "La pondération appliquée aux lecteurs multimédias dans le calcul d'occupation.",
+                            "media_devices": "Téléviseurs, enceintes et autres lecteurs multimédias de la pièce."
                         }
                     },
                     "appliances": {
@@ -878,7 +915,9 @@
                             "appliance_active_states": "États des appareils utilisés pour détecter l'occupation.",
                             "weight_appliance": "La pondération appliquée aux appareils dans le calcul d'occupation.",
                             "weight_button": "La pondération appliquée aux appuis sur les boutons dans le calcul d'occupation.",
-                            "button_pulse_duration": "Durée pendant laquelle un appui sur un bouton constitue un indice de présence (de 5 secondes à 10 minutes)."
+                            "button_pulse_duration": "Durée pendant laquelle un appui sur un bouton constitue un indice de présence (de 5 secondes à 10 minutes).",
+                            "appliances": "Appareils que l'on allume quand on est dans la pièce, comme un ventilateur, une lampe ou une bouilloire.",
+                            "button_sensors": "Boutons et événements qui montrent que quelqu'un est dans la pièce. Chaque appui compte pendant la durée réglée ci-dessous."
                         }
                     },
                     "environmental": {
@@ -907,7 +946,10 @@
                             "voc_sensors": "Capteurs de composés organiques volatils détectant les signatures chimiques de la présence humaine, signe d'occupation.",
                             "pm25_sensors": "Capteurs de particules PM2,5 détectant les particules fines issues de l'activité humaine, signe d'occupation.",
                             "pm10_sensors": "Capteurs de particules PM10 détectant les particules grossières issues de l'activité humaine, signe d'occupation.",
-                            "weight_environmental": "La pondération appliquée aux capteurs environnementaux dans le calcul d'occupation."
+                            "weight_environmental": "La pondération appliquée aux capteurs environnementaux dans le calcul d'occupation.",
+                            "illuminance_sensors": "Capteurs de luminosité de la pièce. Ils remarquent les changements, par exemple une lampe qu'on allume.",
+                            "humidity_sensors": "Capteurs d'humidité de la pièce. Ils remarquent par exemple une douche ou la cuisson.",
+                            "temperature_sensors": "Capteurs de température de la pièce. Les personnes et les appareils qu'elles utilisent la réchauffent un peu."
                         }
                     },
                     "power": {
@@ -1053,6 +1095,9 @@
                 "description": "Configurez les personnes pour la détection de présence pendant le sommeil. Chaque personne nécessite une entité personne Home Assistant et un capteur de confiance de sommeil issu de l'application Companion.",
                 "data": {
                     "selected_option": "Sélectionnez une personne"
+                },
+                "data_description": {
+                    "selected_option": "La personne à modifier ou à supprimer."
                 }
             },
             "person_action": {
@@ -1545,7 +1590,10 @@
                                 "weight_window": "La pondération appliquée aux capteurs de fenêtre dans le calcul d'occupation.",
                                 "cover_sensors": "Entités de type volet (stores, rideaux, portes de garage, volets roulants) qui signalent une occupation lorsque leur état change.",
                                 "cover_active_states": "États des volets qui signalent une occupation (par exemple : ouvert, en ouverture, en fermeture).",
-                                "weight_cover": "La pondération appliquée aux volets dans le calcul d'occupation."
+                                "weight_cover": "La pondération appliquée aux volets dans le calcul d'occupation.",
+                                "door_sensors": "Capteurs des portes de la pièce. Une porte dans l'état choisi indique que quelqu'un est probablement là.",
+                                "lock_sensors": "Serrures des portes de la pièce. Une serrure dans l'état choisi indique que quelqu'un est probablement là.",
+                                "window_sensors": "Capteurs des fenêtres de la pièce. Une fenêtre dans l'état choisi indique que quelqu'un est probablement là."
                             }
                         },
                         "media": {
@@ -1558,7 +1606,8 @@
                             },
                             "data_description": {
                                 "media_active_states": "États des lecteurs multimédias utilisés pour détecter l'occupation.",
-                                "weight_media": "La pondération appliquée aux lecteurs multimédias dans le calcul d'occupation."
+                                "weight_media": "La pondération appliquée aux lecteurs multimédias dans le calcul d'occupation.",
+                                "media_devices": "Téléviseurs, enceintes et autres lecteurs multimédias de la pièce."
                             }
                         },
                         "appliances": {
@@ -1576,7 +1625,9 @@
                                 "appliance_active_states": "États des appareils utilisés pour détecter l'occupation.",
                                 "weight_appliance": "La pondération appliquée aux appareils dans le calcul d'occupation.",
                                 "weight_button": "La pondération appliquée aux appuis sur les boutons dans le calcul d'occupation.",
-                                "button_pulse_duration": "Durée pendant laquelle un appui sur un bouton constitue un indice de présence (de 5 secondes à 10 minutes)."
+                                "button_pulse_duration": "Durée pendant laquelle un appui sur un bouton constitue un indice de présence (de 5 secondes à 10 minutes).",
+                                "appliances": "Appareils que l'on allume quand on est dans la pièce, comme un ventilateur, une lampe ou une bouilloire.",
+                                "button_sensors": "Boutons et événements qui montrent que quelqu'un est dans la pièce. Chaque appui compte pendant la durée réglée ci-dessous."
                             }
                         },
                         "environmental": {
@@ -1605,7 +1656,10 @@
                                 "voc_sensors": "Capteurs de composés organiques volatils détectant les signatures chimiques de la présence humaine, signe d'occupation.",
                                 "pm25_sensors": "Capteurs de particules PM2,5 détectant les particules fines issues de l'activité humaine, signe d'occupation.",
                                 "pm10_sensors": "Capteurs de particules PM10 détectant les particules grossières issues de l'activité humaine, signe d'occupation.",
-                                "weight_environmental": "La pondération appliquée aux capteurs environnementaux dans le calcul d'occupation."
+                                "weight_environmental": "La pondération appliquée aux capteurs environnementaux dans le calcul d'occupation.",
+                                "illuminance_sensors": "Capteurs de luminosité de la pièce. Ils remarquent les changements, par exemple une lampe qu'on allume.",
+                                "humidity_sensors": "Capteurs d'humidité de la pièce. Ils remarquent par exemple une douche ou la cuisson.",
+                                "temperature_sensors": "Capteurs de température de la pièce. Les personnes et les appareils qu'elles utilisent la réchauffent un peu."
                             }
                         },
                         "power": {

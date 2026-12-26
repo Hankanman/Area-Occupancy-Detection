@@ -30,6 +30,9 @@
                 "description": "Select an area to edit or remove.",
                 "data": {
                     "selected_option": "Select an area"
+                },
+                "data_description": {
+                    "selected_option": "The area to edit or remove."
                 }
             },
             "area_action": {
@@ -116,7 +119,10 @@
                             "weight_window": "The weight given to window sensor inputs in the occupancy calculation.",
                             "cover_sensors": "Cover entities (blinds, shades, garage doors, shutters) that indicate occupancy when their state changes.",
                             "cover_active_states": "The states of the covers that indicate occupancy (e.g., open, opening, closing).",
-                            "weight_cover": "The weight given to cover sensor inputs in the occupancy calculation."
+                            "weight_cover": "The weight given to cover sensor inputs in the occupancy calculation.",
+                            "door_sensors": "Sensors on the room's doors. A door in the chosen state counts as evidence that someone is there.",
+                            "lock_sensors": "Locks on the room's doors. A lock in the chosen state counts as evidence that someone is there.",
+                            "window_sensors": "Sensors on the room's windows. A window in the chosen state counts as evidence that someone is there."
                         }
                     },
                     "wasp_in_box": {
@@ -141,7 +147,8 @@
                         },
                         "data_description": {
                             "media_active_states": "These are the states of the media players that will be used to detect occupancy.",
-                            "weight_media": "The weight given to media player inputs in the occupancy calculation."
+                            "weight_media": "The weight given to media player inputs in the occupancy calculation.",
+                            "media_devices": "TVs, speakers and other media players in the room."
                         }
                     },
                     "appliances": {
@@ -159,7 +166,9 @@
                             "appliance_active_states": "These are the states of the appliances that will be used to detect occupancy.",
                             "weight_appliance": "The weight given to appliance inputs in the occupancy calculation.",
                             "weight_button": "The weight given to button presses in the occupancy calculation.",
-                            "button_pulse_duration": "How long a button press contributes presence evidence (5 seconds to 10 minutes)."
+                            "button_pulse_duration": "How long a button press contributes presence evidence (5 seconds to 10 minutes).",
+                            "appliances": "Things people switch on while they are in the room, such as a fan, a lamp or a kettle.",
+                            "button_sensors": "Buttons and events that show someone is in the room. Each press counts for the time set below."
                         }
                     },
                     "environmental": {
@@ -188,7 +197,10 @@
                             "voc_sensors": "Volatile organic compound sensors that detect chemical signatures of human presence, indicating occupancy.",
                             "pm25_sensors": "PM2.5 particulate matter sensors that detect fine particles from human activity, indicating occupancy.",
                             "pm10_sensors": "PM10 particulate matter sensors that detect coarse particles from human activity, indicating occupancy.",
-                            "weight_environmental": "The weight given to environmental sensor inputs in the occupancy calculation."
+                            "weight_environmental": "The weight given to environmental sensor inputs in the occupancy calculation.",
+                            "illuminance_sensors": "Light level sensors in the room. They notice changes such as a lamp being switched on.",
+                            "humidity_sensors": "Humidity sensors in the room. They notice things like a shower or cooking.",
+                            "temperature_sensors": "Temperature sensors in the room. People, and the things they use, warm it a little."
                         }
                     },
                     "power": {
@@ -321,7 +333,10 @@
                             "weight_window": "The weight given to window sensor inputs in the occupancy calculation.",
                             "cover_sensors": "Cover entities (blinds, shades, garage doors, shutters) that indicate occupancy when their state changes.",
                             "cover_active_states": "The states of the covers that indicate occupancy (e.g., open, opening, closing).",
-                            "weight_cover": "The weight given to cover sensor inputs in the occupancy calculation."
+                            "weight_cover": "The weight given to cover sensor inputs in the occupancy calculation.",
+                            "door_sensors": "Sensors on the room's doors. A door in the chosen state counts as evidence that someone is there.",
+                            "lock_sensors": "Locks on the room's doors. A lock in the chosen state counts as evidence that someone is there.",
+                            "window_sensors": "Sensors on the room's windows. A window in the chosen state counts as evidence that someone is there."
                         }
                     },
                     "media": {
@@ -334,7 +349,8 @@
                         },
                         "data_description": {
                             "media_active_states": "These are the states of the media players that will be used to detect occupancy.",
-                            "weight_media": "The weight given to media player inputs in the occupancy calculation."
+                            "weight_media": "The weight given to media player inputs in the occupancy calculation.",
+                            "media_devices": "TVs, speakers and other media players in the room."
                         }
                     },
                     "appliances": {
@@ -352,7 +368,9 @@
                             "appliance_active_states": "These are the states of the appliances that will be used to detect occupancy.",
                             "weight_appliance": "The weight given to appliance inputs in the occupancy calculation.",
                             "weight_button": "The weight given to button presses in the occupancy calculation.",
-                            "button_pulse_duration": "How long a button press contributes presence evidence (5 seconds to 10 minutes)."
+                            "button_pulse_duration": "How long a button press contributes presence evidence (5 seconds to 10 minutes).",
+                            "appliances": "Things people switch on while they are in the room, such as a fan, a lamp or a kettle.",
+                            "button_sensors": "Buttons and events that show someone is in the room. Each press counts for the time set below."
                         }
                     },
                     "environmental": {
@@ -381,7 +399,10 @@
                             "voc_sensors": "Volatile organic compound sensors that detect chemical signatures of human presence, indicating occupancy.",
                             "pm25_sensors": "PM2.5 particulate matter sensors that detect fine particles from human activity, indicating occupancy.",
                             "pm10_sensors": "PM10 particulate matter sensors that detect coarse particles from human activity, indicating occupancy.",
-                            "weight_environmental": "The weight given to environmental sensor inputs in the occupancy calculation."
+                            "weight_environmental": "The weight given to environmental sensor inputs in the occupancy calculation.",
+                            "illuminance_sensors": "Light level sensors in the room. They notice changes such as a lamp being switched on.",
+                            "humidity_sensors": "Humidity sensors in the room. They notice things like a shower or cooking.",
+                            "temperature_sensors": "Temperature sensors in the room. People, and the things they use, warm it a little."
                         }
                     },
                     "power": {
@@ -554,6 +575,9 @@
                 "description": "Select an area to edit or remove.",
                 "data": {
                     "selected_option": "Select an area"
+                },
+                "data_description": {
+                    "selected_option": "The area to edit or remove."
                 }
             },
             "area_action": {
@@ -642,7 +666,10 @@
                             "weight_window": "The weight given to window sensor inputs in the occupancy calculation.",
                             "cover_sensors": "Cover entities (blinds, shades, garage doors, shutters) that indicate occupancy when their state changes.",
                             "cover_active_states": "The states of the covers that indicate occupancy (e.g., open, opening, closing).",
-                            "weight_cover": "The weight given to cover sensor inputs in the occupancy calculation."
+                            "weight_cover": "The weight given to cover sensor inputs in the occupancy calculation.",
+                            "door_sensors": "Sensors on the room's doors. A door in the chosen state counts as evidence that someone is there.",
+                            "lock_sensors": "Locks on the room's doors. A lock in the chosen state counts as evidence that someone is there.",
+                            "window_sensors": "Sensors on the room's windows. A window in the chosen state counts as evidence that someone is there."
                         }
                     },
                     "wasp_in_box": {
@@ -667,7 +694,8 @@
                         },
                         "data_description": {
                             "media_active_states": "These are the states of the media players that will be used to detect occupancy.",
-                            "weight_media": "The weight given to media player inputs in the occupancy calculation."
+                            "weight_media": "The weight given to media player inputs in the occupancy calculation.",
+                            "media_devices": "TVs, speakers and other media players in the room."
                         }
                     },
                     "appliances": {
@@ -685,7 +713,9 @@
                             "appliance_active_states": "These are the states of the appliances that will be used to detect occupancy.",
                             "weight_appliance": "The weight given to appliance inputs in the occupancy calculation.",
                             "weight_button": "The weight given to button presses in the occupancy calculation.",
-                            "button_pulse_duration": "How long a button press contributes presence evidence (5 seconds to 10 minutes)."
+                            "button_pulse_duration": "How long a button press contributes presence evidence (5 seconds to 10 minutes).",
+                            "appliances": "Things people switch on while they are in the room, such as a fan, a lamp or a kettle.",
+                            "button_sensors": "Buttons and events that show someone is in the room. Each press counts for the time set below."
                         }
                     },
                     "environmental": {
@@ -714,7 +744,10 @@
                             "voc_sensors": "Volatile organic compound sensors that detect chemical signatures of human presence, indicating occupancy.",
                             "pm25_sensors": "PM2.5 particulate matter sensors that detect fine particles from human activity, indicating occupancy.",
                             "pm10_sensors": "PM10 particulate matter sensors that detect coarse particles from human activity, indicating occupancy.",
-                            "weight_environmental": "The weight given to environmental sensor inputs in the occupancy calculation."
+                            "weight_environmental": "The weight given to environmental sensor inputs in the occupancy calculation.",
+                            "illuminance_sensors": "Light level sensors in the room. They notice changes such as a lamp being switched on.",
+                            "humidity_sensors": "Humidity sensors in the room. They notice things like a shower or cooking.",
+                            "temperature_sensors": "Temperature sensors in the room. People, and the things they use, warm it a little."
                         }
                     },
                     "power": {
@@ -847,7 +880,10 @@
                             "weight_window": "The weight given to window sensor inputs in the occupancy calculation.",
                             "cover_sensors": "Cover entities (blinds, shades, garage doors, shutters) that indicate occupancy when their state changes.",
                             "cover_active_states": "The states of the covers that indicate occupancy (e.g., open, opening, closing).",
-                            "weight_cover": "The weight given to cover sensor inputs in the occupancy calculation."
+                            "weight_cover": "The weight given to cover sensor inputs in the occupancy calculation.",
+                            "door_sensors": "Sensors on the room's doors. A door in the chosen state counts as evidence that someone is there.",
+                            "lock_sensors": "Locks on the room's doors. A lock in the chosen state counts as evidence that someone is there.",
+                            "window_sensors": "Sensors on the room's windows. A window in the chosen state counts as evidence that someone is there."
                         }
                     },
                     "media": {
@@ -860,7 +896,8 @@
                         },
                         "data_description": {
                             "media_active_states": "These are the states of the media players that will be used to detect occupancy.",
-                            "weight_media": "The weight given to media player inputs in the occupancy calculation."
+                            "weight_media": "The weight given to media player inputs in the occupancy calculation.",
+                            "media_devices": "TVs, speakers and other media players in the room."
                         }
                     },
                     "appliances": {
@@ -878,7 +915,9 @@
                             "appliance_active_states": "These are the states of the appliances that will be used to detect occupancy.",
                             "weight_appliance": "The weight given to appliance inputs in the occupancy calculation.",
                             "weight_button": "The weight given to button presses in the occupancy calculation.",
-                            "button_pulse_duration": "How long a button press contributes presence evidence (5 seconds to 10 minutes)."
+                            "button_pulse_duration": "How long a button press contributes presence evidence (5 seconds to 10 minutes).",
+                            "appliances": "Things people switch on while they are in the room, such as a fan, a lamp or a kettle.",
+                            "button_sensors": "Buttons and events that show someone is in the room. Each press counts for the time set below."
                         }
                     },
                     "environmental": {
@@ -907,7 +946,10 @@
                             "voc_sensors": "Volatile organic compound sensors that detect chemical signatures of human presence, indicating occupancy.",
                             "pm25_sensors": "PM2.5 particulate matter sensors that detect fine particles from human activity, indicating occupancy.",
                             "pm10_sensors": "PM10 particulate matter sensors that detect coarse particles from human activity, indicating occupancy.",
-                            "weight_environmental": "The weight given to environmental sensor inputs in the occupancy calculation."
+                            "weight_environmental": "The weight given to environmental sensor inputs in the occupancy calculation.",
+                            "illuminance_sensors": "Light level sensors in the room. They notice changes such as a lamp being switched on.",
+                            "humidity_sensors": "Humidity sensors in the room. They notice things like a shower or cooking.",
+                            "temperature_sensors": "Temperature sensors in the room. People, and the things they use, warm it a little."
                         }
                     },
                     "power": {
@@ -1053,6 +1095,9 @@
                 "description": "Configure people for sleep presence detection. Each person needs a Home Assistant person entity and a sleep confidence sensor from the Companion App.",
                 "data": {
                     "selected_option": "Select a person"
+                },
+                "data_description": {
+                    "selected_option": "The person to edit or remove."
                 }
             },
             "person_action": {
@@ -1545,7 +1590,10 @@
                                 "weight_window": "The weight given to window sensor inputs in the occupancy calculation.",
                                 "cover_sensors": "Cover entities (blinds, shades, garage doors, shutters) that indicate occupancy when their state changes.",
                                 "cover_active_states": "The states of the covers that indicate occupancy (e.g., open, opening, closing).",
-                                "weight_cover": "The weight given to cover sensor inputs in the occupancy calculation."
+                                "weight_cover": "The weight given to cover sensor inputs in the occupancy calculation.",
+                                "door_sensors": "Sensors on the room's doors. A door in the chosen state counts as evidence that someone is there.",
+                                "lock_sensors": "Locks on the room's doors. A lock in the chosen state counts as evidence that someone is there.",
+                                "window_sensors": "Sensors on the room's windows. A window in the chosen state counts as evidence that someone is there."
                             }
                         },
                         "media": {
@@ -1558,7 +1606,8 @@
                             },
                             "data_description": {
                                 "media_active_states": "These are the states of the media players that will be used to detect occupancy.",
-                                "weight_media": "The weight given to media player inputs in the occupancy calculation."
+                                "weight_media": "The weight given to media player inputs in the occupancy calculation.",
+                                "media_devices": "TVs, speakers and other media players in the room."
                             }
                         },
                         "appliances": {
@@ -1576,7 +1625,9 @@
                                 "appliance_active_states": "These are the states of the appliances that will be used to detect occupancy.",
                                 "weight_appliance": "The weight given to appliance inputs in the occupancy calculation.",
                                 "weight_button": "The weight given to button presses in the occupancy calculation.",
-                                "button_pulse_duration": "How long a button press contributes presence evidence (5 seconds to 10 minutes)."
+                                "button_pulse_duration": "How long a button press contributes presence evidence (5 seconds to 10 minutes).",
+                                "appliances": "Things people switch on while they are in the room, such as a fan, a lamp or a kettle.",
+                                "button_sensors": "Buttons and events that show someone is in the room. Each press counts for the time set below."
                             }
                         },
                         "environmental": {
@@ -1605,7 +1656,10 @@
                                 "voc_sensors": "Volatile organic compound sensors that detect chemical signatures of human presence, indicating occupancy.",
                                 "pm25_sensors": "PM2.5 particulate matter sensors that detect fine particles from human activity, indicating occupancy.",
                                 "pm10_sensors": "PM10 particulate matter sensors that detect coarse particles from human activity, indicating occupancy.",
-                                "weight_environmental": "The weight given to environmental sensor inputs in the occupancy calculation."
+                                "weight_environmental": "The weight given to environmental sensor inputs in the occupancy calculation.",
+                                "illuminance_sensors": "Light level sensors in the room. They notice changes such as a lamp being switched on.",
+                                "humidity_sensors": "Humidity sensors in the room. They notice things like a shower or cooking.",
+                                "temperature_sensors": "Temperature sensors in the room. People, and the things they use, warm it a little."
                             }
                         },
                         "power": {

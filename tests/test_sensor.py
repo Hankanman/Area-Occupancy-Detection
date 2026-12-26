@@ -1626,7 +1626,6 @@ class TestAccuracySensor:
 
         assert sensor.native_value is None
         assert sensor.extra_state_attributes == {}
-        assert sensor.icon == "mdi:school-outline"
 
     def test_state_and_attributes_from_cached_metrics(
         self, coordinator: AreaOccupancyCoordinator
@@ -1640,7 +1639,6 @@ class TestAccuracySensor:
 
         # agreement 0.964 -> 96.4% at the default 1-decimal precision
         assert sensor.native_value == pytest.approx(96.4)
-        assert sensor.icon == "mdi:school"
 
         attrs = sensor.extra_state_attributes
         assert attrs["expected_calibration_error"] == 0.03
