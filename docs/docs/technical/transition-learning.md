@@ -20,7 +20,7 @@ Only chains where every link is a currently-configured adjacent pair are recorde
 
 ## Detection
 
-Transitions are counted as they happen, on every coordinator tick. The coordinator labels each area's ground truth and passes the labels to `TransitionShadow.observe` (`learning/transitions.py`), together with the areas' configured neighbours (`AreaOccupancyCoordinator.adjacency_index()`). An area's label going on is a start, and going off an end:
+Transitions are counted as they happen, on every coordinator tick. The coordinator labels each area's ground truth and passes the labels to `TransitionShadow.observe` (`learning/transitions.py`), together with the areas' configured neighbours (`AreaTransitions.adjacency_index()`). An area's label going on is a start, and going off an end:
 
 - A 1-hop transition `X → Y` is counted when `Y` starts within **`ADJACENCY_TRANSITION_WINDOW_S` (60s)** of `X` ending, and `Y` is one of `X`'s configured neighbours.
 - A 2-hop transition `W → X → Y` is counted as well when `W` ended no more than **`ADJACENCY_TRAJECTORY_WINDOW_S` (300s)** before `X` did, and `W → X` is itself an adjacent pair.

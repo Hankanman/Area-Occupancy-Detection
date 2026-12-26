@@ -405,7 +405,7 @@ class TestCoordinator:
         start = dt_util.utcnow()
         context._last_occupied["Neighbour"] = start  # noqa: SLF001
         timer = "custom_components.area_occupancy.coordinator.async_track_point_in_time"
-        coordinator._adjacency_snapshot = AdjacencySnapshot(  # noqa: SLF001
+        coordinator.transitions.snapshot = AdjacencySnapshot(
             adjacency_index={area_name: {"Neighbour"}}
         )
         clock = {"now": start + timedelta(seconds=50)}

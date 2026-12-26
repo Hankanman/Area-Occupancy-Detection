@@ -157,8 +157,8 @@ async def _learn(entry: MockConfigEntry, ids: list[str]) -> None:
         c.sensor_statistics._areas[name] = AreaSensors(seeded=True)
     c.zone_statistics._series["all_areas"] = AreaSeries(seeded=True)
     first, second = (names[i] for i in ids)
-    c.transition_shadow.state.counts = {f"{first}|": {5: {second: 3.0}}}
-    c.transition_shadow.state.seeded = True
+    c.transitions.shadow.state.counts = {f"{first}|": {5: {second: 3.0}}}
+    c.transitions.shadow.state.seeded = True
     c.sensor_health_repairs._ignored_issue_ids = {"kept"}
     c.sensor_health_repairs._save_ignores()
     c._room_tracker_saved = None
@@ -186,7 +186,7 @@ def _check(
         assert c.sensor_statistics.area(name).seeded
     assert c.zone_statistics.series("all_areas").seeded
     first, second = (names[i] for i in ids)
-    assert c.transition_shadow.state.counts[f"{first}|"][5][second] == pytest.approx(
+    assert c.transitions.shadow.state.counts[f"{first}|"][5][second] == pytest.approx(
         3.0, abs=0.01
     )
     assert c.sensor_health_repairs.is_ignored("kept")

@@ -321,7 +321,7 @@ class TestCoordinatorWiring:
     ) -> None:
         await coordinator.update()
         area_name = coordinator.get_area_names()[0]
-        assert area_name in coordinator.transition_shadow.state.occupied
+        assert area_name in coordinator.transitions.shadow.state.occupied
 
 
 class TestSeedAndSwitch:
@@ -369,12 +369,12 @@ class TestSeedAndSwitch:
         with patch.object(
             coordinator, "seed_source", return_value=Mock(async_transitions=seed)
         ):
-            await coordinator.async_seed_transitions()
-            await coordinator.async_seed_transitions()
+            await coordinator.transitions.async_seed()
+            await coordinator.transitions.async_seed()
         seed.assert_awaited_once()
-        assert coordinator.transition_shadow.state.seeded
+        assert coordinator.transitions.shadow.state.seeded
 
-        coordinator.transition_shadow.state.counts["A|"][5]["B"] = 5.0
-        await coordinator.async_load_adjacency_snapshot()
-        snapshot = coordinator._adjacency_snapshot  # noqa: SLF001
+        coordinator.transitions.shadow.state.counts["A|"][5]["B"] = 5.0
+        await coordinator.transitions.async_load_snapshot()
+        snapshot = coordinator.transitions.snapshot
         assert snapshot.counts[("A", "")][5]["B"] == 5.0

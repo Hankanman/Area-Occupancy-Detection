@@ -196,7 +196,7 @@ async def async_sweep_removed(coordinator: AreaOccupancyCoordinator) -> None:
     if wanted is None or not configured:
         return
     wanted |= tracked_statistic_ids(coordinator)
-    shadow = coordinator.transition_shadow
+    shadow = coordinator.transitions.shadow
     orphans = existing - wanted
     orphans |= {
         f"transitions:{key}"

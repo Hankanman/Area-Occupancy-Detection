@@ -681,18 +681,18 @@ class TestPurgeAreaHistory:
         target_name = coordinator.get_area_names()[0]
         target_area = coordinator.get_area(target_name)
 
-        coordinator.transition_shadow.seed(
+        coordinator.transitions.shadow.seed(
             {"Hallway|": {0: {target_name: 4.0}}}, dt_util.utcnow()
         )
-        await coordinator.async_load_adjacency_snapshot()
-        snapshot = coordinator._adjacency_snapshot  # noqa: SLF001
+        await coordinator.transitions.async_load_snapshot()
+        snapshot = coordinator.transitions.snapshot
         assert snapshot.counts == {("Hallway", ""): {0: {target_name: 4.0}}}
 
         coordinator.async_request_refresh = AsyncMock()
         call = _create_service_call(area_id=target_area.config.area_id)
         await _purge_area_history(hass, call)
 
-        snapshot = coordinator._adjacency_snapshot  # noqa: SLF001
+        snapshot = coordinator.transitions.snapshot
         assert snapshot.counts == {}
 
     async def test_purge_removes_only_the_target_rooms_tracker(

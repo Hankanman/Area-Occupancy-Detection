@@ -73,8 +73,6 @@ from .const import (
     ROOM_TRACKER_STORE_KEY_PREFIX,
     ROOM_TRACKER_STORE_VERSION,
     SAVE_INTERVAL,
-    TRANSITION_SHADOW_STORE_KEY_PREFIX,
-    TRANSITION_SHADOW_STORE_VERSION,
 )
 from .data.config import IntegrationConfig
 from .data.entity import Entity
@@ -89,10 +87,10 @@ from .data.media_support import MediaSupport, PlayerLook, WayIn
 from .data.purpose import AreaPurpose
 from .data.sensor_kind import has_fixed_tail, sensor_kind, with_behaviour
 from .health.monitor import SensorHealthRepairs
-from .learning.adjacency import AdjacencySnapshot, Trajectory
 from .learning.analysis import run_full_analysis
 from .learning.area_accuracy import AreaAccuracy
 from .learning.area_fusion import AreaFusion
+from .learning.area_transitions import AreaTransitions
 from .learning.away import AwayPrior, AwayPriorState, Home, HouseholdAway, anyone_home
 from .learning.ground_truth import LabelerState, LiveLabeler, holds_like_presence
 from .learning.house_context import HOUSE_STATISTICS_KEY, HouseContext
@@ -117,9 +115,6 @@ from .learning.sensor_statistics import (
     learnable_sensors,
 )
 from .learning.statistics_store import one_wait
-from .learning.trajectory import TrajectoryTracker
-from .learning.transitions import UNCONFIGURED, TransitionShadow, TransitionShadowState
-from .time_utils import to_local
 from .tracker.backfill import RoomInputs, RoomMedia, Series, replay
 from .tracker.door_hold import DOOR_HOLD_CONFIRMING_TYPES, DoorHold, DoorHoldState
 from .tracker.room_tracker import (
@@ -404,18 +399,11 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._at_started_remove: CALLBACK_TYPE | None = None
         self._stop_listener_remove: CALLBACK_TYPE | None = None
 
-        # The trajectory tracker records departures across the household
-        # (where each person was before the area they're in now).
-        # ``_ground_truth_presence`` holds whether each area's ground-truth
-        # sensors were active on the previous tick, which is how ``update``
-        # spots a departure.
-        self._trajectory_tracker = TrajectoryTracker()
+        # Movement between areas (#603): the counts, and who is next to whom.
+        self.transitions: AreaTransitions = AreaTransitions(self)
+        # Whether each area's ground-truth sensors were active on the
+        # previous tick, which is how ``update`` spots a departure.
         self._ground_truth_presence: dict[str, bool] = {}
-        # In-memory adjacency index + transition counts. ``update`` runs on
-        # every sensor state change, so it is kept ready here;
-        # ``async_load_adjacency_snapshot`` rebuilds it whenever it can
-        # change (setup, options update, area purge, hourly analysis).
-        self._adjacency_snapshot = AdjacencySnapshot()
         # Accuracy (#499): each area's ticks, score and daily tallies.
         self.accuracy: AreaAccuracy = AreaAccuracy(self)
         # Spans the away-mode entity was on over the learning window,
@@ -477,16 +465,10 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             DOOR_HOLD_STORE_VERSION,
             f"{DOOR_HOLD_STORE_KEY_PREFIX}.{self.entry_id}",
         )
-        # Live transition counts (#603), fed every area's latest label.
+        # Each area's latest ground-truth label.
         self._latest_labels: dict[str, bool] = {}
         # Each area's observed flag this tick, for the zones' statistics.
         self._latest_observed: dict[str, bool] = {}
-        self._transition_shadow = TransitionShadow()
-        self._transition_shadow_store: Store[dict[str, Any]] = Store(
-            hass,
-            TRANSITION_SHADOW_STORE_VERSION,
-            f"{TRANSITION_SHADOW_STORE_KEY_PREFIX}.{self.entry_id}",
-        )
         # Away mode (#584): whether the house reads away, and each area's
         # learned away prior, used in place of its prior while it does.
         self._household: HouseholdAway = HouseholdAway()
@@ -524,7 +506,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         keyed = stored.get(KEYED_MARKER) == KEYED_BY_STATISTICS_KEY
         taken = set(names_then.values())
         found: dict[str, Any] = {}
-        for name, key in self._area_statistics_keys().items():
+        for name, key in self.area_statistics_keys().items():
             if keyed:
                 lookup = key
             else:
@@ -551,65 +533,18 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         An entry whose area has no known id is left out, never written under
         its name: the marker says every key is an id.
         """
-        ids = self._area_ids()
+        ids = self.area_ids()
         return keyed_store_data(
             {ids[name]: data for name, data in by_name.items() if name in ids}
         )
 
-    def _area_ids(self) -> dict[str, str]:
+    def area_ids(self) -> dict[str, str]:
         """Each loaded area's name to its area id."""
         return {
             name: area.config.area_id
             for name, area in self.areas.items()
             if area.config.area_id
         }
-
-    async def _async_restore_transitions(self, names_then: Mapping[str, str]) -> None:
-        """Restore the live transition counts (#603), back under area names.
-
-        An area that isn't configured is marked (``UNCONFIGURED``), so it
-        can't be taken for one with the same name, until the sweep for
-        removed areas forgets it.
-        """
-        stored = await self._transition_shadow_store.async_load()
-        if not stored:
-            return
-        shadow = TransitionShadow(TransitionShadowState.from_dict(stored))
-        ids = self._area_statistics_keys()
-        names = {key: name for name, key in ids.items()}
-
-        def name_of(key: str) -> str:
-            area_id = key.removeprefix(UNCONFIGURED)
-            return names.get(area_id, UNCONFIGURED + area_id)
-
-        if stored.get(KEYED_MARKER) == KEYED_BY_STATISTICS_KEY:
-            shadow.rekey(name_of)
-        else:
-            # Name to id then; where two areas had one name, a configured
-            # area wins over a leftover.
-            ids_then = {
-                name: key
-                for key, name in sorted(
-                    names_then.items(), key=lambda item: item[0] in names
-                )
-            }
-
-            def name_now(old: str) -> str:
-                if old.startswith(UNCONFIGURED):
-                    return name_of(old)
-                area_id = ids_then.get(old)
-                # An area with no recorded name goes by its current one.
-                if area_id is None and ids.get(old) not in names_then:
-                    area_id = ids.get(old)
-                # 2026.12.x, gone back to, saves the ids it finds here as if
-                # they were names, beside its own (#1065).
-                if area_id is None and old in names:
-                    area_id = old
-                # No area known by it: "?" can't be in an area id.
-                return name_of(f"?{old}" if area_id is None else area_id)
-
-            shadow.rekey(name_now)
-        self._transition_shadow = shadow
 
     async def _async_restore_learned_state(self) -> None:
         """Put back what was learned before this start (#721).
@@ -972,7 +907,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     key: str(saved["name"])
                     for key, saved in self.learned_state.areas.items()
                     if saved.get("name")
-                } or {key: name for name, key in self._area_statistics_keys().items()}
+                } or {key: name for name, key in self.area_statistics_keys().items()}
             names_then = self.learned_state.legacy_names
 
             # Clean up areas whose HA area was deleted (removes config, device,
@@ -993,10 +928,10 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
             # Restore the prior statistics' hours in progress (#500)
             # Keyed by each area's id, so a rename keeps them (#892).
-            await self.prior_statistics.async_load(self._area_statistics_keys())
-            await self.sensor_statistics.async_load(self._area_statistics_keys())
+            await self.prior_statistics.async_load(self.area_statistics_keys())
+            await self.sensor_statistics.async_load(self.area_statistics_keys())
             # The house-wide context counts and hour in progress (#690)
-            await self.house_context.async_load(self._area_statistics_keys())
+            await self.house_context.async_load(self.area_statistics_keys())
 
             await self.accuracy.async_restore(names_then)
 
@@ -1011,7 +946,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     )
 
             await self._restore_door_state(names_then)
-            await self._async_restore_transitions(names_then)
+            await self.transitions.async_restore(names_then)
 
             # Restore the learned away priors (#584) for known areas
             stored_away = self.by_area_name(
@@ -1042,7 +977,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
             # Record every area as it is now (saved below).
             self._capture_learned_state()
-            await self.async_load_adjacency_snapshot()
+            await self.transitions.async_load_snapshot()
 
             # Track entity state changes for all areas
             all_entity_ids = []
@@ -1080,7 +1015,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # failed save isn't fatal: the periodic save tries again.
             self._stores_loaded = True
             try:
-                await self.async_save_transition_shadow()
+                await self.transitions.async_save()
                 await self.async_save_ground_truth()
                 await self.async_save_room_trackers()
                 await self.async_save_door_holds()
@@ -1142,7 +1077,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # fading area look like someone moving on to its neighbours.
         for area_name, area in self.areas.items():
             present = _ground_truth_present(area, include_stuck=True)
-            self._trajectory_tracker.observe(
+            self.transitions.tracker.observe(
                 area_name,
                 was_present=self._ground_truth_presence.get(area_name, False),
                 is_present=present,
@@ -1200,7 +1135,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             now,
             labels=labels,
             observed=self._latest_observed,
-            adjacency=self._adjacency_snapshot.adjacency_index,
+            adjacency=self.transitions.snapshot.adjacency_index,
             home=home,
             stat_key=HOUSE_STATISTICS_KEY,
         )
@@ -1248,10 +1183,10 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         truth = self._label_ground_truth(area_name, area, now)
         self._observe_likelihoods(area_name, area, now, truth)
         self._latest_labels[area_name] = truth
-        self._transition_shadow.observe(
+        self.transitions.shadow.observe(
             now=now,
             labels=self._latest_labels,
-            adjacency=self._adjacency_snapshot.adjacency_index,
+            adjacency=self.transitions.snapshot.adjacency_index,
         )
         self.accuracy.record(
             area_name,
@@ -1373,30 +1308,6 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             },
             numeric={k: v for k, v in numeric.items() if k in learnable.numeric},
             max_gap_seconds=OBSERVED_GAP_TOLERANCE_SECONDS,
-        )
-
-    @property
-    def transition_shadow(self) -> TransitionShadow:
-        """The live transition counts (#603)."""
-        return self._transition_shadow
-
-    async def async_save_transition_shadow(self) -> None:
-        """Persist the live transition counts via the HA storage helper."""
-        if not self.can_save:
-            return
-        ids = self._area_ids()
-        shadow = TransitionShadow(
-            TransitionShadowState.from_dict(self._transition_shadow.state.to_dict())
-        )
-        # A removed area is already marked; an unmarked name no area has is
-        # never written.
-        shadow.rekey(
-            lambda name: (
-                ids.get(name) or (name if name.startswith(UNCONFIGURED) else None)
-            )
-        )
-        await self._transition_shadow_store.async_save(
-            keyed_store_data(shadow.state.to_dict())
         )
 
     def learn_activations(
@@ -1665,7 +1576,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 for entity in self.areas[name].entities.entities.values()
                 if entity.type.input_type in (InputType.MOTION, InputType.MEDIA)
             ]
-            for name in self._adjacency_snapshot.adjacency_index.get(area_name, set())
+            for name in self.transitions.snapshot.adjacency_index.get(area_name, set())
             if name in self.areas
         }
         wanted = sorted(
@@ -2032,7 +1943,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         channels, kinds, group = self._room_tracker_inputs(area_name, area)
         tracker = self._room_trackers.setdefault(area_name, RoomTracker())
         tracker.configure(channels, kinds, group, self._partial_override(area))
-        neighbours = self._adjacency_snapshot.adjacency_index.get(area_name, set())
+        neighbours = self.transitions.snapshot.adjacency_index.get(area_name, set())
         entities = area.entities.entities.values()
         # None when a door can't be read: the tracker keeps the last known
         # state rather than see an opening when it comes back.
@@ -2295,7 +2206,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     def statistics_seeded(self) -> bool:
         """Whether every area, zone and the transitions have been seeded."""
-        if not self.areas or not self._transition_shadow.state.seeded:
+        if not self.areas or not self.transitions.shadow.state.seeded:
             return False
         if not all(all(self._halves_seeded(name)) for name in self.areas):
             return False
@@ -2451,7 +2362,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             shifted = min(shifted, ceiling)
         return shifted
 
-    def _area_statistics_keys(self) -> dict[str, str]:
+    def area_statistics_keys(self) -> dict[str, str]:
         """Each area's name to its stable statistics key (its area id)."""
         return {name: area.statistics_key for name, area in self.areas.items()}
 
@@ -2459,7 +2370,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Persist the house-wide context, keyed by each area's id (#690)."""
         if not self.can_save:
             return
-        await self.house_context.async_save(self._area_statistics_keys())
+        await self.house_context.async_save(self.area_statistics_keys())
 
     def _context_shifts(self) -> dict[str, float]:
         """Each area's current context shift, rounded, for change detection."""
@@ -2490,82 +2401,6 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
         )
 
-    def adjacency_index(self) -> dict[str, set[str]]:
-        """Each area's configured neighbours, by AOD area name.
-
-        The config stores neighbours as Home Assistant area ids; they are
-        resolved to the area names the rest of AOD uses, and a neighbour
-        that isn't a configured area is dropped (it could never signal
-        occupancy). The rule the old ``AreaRelationships`` sync applied.
-        """
-        name_by_id = {
-            area.config.area_id: name
-            for name, area in self.areas.items()
-            if area.config.area_id
-        }
-        index: dict[str, set[str]] = {}
-        for name, area in self.areas.items():
-            neighbours: set[str] = set()
-            adjacent: list[object] = getattr(area.config, "adjacent_areas", None) or []
-            for value in adjacent:
-                key = str(value) if value else ""
-                if key in name_by_id:
-                    neighbours.add(name_by_id[key])
-                elif key in self.areas:
-                    neighbours.add(key)
-            if neighbours:
-                index[name] = neighbours
-        return index
-
-    async def async_load_adjacency_snapshot(self) -> None:
-        """Rebuild the in-memory adjacency index and transition counts.
-
-        The index comes from the config, the counts from the live learner
-        (#500). Called at setup, after an area purge and after each
-        analysis.
-        """
-        self._adjacency_snapshot = AdjacencySnapshot(
-            adjacency_index=self.adjacency_index(),
-            counts=self._transition_shadow.snapshot_counts(),
-        )
-
-    async def async_seed_transitions(self) -> None:
-        """Seed the live transition learner's counts, once (#500, #721).
-
-        From the recorder's history, current to now, unless the live counts
-        already hold more: an upgrade from 2026.12 that never finished has
-        weeks of them, and the recorder usually keeps ten days. The snapshot
-        picks them up when it is rebuilt at the end of the analysis.
-        """
-        if self._transition_shadow.state.seeded:
-            return
-        try:
-            counts = await self.seed_source().async_transitions()
-        except (HomeAssistantError, SQLAlchemyError, OSError, RuntimeError) as err:
-            _LOGGER.warning("Could not seed the area transitions: %s", err)
-            return
-        if counts is None:
-            return
-        self._transition_shadow.seed(counts, dt_util.utcnow())
-        await self.async_save_transition_shadow()
-        _LOGGER.info(
-            "Area transitions seeded: %d chains",
-            len(self._transition_shadow.state.counts),
-        )
-
-    def trajectory_for(self, target_area: str, *, now: datetime) -> Trajectory:
-        """Return the trajectory describing recent ends excluding target.
-
-        Hour-of-week is computed from ``now`` in the user's local
-        timezone — matches the bucketing convention in
-        ``learning.transitions``.
-        """
-        local = to_local(now)
-        hour_of_week = local.weekday() * 24 + local.hour
-        return self._trajectory_tracker.trajectory_for(
-            target_area, hour_of_week=hour_of_week, now=now
-        )
-
     async def async_save_stores(self) -> None:
         """Save every learned state kept in Home Assistant Stores.
 
@@ -2584,7 +2419,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             ("sensor statistics", self.sensor_statistics.async_save),
             ("zone statistics", self.zone_statistics.async_save),
             ("house context", self.async_save_house_context),
-            ("live transition counts", self.async_save_transition_shadow),
+            ("live transition counts", self.transitions.async_save),
             ("ground-truth labellers", self.async_save_ground_truth),
             ("room trackers", self.async_save_room_trackers),
             ("closed-door holds", self.async_save_door_holds),
@@ -2760,7 +2595,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 list(orphan.entities.entities) if orphan else entity_ids,
             )
             if area_name:
-                self._transition_shadow.forget_area(area_name)
+                self.transitions.shadow.forget_area(area_name)
                 self.house_context.forget_area(area_name)
             self.learned_state.forget(area_id)
 

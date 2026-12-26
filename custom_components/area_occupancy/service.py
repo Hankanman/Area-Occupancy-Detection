@@ -447,7 +447,7 @@ async def async_purge_area_data(
     entity_ids = list(area.entities.entities)
     coordinator.prior_statistics.remove(area_name, area.statistics_key)
     coordinator.sensor_statistics.remove(area_name, area.statistics_key, entity_ids)
-    coordinator.transition_shadow.forget_area(area_name)
+    coordinator.transitions.shadow.forget_area(area_name)
     # Its house-wide context counts (#690) are learned history too.
     coordinator.house_context.forget_area(area_name)
     # Its room tracker's history and fitted values too (#743).
@@ -465,10 +465,10 @@ async def async_purge_area_data(
         _LOGGER.warning("Saving the Stores after purge failed", exc_info=True)
 
     try:
-        await coordinator.async_load_adjacency_snapshot()
+        await coordinator.transitions.async_load_snapshot()
     except Exception:
         _LOGGER.warning(
-            "async_load_adjacency_snapshot() after purge raised; continuing",
+            "Rebuilding the adjacency snapshot after purge raised; continuing",
             exc_info=True,
         )
 

@@ -477,7 +477,7 @@ async def async_get_config_entry_diagnostics(
         )
         storage_section = {"error": repr(err)}
 
-    transitions = coordinator.transition_shadow
+    transitions = coordinator.transitions.shadow
     return {
         "integration": integration_section,
         "areas": areas_section,

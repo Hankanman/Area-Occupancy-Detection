@@ -602,5 +602,5 @@ async def _async_entry_updated(hass: HomeAssistant, entry: ConfigEntry) -> None:
             )
         )
         # Neighbours may have changed; the tracker reads this snapshot.
-        await coordinator.async_load_adjacency_snapshot()
+        await coordinator.transitions.async_load_snapshot()
         await coordinator.async_request_refresh()
