@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 import contextlib
 from dataclasses import asdict
 from datetime import datetime, timedelta
@@ -528,7 +528,7 @@ async def _backfill_room_tracker(
 
     One area with ``area_id``, else every area, one after another (each
     replay and fit runs in the executor). A failure in one area is reported
-    in its result and doesn't stop the rest.
+    in its result and doesn't stop the rest; with ``area_id`` it is raised.
     """
     coordinator = get_coordinator(hass)
     if "recorder" not in hass.config.components:
@@ -553,11 +553,16 @@ async def _backfill_room_tracker(
 
     results: dict[str, Any] = {}
     for name in names:
+        if coordinator.stop_requested:
+            results[name] = {"backfilled": False, "reason": "the integration stopped"}
+            continue
         _LOGGER.info("Backfilling the room tracker for '%s' from %s days", name, days)
         try:
             results[name] = await async_backfill_room_tracker(coordinator, name, days)
         except Exception as err:
             _LOGGER.warning("Room tracker backfill failed for %s", name, exc_info=True)
+            if area_id is not None:
+                raise HomeAssistantError(f"Backfill failed for {name}: {err}") from err
             results[name] = {"backfilled": False, "reason": f"failed: {err}"}
     # Once the integration has stopped, a refresh would update after the
     # final save (#881).
@@ -1031,162 +1036,69 @@ async def _get_prompts(hass: HomeAssistant, call: ServiceCall) -> dict[str, Any]
     return {"prompts": prompts[: call.data["limit"]]}
 
 
+type _Handler = Callable[[HomeAssistant, ServiceCall], Awaitable[dict[str, Any]]]
+
+#: Every action: its name, handler, schema, and whether it answers.
+_ACTIONS: tuple[tuple[str, _Handler, vol.Schema | None, SupportsResponse], ...] = (
+    ("run_analysis", _run_analysis, None, SupportsResponse.ONLY),
+    ("export_config", _export_config, None, SupportsResponse.ONLY),
+    (
+        "purge_area_history",
+        _purge_area_history,
+        PURGE_AREA_HISTORY_SCHEMA,
+        SupportsResponse.OPTIONAL,
+    ),
+    (
+        "backfill_room_tracker",
+        _backfill_room_tracker,
+        BACKFILL_ROOM_TRACKER_SCHEMA,
+        SupportsResponse.OPTIONAL,
+    ),
+    (
+        "export_training_data",
+        _export_training_data,
+        EXPORT_TRAINING_DATA_SCHEMA,
+        SupportsResponse.OPTIONAL,
+    ),
+    (
+        "get_time_priors",
+        _get_time_priors,
+        GET_TIME_PRIORS_SCHEMA,
+        SupportsResponse.ONLY,
+    ),
+    ("get_forecast", _get_forecast, GET_FORECAST_SCHEMA, SupportsResponse.ONLY),
+    ("get_floor_plan", _get_floor_plan, GET_FLOOR_PLAN_SCHEMA, SupportsResponse.ONLY),
+    (
+        "set_area_option",
+        _set_area_option,
+        SET_AREA_OPTION_SCHEMA,
+        SupportsResponse.OPTIONAL,
+    ),
+    ("tag_area", _tag_area, TAG_AREA_SCHEMA, SupportsResponse.OPTIONAL),
+    ("end_area_tag", _end_area_tag, END_AREA_TAG_SCHEMA, SupportsResponse.OPTIONAL),
+    ("get_prompts", _get_prompts, GET_PROMPTS_SCHEMA, SupportsResponse.ONLY),
+)
+
+
 async def async_setup_services(hass: HomeAssistant) -> None:
-    """Register custom services for area occupancy."""
+    """Register the actions, once per Home Assistant start.
 
-    # Create async wrapper function to properly handle the service call
-    async def handle_run_analysis(call: ServiceCall) -> dict[str, Any]:
-        return await _run_analysis(hass, call)
-
-    async def handle_export_config(call: ServiceCall) -> dict[str, Any]:
-        return await _export_config(hass, call)
-
-    async def handle_purge_area_history(call: ServiceCall) -> dict[str, Any]:
-        return await _purge_area_history(hass, call)
-
-    async def handle_backfill_room_tracker(call: ServiceCall) -> dict[str, Any]:
-        return await _backfill_room_tracker(hass, call)
-
-    async def handle_export_training_data(call: ServiceCall) -> dict[str, Any]:
-        return await _export_training_data(hass, call)
-
-    async def handle_get_time_priors(call: ServiceCall) -> dict[str, Any]:
-        return await _get_time_priors(hass, call)
-
-    async def handle_get_forecast(call: ServiceCall) -> dict[str, Any]:
-        return await _get_forecast(hass, call)
-
-    async def handle_get_floor_plan(call: ServiceCall) -> dict[str, Any]:
-        return await _get_floor_plan(hass, call)
-
-    async def handle_set_area_option(call: ServiceCall) -> dict[str, Any]:
-        return await _set_area_option(hass, call)
-
-    async def handle_tag_area(call: ServiceCall) -> dict[str, Any]:
-        return await _tag_area(hass, call)
-
-    async def handle_end_area_tag(call: ServiceCall) -> dict[str, Any]:
-        return await _end_area_tag(hass, call)
-
-    async def handle_get_prompts(call: ServiceCall) -> dict[str, Any]:
-        return await _get_prompts(hass, call)
-
-    # Register service with async wrapper function
-    hass.services.async_register(
-        DOMAIN,
-        "run_analysis",
-        handle_run_analysis,
-        schema=None,
-        supports_response=SupportsResponse.ONLY,
-    )
-
-    hass.services.async_register(
-        DOMAIN,
-        "export_config",
-        handle_export_config,
-        schema=None,
-        supports_response=SupportsResponse.ONLY,
-    )
-
-    hass.services.async_register(
-        DOMAIN,
-        "purge_area_history",
-        handle_purge_area_history,
-        schema=PURGE_AREA_HISTORY_SCHEMA,
-        supports_response=SupportsResponse.OPTIONAL,
-    )
-
-    hass.services.async_register(
-        DOMAIN,
-        "backfill_room_tracker",
-        handle_backfill_room_tracker,
-        schema=BACKFILL_ROOM_TRACKER_SCHEMA,
-        supports_response=SupportsResponse.OPTIONAL,
-    )
-
-    hass.services.async_register(  # pyright: ignore[reportUnknownMemberType]
-        DOMAIN,
-        "export_training_data",
-        handle_export_training_data,
-        schema=EXPORT_TRAINING_DATA_SCHEMA,
-        supports_response=SupportsResponse.OPTIONAL,
-    )
-
-    hass.services.async_register(
-        DOMAIN,
-        "get_time_priors",
-        handle_get_time_priors,
-        schema=GET_TIME_PRIORS_SCHEMA,
-        supports_response=SupportsResponse.ONLY,
-    )
-
-    hass.services.async_register(  # pyright: ignore[reportUnknownMemberType]
-        DOMAIN,
-        "get_forecast",
-        handle_get_forecast,
-        schema=GET_FORECAST_SCHEMA,
-        supports_response=SupportsResponse.ONLY,
-    )
-
-    hass.services.async_register(
-        DOMAIN,
-        "get_floor_plan",
-        handle_get_floor_plan,
-        schema=GET_FLOOR_PLAN_SCHEMA,
-        supports_response=SupportsResponse.ONLY,
-    )
-
-    hass.services.async_register(  # pyright: ignore[reportUnknownMemberType]
-        DOMAIN,
-        "set_area_option",
-        handle_set_area_option,
-        schema=SET_AREA_OPTION_SCHEMA,
-        supports_response=SupportsResponse.OPTIONAL,
-    )
-
-    hass.services.async_register(  # pyright: ignore[reportUnknownMemberType]
-        DOMAIN,
-        "tag_area",
-        handle_tag_area,
-        schema=TAG_AREA_SCHEMA,
-        supports_response=SupportsResponse.OPTIONAL,
-    )
-
-    hass.services.async_register(  # pyright: ignore[reportUnknownMemberType]
-        DOMAIN,
-        "end_area_tag",
-        handle_end_area_tag,
-        schema=END_AREA_TAG_SCHEMA,
-        supports_response=SupportsResponse.OPTIONAL,
-    )
-
-    hass.services.async_register(  # pyright: ignore[reportUnknownMemberType]
-        DOMAIN,
-        "get_prompts",
-        handle_get_prompts,
-        schema=GET_PROMPTS_SCHEMA,
-        supports_response=SupportsResponse.ONLY,
-    )
-
-
-def async_unload_services(hass: HomeAssistant) -> None:
-    """Remove the domain services.
-
-    Called when the last config entry unloads; otherwise the handlers
-    linger and raise once the coordinator is gone.
+    They stay when AOD unloads or can't be set up, so that automations using
+    them are still valid; calling one then says so.
     """
-    for service in (
-        "run_analysis",
-        "export_config",
-        "purge_area_history",
-        "backfill_room_tracker",
-        "export_training_data",
-        "get_time_priors",
-        "get_forecast",
-        "get_floor_plan",
-        "set_area_option",
-        "tag_area",
-        "end_area_tag",
-        "get_prompts",
-    ):
-        hass.services.async_remove(DOMAIN, service)
+
+    def _loaded(handler: _Handler) -> Callable[[ServiceCall], Any]:
+        async def _call(call: ServiceCall) -> dict[str, Any]:
+            _ = get_coordinator(hass)  # says so when AOD isn't loaded
+            return await handler(hass, call)
+
+        return _call
+
+    for name, handler, schema, supports_response in _ACTIONS:
+        hass.services.async_register(  # pyright: ignore[reportUnknownMemberType]
+            DOMAIN,
+            name,
+            _loaded(handler),
+            schema=schema,
+            supports_response=supports_response,
+        )

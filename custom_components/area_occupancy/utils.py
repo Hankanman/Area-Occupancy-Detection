@@ -8,7 +8,7 @@ import math
 from typing import TYPE_CHECKING, Any, cast
 
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.device_registry import ChildDeviceInfo, DeviceInfo
 
 from .const import (
@@ -683,12 +683,13 @@ def get_coordinator(hass: HomeAssistant) -> AreaOccupancyCoordinator:
         AreaOccupancyCoordinator instance
 
     Raises:
-        HomeAssistantError: If coordinator not found
+        ServiceValidationError: If AOD isn't loaded
     """
     coordinator = loaded_coordinator(hass)
     if coordinator is None:
-        raise HomeAssistantError(
-            "Area Occupancy coordinator not found. Ensure integration is configured."
+        raise ServiceValidationError(
+            "Area Occupancy Detection isn't loaded. Check it under "
+            "Settings > Devices & services."
         )
     return coordinator
 

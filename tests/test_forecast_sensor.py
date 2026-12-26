@@ -20,10 +20,7 @@ from custom_components.area_occupancy.learning.forecast_hours import (
     next_hour,
 )
 from custom_components.area_occupancy.sensor import ForecastSensor
-from custom_components.area_occupancy.service import (
-    async_setup_services,
-    async_unload_services,
-)
+from custom_components.area_occupancy.service import async_setup_services
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.util import dt as dt_util
@@ -66,8 +63,6 @@ async def services(hass: HomeAssistant, coordinator: AreaOccupancyCoordinator):
     """Register the actions against the test coordinator."""
     load(hass, coordinator)
     await async_setup_services(hass)
-    yield
-    async_unload_services(hass)
 
 
 @pytest.mark.usefixtures("london")

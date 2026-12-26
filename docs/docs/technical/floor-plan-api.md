@@ -39,7 +39,7 @@ The plan is AOD's own, or [NeonPlan 3D's or NextFloor's](floor-plan-format.md#wh
 |---|---|
 | Nobody has drawn a plan | A normal reply with `source: "none"`, empty lists, and `stairs` and `north` `null`. A `floor_id` is ignored. |
 | No such floor on the plan | The action fails with a validation error naming the plan's floors; the command returns the error `not_found`. |
-| Area Occupancy isn't loaded | The action doesn't exist; the command returns the error `not_loaded`. |
+| Area Occupancy isn't loaded | The action fails with a validation error, or doesn't exist if the integration is disabled; the command returns the error `not_loaded`. |
 
 ## Conventions
 

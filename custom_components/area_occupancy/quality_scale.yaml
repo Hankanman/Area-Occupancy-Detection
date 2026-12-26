@@ -6,9 +6,7 @@
 # the manifest claims a tier with rules still to do.
 rules:
   # Bronze
-  action-setup:
-    status: todo
-    comment: Actions are registered with the entry, and go when it unloads.
+  action-setup: done
   appropriate-polling:
     status: exempt
     comment: Calculated from other entities' states, so nothing is polled.
@@ -46,7 +44,7 @@ rules:
   # Silver
   action-exceptions:
     status: todo
-    comment: To check for every action, along with action-setup.
+    comment: run_analysis, and a purge whose save fails, only log it.
   config-entry-unloading: done
   docs-configuration-parameters: done
   docs-installation-parameters: done

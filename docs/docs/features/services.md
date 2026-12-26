@@ -2,6 +2,8 @@
 
 The Area Occupancy Detection integration provides services that can be called from automations or scripts.
 
+If you call one while Area Occupancy Detection isn't loaded, for example because its setup failed, it fails with an error saying so. If you disable the integration, its services are gone after the next restart of Home Assistant.
+
 ## `area_occupancy.run_analysis`
 
 Runs the historical analysis process for all areas in the Area Occupancy instance. This imports recent state data from the recorder, updates priors and likelihoods, and refreshes the coordinator.
@@ -254,7 +256,7 @@ data:
 
 The response lists each area with `backfilled` and, when it was, the tracker's summary: `engaged`, `reason` (why not, if it isn't), `history_days` and the rest. When the live history was already as long, the room keeps its live tracker and the response shows that tracker's summary instead, with `reason` saying why there was no backfill and `engagement_reason` why the room isn't engaged, if it isn't.
 
-A room keeps its live history if that is already as long as what the recorder holds. If the recorder holds more, the replay replaces it, and a replay can miss what live ticks caught between steps (a door opened and closed within a few seconds), so run it once on a room rather than repeatedly. A purge during a backfill wins: the backfill doesn't install. The replay reads raw recorded states, so a sensor that was stuck on in that time counts as active, where live it would have been ignored. Rooms run one after another. For 10 days, each takes about 7 seconds on a desktop (half replay, half fit) and several times that on a small server or a Raspberry Pi, so a dozen rooms can take a few minutes. The action returns when all are done.
+A room keeps its live history if that is already as long as what the recorder holds. If the recorder holds more, the replay replaces it, and a replay can miss what live ticks caught between steps (a door opened and closed within a few seconds), so run it once on a room rather than repeatedly. A purge during a backfill wins: the backfill doesn't install. The replay reads raw recorded states, so a sensor that was stuck on in that time counts as active, where live it would have been ignored. Rooms run one after another. For 10 days, each takes about 7 seconds on a desktop (half replay, half fit) and several times that on a small server or a Raspberry Pi, so a dozen rooms can take a few minutes. The action returns when all are done. If a room fails, its entry says why and the others carry on; with `area_id`, the action itself fails.
 
 ## `area_occupancy.export_training_data`
 
