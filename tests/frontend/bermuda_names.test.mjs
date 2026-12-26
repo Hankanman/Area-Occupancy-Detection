@@ -17,8 +17,12 @@ globalThis.HTMLElement = class {
       querySelector: (selector) => parts.get(selector) ?? parts.set(selector, node()).get(selector),
     };
   }
-  addEventListener() {}
-  dispatchEvent() {}
+  addEventListener(type, heard) {
+    (this.heard ??= {})[type] = heard;
+  }
+  dispatchEvent(event) {
+    (this.sent ??= []).push(event.type);
+  }
 };
 const defined = new Map();
 globalThis.customElements = { get: (tag) => defined.get(tag), define: (tag, type) => defined.set(tag, type) };
@@ -116,7 +120,7 @@ const DATA = {
   rooms_without_receiver: [],
   devices: [],
   plan: { source: "aod" },
-  distances: { devices: [] },
+  distances: { receivers: [], devices: [] },
   steps: Object.fromEntries(STEPS.map((s) => [s.key, "todo"])),
 };
 const made = [];
@@ -185,4 +189,210 @@ test("a problem is told by the guide opened next, once", async () => {
   guide.connectedCallback();
   assert.equal(line.hidden, true);
   guide.disconnectedCallback();
+});
+
+globalThis.CSS ??= { escape: (text) => String(text) };
+
+/** The guide on the Devices step, with what it sends to Home Assistant. */
+const renamer = async (fails = false) => {
+  const sent = [];
+  const devices = [device("aa"), device("bb", { name: "Old <name>" }), device("cc", { status: "missing" }), device("dd", { status: "sensor_off" })];
+  const guide = new (defined.get("aod-bermuda-guide"))();
+  made.push(guide);
+  await guide.open({
+    states: {},
+    areas: {},
+    callWS: async (message) => {
+      if (message.type !== "config/device_registry/update") return { ...structuredClone(DATA), devices: structuredClone(devices) };
+      if (fails) throw new Error("no");
+      sent.push([message.device_id, message.name_by_user]);
+      devices.find((d) => d.device_id === message.device_id).name = message.name_by_user;
+    },
+  });
+  guide._go(2);
+  return {
+    guide,
+    sent,
+    press: (key, dataset = {}) => guide._onClick({ target: { closest: (s) => (s === `[data-${key}]` ? { dataset } : null) } }),
+    type: (value) => guide._onFilter({ target: { dataset: { renameText: "" }, value } }),
+    html: () => guide.shadowRoot.querySelector(".body").innerHTML,
+  };
+};
+
+test("a followed device is renamed in its row, and only that one", async () => {
+  const { guide, sent, press, type, html } = await renamer();
+  // One that isn't there can't be, and one with its sensor off needs its page.
+  assert.deepEqual([...html().matchAll(/data-rename="([^"]+)"/g)].map((m) => m[1]), ["id-aa", "id-bb"]);
+  await press("rename", { rename: "id-bb" });
+  assert.match(html(), /data-rename-text[^>]*value="Old &lt;name&gt;"/);
+  type(" Keys ");
+  // Back from another window it reads again: what was typed stays.
+  await guide.refresh();
+  assert.match(html(), /data-rename-text[^>]*value=" Keys "/);
+  await press("rename-save");
+  assert.deepEqual(sent, [["id-bb", "Keys"]]);
+  assert.match(html(), /Renamed to Keys\./);
+  assert.match(html(), /<strong>Keys<\/strong>/);
+  assert.doesNotMatch(html(), /data-rename-text/);
+});
+
+test("no name, the same name, cancel or another step rename nothing", async () => {
+  const { guide, sent, press, type, html } = await renamer();
+  for (const text of ["  ", "Old <name>"]) {
+    await press("rename", { rename: "id-bb" });
+    type(text);
+    await press("rename-save");
+    assert.doesNotMatch(html(), /data-rename-text/);
+  }
+  await press("rename", { rename: "id-bb" });
+  type("Keys");
+  await press("rename-cancel");
+  assert.doesNotMatch(html(), /data-rename-text/);
+  await press("rename", { rename: "id-bb" });
+  guide._go(3);
+  assert.equal(guide._renaming, null);
+  assert.deepEqual(sent, []);
+});
+
+test("a refused name stays in its box, and says why", async () => {
+  const { guide, press, type } = await renamer(true);
+  await press("rename", { rename: "id-aa" });
+  type("Keys");
+  await press("rename-save");
+  assert.equal(guide._renaming.text, "Keys");
+  assert.match(guide.shadowRoot.querySelector(".error").textContent, /Couldn't rename it \(no\)/);
+  assert.equal(guide._busy, false);
+});
+
+/** With a followed device on screen in the finder, or in the list again. */
+const finding = async (fails = false) => {
+  const it = await renamer(fails);
+  const { guide } = it;
+  guide._chooser = { flowId: "f", options: [{ value: "BB", label: "[BB] " }], chosen: ["BB"] };
+  guide._choices = ["BB"];
+  guide._names = new Map();
+  guide._found = new Map([["bb", { value: "BB", kind: "other", age: 1, signals: [{ device_id: "p", rssi: -40 }], people: [] }]]);
+  guide._find = { stage: "close", away: new Map(), rises: new Map([["bb", { rise: 40 }]]), order: ["bb"], readings: 5 };
+  const saved = [];
+  guide._hass.callApi = async (method, path, body) => (body?.configured_devices ? (saved.push(body.configured_devices), { type: "create_entry" }) : {});
+  return { ...it, saved, name: (value) => guide._onFilter({ target: { dataset: { naming: "BB" }, value } }) };
+};
+
+test("a device found that is followed already is named at once, and the choice isn't saved again", async () => {
+  const { guide, sent, saved, name } = await finding();
+  assert.equal(guide._dirty(), false);
+  name(" Tag ");
+  assert.equal(guide._dirty(), true);
+  assert.equal(await guide._saveChoices(), true);
+  assert.deepEqual(sent, [["id-bb", "Tag"]]);
+  assert.deepEqual(saved, []);
+  assert.equal(namingSays(), "");
+});
+
+test("a refused name keeps the finder, and says why", async () => {
+  const { guide, name } = await finding(true);
+  name("Tag");
+  assert.equal(await guide._saveChoices(), false);
+  assert.ok(guide._chooser);
+  assert.equal(guide._names.get("BB").name, "Tag");
+  assert.match(guide.shadowRoot.querySelector(".error").textContent, /Couldn't rename it \(no\)/);
+  assert.equal(guide._busy, false);
+});
+
+test("a name typed for the wrong device goes with its box", async () => {
+  const { guide, sent, name, press, html } = await finding();
+  guide._render();
+  assert.match(html(), /data-naming="BB"/);
+  name("Wrong");
+  // Drawn again with its box, it stays.
+  guide._render();
+  assert.match(html(), /value="Wrong"/);
+  await press("find-back");
+  assert.doesNotMatch(html(), /data-naming/);
+  assert.equal(guide._dirty(), false);
+  assert.equal(await guide._saveChoices(), true);
+  assert.deepEqual(sent, []);
+});
+
+test("in the finder a followed device's box comes back when it is ticked again", async () => {
+  const { guide } = await finding();
+  const added = [];
+  const row = { nextElementSibling: null, querySelector: () => ({ textContent: "It" }), insertAdjacentHTML: (at, html) => added.push(html) };
+  const tick = (checked) => guide._onChange({ target: { dataset: { choice: "BB" }, checked, closest: () => row } });
+  tick(false);
+  assert.equal(added.length, 0);
+  tick(true);
+  assert.match(added[0], /data-naming="BB"/);
+  // In the list it has none.
+  guide._find = null;
+  tick(false);
+  tick(true);
+  assert.equal(added.length, 1);
+});
+
+test("Escape leaves a name's box before the guide, and never while it reads", async () => {
+  const { guide, press, sent } = await renamer();
+  const key = (name, dataset = {}, more = {}) => {
+    guide.shadowRoot.activeElement = { dataset };
+    const done = guide.heard.keydown({ key: name, ...more });
+    guide.shadowRoot.activeElement = null;
+    return done;
+  };
+  const closed = () => (guide.sent ?? []).includes("setup-close");
+  const text = { key: "rename-text" };
+  await press("rename", { rename: "id-bb" });
+  guide._renaming.text = "Keys";
+  guide._busy = true;
+  key("Escape", text);
+  assert.equal(guide._renaming.text, "Keys");
+  guide._busy = false;
+  // Choosing the characters of a word isn't saving it, nor leaving.
+  key("Enter", text, { isComposing: true });
+  key("Escape", text, { isComposing: true });
+  assert.equal(guide._renaming.text, "Keys");
+  assert.deepEqual(sent, []);
+  key("Escape", text);
+  assert.equal(guide._renaming, null);
+  key("Escape", { naming: "BB" });
+  assert.equal(closed(), false);
+  await press("rename", { rename: "id-bb" });
+  guide._renaming.text = "Keys";
+  await key("Enter", text);
+  assert.deepEqual(sent, [["id-bb", "Keys"]]);
+  key("Escape");
+  assert.equal(closed(), true);
+});
+
+test("coming back to the window reads nothing under a name being typed", async () => {
+  const { guide, press } = await renamer();
+  let reads = 0;
+  guide.refresh = async () => reads++;
+  guide._onFocus();
+  await press("rename", { rename: "id-bb" });
+  guide._onFocus();
+  assert.equal(reads, 1);
+});
+
+test("a new name is shown even if it can't be read back", async () => {
+  const { guide, press, type, html } = await renamer();
+  await press("rename", { rename: "id-bb" });
+  type("Keys");
+  const { callWS } = guide._hass;
+  guide._hass.callWS = async (message) => {
+    if (message.type !== "config/device_registry/update") throw new Error("gone");
+    return callWS(message);
+  };
+  await press("rename-save");
+  assert.match(html(), /Renamed to Keys\.[\s\S]*<strong>Keys<\/strong>/);
+  assert.doesNotMatch(html(), /data-rename-text/);
+});
+
+test("a redraw keeps what was selected", async () => {
+  const { guide, press } = await renamer();
+  await press("rename", { rename: "id-bb" });
+  const kept = [];
+  guide.shadowRoot.querySelector('[data-key="rename-text"]').setSelectionRange = (...range) => kept.push(range);
+  guide.shadowRoot.activeElement = { dataset: { key: "rename-text" }, selectionStart: 0, selectionEnd: 10 };
+  guide._render();
+  assert.deepEqual(kept, [[0, 10]]);
 });

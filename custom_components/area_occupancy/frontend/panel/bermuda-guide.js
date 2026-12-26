@@ -8,7 +8,7 @@
 import * as actions from "./bermuda-actions.js";
 import { findButton, findHtml, findSays, newFind, startFind, takeReading } from "./bermuda-find.js";
 import * as list from "./bermuda-list.js";
-import { firstName, nameField, nameWhenThere, namingSays, namingSeen, watchNaming } from "./bermuda-names.js";
+import { firstName, nameDevice, nameField, nameWhenThere, namingSays, namingSeen, renameRow, watchNaming } from "./bermuda-names.js";
 import { follow, newWalk, walkDevices, walkHtml, walkNow } from "./bermuda-walk.js";
 import { errorText } from "./errors.js";
 import { escape, sheetStyle } from "./setup.js";
@@ -69,7 +69,7 @@ const hint = (text) => `<p class="hint">${text}</p>`;
 const rows = (items) =>
   items.length
     ? `<ul class="rows">${items
-        .map((r) => `<li><span><strong>${escape(r.name)}</strong> <span class="hint">${escape(r.detail)}</span></span>${r.link ?? ""}</li>`)
+        .map((r) => r.html ?? `<li><span><strong>${escape(r.name)}</strong> <span class="hint">${escape(r.detail)}</span></span>${r.link ?? ""}</li>`)
         .join("")}</ul>`
     : "";
 
@@ -157,10 +157,16 @@ const devicesStep = (data, ctx) => {
     const found = ctx.found && list.foundHtml(ctx.chooser, ctx.choices, ctx.found, view, ctx);
     return notice(ctx) + actions.chooserHtml(ctx.chooser, ctx.choices, ctx.filter, found, list.HELP, found ? list.sortHtml(ctx.sort) + findButton : "");
   }
+  const renaming = (d) => ctx.renaming?.id === d.device_id;
+  const link = (d) =>
+    d.status === "sensor_off"
+      ? haLink(ctx, devicePage(d.device_id), "Open its page")
+      : `<ha-button appearance="plain" data-rename="${escape(d.device_id)}" data-key="rename-${escape(d.device_id)}" aria-label="${escape(`Rename ${d.name || "Unknown device"}`)}">Rename</ha-button>`;
   const followed = data.devices.map((d) => ({
+    html: renaming(d) ? renameRow(d, ctx.renaming.text) : undefined,
     name: d.name || "Unknown device",
     detail: deviceDetail(d, ctx),
-    link: d.status === "missing" ? "" : haLink(ctx, devicePage(d.device_id), d.status === "sensor_off" ? "Open its page" : "Rename"),
+    link: d.status === "missing" ? "" : link(d),
   }));
   let choose = byHand(ctx);
   if (data.bermuda.state === "ready" && !ctx.chooserFailed) {
@@ -388,7 +394,8 @@ details[open] > summary::before { content: "▾"; }
 .found[hidden] + .naming { display: none; }
 .also { margin-block-start: var(--ha-space-2, 8px); padding-block-start: var(--ha-space-2, 8px); border-block-start: 1px solid var(--divider-color, #0000001f); }
 .naming { padding-block: var(--ha-space-1, 4px) var(--ha-space-2, 8px); padding-inline-start: 32px; }
-.naming input { width: min(360px, 100%); height: 44px; box-sizing: border-box; font: inherit; color: inherit; background: none; padding-inline: var(--ha-space-3, 12px); border: 1px solid var(--divider-color, #0000001f); border-radius: var(--ha-border-radius-md, 8px); }
+.renaming { flex: 1; min-width: 0; }
+.naming input, .renaming input { width: min(360px, 100%); height: 44px; box-sizing: border-box; font: inherit; color: inherit; background: none; padding-inline: var(--ha-space-3, 12px); border: 1px solid var(--divider-color, #0000001f); border-radius: var(--ha-border-radius-md, 8px); }
 .say { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .find-actions { display: flex; flex-wrap: wrap; gap: var(--ha-space-2, 8px); margin-block-start: var(--ha-space-3, 12px); }
 .walk-who { display: flex; flex-wrap: wrap; gap: var(--ha-space-2, 8px); margin-block-end: var(--ha-space-3, 12px); }
@@ -447,9 +454,18 @@ class BermudaGuide extends HTMLElement {
     this.shadowRoot.addEventListener("change", (e) => this._onChange(e));
     this.shadowRoot.addEventListener("input", (e) => this._onFilter(e));
     this.addEventListener("keydown", (e) => {
-      if (e.key === "Escape") this._emit("setup-close");
+      // These keys also end the composing of a Japanese or Chinese word.
+      if (e.isComposing) return;
+      const on = this.shadowRoot.activeElement?.dataset;
+      if (e.key === "Enter" && this._renaming && !this._busy && on?.key === "rename-text") return this._saveRename();
+      if (e.key !== "Escape") return;
+      // Escape leaves a name's box first, then the guide.
+      if (this._renaming) return this._busy ? undefined : this._rename();
+      if (on?.naming !== undefined) return this._focus(".body");
+      this._emit("setup-close");
     });
-    this._onFocus = () => this.refresh();
+    // Not under a name being typed: Save reads it again.
+    this._onFocus = () => (this._renaming ? undefined : this.refresh());
     this._onShown = () => {
       if (globalThis.document.hidden) return this._unwatch();
       // The device may have moved meanwhile: listen from away afresh.
@@ -631,6 +647,7 @@ class BermudaGuide extends HTMLElement {
     this._busy = true;
     button?.setAttribute("disabled", "");
     this._notice = "";
+    this._renaming = null;
     try {
       const reading = list.fetchDevices(this._hass);
       const chooser = await actions.openChooser(this._hass, this._data.bermuda.entry_id);
@@ -655,7 +672,9 @@ class BermudaGuide extends HTMLElement {
   /** Save the choice. True once the chooser is gone and saved. */
   async _saveChoices() {
     const chooser = this._chooser;
+    if (!(await this._nameFollowed(chooser))) return false;
     if (sameSet(chooser.chosen, this._choices)) {
+      this._nameNew(chooser);
       this._drop();
       return true;
     }
@@ -680,12 +699,32 @@ class BermudaGuide extends HTMLElement {
     return saved;
   }
 
-  /** Give the new devices their names, even if the guide is closed meanwhile. */
+  /** Name what Bermuda follows already, which needs no waiting. False if refused. */
+  async _nameFollowed(chooser) {
+    this._busy = true;
+    this._error("");
+    try {
+      for (const [value, { name, typed }] of [...this._names]) {
+        const device = this._data.devices.find((d) => d.address === value.toLowerCase());
+        if (!device || !typed || !name.trim() || !chooser.chosen.includes(value) || !this._choices.includes(value)) continue;
+        if (name.trim() !== device.name) await nameDevice(this._hass, device.device_id, name.trim());
+        this._names.delete(value);
+      }
+      return true;
+    } catch (err) {
+      this._error(`Couldn't rename it (${errorText(err)}).`);
+      return false;
+    } finally {
+      this._busy = false;
+    }
+  }
+
+  /** Give the devices their names, even if the guide is closed meanwhile. */
   _nameNew(chooser) {
     const names = new Map(
       [...this._names]
         .map(([value, { name, typed }]) => [value, { name: name.trim(), typed }])
-        .filter(([value, { name }]) => name && this._choices.includes(value) && !chooser.chosen.includes(value))
+        .filter(([value, { name, typed }]) => name && this._choices.includes(value) && (typed || !chooser.chosen.includes(value)))
         .map(([value, wanted]) => [value.toLowerCase(), wanted])
     );
     const followed = this._choices.map((value) => value.toLowerCase());
@@ -709,9 +748,49 @@ class BermudaGuide extends HTMLElement {
     await this.refresh();
   }
 
+  /** Open the box in the row, or shut it again. */
+  _rename(id) {
+    const device = this._data.devices.find((d) => d.device_id === id);
+    const from = this._renaming?.id;
+    this._renaming = device ? { id, text: device.name || "" } : null;
+    this._notice = "";
+    this._render();
+    if (!device) return this._focus(`[data-rename="${CSS.escape(from)}"]`);
+    this._focus("[data-rename-text]");
+    this.shadowRoot.querySelector("[data-rename-text]").select?.();
+  }
+
+  async _saveRename() {
+    const { id, text } = this._renaming;
+    const name = text.trim();
+    const device = this._data.devices.find((d) => d.device_id === id);
+    // Nothing typed isn't a name, and Home Assistant would go back to its own.
+    if (!name || name === device?.name) return this._rename();
+    this._busy = true;
+    this._error("");
+    try {
+      await nameDevice(this._hass, id, name);
+      this._renaming = null;
+      this._notice = `Renamed to ${name}.`;
+      // Shown even if reading it back fails.
+      if (device) device.name = name;
+      this._render();
+    } catch (err) {
+      return this._error(`Couldn't rename it (${errorText(err)}).`);
+    } finally {
+      this._busy = false;
+    }
+    await this.refresh();
+    this._focus(`[data-rename="${CSS.escape(id)}"]`);
+  }
+
   _onFilter(event) {
+    if (event.target.dataset?.renameText !== undefined && this._renaming) this._renaming.text = event.target.value;
     const naming = event.target.dataset?.naming;
-    if (naming !== undefined) this._names.set(naming, { name: event.target.value, typed: true });
+    if (naming !== undefined) {
+      this._names.set(naming, { name: event.target.value, typed: true });
+      this._renderNext();
+    }
     if (event.target.dataset?.filter === undefined) return;
     this._filter = event.target.value;
     if (this._found) return list.applyView(this.shadowRoot, { filter: this._filter, all: this._all });
@@ -724,7 +803,10 @@ class BermudaGuide extends HTMLElement {
   }
 
   _dirty() {
-    if (this._chooser) return !sameSet(this._chooser.chosen, this._choices);
+    if (this._chooser) {
+      const named = [...this._names].some(([value, { name, typed }]) => typed && name.trim() && this._choices.includes(value));
+      return named || !sameSet(this._chooser.chosen, this._choices);
+    }
     if (!this._data) return false;
     const saved = this._data.devices.filter((d) => d.ticked).map((d) => d.device_id);
     return !sameSet(saved, this._ticks);
@@ -844,6 +926,7 @@ class BermudaGuide extends HTMLElement {
     return {
       app: Boolean(hass.auth?.external),
       ticks: this._ticks,
+      renaming: this._renaming,
       withDistances: this._withDistances,
       chooser: this._chooser,
       choices: this._choices,
@@ -869,7 +952,7 @@ class BermudaGuide extends HTMLElement {
     const key = STEPS[this._current].key;
     const body = root.querySelector(".body");
     const focused = root.activeElement?.dataset?.key;
-    const caret = root.activeElement?.selectionStart;
+    const { selectionStart: from, selectionEnd: to } = root.activeElement ?? {};
     const scroll = this._shown === key ? body.scrollTop : 0;
     this._shown = key;
     // Groups the person opened stay open through a redraw.
@@ -877,7 +960,12 @@ class BermudaGuide extends HTMLElement {
     if (key === "walk") this._walkOn();
     else this._stopWalk();
     root.querySelector("ol").innerHTML = listHtml(this._data.steps, this._current);
-    body.innerHTML = stepHtml(key, this._data, this._context());
+    const html = stepHtml(key, this._data, this._context());
+    body.innerHTML = html;
+    // A followed device's name counts only while its box is there to see.
+    for (const value of this._names.keys()) {
+      if (this._chooser?.chosen.includes(value) && !html.includes(`data-naming="${escape(value)}"`)) this._names.delete(value);
+    }
     const say = root.querySelector(".say");
     const words = findSays(this._find, this._chooser, this._choices, this._found, this._context());
     if (say.textContent !== words) say.textContent = words;
@@ -888,7 +976,7 @@ class BermudaGuide extends HTMLElement {
     const again = focused && root.querySelector(`[data-key="${focused}"]`);
     focusOn(again);
     // Not at the start of a name being typed.
-    if (caret && again?.setSelectionRange) again.setSelectionRange(caret, caret);
+    if (from != null && again?.setSelectionRange) again.setSelectionRange(from, to);
     // A control that went away takes focus with it, and Escape with that. One
     // still to draw itself takes it back from the body when it has.
     if (!root.activeElement) body.focus();
@@ -917,6 +1005,7 @@ class BermudaGuide extends HTMLElement {
 
   _go(index) {
     this._drop();
+    this._renaming = null;
     this._notice = "";
     this._current = index;
     this._render();
@@ -952,8 +1041,9 @@ class BermudaGuide extends HTMLElement {
     const row = box.closest?.(".found");
     if (!row) return;
     if (row.nextElementSibling?.classList.contains("naming")) row.nextElementSibling.remove();
-    if (!box.checked || this._chooser.chosen.includes(choice)) return;
-    const name = firstName(this._found.get(choice.toLowerCase()));
+    const followed = this._chooser.chosen.includes(choice);
+    if (!box.checked || (followed && !this._find)) return;
+    const name = followed ? "" : firstName(this._found.get(choice.toLowerCase()));
     if (name) this._names.set(choice, { name, typed: false });
     row.insertAdjacentHTML("afterend", nameField(choice, row.querySelector(".name").textContent, name));
   }
@@ -994,6 +1084,10 @@ class BermudaGuide extends HTMLElement {
       return this._saveAndShow(() => this._saveChoices());
     }
     if (t.closest("[data-enable]")) return this._enable();
+    const rename = t.closest("[data-rename]");
+    if (rename) return this._rename(rename.dataset.rename);
+    if (t.closest("[data-rename-save]")) return this._saveRename();
+    if (t.closest("[data-rename-cancel]")) return this._rename();
     const walker = t.closest("[data-walk]");
     if (walker) {
       this._walk = newWalk(walker.dataset.walk);

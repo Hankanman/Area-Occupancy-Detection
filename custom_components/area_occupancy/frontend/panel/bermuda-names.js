@@ -19,6 +19,16 @@ export const nameField = (value, title, name) =>
   `<div class="naming"><input type="text" data-naming="${escape(value)}" data-key="naming-${escape(value)}" maxlength="100" autocomplete="off"
     aria-label="${escape(`Name for ${title}`)}" placeholder="Give it a name (optional)" value="${escape(name)}"></div>`;
 
+/** A followed device's row while it is renamed (#1148). */
+export const renameRow = (device, text) =>
+  `<li><span class="renaming"><input type="text" data-rename-text data-key="rename-text" maxlength="100" autocomplete="off"
+    aria-label="${escape(`New name for ${device.name || "Unknown device"}`)}" value="${escape(text)}"></span>
+    <ha-button data-rename-save data-key="rename-save">Save</ha-button><ha-button appearance="plain" data-rename-cancel data-key="rename-cancel">Cancel</ha-button></li>`;
+
+/** Give a device its name in Home Assistant. */
+export const nameDevice = (hass, deviceId, name) =>
+  hass.callWS({ type: "config/device_registry/update", device_id: deviceId, name_by_user: name });
+
 /** Names waiting for their device, by Bermuda's address in lower case. */
 const waiting = new Map();
 const watchers = new Set();
@@ -78,7 +88,7 @@ export async function nameWhenThere(hass, setup, names, followed, wait = (ms) =>
       waiting.delete(device.address);
       if (device.name === wanted.name || (device.named && !wanted.typed)) continue;
       try {
-        await hass.callWS({ type: "config/device_registry/update", device_id: device.device_id, name_by_user: wanted.name });
+        await nameDevice(hass, device.device_id, wanted.name);
       } catch (err) {
         failed.push(`${wanted.name} (${errorText(err)})`);
       }
