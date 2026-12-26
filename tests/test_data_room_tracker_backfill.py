@@ -256,7 +256,7 @@ def _recorder(states: dict[str, list[tuple[datetime, str]]]) -> Any:
 
 
 def _motion_of(coordinator: AreaOccupancyCoordinator, area_name: str) -> list[str]:
-    channels, _kinds, _group = coordinator._room_tracker_inputs(  # noqa: SLF001
+    channels, _kinds, _group = coordinator.room_trackers.inputs(
         area_name, coordinator.get_area(area_name)
     )
     return channels
@@ -276,18 +276,18 @@ class TestCoordinatorBackfill:
         coordinator.hass.async_add_executor_job = AsyncMock(  # run inline
             side_effect=lambda fn, *args: fn(*args)
         )
-        coordinator.async_save_room_trackers = AsyncMock()
+        coordinator.room_trackers.async_save = AsyncMock()
         recorder_patch, instance_patch = _recorder(recorded)
         with recorder_patch, instance_patch:
             result = await coordinator.async_backfill_room_tracker(area_name, 2)
 
         assert result["backfilled"] is True
         assert result["history_days"] == pytest.approx(2, abs=0.01)
-        tracker = coordinator.room_tracker_for(area_name)
+        tracker = coordinator.room_trackers.tracker_for(area_name)
         assert tracker is not None
         assert tracker.state.fitted_at is not None  # fitted straight away
         assert tracker.state.channels == channels
-        coordinator.async_save_room_trackers.assert_awaited_once()
+        coordinator.room_trackers.async_save.assert_awaited_once()
 
     async def test_a_backfill_finishing_after_stop_installs_nothing(
         self, coordinator: AreaOccupancyCoordinator
@@ -297,7 +297,7 @@ class TestCoordinatorBackfill:
         channels = _motion_of(coordinator, area_name)
         start = dt_util.utcnow() - timedelta(days=3, minutes=1)
         recorded = {eid: [(start, "off")] for eid in channels}
-        before = coordinator.room_tracker_for(area_name)
+        before = coordinator.room_trackers.tracker_for(area_name)
 
         def _run_then_stop(fn: Any, *args: Any) -> Any:
             result = fn(*args)
@@ -306,15 +306,15 @@ class TestCoordinatorBackfill:
             return result
 
         coordinator.hass.async_add_executor_job = AsyncMock(side_effect=_run_then_stop)
-        coordinator.async_save_room_trackers = AsyncMock()
+        coordinator.room_trackers.async_save = AsyncMock()
         recorder_patch, instance_patch = _recorder(recorded)
         with recorder_patch, instance_patch:
             result = await coordinator.async_backfill_room_tracker(area_name, 2)
 
         assert result["backfilled"] is False
         assert "stopped" in result["reason"]
-        assert coordinator.room_tracker_for(area_name) is before
-        coordinator.async_save_room_trackers.assert_not_awaited()
+        assert coordinator.room_trackers.tracker_for(area_name) is before
+        coordinator.room_trackers.async_save.assert_not_awaited()
 
     async def test_an_engaging_backfill_saves_as_json(
         self, coordinator: AreaOccupancyCoordinator
@@ -337,7 +337,7 @@ class TestCoordinatorBackfill:
         with (
             recorder_patch,
             instance_patch,
-            patch.object(coordinator._room_tracker_store, "async_save", _save),  # noqa: SLF001
+            patch.object(coordinator.room_trackers.store, "async_save", _save),
         ):
             result = await coordinator.async_backfill_room_tracker(area_name, 8)
 
@@ -358,7 +358,7 @@ class TestCoordinatorBackfill:
         live = rt.RoomTracker()
         live.configure(channels, [rt.KIND_PIR] * len(channels), rt.GROUP_OTHER)
         live.state.history.append(0, dt_util.utcnow(), count=int(86400 / 10 * 5))
-        coordinator._room_trackers[area_name] = live  # noqa: SLF001
+        coordinator.room_trackers.trackers[area_name] = live
         coordinator.hass.async_add_executor_job = AsyncMock(
             side_effect=lambda fn, *args: fn(*args)
         )
@@ -370,7 +370,7 @@ class TestCoordinatorBackfill:
             result = await coordinator.async_backfill_room_tracker(area_name, 2)
 
         assert result["backfilled"] is False
-        assert coordinator.room_tracker_for(area_name) is live
+        assert coordinator.room_trackers.tracker_for(area_name) is live
         # The live tracker's state is reported, as for a backfilled room.
         assert result["reason"] == "the live history is already as long"
         assert result["history_days"] == live.summary()["history_days"]
@@ -387,7 +387,7 @@ class TestCoordinatorBackfill:
         old = rt.RoomTracker()
         old.configure(["binary_sensor.removed"], [rt.KIND_PIR], rt.GROUP_OTHER)
         old.state.history.append(0, dt_util.utcnow(), count=int(86400 / 10 * 5))
-        coordinator._room_trackers[area_name] = old  # noqa: SLF001
+        coordinator.room_trackers.trackers[area_name] = old
         coordinator.hass.async_add_executor_job = AsyncMock(
             side_effect=lambda fn, *args: fn(*args)
         )
@@ -419,7 +419,7 @@ class TestCoordinatorBackfill:
             result = await coordinator.async_backfill_room_tracker(area_name, 2)
 
         assert result["backfilled"] is False
-        assert coordinator.room_tracker_for(area_name) is None
+        assert coordinator.room_trackers.tracker_for(area_name) is None
 
     async def test_a_reset_during_the_backfill_wins(
         self, coordinator: AreaOccupancyCoordinator
@@ -430,13 +430,13 @@ class TestCoordinatorBackfill:
 
         def replay_then_reset(fn, *args):
             result = fn(*args)
-            coordinator.forget_room_tracker(area_name)  # the purge lands now
+            coordinator.room_trackers.forget(area_name)  # the purge lands now
             return result
 
         coordinator.hass.async_add_executor_job = AsyncMock(
             side_effect=replay_then_reset
         )
-        coordinator.async_save_room_trackers = AsyncMock()
+        coordinator.room_trackers.async_save = AsyncMock()
         start = dt_util.utcnow() - timedelta(days=3)
         recorder_patch, instance_patch = _recorder(
             {eid: [(start, "off")] for eid in channels}
@@ -445,8 +445,8 @@ class TestCoordinatorBackfill:
             result = await coordinator.async_backfill_room_tracker(area_name, 2)
 
         assert result["backfilled"] is False
-        assert coordinator.room_tracker_for(area_name) is None
-        coordinator.async_save_room_trackers.assert_not_awaited()
+        assert coordinator.room_trackers.tracker_for(area_name) is None
+        coordinator.room_trackers.async_save.assert_not_awaited()
 
     async def test_a_kind_change_during_the_backfill_wins(
         self, coordinator: AreaOccupancyCoordinator
@@ -454,7 +454,7 @@ class TestCoordinatorBackfill:
         """A sensor's kind changes while the replay runs: nothing is installed."""
         area_name = coordinator.get_area_names()[0]
         channels = _motion_of(coordinator, area_name)
-        before = coordinator.room_tracker_for(area_name)
+        before = coordinator.room_trackers.tracker_for(area_name)
 
         def replay_then_change(fn, *args):
             result = fn(*args)
@@ -468,7 +468,7 @@ class TestCoordinatorBackfill:
         coordinator.hass.async_add_executor_job = AsyncMock(
             side_effect=replay_then_change
         )
-        coordinator.async_save_room_trackers = AsyncMock()
+        coordinator.room_trackers.async_save = AsyncMock()
         start = dt_util.utcnow() - timedelta(days=3)
         recorder_patch, instance_patch = _recorder(
             {eid: [(start, "off")] for eid in channels}
@@ -477,8 +477,8 @@ class TestCoordinatorBackfill:
             result = await coordinator.async_backfill_room_tracker(area_name, 2)
 
         assert result["backfilled"] is False
-        assert coordinator.room_tracker_for(area_name) is before
-        coordinator.async_save_room_trackers.assert_not_awaited()
+        assert coordinator.room_trackers.tracker_for(area_name) is before
+        coordinator.room_trackers.async_save.assert_not_awaited()
 
     async def test_nan_states_are_unseen(
         self, coordinator: AreaOccupancyCoordinator

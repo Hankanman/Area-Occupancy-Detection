@@ -53,7 +53,9 @@ class TestDiagnosticsExport:
         tracker.state.engaged = True
         with (
             patch.object(area.config.decay, "enabled", decay_enabled),
-            patch.object(coordinator, "room_tracker_for", return_value=tracker),
+            patch.object(
+                coordinator.room_trackers, "tracker_for", return_value=tracker
+            ),
         ):
             result = await async_get_config_entry_diagnostics(
                 hass, entry_with_runtime_data

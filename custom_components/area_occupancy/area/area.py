@@ -364,7 +364,7 @@ class Area:
             bias=logit(self.area_prior()),
             threshold=max(
                 self.config.threshold,
-                self.coordinator.on_threshold(self.area_name, self),
+                self.coordinator.room_trackers.on_threshold(self.area_name, self),
             ),
             fade_half_life=self.config.decay.half_life,
         )
@@ -430,7 +430,7 @@ class Area:
         longer on, unless :meth:`_fading_sleep_counts`.
         """
         entities = self.entities.entities
-        ignored = set(self.coordinator.silent_media(self.area_name))
+        ignored = set(self.coordinator.room_trackers.silent_media(self.area_name))
         fading = {
             eid
             for eid, e in entities.items()
@@ -470,8 +470,7 @@ class Area:
         """
         if not self.config.decay.enabled:
             return None
-        getter = getattr(self.coordinator, "room_tracker_for", None)
-        tracker = getter(self.area_name) if callable(getter) else None
+        tracker = self.coordinator.room_trackers.tracker_for(self.area_name)
         if isinstance(tracker, RoomTracker) and tracker.engaged:
             return tracker
         return None
@@ -542,7 +541,7 @@ class Area:
         """Return the current occupancy state (True/False) for this area.
 
         On its room tracker, an occupied area stays occupied until the
-        probability falls below the clear level (the coordinator's latch).
+        probability falls below the clear level (the room trackers' latch).
 
         Returns:
             True if occupied, False otherwise
@@ -551,11 +550,11 @@ class Area:
         if self.room_tracker() is None:
             return probability >= self.config.threshold
         coordinator = self.coordinator
-        if probability >= coordinator.on_threshold(self.area_name, self):
+        if probability >= coordinator.room_trackers.on_threshold(self.area_name, self):
             return True
-        return coordinator.occupied_latch(self.area_name) and probability >= (
-            coordinator.clear_threshold(self.area_name)
-        )
+        return coordinator.room_trackers.occupied_latch(
+            self.area_name
+        ) and probability >= (coordinator.room_trackers.clear_threshold(self.area_name))
 
     def _tick_entry(self) -> dict[str, Any] | None:
         """This area's figures from the coordinator's latest refresh, if any."""
@@ -690,9 +689,11 @@ class Area:
         if self.room_tracker() is None:
             return probability >= self.config.threshold
         coordinator = self.coordinator
-        if probability >= coordinator.on_threshold(self.area_name, self):
+        if probability >= coordinator.room_trackers.on_threshold(self.area_name, self):
             return True
-        return held and probability >= coordinator.clear_threshold(self.area_name)
+        return held and probability >= coordinator.room_trackers.clear_threshold(
+            self.area_name
+        )
 
     def threshold(self) -> float:
         """Return the current occupancy threshold (0.0-1.0) for this area.

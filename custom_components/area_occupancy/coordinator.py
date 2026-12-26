@@ -49,11 +49,6 @@ from .const import (
     DOMAIN,
     OBSERVED_GAP_TOLERANCE_SECONDS,
     RETIRED_STORES,
-    ROOM_TRACKER_ADAPT_INTERVAL_SECONDS,
-    ROOM_TRACKER_CLEAR_DEFAULT,
-    ROOM_TRACKER_SAVE_INTERVAL_SECONDS,
-    ROOM_TRACKER_STORE_KEY_PREFIX,
-    ROOM_TRACKER_STORE_VERSION,
     SAVE_INTERVAL,
 )
 from .data.config import IntegrationConfig
@@ -64,8 +59,7 @@ from .data.entity_type import (
     PRESENCE_INPUT_TYPES,
     InputType,
 )
-from .data.media_support import MediaSupport, PlayerLook, WayIn
-from .data.purpose import AreaPurpose
+from .data.media_support import PlayerLook
 from .health.monitor import SensorHealthRepairs
 from .learning.analysis import run_full_analysis
 from .learning.area_accuracy import AreaAccuracy
@@ -98,26 +92,14 @@ from .learning.statistics_store import one_wait
 from .tracker.backfill import RoomInputs, RoomMedia, Series, replay
 from .tracker.door_holds import DoorHolds
 from .tracker.readings import (
-    channel_on,
     channel_reading,
     door_motion_of,
     door_reading,
     doors_of,
-    raw_activity,
     read_doors,
 )
-from .tracker.room_tracker import (
-    GROUP_BATHROOM,
-    GROUP_OTHER,
-    GROUP_PASSAGEWAY,
-    GROUP_SLEEPING,
-    KIND_MEDIA,
-    STEP_SECONDS,
-    RoomTracker,
-    TrackerState,
-    is_night,
-    run_adapt,
-)
+from .tracker.room_tracker import STEP_SECONDS, RoomTracker, run_adapt
+from .tracker.room_trackers import RoomTrackers
 from .utils import format_area_names
 
 _LOGGER = logging.getLogger(__name__)
@@ -287,24 +269,8 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         # When someone was really there (#603), and each motion sensor's kind.
         self.ground_truth: AreaGroundTruth = AreaGroundTruth(self)
-        # The room tracker (#743): each area's "is anyone still here?" in
-        # place of its decay, once engaged (tracker/room_tracker.py).
-        self._room_trackers: dict[str, RoomTracker] = {}
-        self._room_tracker_store: Store[dict[str, dict[str, Any]]] = Store(
-            hass,
-            ROOM_TRACKER_STORE_VERSION,
-            f"{ROOM_TRACKER_STORE_KEY_PREFIX}.{self.entry_id}",
-        )
-        self._room_tracker_saved: datetime | None = None
-        self._room_tracker_adapting: bool = False
-        # Which of each area's media players count (#1106). Not saved.
-        self._media_support: dict[str, MediaSupport] = {}
-        #: Per area, how many times its tracker was reset (so a backfill
-        #: started before a reset doesn't install after it).
-        self._room_tracker_resets: dict[str, int] = {}
-        # Each area's decision last tick: an engaged area stays occupied
-        # until its probability falls below the clear level.
-        self._occupied_latch: dict[str, bool] = {}
+        # The room trackers (#743), and each area's decision last tick.
+        self.room_trackers: RoomTrackers = RoomTrackers(self)
         # Closed-door holds (#558) and motion sensors' clear times (#868).
         self.door_holds: DoorHolds = DoorHolds(self)
         # Areas whose Wasp in Box sensor the platform created; when the
@@ -762,7 +728,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             await self.ground_truth.async_restore(names_then)
 
             await self.door_holds.async_restore(names_then)
-            await self._restore_room_trackers(names_then)
+            await self.room_trackers.async_restore(names_then)
             await self.transitions.async_restore(names_then)
 
             await self.household.async_restore(names_then)
@@ -825,7 +791,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             try:
                 await self.transitions.async_save()
                 await self.ground_truth.async_save()
-                await self.async_save_room_trackers()
+                await self.room_trackers.async_save()
                 await self.door_holds.async_save()
                 await self.household.async_save_away_priors()
                 await self.accuracy.async_save()
@@ -898,12 +864,14 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Step the room trackers before any probability is read, so this
         # refresh's evidence (an arrival) counts on this refresh (#743).
         for area_name, area in self.areas.items():
-            self._observe_room_tracker(area_name, area, now)
+            self.room_trackers.observe(area_name, area, now)
 
         result = {}
         for area_name, area in self.areas.items():
             probability = area.probability()
-            is_occupied = self._decide_occupied(area_name, area, probability)
+            is_occupied = self.room_trackers.decide_occupied(
+                area_name, area, probability
+            )
             self._record_shadow_tick(area_name, area, now, probability, is_occupied)
             result[area_name] = {
                 "probability": probability,
@@ -1031,81 +999,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             max_gap_seconds=OBSERVED_GAP_TOLERANCE_SECONDS,
         )
 
-    async def _restore_room_trackers(
-        self, names_then: Mapping[str, str] | None = None
-    ) -> None:
-        """Restore the room trackers (#743)."""
-        stored_trackers = self.by_area_name(
-            await self._room_tracker_store.async_load(), names_then or {}
-        )
-        for area_name, data in stored_trackers.items():
-            try:
-                restored = RoomTracker(TrackerState.from_dict(data))
-                self._room_trackers[area_name] = restored
-                # A room held between the clear and switch-on levels must
-                # not read vacant after a restart: bring back the decision
-                # saved with the belief (an older save has none, so infer it).
-                saved = data.get("occupied")
-                if isinstance(saved, bool):
-                    self._occupied_latch[area_name] = saved
-                elif restored.engaged:
-                    self._occupied_latch[area_name] = bool(
-                        restored.probability >= self.clear_threshold(area_name)
-                    )
-                self._resume_media(area_name, restored)
-            except (ValueError, KeyError, TypeError, AttributeError) as err:
-                # A malformed store starts the room over (on decay meanwhile).
-                _LOGGER.warning("Room tracker for %s not restored: %s", area_name, err)
-
-    def _resume_media(self, area_name: str, tracker: RoomTracker) -> None:
-        """Let a restored, occupied room's media players go on counting (#1106).
-
-        Occupied as it was decided and by the tracker's own belief, which
-        runs for an area on decay too. Read once, here, before the first
-        tick, so a player can't come to support itself.
-        """
-        state = tracker.state
-        look = state.history.last_look(len(state.channels))
-        if (
-            look is None
-            or not self._occupied_latch.get(area_name, False)
-            or tracker.probability < self.clear_threshold(area_name)
-        ):
-            return
-        seen_at, readable = look
-        support = self._media_support.setdefault(area_name, MediaSupport())
-        support.resume(
-            seen_at,
-            [
-                entity_id
-                for entity_id, kind, read in zip(
-                    state.channels, state.kinds, readable, strict=False
-                )
-                # One on without counting then is recorded as unread.
-                if kind == KIND_MEDIA and read
-            ],
-        )
-
     # --- The room tracker (#743) ---
-
-    def room_tracker_for(self, area_name: str) -> RoomTracker | None:
-        """The area's room tracker, if it has one."""
-        return self._room_trackers.get(area_name)
-
-    def forget_room_tracker(self, area_name: str) -> None:
-        """Drop the area's room tracker and its decision (a learning reset).
-
-        The area goes back to decay and starts collecting history again. A
-        fit still running applies to the dropped tracker, not the new one,
-        and the next save isn't held back by the hourly limit.
-        """
-        _ = self._room_trackers.pop(area_name, None)
-        _ = self._occupied_latch.pop(area_name, None)
-        self._room_tracker_saved = None
-        # A backfill already running for the area mustn't install after this.
-        self._room_tracker_resets[area_name] = (
-            self._room_tracker_resets.get(area_name, 0) + 1
-        )
 
     async def async_backfill_room_tracker(
         self, area_name: str, days: float
@@ -1128,12 +1022,12 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         from homeassistant.helpers.recorder import get_instance  # noqa: PLC0415
 
         area = self.areas[area_name]
-        channels, kinds, group = self._room_tracker_inputs(area_name, area)
+        channels, kinds, group = self.room_trackers.inputs(area_name, area)
         # A reset (purge) while this runs must not be undone by it.
-        resets = self._room_tracker_resets.get(area_name, 0)
+        resets = self.room_trackers.resets.get(area_name, 0)
 
         def live_days() -> float:
-            live = self._room_trackers.get(area_name)
+            live = self.room_trackers.trackers.get(area_name)
             if live is None or live.state.channels != channels:
                 return 0.0
             return live.state.history.observed_steps * STEP_SECONDS / 86400
@@ -1253,7 +1147,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             neighbour_media={
                 name: room_media(self.areas[name]) for name in neighbour_channels
             },
-            partial_override=self._partial_override(area),
+            partial_override=self.room_trackers.partial_override(area),
         )
         sleep_start = self.integration_config.sleep_start
         sleep_end = self.integration_config.sleep_end
@@ -1288,14 +1182,15 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Read again: the room may have been reset, reconfigured or
         # backfilled by another call while this one waited.
         if (
-            self._room_tracker_resets.get(area_name, 0) != resets
+            self.room_trackers.resets.get(area_name, 0) != resets
             or area_name not in self.areas
             # The channels, and their kinds: a kind can change with no change
             # of channel (a related device's entities changed), and a fit made
             # under the old kind doesn't belong to the room as it is now.
-            or self._room_tracker_inputs(area_name, self.areas[area_name])[:2]
+            or self.room_trackers.inputs(area_name, self.areas[area_name])[:2]
             != (channels, kinds)
-            or self._partial_override(self.areas[area_name]) != inputs.partial_override
+            or self.room_trackers.partial_override(self.areas[area_name])
+            != inputs.partial_override
         ):
             return {
                 "backfilled": False,
@@ -1307,7 +1202,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if new_days <= days_before:
             # The live tracker stays: show its state, so the response still
             # says whether the room is engaged and how (its fit, coverage).
-            live = self._room_trackers.get(area_name)
+            live = self.room_trackers.trackers.get(area_name)
             # Only a tracker on the same sensors: one left over from before a
             # settings change would describe the old set (live_days() is 0).
             summary = (
@@ -1326,304 +1221,18 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "history_days_before": round(days_before, 2),
                 "history_days_recorded": round(new_days, 2),
             }
-        self._room_trackers[area_name] = tracker
+        self.room_trackers.trackers[area_name] = tracker
         if tracker.engaged:
-            self._occupied_latch[area_name] = bool(
-                tracker.probability >= self.clear_threshold(area_name)
+            self.room_trackers.latch[area_name] = bool(
+                tracker.probability >= self.room_trackers.clear_threshold(area_name)
             )
-        self._room_tracker_saved = None
-        await self.async_save_room_trackers()
+        self.room_trackers.saved_at = None
+        await self.room_trackers.async_save()
         return {
             "backfilled": True,
             "history_days_before": round(days_before, 2),
             **tracker.summary(),
         }
-
-    def room_tracker_engaged(self, area_name: str) -> bool:
-        """Whether the area uses its room tracker in place of decay."""
-        tracker = self._room_trackers.get(area_name)
-        return tracker is not None and tracker.engaged
-
-    def clear_threshold(self, area_name: str) -> float:
-        """The level below which an engaged area's occupancy clears.
-
-        It switches on at :meth:`on_threshold`. The learned level (#499)
-        once the area's tracker has learned one, else the default, or a little
-        above where the empty room settles if that is higher (#1124).
-        """
-        tracker = self._room_trackers.get(area_name)
-        if tracker is None:
-            return ROOM_TRACKER_CLEAR_DEFAULT
-        return tracker.clear_level
-
-    def on_threshold(self, area_name: str, area: Area) -> float:
-        """The level at which the area switches on.
-
-        For an area on its room tracker, the learned level (#499) once it
-        has one (within 0.15 of the slider); otherwise the slider.
-        """
-        tracker = self._room_trackers.get(area_name)
-        if (
-            tracker is not None
-            and tracker.state.learned_on is not None
-            and area.room_tracker() is not None
-        ):
-            return tracker.state.learned_on
-        return area.threshold()
-
-    def _decide_occupied(self, area_name: str, area: Area, probability: float) -> bool:
-        """This tick's decision, remembered for the next.
-
-        Occupied at the switch-on level or above. An area on its room
-        tracker then stays occupied until the probability falls below the
-        clear level: its belief dips a little whenever the room goes quiet,
-        and that must not clear someone sitting still. Decay areas keep the
-        single threshold.
-        """
-        # bool(): the tracker's probability is a numpy float, and its
-        # comparison a numpy bool, which the store can't write (#871).
-        occupied = bool(probability >= self.on_threshold(area_name, area))
-        if (
-            not occupied
-            and self._occupied_latch.get(area_name, False)
-            # In use, not just engaged: decay off keeps an area off it.
-            and area.room_tracker() is not None
-        ):
-            occupied = bool(probability >= self.clear_threshold(area_name))
-        self._occupied_latch[area_name] = occupied
-        return occupied
-
-    def occupied_latch(self, area_name: str) -> bool:
-        """The area's decision as of the last tick."""
-        return self._occupied_latch.get(area_name, False)
-
-    def _room_tracker_inputs(
-        self, area_name: str, area: Area
-    ) -> tuple[list[str], list[str], str]:
-        """The area's tracker channels, their kinds, and its purpose group.
-
-        Channels are its motion sensors and media players. A motion sensor
-        whose device says it holds "on" while someone is there (mmWave, a
-        pressure pad, a PC "in use") is a presence channel, otherwise PIR
-        (data.sensor_kind).
-        """
-        channels: list[str] = []
-        kinds: list[str] = []
-        # The tracker's own order first, so a renamed sensor keeps its
-        # column and the room's history; anything new after it, sorted.
-        tracker = self._room_trackers.get(area_name)
-        known = tracker.state.channels if tracker is not None else []
-        present = area.entities.entities
-        order = [c for c in known if c in present] + sorted(
-            c for c in present if c not in known
-        )
-        for entity_id in order:
-            entity = area.entities.entities[entity_id]
-            if entity.weight <= 0:
-                # Weight 0 excludes a sensor, as it does in the weighted sum.
-                continue
-            if entity.type.input_type == InputType.MOTION:
-                channels.append(entity_id)
-                kinds.append(self.ground_truth.sensor_kind(entity_id)[0])
-            elif entity.type.input_type == InputType.MEDIA:
-                channels.append(entity_id)
-                kinds.append(KIND_MEDIA)
-        purpose = area.purpose.purpose
-        if purpose == AreaPurpose.SLEEPING:
-            group = GROUP_SLEEPING
-        elif purpose == AreaPurpose.PASSAGEWAY:
-            group = GROUP_PASSAGEWAY
-        elif purpose == AreaPurpose.BATHROOM:
-            group = GROUP_BATHROOM
-        else:
-            group = GROUP_OTHER
-        return channels, kinds, group
-
-    @staticmethod
-    def _partial_override(area: Area) -> dict[str, bool]:
-        """The area's coverage settings for its tracker (#767): id -> partial.
-
-        A sensor in both lists (the config flow refuses that) counts as
-        partial: ignoring its "off" is the cautious reading.
-        """
-        sensors = area.config.sensors
-        override = dict.fromkeys(sensors.whole_room, False)
-        override.update(dict.fromkeys(sensors.partial_coverage, True))
-        return override
-
-    def media_readings(
-        self, area_name: str, area: Area, now: datetime
-    ) -> dict[str, bool | None]:
-        """What each of the area's media players says: on, off or nothing (#1106).
-
-        See :class:`MediaSupport`. The sensors that must have seen someone
-        are the room's motion and presence sensors, one weighted 0 left out,
-        as it is from the tracker.
-        """
-        entities = area.entities.entities
-        players = {
-            entity_id: PlayerLook(
-                on=channel_on(entity) is True,
-                paused=entity.state == STATE_PAUSED,
-                changed=entity.state_changed_at,
-            )
-            for entity_id, entity in entities.items()
-            if entity.type.input_type == InputType.MEDIA
-        }
-        if not players:
-            return {}
-        motion = {
-            entity_id: channel_on(entity)
-            for entity_id, entity in entities.items()
-            if entity.type.input_type == InputType.MOTION and entity.weight > 0
-        }
-        # Whether a room has one way in is the closed-door hold's setting:
-        # with it off, there may be a doorway nothing watches.
-        way_in = None
-        if area.config.closed_door_hold and (doors := doors_of(area)):
-            way_in = WayIn(
-                doors_open=read_doors(str(door.state) for door in doors),
-                limit=float(area.config.wasp_in_box.max_duration),
-                door_motion=door_motion_of(area),
-            )
-        return self._media_support.setdefault(area_name, MediaSupport()).observe(
-            now, motion, players, way_in
-        )
-
-    def silent_media(self, area_name: str) -> set[str]:
-        """The area's media players whose latest "on" doesn't count (#1106)."""
-        support = self._media_support.get(area_name)
-        return support.silent if support is not None else set()
-
-    def _observe_room_tracker(self, area_name: str, area: Area, now: datetime) -> None:
-        """Step the area's room tracker, and start its daily fit when due."""
-        channels, kinds, group = self._room_tracker_inputs(area_name, area)
-        tracker = self._room_trackers.setdefault(area_name, RoomTracker())
-        tracker.configure(channels, kinds, group, self._partial_override(area))
-        neighbours = self.transitions.snapshot.adjacency_index.get(area_name, set())
-        entities = area.entities.entities.values()
-        # None when a door can't be read: the tracker keeps the last known
-        # state rather than see an opening when it comes back.
-        doors = [e for e in entities if e.type.input_type == InputType.DOOR]
-        doors_open = read_doors(str(e.state) for e in doors)
-        # Motion that can't be read is unseen, not quiet. Media players are
-        # often unavailable when off, so they don't count here.
-        motion = [e for e in entities if e.type.input_type == InputType.MOTION]
-        observed = not motion or any(e.evidence is not None for e in motion)
-        # While the household reads away, a media player left playing is not
-        # someone in the room (#831): it reads off, as it does when it stops.
-        # The room isn't seen quiet, though, so the player reading on again
-        # when away ends isn't an arrival.
-        away = self.household.away(now)
-        media = self.media_readings(area_name, area, now)
-        raw = {
-            entity_id: media[entity_id]
-            if entity_id in media
-            else channel_on(area.entities.entities[entity_id])
-            for entity_id in channels
-        }
-        held_off = {
-            entity_id
-            for entity_id, kind in zip(channels, kinds, strict=False)
-            if away and kind == KIND_MEDIA and raw[entity_id]
-        }
-        tracker.observe(
-            now,
-            channel_on={
-                entity_id: on and entity_id not in held_off
-                for entity_id, on in raw.items()
-            },
-            doors_open=doors_open,
-            neighbour_present={
-                name: raw_activity(
-                    self.areas[name],
-                    self.media_readings(name, self.areas[name], now),
-                )
-                for name in neighbours
-                if name in self.areas
-            },
-            night=is_night(
-                now,
-                self.integration_config.sleep_start,
-                self.integration_config.sleep_end,
-            ),
-            observed=observed,
-            has_doors=bool(doors),
-            masked=bool(held_off),
-        )
-
-    def _maybe_adapt_room_tracker(
-        self, area_name: str, tracker: RoomTracker, now: datetime
-    ) -> None:
-        """Start the area's daily fit if it's due and no other is running."""
-        if self._room_tracker_adapting or self._stop_requested:
-            return
-        fitted = tracker.state.fitted_at
-        if (
-            fitted is not None
-            and (now - fitted).total_seconds() < ROOM_TRACKER_ADAPT_INTERVAL_SECONDS
-        ):
-            return
-        # Nothing recorded yet (every sensor unreadable): there's nothing to
-        # fit, and marking the fit done would hold the first real one back a
-        # day (#882).
-        if tracker.state.history.observed_steps == 0:
-            return
-        area = self.areas.get(area_name)
-        if area is None:
-            return
-        self._room_tracker_adapting = True
-        job = tracker.snapshot(slider=area.threshold())
-        sleep_start = self.integration_config.sleep_start
-        sleep_end = self.integration_config.sleep_end
-
-        async def _adapt() -> None:
-            try:
-                result = await self.hass.async_add_executor_job(
-                    run_adapt, job, sleep_start, sleep_end
-                )
-                tracker.apply_adapt(job, result, dt_util.utcnow())
-            except Exception as err:  # noqa: BLE001
-                # Best effort, whatever went wrong: a failure that left
-                # fitted_at alone would repeat the fit every tick and starve
-                # the rooms after this one.
-                _LOGGER.warning("Room tracker fit failed for %s: %s", area_name, err)
-                # Try again tomorrow, not every tick; but not if the room was
-                # reconfigured meanwhile (a sensor's kind changed), which
-                # cleared the fit and wants a new one now.
-                if tracker.job_is_current(job):
-                    tracker.state.fitted_at = dt_util.utcnow()
-            finally:
-                self._room_tracker_adapting = False
-
-        _ = self.hass.async_create_background_task(
-            _adapt(), f"{DOMAIN} room tracker fit {area_name}"
-        )
-
-    async def async_save_room_trackers(self) -> None:
-        """Persist the room trackers, at most hourly (and at shutdown)."""
-        if not self.can_save:
-            return
-        now = dt_util.utcnow()
-        if (
-            not self._stop_requested
-            and self._room_tracker_saved is not None
-            and (now - self._room_tracker_saved).total_seconds()
-            < ROOM_TRACKER_SAVE_INTERVAL_SECONDS
-        ):
-            return
-        await self._room_tracker_store.async_save(
-            self.by_area_id(
-                {
-                    name: {
-                        **t.state.to_dict(),
-                        "occupied": bool(self._occupied_latch.get(name, False)),
-                    }
-                    for name, t in self._room_trackers.items()
-                }
-            )
-        )
-        self._room_tracker_saved = now
 
     async def async_prepare_prior_statistics(self) -> None:
         """Ready each area's and zone's prior statistics before the priors.
@@ -1782,7 +1391,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             ("house context", self.household.async_save_context),
             ("live transition counts", self.transitions.async_save),
             ("ground-truth labellers", self.ground_truth.async_save),
-            ("room trackers", self.async_save_room_trackers),
+            ("room trackers", self.room_trackers.async_save),
             ("closed-door holds", self.door_holds.async_save),
             ("away priors", self.household.async_save_away_priors),
             ("accuracy history", self.accuracy.async_save),
@@ -2131,15 +1740,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             correlations = self._cached_correlations.get(area_name)
             if correlations is not None and old in correlations:
                 correlations[new] = correlations.pop(old)
-            tracker = self._room_trackers.get(area_name)
-            if tracker is not None:
-                # Same column, same history: the room isn't started over.
-                tracker.state.channels = [
-                    new if c == old else c for c in tracker.state.channels
-                ]
-                # Save it with the new config, not up to an hour later: a
-                # crash in between would read the new id as a new channel.
-                self._room_tracker_saved = None
+            self.room_trackers.rename_entity(area_name, old, new)
             self.ground_truth.rename_entity(area_name, old, new)
             self.fusion.rename_entity(area_name, old, new)
             self.door_holds.rename_entity(area_name, old, new)
@@ -2201,8 +1802,8 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # (refreshes never touch the executor): one area at a time, each
             # once a day.
             now = dt_util.utcnow()
-            for area_name, tracker in self._room_trackers.items():
-                self._maybe_adapt_room_tracker(area_name, tracker, now)
+            for area_name, tracker in self.room_trackers.trackers.items():
+                self.room_trackers.maybe_adapt(area_name, tracker, now)
         except Exception:
             # One bad value mustn't stop every later save (#880).
             _LOGGER.exception("Periodic save failed; trying again next time")
@@ -2284,10 +1885,12 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 now = dt_util.utcnow()
                 self.household.observe_motion(now)
                 for area_name, area in self.areas.items():
-                    self._observe_room_tracker(area_name, area, now)
+                    self.room_trackers.observe(area_name, area, now)
                 for area_name, area in self.areas.items():
                     probability = area.probability()
-                    is_occupied = self._decide_occupied(area_name, area, probability)
+                    is_occupied = self.room_trackers.decide_occupied(
+                        area_name, area, probability
+                    )
                     self._record_shadow_tick(
                         area_name, area, now, probability, is_occupied
                     )

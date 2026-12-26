@@ -142,7 +142,7 @@ def test_tracker_status_reads_the_room_tracker(
     name = coordinator.get_area_names()[0]
     area = coordinator.get_area(name)
     # No tracker yet: decay, no status.
-    coordinator._room_trackers.pop(name, None)  # noqa: SLF001
+    coordinator.room_trackers.trackers.pop(name, None)
     data = area_overview(hass, area)
     assert data["method"] == "decay"
     assert data["tracker"] is None
@@ -150,7 +150,7 @@ def test_tracker_status_reads_the_room_tracker(
     tracker = rt.RoomTracker()
     tracker.configure(["binary_sensor.motion"], [rt.KIND_PIR], rt.GROUP_OTHER)
     tracker.state.engaged = True
-    coordinator._room_trackers[name] = tracker  # noqa: SLF001
+    coordinator.room_trackers.trackers[name] = tracker
     with (
         patch.object(area, "room_tracker", return_value=tracker),
         patch.object(area, "tick_occupied", return_value=True),

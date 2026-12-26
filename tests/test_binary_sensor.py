@@ -509,9 +509,13 @@ class TestSleepPresenceSensor:
         name = area.area_name
         with (
             patch.object(type(area), "room_tracker", return_value=Mock()),
-            patch.object(type(coordinator), "on_threshold", return_value=0.65),
-            patch.object(type(coordinator), "clear_threshold", return_value=0.03),
-            patch.object(type(coordinator), "occupied_latch", return_value=True),
+            patch.object(coordinator.room_trackers, "on_threshold", return_value=0.65),
+            patch.object(
+                coordinator.room_trackers, "clear_threshold", return_value=0.03
+            ),
+            patch.object(
+                coordinator.room_trackers, "occupied_latch", return_value=True
+            ),
         ):
             for reading, held, expected in (
                 (0.70, False, True),  # past the learned on level

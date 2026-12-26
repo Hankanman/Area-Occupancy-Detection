@@ -409,7 +409,7 @@ class TestLive:
     def _tick(coordinator: AreaOccupancyCoordinator, name: str, now: datetime) -> None:
         area = coordinator.areas[name]
         coordinator.door_holds.observe(name, area, now)
-        coordinator._observe_room_tracker(name, area, now)
+        coordinator.room_trackers.observe(name, area, now)
 
     def test_a_player_alone_doesnt_arm_the_door_hold(
         self, hass: HomeAssistant, coordinator: AreaOccupancyCoordinator, area_name: str
@@ -446,12 +446,12 @@ class TestLive:
         area = coordinator.areas[area_name]
         for hold in (True, False):
             area.config.closed_door_hold = hold
-            coordinator._media_support.clear()
+            coordinator.room_trackers.media_support.clear()
             for minute, seen in ((0, "off"), (1, "on"), (2, "off")):
                 _set(hass, PIR, seen, _at(minute))
                 self._tick(coordinator, area_name, _at(minute))
             _set(hass, TV, "playing", _at(32))
-            says = coordinator.media_readings(area_name, area, _at(32))
+            says = coordinator.room_trackers.media_readings(area_name, area, _at(32))
             assert says == {TV: True if hold else None}
             _set(hass, TV, "off", _at(33))
 
@@ -467,20 +467,24 @@ class TestLive:
             last_changed=T0,
             last_updated=_at(19),
         )
-        assert coordinator.media_readings(area_name, area, T0) == {TV: True}
-        assert coordinator.media_readings(area_name, area, _at(20)) == {TV: None}
+        assert coordinator.room_trackers.media_readings(area_name, area, T0) == {
+            TV: True
+        }
+        assert coordinator.room_trackers.media_readings(area_name, area, _at(20)) == {
+            TV: None
+        }
 
     def test_a_neighbours_player_by_itself_isnt_activity(
         self, hass: HomeAssistant, coordinator: AreaOccupancyCoordinator, area_name: str
     ) -> None:
         area = coordinator.areas[area_name]
         _set(hass, TV, "playing", T0)
-        media = coordinator.media_readings(area_name, area, _at(1))
+        media = coordinator.room_trackers.media_readings(area_name, area, _at(1))
         assert raw_activity(area, media) is False
         _set(hass, PIR, "on", _at(2))
-        _ = coordinator.media_readings(area_name, area, _at(2))
+        _ = coordinator.room_trackers.media_readings(area_name, area, _at(2))
         _set(hass, PIR, "off", _at(3))
-        media = coordinator.media_readings(area_name, area, _at(4))
+        media = coordinator.room_trackers.media_readings(area_name, area, _at(4))
         assert raw_activity(area, media) is True
 
     def test_decay_areas_dont_switch_on_for_it_either(
@@ -521,7 +525,9 @@ class TestRestart:
             now = _at(tick / 6)
             with patch.object(dt_util, "utcnow", return_value=now):
                 TestLive._tick(coordinator, name, now)
-                occupied = coordinator._decide_occupied(name, area, area.probability())
+                occupied = coordinator.room_trackers.decide_occupied(
+                    name, area, area.probability()
+                )
         return occupied
 
     @staticmethod
@@ -532,16 +538,16 @@ class TestRestart:
         async def _keep(data: object) -> None:
             saved["data"] = json.loads(json.dumps(data))
 
-        store = coordinator._room_tracker_store
-        coordinator._room_tracker_saved = None
+        store = coordinator.room_trackers.store
+        coordinator.room_trackers.saved_at = None
         with patch.object(store, "async_save", _keep):
-            await coordinator.async_save_room_trackers()
-        coordinator._room_trackers.clear()
-        coordinator._media_support.clear()
-        coordinator._occupied_latch.clear()
+            await coordinator.room_trackers.async_save()
+        coordinator.room_trackers.trackers.clear()
+        coordinator.room_trackers.media_support.clear()
+        coordinator.room_trackers.latch.clear()
         coordinator.door_holds.holds.clear()
         with patch.object(store, "async_load", return_value=saved["data"]):
-            await coordinator._restore_room_trackers()
+            await coordinator.room_trackers.async_restore()
 
     async def _film(
         self,
@@ -561,10 +567,10 @@ class TestRestart:
         _set(hass, TV, "playing", _at(1.5))
         self._run(coordinator, name, 1, 2)
         _set(hass, PIR, "off", _at(2))
-        coordinator._room_trackers[name].state.engaged = engaged
+        coordinator.room_trackers.trackers[name].state.engaged = engaged
         self._run(coordinator, name, 2, 60)
-        assert coordinator._room_trackers[name].probability > 0.9
-        assert coordinator.silent_media(name) == set()
+        assert coordinator.room_trackers.trackers[name].probability > 0.9
+        assert coordinator.room_trackers.silent_media(name) == set()
 
     @pytest.mark.parametrize("hold", [True, False])
     @pytest.mark.parametrize("reload", [True, False])
@@ -587,7 +593,7 @@ class TestRestart:
             self._run(coordinator, area_name, 62.5, 63)
             _set(hass, TV, "playing", _at(63))
         assert self._run(coordinator, area_name, 63, 240)
-        assert coordinator._room_trackers[area_name].probability > 0.9
+        assert coordinator.room_trackers.trackers[area_name].probability > 0.9
 
     async def test_it_goes_on_counting_in_an_area_on_decay(
         self, hass: HomeAssistant, coordinator: AreaOccupancyCoordinator, area_name: str
@@ -595,7 +601,7 @@ class TestRestart:
         await self._film(hass, coordinator, area_name, hold=False, engaged=False)
         area = coordinator.areas[area_name]
         assert area.room_tracker() is None
-        coordinator._occupied_latch[area_name] = True
+        coordinator.room_trackers.latch[area_name] = True
         before = area.presence_probability(prior=0.4)
         await self._restart(coordinator)
         TestLive._tick(coordinator, area_name, _at(61))
@@ -613,15 +619,15 @@ class TestRestart:
         on_before: bool,
     ) -> None:
         self._run(coordinator, area_name, 0, 60)
-        coordinator._room_trackers[area_name].state.engaged = engaged
+        coordinator.room_trackers.trackers[area_name].state.engaged = engaged
         if on_before:
             _set(hass, TV, "playing", _at(60))
         self._run(coordinator, area_name, 60, 70)
         await self._restart(coordinator)
         _set(hass, TV, "playing", _at(72))
         assert not self._run(coordinator, area_name, 72, 120)
-        assert coordinator.silent_media(area_name) == {TV}
-        tracker = coordinator._room_trackers[area_name]
+        assert coordinator.room_trackers.silent_media(area_name) == {TV}
+        tracker = coordinator.room_trackers.trackers[area_name]
         assert tracker.probability < rt.CLEAR_DEFAULT
 
     async def test_an_old_belief_isnt_trusted(
@@ -632,7 +638,7 @@ class TestRestart:
         await self._restart(coordinator)
         _set(hass, TV, "playing", _at(240))
         self._run(coordinator, area_name, 240, 240.5)
-        assert coordinator.silent_media(area_name) == {TV}
+        assert coordinator.room_trackers.silent_media(area_name) == {TV}
         assert not self._run(coordinator, area_name, 240.5, 360)
 
     async def test_a_player_that_didnt_count_doesnt_start_to(
@@ -647,14 +653,14 @@ class TestRestart:
         self._run(coordinator, area_name, 0, 60)
         _set(hass, PIR, "on", _at(60))
         self._run(coordinator, area_name, 60, 61)
-        coordinator._room_trackers[area_name].state.engaged = True
+        coordinator.room_trackers.trackers[area_name].state.engaged = True
         _set(hass, PIR, "off", _at(61))
         assert self._run(coordinator, area_name, 61, 62)
-        assert coordinator.silent_media(area_name) == {TV}
+        assert coordinator.room_trackers.silent_media(area_name) == {TV}
         await self._restart(coordinator)
         _set(hass, TV, "paused", _at(64))
         self._run(coordinator, area_name, 64, 65)
-        assert coordinator.silent_media(area_name) == {TV}
+        assert coordinator.room_trackers.silent_media(area_name) == {TV}
 
 
 def test_the_last_look_skips_what_was_not_seen() -> None:
@@ -701,8 +707,8 @@ async def test_backfill_and_live_ticks_agree(
         for entity_id, changes in states.items():
             at, value = [c for c in changes if c[0] <= now][-1]
             _set(hass, entity_id, str(value), at)
-        coordinator._observe_room_tracker(area_name, area, now)
-    live = coordinator._room_trackers.pop(area_name)
+        coordinator.room_trackers.observe(area_name, area, now)
+    live = coordinator.room_trackers.trackers.pop(area_name)
 
     recorded = {
         entity_id: [
@@ -730,13 +736,13 @@ async def test_backfill_and_live_ticks_agree(
         patch("homeassistant.helpers.recorder.get_instance", return_value=_Instance()),
         patch.object(dt_util, "utcnow", return_value=_at(minutes)),
         patch.object(hass, "async_add_executor_job", _inline),
-        patch.object(coordinator, "async_save_room_trackers", _no_save),
+        patch.object(coordinator.room_trackers, "async_save", _no_save),
     ):
         result = await coordinator.async_backfill_room_tracker(
             area_name, minutes / 1440
         )
     assert result["backfilled"] is True
-    rebuilt = coordinator._room_trackers[area_name]
+    rebuilt = coordinator.room_trackers.trackers[area_name]
     assert rebuilt.state.history.start == live.state.history.start
     ours, theirs = (t.state.history.steps(2, None, None) for t in (live, rebuilt))
     assert np.array_equal(ours.on, theirs.on)

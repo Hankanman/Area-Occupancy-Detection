@@ -331,12 +331,12 @@ def _tracker_status(area: Area) -> dict[str, Any] | None:
     """
     coordinator = area.coordinator
     name = area.area_name
-    tracker = coordinator.room_tracker_for(name)
+    tracker = coordinator.room_trackers.tracker_for(name)
     if tracker is None:
         return None
     in_use = area.room_tracker() is not None
-    on = coordinator.on_threshold(name, area)
-    clear = coordinator.clear_threshold(name)
+    on = coordinator.room_trackers.on_threshold(name, area)
+    clear = coordinator.room_trackers.clear_threshold(name)
     state = tracker.state
     return {
         "in_use": in_use,
@@ -358,7 +358,7 @@ def _tracker_status(area: Area) -> dict[str, Any] | None:
 
 def _tracker_detail(area: Area) -> dict[str, Any] | None:
     """Everything the area tab's room tracker card shows, or None."""
-    tracker = area.coordinator.room_tracker_for(area.area_name)
+    tracker = area.coordinator.room_trackers.tracker_for(area.area_name)
     status = _tracker_status(area)
     if tracker is None or status is None:
         return None
