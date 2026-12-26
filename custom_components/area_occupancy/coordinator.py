@@ -1543,10 +1543,9 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._arm_analysis(next_update)
             return
 
-        # The timer has fired; or it is still waiting, when the action asked
-        # for this run, and would go on repeating beside the next one (#1178).
-        self._disarm_analysis()
-
+        # When the action asked for this run, the timer is still waiting. It
+        # stays until the next one replaces it below: the call can be
+        # cancelled with its automation, and something must run the next (#1178).
         self._analysis_running = True
         _failed = False
         try:
