@@ -15,7 +15,7 @@ from sqlalchemy.exc import SQLAlchemyError
 # Home Assistant imports
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
-from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, valid_entity_id
+from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady, HomeAssistantError
 from homeassistant.helpers import (
     area_registry as ar,
@@ -23,11 +23,7 @@ from homeassistant.helpers import (
     entity_registry as er,
     floor_registry as fr,
 )
-from homeassistant.helpers.event import (
-    async_track_entity_registry_updated_event,
-    async_track_point_in_time,
-    async_track_state_change_event,
-)
+from homeassistant.helpers.event import async_track_point_in_time
 from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
@@ -82,42 +78,12 @@ from .learning.sensor_statistics import (
     learnable_sensors,
 )
 from .learning.statistics_store import one_wait
+from .source_entities import SourceEntities
 from .tracker.door_holds import DoorHolds
-from .tracker.readings import door_reading
 from .tracker.room_trackers import RoomTrackers
 from .utils import format_area_names
 
 _LOGGER = logging.getLogger(__name__)
-
-
-def _walk_strings(value: object, found: Callable[[str], object]) -> None:
-    """Call ``found`` with every string in a config structure, at any depth."""
-    if isinstance(value, str):
-        _ = found(value)
-    elif isinstance(value, Mapping):
-        for item in cast("Mapping[object, object]", value).values():
-            _walk_strings(item, found)
-    elif isinstance(value, list | tuple):
-        for item in cast("list[object]", value):
-            _walk_strings(item, found)
-
-
-def _replace_strings(value: Any, old: str, new: str) -> Any:
-    """A copy of a config structure with every string equal to ``old`` replaced."""
-    if isinstance(value, str):
-        return new if value == old else value
-    if isinstance(value, Mapping):
-        return {
-            key: _replace_strings(item, old, new)
-            for key, item in cast("Mapping[Any, Any]", value).items()
-        }
-    if isinstance(value, list):
-        return [_replace_strings(item, old, new) for item in cast("list[Any]", value)]
-    if isinstance(value, tuple):
-        return tuple(
-            _replace_strings(item, old, new) for item in cast("tuple[Any, ...]", value)
-        )
-    return value
 
 
 def _ground_truth_present(area: Area, *, include_stuck: bool = False) -> bool:
@@ -209,8 +175,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Floor-based aggregators keyed by floor ID.
         self._floor_aggregators: dict[str, FloorAreas] = {}
 
-        # Per-area state listeners (area_name -> callback)
-        self._area_state_listeners: dict[str, CALLBACK_TYPE] = {}
+        self.source_entities: SourceEntities = SourceEntities(self)
         self._global_decay_timer: CALLBACK_TYPE | None = None
         self._analysis_timer: CALLBACK_TYPE | None = None
         self._save_timer: CALLBACK_TYPE | None = None
@@ -739,13 +704,13 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             await self.transitions.async_load_snapshot()
 
             # Track entity state changes for all areas
-            all_entity_ids = []
+            all_entity_ids: list[str] = []
             for area in self.areas.values():
                 all_entity_ids.extend(area.entities.entity_ids)
 
             # Remove duplicates
             all_entity_ids = list(set(all_entity_ids))
-            await self.track_entity_state_changes(all_entity_ids)
+            await self.source_entities.async_track(all_entity_ids)
 
             # Start timers only after everything is ready
             self._start_decay_timer()
@@ -1181,9 +1146,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if self._at_started_remove is not None:
             self._at_started_remove()
             self._at_started_remove = None
-        for listener in self._area_state_listeners.values():
-            listener()
-        self._area_state_listeners.clear()
+        self.source_entities.stop()
         for attr in ("_save_timer", "_global_decay_timer", "_analysis_timer"):
             cancel = cast("CALLBACK_TYPE | None", getattr(self, attr))
             if cancel is not None:
@@ -1348,181 +1311,6 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 _LOGGER.error(
                     "Failed to update config entry after orphan cleanup: %s", err
                 )
-
-    # --- Entity State Tracking ---
-    async def async_track_area_entities(self) -> None:
-        """Track state changes for every area's current inputs."""
-        await self.track_entity_state_changes(
-            sorted(
-                {
-                    eid
-                    for area in self.areas.values()
-                    for eid in area.entities.entity_ids
-                }
-            )
-        )
-
-    async def track_entity_state_changes(self, entity_ids: list[str]) -> None:
-        """Track state changes for a list of entity_ids across all areas."""
-        # Clean up existing listeners
-        for listener in self._area_state_listeners.values():
-            listener()
-        self._area_state_listeners.clear()
-
-        # Only create listener if we have entities to track
-        if entity_ids:
-
-            async def _refresh_on_state_change(event: Any) -> None:
-                # An event racing the final save would update after it (#881).
-                if self._stop_requested:
-                    return
-                entity_id = cast("str | None", event.data.get("entity_id"))
-                if not entity_id:
-                    return
-
-                # Find which area(s) this entity belongs to
-                affected_areas = []
-                health_enabled = self.integration_config.health_enabled
-                for area_name, area in self.areas.items():
-                    try:
-                        entity = area.entities.get_entity(entity_id)
-                    except ValueError:
-                        # Entity doesn't belong to this area, skip it
-                        continue
-                    count_button_press = not (
-                        entity.type.input_type is InputType.BUTTON
-                        and area.probability() >= area.threshold()
-                    )
-                    changed = entity.has_new_evidence(count_button_press)
-                    # Wasp in Box (#705): a door going open, closed or
-                    # unreadable matters to the hold even when its evidence
-                    # doesn't change (unavailable -> open is None -> False
-                    # for a door whose active state is closed).
-                    if (
-                        area.config.closed_door_hold
-                        and entity.type.input_type is InputType.DOOR
-                        and door_reading(event.data.get("old_state"))
-                        != door_reading(event.data.get("new_state"))
-                    ):
-                        changed = True
-                    # Take down repairs the change resolved (sensor back
-                    # online, no longer stuck) now, not at the next hourly
-                    # check. The virtual sensors are never checked.
-                    if (
-                        health_enabled
-                        and entity_id != area.sleep_entity_id
-                        and area.health_monitor.entity_changed(entity)
-                    ):
-                        changed = True
-                    if changed:
-                        affected_areas.append(area_name)
-
-                # If entity affects any area and setup is complete, refresh
-                if affected_areas and self.setup_complete:
-                    await self.async_refresh()
-
-            # Create single listener for all entities (more efficient than per-area listeners)
-            listener = async_track_state_change_event(
-                self.hass, entity_ids, _refresh_on_state_change
-            )
-            # Store listener (using a single key since we have one listener for all)
-            self._area_state_listeners["_all"] = listener
-
-        # Follow the source sensors' entity ids: Home Assistant regenerates
-        # them when an area or device is renamed, and a user can change one.
-        self.ground_truth.clear_sensor_kinds()
-        self._area_state_listeners[f"_kinds_{er.EVENT_ENTITY_REGISTRY_UPDATED}"] = (
-            self.hass.bus.async_listen(
-                er.EVENT_ENTITY_REGISTRY_UPDATED, self.ground_truth.clear_sensor_kinds
-            )
-        )
-        self._area_state_listeners[f"_kinds_{dr.EVENT_DEVICE_REGISTRY_UPDATED}"] = (
-            self.hass.bus.async_listen(
-                dr.EVENT_DEVICE_REGISTRY_UPDATED, self.ground_truth.clear_sensor_kinds
-            )
-        )
-        sources = sorted(set(entity_ids) | self._config_entity_ids())
-        if sources:
-            self._area_state_listeners["_registry"] = (
-                async_track_entity_registry_updated_event(
-                    self.hass, sources, self._async_source_entity_updated
-                )
-            )
-
-    # --- Source entity renames ---
-    def _config_entity_ids(self) -> set[str]:
-        """Every entity id the entry's config names (areas, people, away)."""
-        found: set[str] = set()
-        entry = self.config_entry
-        stores: list[Any] = [entry.data, entry.options]
-        stores += [subentry.data for subentry in entry.subentries.values()]
-        for store in stores:
-            _walk_strings(store, found.add)
-        return {value for value in found if valid_entity_id(value)}
-
-    async def _async_source_entity_updated(
-        self, event: Event[er.EventEntityRegistryUpdatedData]
-    ) -> None:
-        """A source sensor's registry entry changed: follow a new entity id."""
-        data = event.data
-        if data["action"] != "update" or "old_entity_id" not in data:
-            return
-        old, new = data["old_entity_id"], data["entity_id"]
-        registry_entry = er.async_get(self.hass).async_get(new)
-        if registry_entry is not None and registry_entry.platform == DOMAIN:
-            # AOD's own sensors (the sleep sensor) follow their own renames.
-            return
-        await self.async_rename_source_entity(old, new)
-
-    async def async_rename_source_entity(self, old: str, new: str) -> None:
-        """Carry everything AOD knows about a sensor over to its new entity id.
-
-        The recorder moves the sensor's state history itself; AOD moves its
-        own statistics (keyed by entity id), its learned and live state, and
-        then rewrites the config, whose in-place refresh keeps the re-keyed
-        sensor as it is. Without this, a renamed sensor read as unavailable
-        until the user re-picked it, and then started learning from scratch.
-        """
-        _LOGGER.info("Following an entity id change: %s -> %s", old, new)
-        for area_name, area in self.areas.items():
-            if not area.entities.rename_entity(old, new):
-                continue
-            correlations = self._cached_correlations.get(area_name)
-            if correlations is not None and old in correlations:
-                correlations[new] = correlations.pop(old)
-            self.room_trackers.rename_entity(area_name, old, new)
-            self.ground_truth.rename_entity(area_name, old, new)
-            self.fusion.rename_entity(area_name, old, new)
-            self.door_holds.rename_entity(area_name, old, new)
-            area.health_monitor.rename_entity(old, new)
-            try:
-                await self.sensor_statistics.async_rename_entity(
-                    area_name, area.statistics_key, old, new
-                )
-            except (HomeAssistantError, SQLAlchemyError, OSError, RuntimeError) as err:
-                _LOGGER.warning(
-                    "Could not move the statistics of %s to %s: %s", old, new, err
-                )
-        self.sensor_health_repairs.rename_entity(old, new)
-        self.learned_state.rename_entity(old, new)
-        # The config first: if Home Assistant stops before the Stores are
-        # saved, the learned state saved under the old id is still found
-        # for the new one by its registry entry (LearnedState.restore).
-        self._rewrite_config_entity_id(old, new)
-        await self.async_save_stores()
-
-    def _rewrite_config_entity_id(self, old: str, new: str) -> None:
-        """Replace an entity id everywhere the entry's config names it."""
-        entry = self.config_entry
-        entries = self.hass.config_entries
-        for subentry in list(entry.subentries.values()):
-            data = _replace_strings(subentry.data, old, new)
-            if data != subentry.data:
-                _ = entries.async_update_subentry(entry, subentry, data=data)
-        data = _replace_strings(entry.data, old, new)
-        options = _replace_strings(entry.options, old, new)
-        if data != entry.data or options != entry.options:
-            _ = entries.async_update_entry(entry, data=data, options=options)
 
     # --- Save Timer Handling ---
     def _start_save_timer(self) -> None:

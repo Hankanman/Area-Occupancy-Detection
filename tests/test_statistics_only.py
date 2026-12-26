@@ -425,10 +425,10 @@ async def test_a_renamed_sensor_keeps_what_it_learned(
         patch.object(
             coordinator.sensor_statistics, "async_rename_entity", AsyncMock()
         ) as moved,
-        patch.object(coordinator, "_rewrite_config_entity_id") as rewrite,
+        patch.object(coordinator.source_entities, "rewrite_config") as rewrite,
         patch.object(coordinator, "async_save_stores", AsyncMock()),
     ):
-        await coordinator.async_rename_source_entity(old, new)
+        await coordinator.source_entities.async_rename(old, new)
 
     assert new in area.entities.entities
     assert old not in area.entities.entities
@@ -464,10 +464,10 @@ async def test_a_renamed_sensor_keeps_its_learned_weight(
 
     with (
         patch.object(coordinator.sensor_statistics, "async_rename_entity", AsyncMock()),
-        patch.object(coordinator, "_rewrite_config_entity_id"),
+        patch.object(coordinator.source_entities, "rewrite_config"),
         patch.object(coordinator, "async_save_stores", AsyncMock()),
     ):
-        await coordinator.async_rename_source_entity(old, new)
+        await coordinator.source_entities.async_rename(old, new)
     _ = coordinator.fusion.apply(area_name)
 
     assert state.weights == {new: 0.42}
@@ -515,14 +515,14 @@ def test_the_config_is_rewritten_with_the_new_id(
     """Every exact mention of the old id in the entry and subentries."""
     entry = coordinator.config_entry
     subentry = next(iter(entry.subentries.values()))
-    old = next(iter(coordinator._config_entity_ids()))
+    old = next(iter(coordinator.source_entities.config_entity_ids()))
     with (
         patch.object(
             coordinator.hass.config_entries, "async_update_subentry"
         ) as update_subentry,
         patch.object(coordinator.hass.config_entries, "async_update_entry"),
     ):
-        coordinator._rewrite_config_entity_id(old, "sensor.brand_new_id")
+        coordinator.source_entities.rewrite_config(old, "sensor.brand_new_id")
 
     rewritten = [
         call.kwargs["data"]

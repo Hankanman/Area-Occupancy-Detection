@@ -196,7 +196,7 @@ class TestAreaOccupancyCoordinator:
         with (
             patch.object(area.entities, "cleanup", new=AsyncMock()),
             patch.object(coordinator, "run_analysis", new=AsyncMock()),
-            patch.object(coordinator, "track_entity_state_changes", new=AsyncMock()),
+            patch.object(coordinator.source_entities, "async_track", new=AsyncMock()),
             patch.object(
                 coordinator,
                 "_start_decay_timer",
@@ -347,7 +347,7 @@ class TestAreaOccupancyCoordinator:
         with (
             patch.object(area.entities, "get_entity") as mock_get_entity,
             patch.object(area, "async_cleanup", new=AsyncMock()),
-            patch.object(coordinator, "track_entity_state_changes", new=AsyncMock()),
+            patch.object(coordinator.source_entities, "async_track", new=AsyncMock()),
             patch.object(
                 coordinator,
                 "_start_decay_timer",
@@ -384,14 +384,18 @@ class TestAreaOccupancyCoordinator:
     async def test_state_tracking_with_many_entities(
         self, coordinator: AreaOccupancyCoordinator
     ) -> None:
-        """Test state tracking setup with many entities."""
+        """One listener covers every entity, however many there are."""
         entity_ids = [f"binary_sensor.motion_{i}" for i in range(200)]
 
-        with patch.object(
-            coordinator, "track_entity_state_changes", new_callable=AsyncMock
+        with patch(
+            "custom_components.area_occupancy.source_entities.async_track_state_change_event",
+            return_value=Mock(),
         ) as mock_track:
-            await coordinator.track_entity_state_changes(entity_ids)
-            mock_track.assert_called_with(entity_ids)
+            await coordinator.source_entities.async_track(entity_ids)
+            coordinator.source_entities.stop()
+
+        mock_track.assert_called_once()
+        assert mock_track.call_args.args[1] == entity_ids
 
     @pytest.mark.parametrize(
         (
@@ -1047,50 +1051,37 @@ class TestAreaOccupancyCoordinator:
 
         mock_track_time.assert_not_called()
 
-    async def test_track_entity_state_changes_with_existing_listener(
-        self, hass: HomeAssistant, mock_realistic_config_entry: Mock
+    @pytest.mark.parametrize("entity_ids", [["binary_sensor.other"], []])
+    async def test_async_track_replaces_the_listener(
+        self,
+        hass: HomeAssistant,
+        mock_realistic_config_entry: Mock,
+        entity_ids: list[str],
     ) -> None:
-        """Test entity state tracking with existing listener."""
+        """Tracking again removes the old listener, even with nothing to track."""
         coordinator = AreaOccupancyCoordinator(hass, mock_realistic_config_entry)
-        # _remove_state_listener doesn't exist in new architecture - state listeners are per-area
-        # coordinator._remove_state_listener = Mock()
-        # prev_listener = coordinator._remove_state_listener
+        first, second = Mock(), Mock()
 
         with patch(
-            "custom_components.area_occupancy.coordinator.async_track_state_change_event",
-            return_value=Mock(),
+            "custom_components.area_occupancy.source_entities.async_track_state_change_event",
+            side_effect=[first, second],
         ) as mock_track:
-            await coordinator.track_entity_state_changes(["binary_sensor.test"])
-            # Previous listener should be called (if it existed)
-            # prev_listener.assert_called_once()
-            # New listener should be set (since we provided entity_ids)
-            # In new architecture, listeners are stored in _area_state_listeners dict
-            # assert coordinator._remove_state_listener is not None
-            mock_track.assert_called_once()
+            await coordinator.source_entities.async_track(["binary_sensor.test"])
+            first.assert_not_called()
+            await coordinator.source_entities.async_track(entity_ids)
 
-    async def test_track_entity_state_changes_empty_list(
-        self, hass: HomeAssistant, mock_realistic_config_entry: Mock
-    ) -> None:
-        """Test entity state tracking with empty entity list."""
-        coordinator = AreaOccupancyCoordinator(hass, mock_realistic_config_entry)
-        # _remove_state_listener doesn't exist in new architecture - state listeners are per-area
-        # coordinator._remove_state_listener = Mock()
-        # prev_listener = coordinator._remove_state_listener
+        first.assert_called_once()
+        assert mock_track.call_count == (2 if entity_ids else 1)
+        assert ("_all" in coordinator.source_entities.listeners) is bool(entity_ids)
 
-        with patch(
-            "custom_components.area_occupancy.coordinator.async_track_state_change_event"
-        ) as mock_track:
-            await coordinator.track_entity_state_changes([])
-            # Previous listener should be called and cleared even if no new tracking
-            # prev_listener.assert_called_once()
-            # In new architecture, listeners are stored in _area_state_listeners dict
-            # assert coordinator._remove_state_listener is None
-            mock_track.assert_not_called()
+        coordinator.source_entities.stop()
+        assert second.call_count == (1 if entity_ids else 0)
+        assert not coordinator.source_entities.listeners
 
     @pytest.mark.parametrize(
         ("has_new_evidence", "should_refresh"), [(True, True), (False, False)]
     )
-    async def test_track_entity_state_changes_with_evidence(
+    async def test_async_track_with_evidence(
         self,
         hass: HomeAssistant,
         mock_realistic_config_entry: Mock,
@@ -1112,12 +1103,12 @@ class TestAreaOccupancyCoordinator:
         mock_entity = Mock()
         mock_entity.has_new_evidence.return_value = has_new_evidence
 
-        # Patch async_refresh BEFORE calling track_entity_state_changes
+        # Patch async_refresh BEFORE calling async_track
         with (
             patch.object(coordinator, "async_refresh", new=AsyncMock()) as mock_refresh,
             patch.object(area.entities, "get_entity", return_value=mock_entity),
             patch(
-                "custom_components.area_occupancy.coordinator.async_track_state_change_event",
+                "custom_components.area_occupancy.source_entities.async_track_state_change_event",
                 return_value=Mock(),
             ),
         ):
@@ -1130,10 +1121,10 @@ class TestAreaOccupancyCoordinator:
                 return Mock()
 
             with patch(
-                "custom_components.area_occupancy.coordinator.async_track_state_change_event",
+                "custom_components.area_occupancy.source_entities.async_track_state_change_event",
                 side_effect=track_callback,
             ):
-                await coordinator.track_entity_state_changes(["binary_sensor.test"])
+                await coordinator.source_entities.async_track(["binary_sensor.test"])
 
                 # Simulate state change event
                 mock_event = Mock()
@@ -1152,7 +1143,7 @@ class TestAreaOccupancyCoordinator:
         coordinator = AreaOccupancyCoordinator(hass, mock_realistic_config_entry)
 
         with (
-            patch.object(coordinator, "track_entity_state_changes", new=AsyncMock()),
+            patch.object(coordinator.source_entities, "async_track", new=AsyncMock()),
             patch.object(
                 coordinator,
                 "_start_decay_timer",
@@ -1181,7 +1172,7 @@ class TestAreaOccupancyCoordinator:
             patch.object(
                 coordinator, "run_analysis", new=AsyncMock()
             ) as mock_run_analysis,
-            patch.object(coordinator, "track_entity_state_changes", new=AsyncMock()),
+            patch.object(coordinator.source_entities, "async_track", new=AsyncMock()),
             patch.object(
                 coordinator,
                 "_start_decay_timer",
@@ -1230,7 +1221,7 @@ class TestAreaOccupancyCoordinator:
         )
 
         with (
-            patch.object(coordinator, "track_entity_state_changes", new=AsyncMock()),
+            patch.object(coordinator.source_entities, "async_track", new=AsyncMock()),
             patch.object(
                 coordinator,
                 "_start_decay_timer",
@@ -1265,7 +1256,7 @@ class TestAreaOccupancyCoordinator:
                 "async_save",
                 new=AsyncMock(side_effect=OSError("disk full")),
             ),
-            patch.object(coordinator, "track_entity_state_changes", new=AsyncMock()),
+            patch.object(coordinator.source_entities, "async_track", new=AsyncMock()),
             patch.object(
                 coordinator,
                 "_start_decay_timer",
@@ -1290,7 +1281,7 @@ class TestAreaOccupancyCoordinator:
         coordinator = AreaOccupancyCoordinator(hass, mock_realistic_config_entry)
 
         with (
-            patch.object(coordinator, "track_entity_state_changes", new=AsyncMock()),
+            patch.object(coordinator.source_entities, "async_track", new=AsyncMock()),
             patch.object(
                 coordinator,
                 "_start_decay_timer",
@@ -1365,7 +1356,7 @@ class TestAreaOccupancyCoordinator:
                 "async_load_snapshot",
                 new=AsyncMock(side_effect=lambda: calls.append("load_snapshot")),
             ),
-            patch.object(coordinator, "track_entity_state_changes", new=AsyncMock()),
+            patch.object(coordinator.source_entities, "async_track", new=AsyncMock()),
             patch.object(coordinator, "_start_decay_timer"),
             patch.object(coordinator, "_start_save_timer"),
             patch.object(coordinator, "_start_analysis_timer", new=AsyncMock()),
@@ -2207,13 +2198,13 @@ class TestLifecycleLeaks:
         decay, save, analysis, listener = Mock(), Mock(), Mock(), Mock()
 
         async def _track(_entity_ids: list[str]) -> None:
-            coordinator._area_state_listeners["all"] = listener
+            coordinator.source_entities.listeners["all"] = listener
 
         async def _analysis() -> None:
             coordinator._analysis_timer = analysis
 
         with (
-            patch.object(coordinator, "track_entity_state_changes", new=_track),
+            patch.object(coordinator.source_entities, "async_track", new=_track),
             patch.object(
                 coordinator,
                 "_start_decay_timer",
@@ -2239,7 +2230,7 @@ class TestLifecycleLeaks:
         assert coordinator._global_decay_timer is None
         assert coordinator._save_timer is None
         assert coordinator._analysis_timer is None
-        assert not coordinator._area_state_listeners
+        assert not coordinator.source_entities.listeners
         assert coordinator._stop_requested
 
     async def test_an_unload_before_start_arms_no_analysis(
@@ -2272,7 +2263,7 @@ class TestLifecycleLeaks:
         self, hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
     ) -> None:
         order: list[str] = []
-        coordinator._area_state_listeners["all"] = Mock(
+        coordinator.source_entities.listeners["all"] = Mock(
             side_effect=lambda: order.append("listener")
         )
 

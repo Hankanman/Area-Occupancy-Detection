@@ -25,7 +25,7 @@ sequenceDiagram
     Store->>Entities: Restore likelihoods, decay and evidence
     Prior-->>Coord: Priors restored
     Entities-->>Coord: Entities restored
-    Coord->>Coord: track_entity_state_changes()
+    Coord->>Coord: source_entities.async_track()
     Coord->>Coord: Start timers (decay, save, analysis)
     Coord-->>HA: Setup complete
 ```

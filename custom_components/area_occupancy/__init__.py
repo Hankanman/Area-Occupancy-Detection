@@ -592,7 +592,7 @@ async def _async_entry_updated(hass: HomeAssistant, entry: ConfigEntry) -> None:
         coordinator._reconcile_entity_state()  # noqa: SLF001
         # A sensor added to an existing area needs a state listener too;
         # without one it only counted when something else refreshed.
-        await coordinator.track_entity_state_changes(
+        await coordinator.source_entities.async_track(
             sorted(
                 {
                     entity_id

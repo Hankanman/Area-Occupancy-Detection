@@ -598,7 +598,7 @@ class TestEntryUpdated:
         """Set up coordinator mock with areas matching the given area IDs."""
         mock_coordinator = Mock()
         mock_coordinator.async_request_refresh = AsyncMock()
-        mock_coordinator.track_entity_state_changes = AsyncMock()
+        mock_coordinator.source_entities.async_track = AsyncMock()
         mock_coordinator.transitions.async_load_snapshot = AsyncMock()
         mock_config_entry.runtime_data = mock_coordinator
 
@@ -627,13 +627,13 @@ class TestEntryUpdated:
             "s": Mock(subentry_type="area", data={"area_id": "a"})
         }
         monitor = coordinator.areas["Area a"].health_monitor
-        coordinator.track_entity_state_changes.side_effect = lambda _ids: (
+        coordinator.source_entities.async_track.side_effect = lambda _ids: (
             monitor.recheck_threshold.assert_called_once()
         )
 
         await _async_entry_updated(hass, mock_config_entry)
 
-        coordinator.track_entity_state_changes.assert_awaited_once()
+        coordinator.source_entities.async_track.assert_awaited_once()
 
     async def test_no_coordinator_returns_early(
         self, hass: HomeAssistant, mock_config_entry: Mock
@@ -713,7 +713,7 @@ class TestEntryUpdated:
             area.entities.cleanup.assert_not_awaited()
         # New sensors are reconciled with their live state, then heard.
         mock_coordinator._reconcile_entity_state.assert_called_once_with()  # noqa: SLF001
-        mock_coordinator.track_entity_state_changes.assert_awaited_once_with(
+        mock_coordinator.source_entities.async_track.assert_awaited_once_with(
             ["binary_sensor.test_area_motion"]
         )
         mock_coordinator.async_request_refresh.assert_called_once()

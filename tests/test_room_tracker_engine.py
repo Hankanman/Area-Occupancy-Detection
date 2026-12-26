@@ -528,7 +528,7 @@ class TestReviewFixes:
             patch.object(
                 coordinator.sensor_statistics, "async_rename_entity", AsyncMock()
             ),
-            patch.object(coordinator, "_rewrite_config_entity_id"),
+            patch.object(coordinator.source_entities, "rewrite_config"),
             patch.object(
                 coordinator,
                 "async_save_stores",
@@ -536,7 +536,7 @@ class TestReviewFixes:
             ),
             patch.object(coordinator.room_trackers.store, "async_save") as save,
         ):
-            await coordinator.async_rename_source_entity(old, new)
+            await coordinator.source_entities.async_rename(old, new)
 
         save.assert_awaited_once()
         saved = save.call_args.args[0][coordinator.get_area(area_name).statistics_key]

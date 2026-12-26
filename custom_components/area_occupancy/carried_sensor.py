@@ -423,7 +423,7 @@ class CarriedDevicesSensor(BinarySensorEntity):
         if (area := self._handle.resolve()) is not None:
             area.carried_entity_id = self.entity_id
             area.entities.register_entity(self.entity_id, InputType.CARRIED_DEVICES)
-            await coordinator.async_track_area_entities()
+            await coordinator.source_entities.async_track_areas()
 
     @override
     async def async_will_remove_from_hass(self) -> None:
@@ -455,8 +455,8 @@ class CarriedDevicesSensor(BinarySensorEntity):
     async def _follow_rename(self, old_entity_id: str) -> None:
         """Keep what the input learned, as for any renamed sensor."""
         coordinator = self._handle.coordinator
-        await coordinator.async_rename_source_entity(old_entity_id, self.entity_id)
-        await coordinator.async_track_area_entities()
+        await coordinator.source_entities.async_rename(old_entity_id, self.entity_id)
+        await coordinator.source_entities.async_track_areas()
 
     def _update(self) -> bool:
         """Read the monitor; whether anything changed."""

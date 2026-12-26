@@ -35,7 +35,7 @@ AreaOccupancyCoordinator (global singleton, one per config entry)
 
 Why a single coordinator instead of one per area (the pattern most HA integrations use):
 
-- **One state listener for all entities.** `coordinator.py` registers exactly one `async_track_state_change_event` call for the union of every configured entity across every area, stored under the sentinel key `"_all"` in `_area_state_listeners`. The inline comment says it outright: *"Create single listener for all entities (more efficient than per-area listeners)"* (`coordinator.py` ~line 1192). On each firing, the callback maps the changed entity to whichever area(s) contain it and only refreshes those areas' evidence — one listener, N-area fan-out, not N listeners.
+- **One state listener for all entities.** `source_entities.py` (`coordinator.source_entities`) registers exactly one `async_track_state_change_event` call for the union of every configured entity across every area, stored under the sentinel key `"_all"` in `listeners`. The inline comment says it outright: *"Create single listener for all entities (more efficient than per-area listeners)"* (`SourceEntities.async_track`). On each firing, the callback maps the changed entity to whichever area(s) contain it and only refreshes those areas' evidence — one listener, N-area fan-out, not N listeners.
 - **One set of Stores.** Each Store (`area_occupancy.<name>.<entry>`) holds every area, keyed by area id; the hourly series are HA long-term statistics.
 - **One analysis pipeline.** The hourly analysis pipeline (below) runs once per coordinator tick and iterates areas internally, rather than each area independently scheduling its own learning cycle.
 
@@ -172,7 +172,7 @@ Re-verification commands, by volatile fact:
 | Current branch you're actually looking at | `git branch --show-current` |
 | PR #454 (adjacency) merge status | `gh pr view 454 --json state,mergedAt` |
 | PR #486 (raw-float threshold decision) merge status | `gh pr view 486 --json state,mergedAt` |
-| Single state listener | `grep -n "_area_state_listeners\[.\"_all\"" custom_components/area_occupancy/coordinator.py` |
+| Single state listener | `grep -n '"_all"' custom_components/area_occupancy/source_entities.py` |
 | Probability pipeline order | `sed -n '1,300p' custom_components/area_occupancy/area/area.py` on `main` |
 | `occupied()` uses raw float | `grep -n "def occupied" -A3 custom_components/area_occupancy/area/area.py` |
 | Analysis pipeline steps | `grep -n "total_steps\|_run_step(" custom_components/area_occupancy/learning/analysis.py` |

@@ -466,7 +466,7 @@ class TestSleepPresenceSensor:
         with (
             patch.object(sensor, "async_get_last_state", AsyncMock(return_value=None)),
             patch.object(sensor, "async_write_ha_state"),
-            patch.object(coordinator, "async_track_area_entities", AsyncMock()),
+            patch.object(coordinator.source_entities, "async_track_areas", AsyncMock()),
             patch.object(type(area), "occupied_without_sleep", return_value=False),
         ):
             await sensor.async_added_to_hass()
@@ -734,7 +734,7 @@ class TestEntityIdChangedInPlace:
         sensor.entity_id = new
 
         with patch.object(
-            coordinator, "async_track_area_entities", AsyncMock()
+            coordinator.source_entities, "async_track_areas", AsyncMock()
         ) as retrack:
             sensor.async_entity_id_changed(old)
             await hass.async_block_till_done()

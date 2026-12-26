@@ -2256,7 +2256,7 @@ class TestRepairsClearOnRecovery:
     async def _listen(coordinator: AreaOccupancyCoordinator) -> None:
         """Track the area's sensors from their current states, as setup does."""
         area = coordinator.get_area()
-        await coordinator.track_entity_state_changes(area.entities.entity_ids)
+        await coordinator.source_entities.async_track(area.entities.entity_ids)
         for entity in area.entities.entities.values():
             entity.has_new_evidence()
 
@@ -3292,7 +3292,7 @@ class TestSharedSensorRepairs:
             )
             for name in ("Kitchen", "Hall")
         ]
-        await coordinator.track_entity_state_changes([self.SENSOR])
+        await coordinator.source_entities.async_track([self.SENSOR])
         hass.states.async_set(self.SENSOR, STATE_UNAVAILABLE)
         await hass.async_block_till_done()
         await _run_sensor_health_check(coordinator)

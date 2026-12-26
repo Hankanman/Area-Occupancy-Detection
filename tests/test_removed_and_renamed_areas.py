@@ -729,7 +729,7 @@ async def _start(
 ) -> AreaOccupancyCoordinator:
     coordinator = AreaOccupancyCoordinator(hass, entry)
     with (
-        patch.object(coordinator, "track_entity_state_changes", new=AsyncMock()),
+        patch.object(coordinator.source_entities, "async_track", new=AsyncMock()),
         patch.object(coordinator, "_start_decay_timer"),
         patch.object(coordinator, "_start_save_timer"),
         patch.object(coordinator, "_start_analysis_timer", new=AsyncMock()),
