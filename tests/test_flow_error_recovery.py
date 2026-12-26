@@ -172,15 +172,15 @@ async def test_a_deleted_rooms_pages_say_so_at_the_top(
 
     result = await pick(home, await open_area(home, entry, "kitchen"), "edit_basics")
     result = await submit(home, result, {CONF_PURPOSE: "working"})
-    assert result["errors"] == {"base": "area_not_found"}
+    assert result["errors"] == {"base": "area_deleted"}
     result = await pick(home, await open_area(home, entry, "kitchen"), "edit_behavior")
     result = await submit(home, result, {"threshold": 60, "wasp_in_box": {}})
-    assert result["errors"] == {"base": "area_not_found"}
+    assert result["errors"] == {"base": "area_deleted"}
 
     result = await start_area_flow(home, entry, "kitchen")
     result = await area_pick(home, result, "edit_motion")
     result = await area_submit(home, result, {CONF_MOTION_SENSORS: MOTION})
-    assert result["errors"] == {"base": "area_not_found"}
+    assert result["errors"] == {"base": "area_deleted"}
 
     # Added again in Home Assistant, it has its old ID back and can be saved.
     ar.async_get(home).async_create("Kitchen")

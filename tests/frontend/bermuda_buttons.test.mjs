@@ -133,11 +133,21 @@ test("a sheet's save waits out a reload, and reports any other failure at once",
     assert.equal(saved, 0);
     answers = [{ code: "not_loaded" }, { code: "not_loaded" }, null];
     await handlers["setup-save"]({ detail: {} });
+    assert.deepEqual(calls.splice(0), ["load", "save", "save", "save", "save"]);
+    assert.equal(saved, 1);
+    // Cancelled while it waits: the change must not be saved after all.
+    sheet.isConnected = true;
+    el._sheet = null;
+    answers = [null];
+    await el._openSheet("aod-house-setup", "[data-house]", { load: { type: "load" }, save: { type: "save" }, show() {}, saved: () => saved++ });
+    globalThis.setTimeout = (fn) => { sheet.remove(); fn(); };
+    answers = [{ code: "not_loaded" }, null];
+    await handlers["setup-save"]({ detail: {} });
   } finally {
     globalThis.setTimeout = wait;
     globalThis.document.createElement = createElement;
   }
-  assert.deepEqual(calls, ["load", "save", "save", "save", "save"]);
+  assert.deepEqual(calls, ["load", "save"]);
   assert.equal(sheet.isConnected, false);
   assert.equal(saved, 1);
 });

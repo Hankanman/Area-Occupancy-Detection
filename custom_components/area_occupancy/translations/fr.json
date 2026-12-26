@@ -520,7 +520,8 @@
         },
         "error": {
             "area_required": "La sélection d'une pièce est requise.",
-            "area_not_found": "Une pièce a été supprimée dans Home Assistant. Supprimez-la aussi ici. Dans la liste, elle apparaît avec son identifiant.",
+            "area_deleted": "Une pièce a été supprimée dans Home Assistant. Supprimez-la aussi ici. Dans la liste, elle apparaît avec son identifiant.",
+            "area_not_found": "La pièce sélectionnée n'existe plus dans Home Assistant.",
             "area_already_configured": "Cette pièce est déjà configurée.",
             "purpose_required": "L'usage est requis.",
             "motion_required": "Au moins un détecteur de mouvement est requis.",
@@ -1138,7 +1139,8 @@
         },
         "error": {
             "area_required": "La sélection d'une pièce est requise.",
-            "area_not_found": "Une pièce a été supprimée dans Home Assistant. Supprimez-la aussi ici. Dans la liste, elle apparaît avec son identifiant.",
+            "area_deleted": "Une pièce a été supprimée dans Home Assistant. Supprimez-la aussi ici. Dans la liste, elle apparaît avec son identifiant.",
+            "area_not_found": "La pièce sélectionnée n'existe plus dans Home Assistant.",
             "area_already_configured": "Cette pièce est déjà configurée.",
             "purpose_required": "L'usage est requis.",
             "motion_required": "Au moins un détecteur de mouvement est requis.",
@@ -1769,7 +1771,8 @@
             },
             "error": {
                 "area_required": "La sélection d'une pièce est requise.",
-                "area_not_found": "Une pièce a été supprimée dans Home Assistant. Supprimez-la aussi ici. Dans la liste, elle apparaît avec son identifiant.",
+                "area_deleted": "Une pièce a été supprimée dans Home Assistant. Supprimez-la aussi ici. Dans la liste, elle apparaît avec son identifiant.",
+                "area_not_found": "La pièce sélectionnée n'existe plus dans Home Assistant.",
                 "area_already_configured": "Cette pièce est déjà configurée.",
                 "purpose_required": "L'usage est requis.",
                 "motion_required": "Au moins un détecteur de mouvement est requis.",

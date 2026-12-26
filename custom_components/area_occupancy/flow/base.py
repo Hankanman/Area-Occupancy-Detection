@@ -206,13 +206,9 @@ class BaseOccupancyFlow(_FlowBase):
             try:
                 resolve_area_id_to_name(hass, area_id)
             except ValueError:
-                errors[self._area_error_field] = "area_not_found"
+                # At the top: no page that saves has the area's field (#1185).
+                errors["base"] = "area_deleted"
         return errors
-
-    @property
-    def _area_error_field(self) -> str:
-        """Where an error about the area shows: only a new area has the field."""
-        return "base" if self._area_being_edited else CONF_AREA_ID
 
     def _prepare_area_action_edit(self) -> None:
         """Prepare state for editing an area."""
@@ -518,7 +514,10 @@ class BaseOccupancyFlow(_FlowBase):
                 try:
                     resolve_area_id_to_name(self.hass, area_id)
                 except ValueError:
-                    errors[self._area_error_field] = "area_not_found"
+                    if self._area_being_edited:
+                        errors["base"] = "area_deleted"
+                    else:
+                        errors[CONF_AREA_ID] = "area_not_found"
 
             if not errors:
                 areas = self._get_wizard_areas()

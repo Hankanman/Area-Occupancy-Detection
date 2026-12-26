@@ -192,7 +192,7 @@ async def test_a_room_deleted_before_finishing_can_be_taken_out(
 
     result = await _finish(home, result)
     assert result["step_id"] == "manage_areas"
-    assert result["errors"] == {"base": "area_not_found"}
+    assert result["errors"] == {"base": "area_deleted"}
 
     result = await _configure(
         home, result, {"selected_option": f"{CONF_OPTION_PREFIX_AREA}kitchen"}

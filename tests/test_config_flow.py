@@ -115,9 +115,7 @@ class TestBaseOccupancyFlow:
     @pytest.fixture
     def flow(self):
         """Create a BaseOccupancyFlow instance."""
-        flow = BaseOccupancyFlow()
-        flow._area_being_edited = None
-        return flow
+        return BaseOccupancyFlow()
 
     @pytest.mark.parametrize(
         ("config_modification", "should_have_errors", "expected_error_key"),
@@ -133,7 +131,7 @@ class TestBaseOccupancyFlow:
             (
                 {CONF_AREA_ID: "nonexistent_area_id_12345"},
                 True,
-                "area_not_found",
+                "area_deleted",
             ),  # invalid_area_id
         ],
     )
