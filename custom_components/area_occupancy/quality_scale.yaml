@@ -47,9 +47,7 @@ rules:
   config-entry-unloading: done
   docs-configuration-parameters: done
   docs-installation-parameters: done
-  entity-unavailable:
-    status: todo
-    comment: The threshold shows 0 when its area is gone.
+  entity-unavailable: done
   integration-owner: done
   log-when-unavailable:
     status: exempt
@@ -87,9 +85,7 @@ rules:
   entity-device-class: done
   entity-disabled-by-default: done
   entity-translations: done
-  exception-translations:
-    status: todo
-    comment: Errors are in English only.
+  exception-translations: done
   icon-translations: done
   reconfiguration-flow: done
   repair-issues: done

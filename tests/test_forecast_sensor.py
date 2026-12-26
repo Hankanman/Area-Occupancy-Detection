@@ -193,7 +193,7 @@ async def test_get_forecast_range(hass: HomeAssistant, default_area: Area) -> No
     [
         ({"start": "2026-07-01 08:00", "end": "2026-07-01 08:00"}, "later"),
         ({"start": "2026-07-01 08:00", "end": "2026-07-08 09:00"}, "at most 7 days"),
-        ({"area_id": "nowhere"}, "No area found"),
+        ({"area_id": "nowhere"}, "No configured area"),
     ],
 )
 async def test_get_forecast_rejects(

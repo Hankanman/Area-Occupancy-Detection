@@ -16,7 +16,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant
-from homeassistant.exceptions import ConfigEntryNotReady, HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import (
     area_registry as ar,
     device_registry as dr,
@@ -48,6 +48,7 @@ from .data.entity_type import (
     PRESENCE_INPUT_TYPES,
     InputType,
 )
+from .errors import failed, not_ready_after, reason
 from .floor_devices import floors_of
 from .health.monitor import SensorHealthRepairs
 from .learning.analysis import run_full_analysis
@@ -605,7 +606,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             HomeAssistantError: If no areas are configured
         """
         if not self.areas:
-            raise HomeAssistantError("No areas configured")
+            raise failed("no_areas")
 
     def _reconcile_entity_state(self) -> None:
         """Reconcile restored entity state with current HA sensor states.
@@ -762,11 +763,11 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         except HomeAssistantError as err:
             self._cancel_timers_and_listeners()
             _LOGGER.error("Failed to set up coordinator: %s", err)
-            raise ConfigEntryNotReady(f"Failed to set up coordinator: {err}") from err
+            raise not_ready_after(err) from err
         except (OSError, RuntimeError) as err:
             self._cancel_timers_and_listeners()
             _LOGGER.exception("Unexpected error during coordinator setup")
-            raise ConfigEntryNotReady(f"Setup failed: {err}. Will retry.") from err
+            raise not_ready_after(err) from err
         except Exception:
             # Anything else still fails setup, but leaves nothing running.
             self._cancel_timers_and_listeners()
@@ -1504,7 +1505,9 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Run the analysis on its timer, which has nobody to tell if it fails."""
         _ = await self.async_analyse(_now)
 
-    async def async_analyse(self, _now: datetime | None = None) -> str | None:
+    async def async_analyse(
+        self, _now: datetime | None = None
+    ) -> HomeAssistantError | None:
         """Analyse every area, and arm the timer for the next time.
 
         One at a time: a call while another runs only tries again later.
@@ -1522,9 +1525,8 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # EVENT_HOMEASSISTANT_STOP listener already cancelled the timer,
         # but a previously-fired timer's callback can still land here
         # before the listener runs.
-        stopping = "Area Occupancy Detection is stopping"
         if self._stop_requested:
-            return stopping
+            return failed("analysis_stopping")
 
         # Prevent concurrent analysis runs
         if self._analysis_running:
@@ -1536,18 +1538,18 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # will hit the stop_requested guard is just a registry leak
             # until ``async_shutdown`` cleans it up.
             if self._stop_requested:
-                return stopping
+                return failed("analysis_stopping")
             # Reschedule to try again later
             next_update = _now + timedelta(minutes=5)
             self._arm_analysis(next_update)
-            return "an analysis is already running"
+            return failed("analysis_running")
 
         # When the action asked for this run, the timer is still waiting. It
         # stays until the next one replaces it below: the call can be
         # cancelled with its automation, and something must run the next (#1178).
         self._analysis_running = True
         self.analysis_problems.clear()
-        failure: str | None = None
+        failure: HomeAssistantError | None = None
         try:
             # Run the full analysis chain
             with one_wait(self.hass):
@@ -1558,11 +1560,16 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     await async_sweep_removed(self)
         except (HomeAssistantError, OSError, RuntimeError) as err:
             _LOGGER.error("Failed to run historical analysis: %s", err)
-            failure = str(err) or type(err).__name__
+            failure = (
+                err  # it says which steps failed
+                if isinstance(err, HomeAssistantError)
+                and err.translation_domain == DOMAIN
+                else failed("analysis_failed", error=reason(err))
+            )
         except Exception as err:
             # Last-resort safety net — keeps the analysis timer alive
             _LOGGER.exception("Unexpected analysis error")
-            failure = str(err) or type(err).__name__
+            failure = failed("analysis_failed", error=reason(err))
         finally:
             self._analysis_running = False
 
@@ -1575,7 +1582,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # would only be cleaned up later by ``async_shutdown``.
         # Skip the re-arm entirely.
         if self._stop_requested:
-            return stopping
+            return failed("analysis_stopping")
         # Always reschedule — retry sooner on failure
         if failure is not None:
             next_update = _now + timedelta(minutes=15)
@@ -1587,6 +1594,6 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if failure is None and self.analysis_problems:
             # Each was logged with its cause. The rest of the analysis is done,
             # so it isn't tried again sooner.
-            unused = ", ".join(dict.fromkeys(self.analysis_problems))
-            failure = f"it couldn't use {unused}"
+            parts = ", ".join(dict.fromkeys(self.analysis_problems))
+            failure = failed("analysis_incomplete", parts=parts)
         return failure

@@ -616,7 +616,7 @@ class TestAreaConfigUpdate:
             mock_update_subentry.side_effect = ValueError("Update failed")
 
             with pytest.raises(
-                HomeAssistantError, match="Failed to update configuration"
+                HomeAssistantError, match="couldn't be saved: Update failed"
             ):
                 await config.update_config({CONF_THRESHOLD: 70})
 
@@ -630,9 +630,7 @@ class TestAreaConfigUpdate:
         # Set area_id to None to simulate missing area_id
         config.area_id = None
 
-        with pytest.raises(
-            HomeAssistantError, match=".*Area ID not available for config update.*"
-        ):
+        with pytest.raises(HomeAssistantError, match="no longer set up"):
             await config.update_config({CONF_THRESHOLD: 70})
 
     async def test_update_config_with_area_not_found_raises_error(
@@ -648,9 +646,7 @@ class TestAreaConfigUpdate:
         )
         config.subentry_id = None
 
-        with pytest.raises(
-            HomeAssistantError, match=".*Area ID.*has no config subentry.*"
-        ):
+        with pytest.raises(HomeAssistantError, match="no longer set up"):
             await config.update_config({CONF_THRESHOLD: 70})
 
     async def test_update_config_with_no_areas_raises_error(
@@ -663,9 +659,7 @@ class TestAreaConfigUpdate:
         coordinator.config_entry.subentries = {}
         config.subentry_id = None
 
-        with pytest.raises(
-            HomeAssistantError, match=".*Area ID.*has no config subentry.*"
-        ):
+        with pytest.raises(HomeAssistantError, match="no longer set up"):
             await config.update_config({CONF_THRESHOLD: 70})
 
     def test_update_from_entry_success(

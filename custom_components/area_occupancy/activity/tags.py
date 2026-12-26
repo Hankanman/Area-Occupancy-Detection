@@ -25,10 +25,11 @@ from typing import Any, Final, cast
 import uuid
 
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from ..const import TAGS_STORE_KEY, TAGS_STORE_VERSION
+from ..const import DOMAIN, TAGS_STORE_KEY, TAGS_STORE_VERSION
 from ..data.purpose import AreaPurpose
 
 # Per area; past this the oldest tags are dropped, accepted suggestions first.
@@ -130,12 +131,16 @@ def activities_for(purpose: str | None) -> list[dict[str, Any]]:
     return items
 
 
-class TagError(ValueError):
+class TagError(ServiceValidationError):
     """A tag that can't be kept, with a code for the page."""
 
-    def __init__(self, code: str, message: str) -> None:
-        """Keep the code beside the message."""
-        super().__init__(message)
+    def __init__(self, code: str, key: str, **placeholders: object) -> None:
+        """Keep the code beside the message, which is ``tag_<key>``."""
+        super().__init__(
+            translation_domain=DOMAIN,
+            translation_key=f"tag_{key}",
+            translation_placeholders={k: str(v) for k, v in placeholders.items()},
+        )
         self.code: str = code
 
 
@@ -254,17 +259,14 @@ OVERLAP_MODES: Final = (OVERLAP_REFUSE, OVERLAP_REPLACE, OVERLAP_COMBINE)
 _MIN_PIECE: Final = timedelta(seconds=1)
 
 
-def _why_not_combine(tag: Tag, in_the_way: list[Tag]) -> str | None:
+def _why_not_combine(tag: Tag, in_the_way: list[Tag]) -> TagError | None:
     """Why ``tag`` can't be combined with the tags it overlaps, or None."""
     if not in_the_way:
         return None
     if tag.start == tag.end:
-        return "A moment can't be combined with a period: replace it instead"
+        return TagError("overlap_state", "moment_and_period")
     if any(t.occupied != tag.occupied for t in in_the_way):
-        return (
-            "Only tags that agree on occupied or clear can be combined: "
-            "replace it instead"
-        )
+        return TagError("overlap_state", "states_differ")
     # Every activity is kept, so the combination must fit: the new tag takes
     # the moments' activities, and each shared stretch takes both sides'.
     own = _merged(
@@ -272,9 +274,7 @@ def _why_not_combine(tag: Tag, in_the_way: list[Tag]) -> str | None:
     )
     for other in in_the_way:
         if len(_merged(other.activities, own)) > MAX_ACTIVITIES:
-            return (
-                f"Combined, a stretch would have more than {MAX_ACTIVITIES} activities"
-            )
+            return TagError("overlap_state", "combined_too_many", max=MAX_ACTIVITIES)
     return None
 
 
@@ -480,30 +480,32 @@ class TagStore:
         activities and note). Whatever is returned is stored.
         """
         if source is not None and source not in TAG_SOURCES:
-            raise TagError("invalid_source", f"Unknown source: {source}")
+            raise TagError("invalid_source", "unknown_source", source=source)
         if overlap not in OVERLAP_MODES:
-            raise TagError("invalid_overlap", f"Unknown overlap: {overlap}")
+            raise TagError("invalid_overlap", "unknown_overlap", overlap=overlap)
         now = dt_util.utcnow()
         start, end = _parse(start), _parse(end) if end is not None else None
         acts = list(dict.fromkeys(activities))
         unknown = [a for a in acts if a not in ACTIVITIES]
         if unknown:
             raise TagError(
-                "invalid_activity", f"Unknown activity: {', '.join(unknown)}"
+                "invalid_activity",
+                "unknown_activity",
+                activity=", ".join(unknown),
             )
         if len(acts) > MAX_ACTIVITIES:
-            raise TagError("invalid_activity", f"At most {MAX_ACTIVITIES} activities")
+            raise TagError(
+                "invalid_activity", "too_many_activities", max=MAX_ACTIVITIES
+            )
         if end is not None and end < start:
-            raise TagError("invalid_period", "The end is before the start")
+            raise TagError("invalid_period", "end_before_start")
         if max(start, end or start) > now + MAX_FUTURE:
-            raise TagError("invalid_period", "A tag can't be in the future")
+            raise TagError("invalid_period", "in_future")
         if (end or now) - start > MAX_TAG_DURATION:
-            raise TagError("invalid_period", "A tag can run for at most 7 days")
+            raise TagError("invalid_period", "too_long", days=MAX_TAG_DURATION.days)
         note = note.strip()
         if len(note) > MAX_NOTE_LENGTH:
-            raise TagError(
-                "invalid_note", f"A note has at most {MAX_NOTE_LENGTH} characters"
-            )
+            raise TagError("invalid_note", "note_too_long", max=MAX_NOTE_LENGTH)
 
         async with self._lock:
             areas = await self._load()
@@ -512,7 +514,7 @@ class TagStore:
             if tag_id is not None:
                 previous = next((t for t in tags if t.tag_id == tag_id), None)
                 if previous is None:
-                    raise TagError("not_found", f"No tag {tag_id} in this area")
+                    raise TagError("not_found", "not_found", tag_id=tag_id)
                 tags.remove(previous)
             if source is None:
                 source = SOURCE_MANUAL if previous is None else previous.source
@@ -563,7 +565,7 @@ class TagStore:
                 )
                 if error is not None:
                     undo_closing()
-                    raise TagError("overlap_state", error)
+                    raise error
                 tags, pieces, saved = _make_room(tags, tag, overlap, now)
             clash = next(
                 (t for t in tags for p in pieces if _overlaps(t, p, now)), None
@@ -588,7 +590,8 @@ class TagStore:
                 undo_closing()
                 raise TagError(
                     "overlap",
-                    f"Overlaps the tag from {clash.start.isoformat()}",
+                    "overlaps",
+                    start=clash.start.isoformat(),
                 )
             kept = sorted([*tags, *pieces], key=lambda t: t.start)
             # At the cap the oldest go, but accepted suggestions before any the
@@ -614,8 +617,8 @@ class TagStore:
                 undo_closing()
                 raise TagError(
                     "full",
-                    f"This area keeps its newest {MAX_TAGS_PER_AREA} tags, and "
-                    "this one is older than all of them",
+                    "too_old",
+                    max=MAX_TAGS_PER_AREA,
                 )
             for other, _ in closed:
                 other.updated = now
@@ -646,9 +649,7 @@ class TagStore:
                 None,
             )
             if clash is not None:
-                raise TagError(
-                    "overlap", f"Overlaps the tag from {clash.start.isoformat()}"
-                )
+                raise TagError("overlap", "overlaps", start=clash.start.isoformat())
             tag.end = end
             tag.updated = now
             await self._save(areas)

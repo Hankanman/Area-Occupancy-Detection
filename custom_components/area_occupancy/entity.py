@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, override
 
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity import Entity
@@ -69,6 +69,14 @@ class AreaOccupancyCoordinatorEntity(
         else:
             self._area_name = ALL_AREAS_IDENTIFIER
         self._belongs_to(source)
+
+    @property
+    @override
+    def available(self) -> bool:
+        """Not once the area it reports on is gone."""
+        return super().available and (
+            self._area_handle is None or self._get_area() is not None
+        )
 
     def _get_area(self) -> Area | None:
         """The area as it is now; None for a floor, All Areas or a gone area."""

@@ -21,6 +21,7 @@ from homeassistant.components import websocket_api
 # Typed upstream with probatio's ``All`` left generic (see panel/page.py).
 from homeassistant.components.websocket_api import websocket_command  # pyright: ignore[reportUnknownVariableType]
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.typing import VolDictType
 
@@ -32,8 +33,16 @@ from ..utils import loaded_coordinator
 from .document import plan_document, select_floors
 
 
-class UnknownFloor(Exception):
+class UnknownFloor(ServiceValidationError):
     """The plan has no floor by that id."""
+
+    def __init__(self, floor_id: str, known: str) -> None:
+        """Say which floors it has."""
+        super().__init__(
+            translation_domain=DOMAIN,
+            translation_key="unknown_floor",
+            translation_placeholders={"floor_id": floor_id, "known": known},
+        )
 
 
 def _geo(
@@ -76,9 +85,7 @@ async def async_floor_plan(
         floors = select_floors(floors, floor_id)
         if not floors:
             known = ", ".join(f["id"] for f in building["floors"])
-            raise UnknownFloor(
-                f"No floor '{floor_id}' on the plan. Its floors: {known}"
-            )
+            raise UnknownFloor(floor_id, known)
     # The whole plan's, then those floors': which model shows an entity (#1110)
     # is decided across floors.
     wanted = {floor["id"] for floor in floors}

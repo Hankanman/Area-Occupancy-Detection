@@ -142,11 +142,12 @@ class TestThreshold:
         with patch.object(area, "threshold", return_value=internal_value):
             assert threshold_entity.native_value == expected_percentage
 
-    def test_native_value_with_missing_area(self, threshold_entity: Threshold) -> None:
-        """Test native_value returns 0.0 when area is missing."""
-        # Act & Assert
+    def test_a_missing_area_is_unavailable(self, threshold_entity: Threshold) -> None:
+        """Not a threshold of 0, which nobody set."""
+        assert threshold_entity.available is True
         with patch.object(threshold_entity, "_get_area", return_value=None):
-            assert threshold_entity.native_value == 0.0
+            assert threshold_entity.available is False
+            assert threshold_entity.native_value is None
 
     def test_get_area_resolves_area_handle(
         self, threshold_entity: Threshold, coordinator: AreaOccupancyCoordinator

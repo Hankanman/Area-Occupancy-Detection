@@ -9,7 +9,6 @@ from typing import TYPE_CHECKING, Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import STATE_ON
-from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import area_registry as ar
 from homeassistant.util import dt as dt_util
 
@@ -131,6 +130,7 @@ from ..const import (
     DEFAULT_WINDOW_ACTIVE_STATE,
     HA_RECORDER_DAYS,
 )
+from ..errors import failed, reason
 from .purpose import get_default_decay_half_life
 
 if TYPE_CHECKING:
@@ -760,13 +760,11 @@ class AreaConfig:
             HomeAssistantError: If updating the config entry fails
         """
         if self.config_entry is None:
-            msg = "Config entry is None"
-            raise HomeAssistantError(msg)
+            raise failed("area_gone", area=self.name)
 
         area_id = self.area_id
         if not area_id:
-            msg = "Area ID not available for config update"
-            raise HomeAssistantError(msg)
+            raise failed("area_gone", area=self.name)
 
         subentry_id = self.subentry_id or find_area_subentry_id(
             self.config_entry, area_id
@@ -775,8 +773,7 @@ class AreaConfig:
             self.config_entry.subentries.get(subentry_id) if subentry_id else None
         )
         if subentry is None:
-            msg = f"Area ID '{area_id}' has no config subentry"
-            raise HomeAssistantError(msg)
+            raise failed("area_gone", area=self.name)
 
         updated_data = dict(subentry.data)
         updated_data.update(options)
@@ -787,7 +784,7 @@ class AreaConfig:
             )
         except (ValueError, KeyError, AttributeError) as err:
             _LOGGER.exception("Failed to update subentry for area %s", area_id)
-            raise HomeAssistantError(f"Failed to update configuration: {err}") from err
+            raise failed("save_failed", error=reason(err)) from err
 
         self.subentry_id = subentry_id
         # Reload internal config from the updated data

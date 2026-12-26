@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 import contextlib
 from dataclasses import asdict
 from datetime import datetime, timedelta
@@ -22,13 +22,7 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.util import dt as dt_util
 
 from .activity.prompts import MAX_PROMPTS
-from .activity.tags import (
-    ACTIVITIES,
-    MAX_ACTIVITIES,
-    MAX_NOTE_LENGTH,
-    TagError,
-    tag_store,
-)
+from .activity.tags import ACTIVITIES, MAX_ACTIVITIES, MAX_NOTE_LENGTH, tag_store
 from .config_helpers import (
     apply_purpose_based_decay_default,
     iter_area_subentries,
@@ -52,7 +46,8 @@ from .const import (
     ROOM_TRACKER_BACKFILL_MAX_DAYS,
 )
 from .data.purpose import get_default_decay_half_life
-from .floor_plan.api import GET_FLOOR_PLAN_SCHEMA, UnknownFloor, async_floor_plan
+from .errors import failed, invalid, reason
+from .floor_plan.api import GET_FLOOR_PLAN_SCHEMA, async_floor_plan
 from .learning import statistics_store
 from .learning.forecast import build_aggregate_time_priors, build_area_time_priors
 from .learning.forecast_hours import floor_hour, hourly_forecast, next_hour
@@ -336,7 +331,7 @@ async def _run_analysis(hass: HomeAssistant, call: ServiceCall) -> dict[str, Any
     _LOGGER.info("Running analysis for all areas")
     analysis_start_time = time.perf_counter()
     if failure := await coordinator.async_analyse():
-        raise HomeAssistantError(f"Failed to run analysis: {failure}")
+        raise failure
     analysis_time_ms = (time.perf_counter() - analysis_start_time) * 1000
 
     # Aggregate data from all areas
@@ -402,6 +397,27 @@ def _find_area_by_area_id(
         if area.config.area_id == area_id:
             return area_name, area
     return None, None
+
+
+def _area_or_error(
+    coordinator: AreaOccupancyCoordinator, area_id: str
+) -> tuple[str, Area]:
+    """The area with this Home Assistant area id, and its name.
+
+    Raises:
+        ServiceValidationError: If no configured area has it.
+    """
+    area_name, area = _find_area_by_area_id(coordinator, area_id)
+    if area_name is None or area is None:
+        raise _unknown_area(
+            area_id, (a.config.area_id for a in coordinator.areas.values())
+        )
+    return area_name, area
+
+
+def _unknown_area(area_id: str, known: Iterable[object]) -> ServiceValidationError:
+    ids = sorted(i for i in known if isinstance(i, str))
+    return invalid("unknown_area", area_id=area_id, known=", ".join(ids) or "-")
 
 
 async def async_purge_area_data(
@@ -490,17 +506,7 @@ async def _purge_area_history(hass: HomeAssistant, call: ServiceCall) -> dict[st
     coordinator = get_coordinator(hass)
     area_id = call.data[CONF_AREA_ID]
 
-    area_name, area = _find_area_by_area_id(coordinator, area_id)
-    if area_name is None or area is None:
-        known = sorted(
-            a.config.area_id
-            for a in coordinator.areas.values()
-            if isinstance(a.config.area_id, str)
-        )
-        raise ServiceValidationError(
-            f"No configured area found for area_id '{area_id}'. "
-            f"Known area_ids: {', '.join(known) if known else '(none)'}"
-        )
+    area_name, area = _area_or_error(coordinator, area_id)
 
     _LOGGER.info(
         "Purging learned history for area '%s' (area_id=%s) on user request",
@@ -522,31 +528,21 @@ async def _backfill_room_tracker(
     """
     coordinator = get_coordinator(hass)
     if "recorder" not in hass.config.components:
-        raise ServiceValidationError("The recorder isn't loaded: no history to replay")
+        raise invalid("no_recorder")
     days = float(call.data["days"])
     area_id = call.data.get(CONF_AREA_ID)
     if area_id is not None:
-        area_name, area = _find_area_by_area_id(coordinator, area_id)
-        if area_name is None or area is None:
-            known = sorted(
-                a.config.area_id
-                for a in coordinator.areas.values()
-                if isinstance(a.config.area_id, str)
-            )
-            raise ServiceValidationError(
-                f"No configured area found for area_id '{area_id}'. "
-                f"Known area_ids: {', '.join(known) if known else '(none)'}"
-            )
+        area_name, _ = _area_or_error(coordinator, area_id)
         names = [area_name]
     else:
         names = list(coordinator.areas)
 
     results: dict[str, Any] = {}
-    failed: list[str] = []
+    problems: list[str] = []
     for name in names:
         if coordinator.stop_requested:
             result = {"backfilled": False, "reason": "the integration stopped"}
-            failed.append(f"{name}: {result['reason']}")
+            problems.append(f"{name}: {result['reason']}")
             results[name] = result
             continue
         _LOGGER.info("Backfilling the room tracker for '%s' from %s days", name, days)
@@ -555,13 +551,13 @@ async def _backfill_room_tracker(
         except Exception as err:
             _LOGGER.warning("Room tracker backfill failed for %s", name, exc_info=True)
             result = {"backfilled": False, "reason": f"failed: {err}"}
-            failed.append(f"{name}: {err}")
+            problems.append(f"{name}: {err}")
         else:
             if result.get("interrupted"):
-                failed.append(f"{name}: {result['reason']}")
+                problems.append(f"{name}: {result['reason']}")
         results[name] = result
-    if failed and len(failed) == len(names):
-        raise HomeAssistantError(f"Backfill failed for {', '.join(failed)}")
+    if problems and len(problems) == len(names):
+        raise failed("backfill_failed", areas=", ".join(problems))
     # Once the integration has stopped, a refresh would update after the
     # final save (#881).
     if not coordinator.stop_requested:
@@ -616,7 +612,7 @@ async def _export_training_data(
     """
     coordinator = get_coordinator(hass)
     if "recorder" not in hass.config.components:
-        raise ServiceValidationError("The recorder isn't loaded: no history to export")
+        raise invalid("no_recorder")
     days = float(call.data["days"])
     end = dt_util.utcnow()
     start = end - timedelta(days=days)
@@ -768,14 +764,8 @@ async def _get_time_priors(hass: HomeAssistant, call: ServiceCall) -> dict[str, 
             if data.get("area_id") == area_id
         }
         if not filtered:
-            known = sorted(
-                str(data["area_id"])
-                for data in areas_data.values()
-                if isinstance(data.get("area_id"), str)
-            )
-            raise ServiceValidationError(
-                f"No area found for area_id '{area_id}'. "
-                f"Known area_ids: {', '.join(known) if known else '(none)'}"
+            raise _unknown_area(
+                area_id, (d.get("area_id") for d in areas_data.values())
             )
         areas_data = filtered
 
@@ -784,9 +774,6 @@ async def _get_time_priors(hass: HomeAssistant, call: ServiceCall) -> dict[str, 
         "generated_at": dt_util.utcnow().isoformat(),
         "areas": areas_data,
     }
-
-
-_FORECAST_OUT_OF_RANGE = "start or end is out of range"
 
 
 def _forecast_range(
@@ -804,12 +791,10 @@ def _forecast_range(
         return start, floor_hour(start) + timedelta(hours=24)
     end = dt_util.as_utc(given_end)
     if end <= start:
-        raise ServiceValidationError("end must be later than start")
+        raise invalid("end_before_start")
     # Wall-clock arithmetic on the local time: the same time a week on.
     if end > dt_util.as_utc(to_local(start) + GET_FORECAST_MAX_RANGE):
-        raise ServiceValidationError(
-            f"The range may be at most {GET_FORECAST_MAX_RANGE.days} days"
-        )
+        raise invalid("range_too_long", days=GET_FORECAST_MAX_RANGE.days)
     return start, end
 
 
@@ -823,25 +808,15 @@ async def _get_forecast(hass: HomeAssistant, call: ServiceCall) -> dict[str, Any
     try:
         start, end = _forecast_range(call.data.get("start"), call.data.get("end"))
     except OverflowError as err:
-        raise ServiceValidationError(_FORECAST_OUT_OF_RANGE) from err
+        raise invalid("out_of_range") from err
 
     areas: dict[str, dict[str, Any]] = {}
     for area_id in call.data[CONF_AREA_ID]:
-        area_name, area = _find_area_by_area_id(coordinator, area_id)
-        if area is None:
-            known = sorted(
-                area.config.area_id
-                for area in coordinator.areas.values()
-                if area.config.area_id
-            )
-            raise ServiceValidationError(
-                f"No area found for area_id '{area_id}'. "
-                f"Known area_ids: {', '.join(known) if known else '(none)'}"
-            )
+        area_name, area = _area_or_error(coordinator, area_id)
         try:
             forecast = hourly_forecast(area.prior, start, end)
         except OverflowError as err:
-            raise ServiceValidationError(_FORECAST_OUT_OF_RANGE) from err
+            raise invalid("out_of_range") from err
         areas[area_id] = {"name": area_name, "forecast": forecast}
     return {"slot_minutes": DEFAULT_SLOT_MINUTES, "areas": areas}
 
@@ -853,15 +828,12 @@ async def _get_floor_plan(hass: HomeAssistant, call: ServiceCall) -> dict[str, A
     automation has none.
     """
     user_id = call.context.user_id
-    try:
-        return await async_floor_plan(
-            hass,
-            floor_id=call.data.get("floor_id"),
-            include_geo=call.data["include_geo"],
-            user=await hass.auth.async_get_user(user_id) if user_id else None,
-        )
-    except UnknownFloor as err:
-        raise ServiceValidationError(str(err)) from err
+    return await async_floor_plan(
+        hass,
+        floor_id=call.data.get("floor_id"),
+        include_geo=call.data["include_geo"],
+        user=await hass.auth.async_get_user(user_id) if user_id else None,
+    )
 
 
 async def _set_area_option(hass: HomeAssistant, call: ServiceCall) -> dict[str, Any]:
@@ -877,17 +849,7 @@ async def _set_area_option(hass: HomeAssistant, call: ServiceCall) -> dict[str, 
     coordinator = get_coordinator(hass)
     area_id = call.data[CONF_AREA_ID]
 
-    area_name, area = _find_area_by_area_id(coordinator, area_id)
-    if area_name is None or area is None:
-        known = sorted(
-            a.config.area_id
-            for a in coordinator.areas.values()
-            if isinstance(a.config.area_id, str)
-        )
-        raise ServiceValidationError(
-            f"No configured area found for area_id '{area_id}'. "
-            f"Known area_ids: {', '.join(known) if known else '(none)'}"
-        )
+    area_name, area = _area_or_error(coordinator, area_id)
 
     requested = {
         option: call.data[option]
@@ -905,9 +867,7 @@ async def _set_area_option(hass: HomeAssistant, call: ServiceCall) -> dict[str, 
         coordinator.config_entry.subentries.get(subentry_id) if subentry_id else None
     )
     if subentry is None:
-        raise ServiceValidationError(
-            f"Area '{area_name}' has no config subentry to update"
-        )
+        raise invalid("area_gone", area=area_name)
 
     # Stored area data is flat (the config flow flattens its form sections
     # before saving), so the requested changes merge straight over it.
@@ -917,9 +877,12 @@ async def _set_area_option(hass: HomeAssistant, call: ServiceCall) -> dict[str, 
     )
 
     if errors := validate_area_config(candidate):
-        raise ServiceValidationError(
-            f"Invalid configuration for area '{area_name}': "
-            + ", ".join(f"{field}={reason}" for field, reason in sorted(errors.items()))
+        raise invalid(
+            "invalid_options",
+            area=area_name,
+            errors=", ".join(
+                f"{field}: {why}" for field, why in sorted(errors.items())
+            ),
         )
 
     # Persist only the keys this call touched, plus the normalised half-life
@@ -943,11 +906,7 @@ async def _set_area_option(hass: HomeAssistant, call: ServiceCall) -> dict[str, 
 
 def _tag_area_id(hass: HomeAssistant, area_id: str) -> str:
     """The area id if it names an AOD area; otherwise a validation error."""
-    _, area = _find_area_by_area_id(get_coordinator(hass), area_id)
-    if area is None:
-        raise ServiceValidationError(
-            f"No configured area found for area_id '{area_id}'"
-        )
+    _ = _area_or_error(get_coordinator(hass), area_id)
     return area_id
 
 
@@ -958,27 +917,21 @@ async def _tag_area(hass: HomeAssistant, call: ServiceCall) -> dict[str, Any]:
     ``end_area_tag`` or the area's next tag.
     """
     area_id = _tag_area_id(hass, call.data[CONF_AREA_ID])
-    try:
-        tag = await tag_store(hass).async_save(
-            area_id,
-            start=call.data.get("start") or dt_util.utcnow(),
-            end=call.data.get("end"),
-            occupied=call.data["occupied"],
-            activities=call.data["activities"],
-            note=call.data["note"],
-        )
-    except TagError as err:
-        raise ServiceValidationError(str(err)) from err
+    tag = await tag_store(hass).async_save(
+        area_id,
+        start=call.data.get("start") or dt_util.utcnow(),
+        end=call.data.get("end"),
+        occupied=call.data["occupied"],
+        activities=call.data["activities"],
+        note=call.data["note"],
+    )
     return tag.as_dict()
 
 
 async def _end_area_tag(hass: HomeAssistant, call: ServiceCall) -> dict[str, Any]:
     """End the area's open tag, now or at ``at``."""
     area_id = _tag_area_id(hass, call.data[CONF_AREA_ID])
-    try:
-        tag = await tag_store(hass).async_end(area_id, call.data.get("at"))
-    except TagError as err:
-        raise ServiceValidationError(str(err)) from err
+    tag = await tag_store(hass).async_end(area_id, call.data.get("at"))
     return {"ended": tag.as_dict() if tag is not None else None}
 
 
@@ -1094,8 +1047,10 @@ async def async_setup_services(hass: HomeAssistant) -> None:
                 raise
             except Exception as err:
                 _LOGGER.exception("%s.%s failed", DOMAIN, call.service)
-                raise HomeAssistantError(
-                    f"{DOMAIN}.{call.service} failed: {str(err) or type(err).__name__}"
+                raise failed(
+                    "action_failed",
+                    action=f"{DOMAIN}.{call.service}",
+                    error=reason(err),
                 ) from err
 
         return _call

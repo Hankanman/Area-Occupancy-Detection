@@ -8,7 +8,6 @@ import math
 from typing import TYPE_CHECKING, Any, cast
 
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.device_registry import ChildDeviceInfo, DeviceInfo
 
 from .const import (
@@ -21,6 +20,7 @@ from .const import (
     MIN_PROBABILITY,
     ROUNDING_PRECISION,
 )
+from .errors import invalid
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -687,10 +687,7 @@ def get_coordinator(hass: HomeAssistant) -> AreaOccupancyCoordinator:
     """
     coordinator = loaded_coordinator(hass)
     if coordinator is None:
-        raise ServiceValidationError(
-            "Area Occupancy Detection isn't loaded. Check it under "
-            "Settings > Devices & services."
-        )
+        raise invalid("not_loaded")
     return coordinator
 
 

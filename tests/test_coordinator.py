@@ -248,7 +248,7 @@ class TestAreaOccupancyCoordinator:
             mock_get_entity.return_value = mock_entity_type
 
             with pytest.raises(
-                ConfigEntryNotReady, match="Failed to set up coordinator"
+                ConfigEntryNotReady, match="Setting up failed: Storage failed"
             ):
                 await coordinator.setup()
 
@@ -1651,7 +1651,7 @@ class TestAreaOccupancyCoordinator:
             test_coordinator.areas.clear()
 
         if should_raise:
-            with pytest.raises(HomeAssistantError, match="No areas configured"):
+            with pytest.raises(HomeAssistantError, match="No areas are configured"):
                 test_coordinator._validate_areas_configured()
         else:
             # Should not raise exception
