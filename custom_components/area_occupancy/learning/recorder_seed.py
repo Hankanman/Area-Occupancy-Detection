@@ -549,6 +549,6 @@ class RecorderSeed:
         return sensor_hours(area.occupied, binary_spans(), samples(), now)
 
     def _transitions(self, now: datetime) -> Counts:
-        adjacency = self._coordinator.adjacency_index()
+        adjacency = self._coordinator.transitions.adjacency_index()
         occupied = {name: self._area(name, now).occupied for name in sorted(adjacency)}
         return transition_counts(occupied, adjacency, now)

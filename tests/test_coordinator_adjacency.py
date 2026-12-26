@@ -46,8 +46,8 @@ def _seed_adjacency(
     config can't (see ``TestAdjacencyIndexFromConfig`` for that path).
     """
     index = {area: set(neighbours) for area, neighbours in adjacency.items()}
-    coordinator.adjacency_index = lambda: index  # type: ignore[method-assign]
-    coordinator.transition_shadow.seed(
+    coordinator.transitions.adjacency_index = lambda: index  # type: ignore[method-assign]
+    coordinator.transitions.shadow.seed(
         {
             f"{from_area}|{mid_area}": {hour: dict(tos) for hour in range(168)}
             for (from_area, mid_area), tos in counts.items()
@@ -66,7 +66,7 @@ class TestTrajectoryBookkeeping:
         area_name = coordinator.get_area_names()[0]
         _motion_on(coordinator, area_name)
         await coordinator.update()
-        assert coordinator._trajectory_tracker.snapshot() == []
+        assert coordinator.transitions.tracker.snapshot() == []
 
         coordinator.hass.states.async_set(FIXTURE_MOTION, "off")
         coordinator.get_area(area_name).entities.get_entity(
@@ -74,7 +74,7 @@ class TestTrajectoryBookkeeping:
         ).has_new_evidence()
         await coordinator.update()
 
-        assert [name for name, _ in coordinator._trajectory_tracker.snapshot()] == [
+        assert [name for name, _ in coordinator.transitions.tracker.snapshot()] == [
             area_name
         ]
 
@@ -93,7 +93,7 @@ class TestTrajectoryBookkeeping:
         result = await coordinator.update()
 
         assert result[area_name]["occupied"] is False
-        assert coordinator._trajectory_tracker.snapshot() == []
+        assert coordinator.transitions.tracker.snapshot() == []
 
     def test_trajectory_hour_of_week_uses_local_time(
         self, coordinator: AreaOccupancyCoordinator
@@ -103,7 +103,7 @@ class TestTrajectoryBookkeeping:
         local = to_local(now)
         expected = local.weekday() * 24 + local.hour
 
-        trajectory = coordinator.trajectory_for("anything", now=now)
+        trajectory = coordinator.transitions.trajectory_for("anything", now=now)
         assert trajectory.hour_of_week == expected
 
     def test_trajectory_excludes_target_area(
@@ -111,7 +111,7 @@ class TestTrajectoryBookkeeping:
     ) -> None:
         """Test that the target's own end events don't feed its trajectory."""
         now = dt_util.utcnow()
-        tracker = coordinator._trajectory_tracker
+        tracker = coordinator.transitions.tracker
         tracker.observe("bedroom", was_present=True, is_present=False, now=now)
         tracker.observe(
             "hallway",
@@ -120,7 +120,7 @@ class TestTrajectoryBookkeeping:
             now=now + timedelta(seconds=1),
         )
 
-        trajectory = coordinator.trajectory_for(
+        trajectory = coordinator.transitions.trajectory_for(
             "hallway", now=now + timedelta(seconds=2)
         )
         assert trajectory.prev_area == "bedroom"
@@ -151,14 +151,14 @@ class TestAdjacencySnapshot:
             {area_name: {"hallway"}, "hallway": {area_name, "kitchen"}},
             {("kitchen", "hallway"): {area_name: 6.0, "bedroom": 4.0}},
         )
-        await coordinator.async_load_adjacency_snapshot()
+        await coordinator.transitions.async_load_snapshot()
         # A learned global prior makes probability() consult the time-prior
         # cache; publish it, as the restore does at setup.
         area.prior.set_global_prior(0.3)
         area.prior.publish_time_priors({})
 
         now = dt_util.utcnow()
-        tracker = coordinator._trajectory_tracker
+        tracker = coordinator.transitions.tracker
         tracker.observe(
             "kitchen",
             was_present=True,
@@ -182,11 +182,13 @@ class TestAdjacencySnapshot:
             await coordinator.update()
 
         # The 2-hop chain still resolves from the in-memory snapshot.
-        lookup = coordinator._adjacency_snapshot.lookup(
+        lookup = coordinator.transitions.snapshot.lookup(
             from_area="kitchen",
             mid_area="hallway",
             to_area=area_name,
-            hour_of_week=coordinator.trajectory_for(area_name, now=now).hour_of_week,
+            hour_of_week=coordinator.transitions.trajectory_for(
+                area_name, now=now
+            ).hour_of_week,
         )
         assert lookup.level == LEVEL_2HOP_HOUR_OF_WEEK
 
@@ -200,8 +202,8 @@ class TestAdjacencySnapshot:
             {area_name: {"hallway"}, "hallway": {area_name}},
             {("hallway", ""): {area_name: 9.0, "kitchen": 1.0}},
         )
-        await coordinator.async_load_adjacency_snapshot()
-        snapshot = coordinator._adjacency_snapshot
+        await coordinator.transitions.async_load_snapshot()
+        snapshot = coordinator.transitions.snapshot
         assert snapshot.adjacency_index == {
             area_name: {"hallway"},
             "hallway": {area_name},
@@ -227,9 +229,9 @@ class TestAdjacencyIndexFromConfig:
         coordinator.get_area(name).config.adjacent_areas = ["hallway_id", "attic"]
         hallway.config.adjacent_areas = [name]
 
-        await coordinator.async_load_adjacency_snapshot()
+        await coordinator.transitions.async_load_snapshot()
 
-        assert coordinator._adjacency_snapshot.adjacency_index == {
+        assert coordinator.transitions.snapshot.adjacency_index == {
             name: {"Hallway"},
             "Hallway": {name},
         }
@@ -278,7 +280,7 @@ class TestHouse:
             area.prior._cached_time_priors = {}
             coordinator.hass.states.async_set(self._motion(name), "off")
         _seed_adjacency(coordinator, self.ADJACENCY, self.COUNTS)
-        await coordinator.async_load_adjacency_snapshot()
+        await coordinator.transitions.async_load_snapshot()
         return coordinator
 
     async def _run(

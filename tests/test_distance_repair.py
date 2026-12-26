@@ -288,7 +288,7 @@ async def test_the_hourly_analysis_checks_and_the_health_tab_is_told(
     assert health(hass, coordinator)["distances"] is None
     with (
         patch.object(coordinator, "async_refresh", AsyncMock()),
-        patch.object(coordinator, "async_seed_transitions", AsyncMock()),
+        patch.object(coordinator.transitions, "async_seed", AsyncMock()),
     ):
         await run_full_analysis(coordinator)
     assert "10/10 steps succeeded" in caplog.text
@@ -315,7 +315,7 @@ async def test_a_check_that_fails_does_not_run_the_analysis_again(
 ) -> None:
     with (
         patch.object(coordinator, "async_refresh", AsyncMock()),
-        patch.object(coordinator, "async_seed_transitions", AsyncMock()),
+        patch.object(coordinator.transitions, "async_seed", AsyncMock()),
         patch.object(distance_repair, "bermuda_setup", side_effect=ValueError),
     ):
         # A failed step would raise.

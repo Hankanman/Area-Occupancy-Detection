@@ -125,7 +125,7 @@ async def run_full_analysis(
         await coordinator.async_apply_sensor_statistics()
 
     async def _seed_transitions() -> None:
-        await coordinator.async_seed_transitions()
+        await coordinator.transitions.async_seed()
 
     async def _learn_activities() -> None:
         # Lazy: recorder history is only needed here.
@@ -151,7 +151,7 @@ async def run_full_analysis(
         # The refresh path reads adjacency data from memory. Rebuild it
         # first so it has the transitions seeded or learned since.
         try:
-            await coordinator.async_load_adjacency_snapshot()
+            await coordinator.transitions.async_load_snapshot()
         finally:
             await coordinator.async_refresh()
 
@@ -420,7 +420,7 @@ async def _run_shadow_metrics(coordinator: AreaOccupancyCoordinator) -> None:
             metrics.truth_transitions,
         )
 
-    await coordinator.async_save_transition_shadow()
+    await coordinator.transitions.async_save()
     await coordinator.accuracy.async_save()
     await coordinator.async_save_away_priors()
     await coordinator.async_save_ground_truth()

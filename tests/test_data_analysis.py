@@ -426,8 +426,8 @@ class TestOrchestrationFunctions:
         with (
             patch.object(coordinator.hass, "async_add_executor_job", new=AsyncMock()),
             patch.object(
-                coordinator,
-                "async_load_adjacency_snapshot",
+                coordinator.transitions,
+                "async_load_snapshot",
                 new=AsyncMock(side_effect=lambda: calls.append("load_snapshot")),
             ),
             patch.object(
@@ -449,8 +449,8 @@ class TestOrchestrationFunctions:
         with (
             patch.object(coordinator.hass, "async_add_executor_job", new=AsyncMock()),
             patch.object(
-                coordinator,
-                "async_load_adjacency_snapshot",
+                coordinator.transitions,
+                "async_load_snapshot",
                 new=AsyncMock(side_effect=RuntimeError("reload failed")),
             ),
             patch.object(coordinator, "async_refresh", new=AsyncMock()) as mock_refresh,

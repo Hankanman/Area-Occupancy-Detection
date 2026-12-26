@@ -609,7 +609,7 @@ class TestAreaOccupancyCoordinator:
                 coordinator, "async_apply_sensor_statistics", new=AsyncMock()
             ) as mock_likelihoods,
             patch.object(
-                coordinator, "async_seed_transitions", new=AsyncMock()
+                coordinator.transitions, "async_seed", new=AsyncMock()
             ) as mock_transitions,
             patch.object(coordinator, "async_refresh", new=AsyncMock()),
             patch.object(
@@ -819,7 +819,6 @@ class TestAreaOccupancyCoordinator:
         hass = coordinator.hass
         save_names = [
             "async_save_learned_state",
-            "async_save_transition_shadow",
             "async_save_ground_truth",
             "async_save_room_trackers",
             "async_save_door_holds",
@@ -828,6 +827,7 @@ class TestAreaOccupancyCoordinator:
         mocks = {name: AsyncMock() for name in save_names}
         save_fusion = AsyncMock()
         save_accuracy = AsyncMock()
+        save_transitions = AsyncMock()
         coordinator._stop_listener_remove = hass.bus.async_listen_once(
             EVENT_HOMEASSISTANT_STOP, coordinator._on_homeassistant_stop
         )
@@ -838,6 +838,7 @@ class TestAreaOccupancyCoordinator:
             patch.multiple(coordinator, **mocks),
             patch.object(coordinator.fusion, "async_save", save_fusion),
             patch.object(coordinator.accuracy, "async_save", save_accuracy),
+            patch.object(coordinator.transitions, "async_save", save_transitions),
         ):
             hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
             await hass.async_block_till_done()
@@ -847,14 +848,15 @@ class TestAreaOccupancyCoordinator:
             assert mock.await_count == 1, name
         assert save_fusion.await_count == 1
         assert save_accuracy.await_count == 1
+        assert save_transitions.await_count == 1
 
     async def test_one_failed_store_save_does_not_stop_the_rest(
         self, coordinator: AreaOccupancyCoordinator
     ) -> None:
         with (
             patch.object(
-                coordinator,
-                "async_save_transition_shadow",
+                coordinator.transitions,
+                "async_save",
                 new=AsyncMock(side_effect=OSError("disk full")),
             ),
             patch.object(
@@ -1345,8 +1347,8 @@ class TestAreaOccupancyCoordinator:
                 new=AsyncMock(side_effect=lambda: calls.append("restore")),
             ),
             patch.object(
-                coordinator,
-                "async_load_adjacency_snapshot",
+                coordinator.transitions,
+                "async_load_snapshot",
                 new=AsyncMock(side_effect=lambda: calls.append("load_snapshot")),
             ),
             patch.object(coordinator, "track_entity_state_changes", new=AsyncMock()),

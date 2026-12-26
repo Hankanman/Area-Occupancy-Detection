@@ -260,7 +260,7 @@ async def test_removed_things_are_deleted_after_a_week(
         {**Series("area_occupancy_x:a", "x").metadata, "source": "area_occupancy_x"},
         [{"start": utc(2026, 11, 1, 10), "state": 1.0, "sum": 1.0}],
     )
-    coordinator.transition_shadow.state.counts = {
+    coordinator.transitions.shadow.state.counts = {
         "Hall|": {1: {f"\0{house['loft']}": 2.0, "Hall": 1.0}},
         f"\0{house['loft']}|": {1: {"Hall": 2.0}},
     }
@@ -289,7 +289,7 @@ async def test_removed_things_are_deleted_after_a_week(
 
     await _analyse(coordinator)
     assert await _ids(hass) == everything - orphans
-    assert coordinator.transition_shadow.state.counts == {"Hall|": {1: {"Hall": 1.0}}}
+    assert coordinator.transitions.shadow.state.counts == {"Hall|": {1: {"Hall": 1.0}}}
     # Tags are the user's own: kept, removed area or not.
     assert len(hass_storage[TAGS_STORE_KEY]["data"]["areas"]) == 2
 
@@ -643,7 +643,7 @@ async def test_a_sweep_overtaken_by_an_unload_does_nothing(
 
 def test_nothing_is_seeded_without_areas(hass: HomeAssistant) -> None:
     coordinator = AreaOccupancyCoordinator(hass, _entry(hass, []))
-    coordinator.transition_shadow.state.seeded = True
+    coordinator.transitions.shadow.state.seeded = True
 
     assert not coordinator.statistics_seeded()
 
@@ -789,7 +789,7 @@ async def test_learning_follows_renames_from_name_keyed_files(
     a, b = now_called
     assert _read(coordinator, a) == _expected(1)
     assert _read(coordinator, b) == _expected(2)
-    assert coordinator.transition_shadow.state.counts == {
+    assert coordinator.transitions.shadow.state.counts == {
         f"{a}|": {5: {b: 3.0}},
         f"{b}|{a}": {5: {b: 1.0}},
     }
@@ -802,7 +802,7 @@ async def test_learning_follows_renames_from_name_keyed_files(
     coordinator = await _start(hass, entry)
     assert _read(coordinator, "Library") == _expected(1)
     assert _read(coordinator, b) == _expected(2)
-    assert coordinator.transition_shadow.state.counts["Library|"] == {5: {b: 3.0}}
+    assert coordinator.transitions.shadow.state.counts["Library|"] == {5: {b: 3.0}}
     await coordinator.async_shutdown()
 
 
@@ -842,12 +842,12 @@ async def test_a_removed_areas_id_and_an_areas_name_stay_apart(
         "office|": {5: {"\0office": 3.0, "office": 1.0}},
         "\0office|": {5: {"office": 2.0}},
     }
-    assert coordinator.transition_shadow.state.counts == expected
+    assert coordinator.transitions.shadow.state.counts == expected
     await coordinator.async_shutdown()
     coordinator = await _start(hass, entry)
-    assert coordinator.transition_shadow.state.counts == expected
-    coordinator.transition_shadow.forget_area("\0office")
-    assert coordinator.transition_shadow.state.counts == {
+    assert coordinator.transitions.shadow.state.counts == expected
+    coordinator.transitions.shadow.forget_area("\0office")
+    assert coordinator.transitions.shadow.state.counts == {
         "office|": {5: {"office": 1.0}}
     }
     await coordinator.async_shutdown()
@@ -886,7 +886,7 @@ async def test_transitions_survive_going_back_to_2026_12(
 
     for _ in range(2):
         coordinator = await _start(hass, entry)
-        assert coordinator.transition_shadow.state.counts == expected
+        assert coordinator.transitions.shadow.state.counts == expected
         await coordinator.async_shutdown()
 
 
@@ -906,14 +906,14 @@ async def test_a_transition_name_no_area_has_waits_for_the_sweep(
     await coordinator.async_shutdown()
     coordinator = await _start(hass, entry)
 
-    assert coordinator.transition_shadow.state.counts == {
+    assert coordinator.transitions.shadow.state.counts == {
         "Den|": {5: {"\0?Cellar": 3.0}}
     }
     saved = hass_storage[f"{DOMAIN}.transition_shadow.{entry.entry_id}"]["data"]
     assert saved["counts"][f"{den}|"] == {"5": {"\0?Cellar": 3.0}}
     # A name that was never marked is not written under the keyed-by-id marker.
-    coordinator.transition_shadow.state.counts["Den|"][5]["Stray"] = 1.0
-    await coordinator.async_save_transition_shadow()
+    coordinator.transitions.shadow.state.counts["Den|"][5]["Stray"] = 1.0
+    await coordinator.transitions.async_save()
     saved = hass_storage[f"{DOMAIN}.transition_shadow.{entry.entry_id}"]["data"]
     assert saved["counts"][f"{den}|"] == {"5": {"\0?Cellar": 3.0}}
     await coordinator.async_shutdown()

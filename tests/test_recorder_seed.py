@@ -760,7 +760,7 @@ async def test_a_failed_read_is_logged_and_tried_again(
 
     await house.async_prepare_prior_statistics()
     await house.async_apply_sensor_statistics()
-    await house.async_seed_transitions()
+    await house.transitions.async_seed()
     assert house.statistics_seeded()
     series = house.prior_statistics.series("Lounge")
     assert series is not None
