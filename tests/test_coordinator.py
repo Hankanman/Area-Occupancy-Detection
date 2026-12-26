@@ -821,7 +821,6 @@ class TestAreaOccupancyCoordinator:
         hass = coordinator.hass
         save_names = [
             "async_save_learned_state",
-            "async_save_room_trackers",
         ]
         mocks = {name: AsyncMock() for name in save_names}
         save_fusion = AsyncMock()
@@ -829,6 +828,7 @@ class TestAreaOccupancyCoordinator:
         save_transitions = AsyncMock()
         save_ground_truth = AsyncMock()
         save_door_holds = AsyncMock()
+        save_room_trackers = AsyncMock()
         save_household = {
             "async_save_away_priors": AsyncMock(),
             "async_save_context": AsyncMock(),
@@ -846,6 +846,7 @@ class TestAreaOccupancyCoordinator:
             patch.object(coordinator.transitions, "async_save", save_transitions),
             patch.object(coordinator.ground_truth, "async_save", save_ground_truth),
             patch.object(coordinator.door_holds, "async_save", save_door_holds),
+            patch.object(coordinator.room_trackers, "async_save", save_room_trackers),
             patch.multiple(coordinator.household, **save_household),
         ):
             hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
@@ -859,6 +860,7 @@ class TestAreaOccupancyCoordinator:
         assert save_transitions.await_count == 1
         assert save_ground_truth.await_count == 1
         assert save_door_holds.await_count == 1
+        assert save_room_trackers.await_count == 1
         for name, mock in save_household.items():
             assert mock.await_count == 1, name
 

@@ -151,7 +151,7 @@ async def _learn(entry: MockConfigEntry, ids: list[str]) -> None:
         c.door_holds.holds[name] = DoorHold(
             DoorHoldState(held_from=held, held_since=held, doors_open=False)
         )
-        c._room_trackers[name].state.stuck_days = marker
+        c.room_trackers.trackers[name].state.stuck_days = marker
         c.household.context._counts[name] = ContextCounts(
             cells={CELL: [1000.0 * marker, 5000.0 * marker]}
         )
@@ -163,7 +163,7 @@ async def _learn(entry: MockConfigEntry, ids: list[str]) -> None:
     c.transitions.shadow.state.seeded = True
     c.sensor_health_repairs._ignored_issue_ids = {"kept"}
     c.sensor_health_repairs._save_ignores()
-    c._room_tracker_saved = None
+    c.room_trackers.saved_at = None
     await c.async_save_stores()
 
 
@@ -182,7 +182,7 @@ def _check(
             marker
         ]
         assert c.door_holds.hold_for(name).state.held_since is not None
-        assert c.room_tracker_for(name).state.stuck_days == marker
+        assert c.room_trackers.tracker_for(name).state.stuck_days == marker
         assert c.household.context._counts[name].cells[CELL] == pytest.approx(
             [1000.0 * marker, 5000.0 * marker], abs=60
         )

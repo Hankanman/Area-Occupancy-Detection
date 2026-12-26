@@ -693,7 +693,7 @@ def _read(coordinator: AreaOccupancyCoordinator, name: str) -> tuple[Any, ...]:
         coordinator.household.away_prior_for(name).state.away_seconds,
         coordinator.ground_truth.labelers[name].state.durations["binary_sensor.a"][0],
         coordinator.door_holds.hold_for(name).state.doors_open,
-        coordinator.room_tracker_for(name).state.reason,
+        coordinator.room_trackers.tracker_for(name).state.reason,
     )
 
 

@@ -451,7 +451,7 @@ async def async_purge_area_data(
     # Its house-wide context counts (#690) are learned history too.
     coordinator.household.context.forget_area(area_name)
     # Its room tracker's history and fitted values too (#743).
-    coordinator.forget_room_tracker(area_name)
+    coordinator.room_trackers.forget(area_name)
     # The live sensors forget too, or the next save would write their
     # learned likelihoods straight back into the learned state.
     area.entities.forget_learned()

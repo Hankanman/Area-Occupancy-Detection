@@ -706,20 +706,20 @@ class TestPurgeAreaHistory:
         target = coordinator.get_area_names()[0]
         area = coordinator.get_area(target)
         other = RoomTracker()
-        coordinator._room_trackers.update(  # noqa: SLF001
+        coordinator.room_trackers.trackers.update(
             {target: RoomTracker(), "Other": other}
         )
-        coordinator._occupied_latch.update({target: True, "Other": True})  # noqa: SLF001
+        coordinator.room_trackers.latch.update({target: True, "Other": True})
         coordinator.async_request_refresh = AsyncMock()
 
         await _purge_area_history(
             hass, _create_service_call(area_id=area.config.area_id)
         )
 
-        assert coordinator.room_tracker_for(target) is None
-        assert not coordinator.occupied_latch(target)
-        assert coordinator.room_tracker_for("Other") is other
-        assert coordinator.occupied_latch("Other")
+        assert coordinator.room_trackers.tracker_for(target) is None
+        assert not coordinator.room_trackers.occupied_latch(target)
+        assert coordinator.room_trackers.tracker_for("Other") is other
+        assert coordinator.room_trackers.occupied_latch("Other")
 
     def test_find_area_by_area_id_returns_match(
         self,

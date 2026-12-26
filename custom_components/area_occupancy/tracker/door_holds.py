@@ -109,7 +109,7 @@ class DoorHolds:
             and entity.entity_id not in door_motion
         ]
         decay = area.config.decay
-        media = self._coordinator.media_readings(area_name, area, now)
+        media = self._coordinator.room_trackers.media_readings(area_name, area, now)
         active_motion = [
             entity.entity_id
             for entity in sensors
