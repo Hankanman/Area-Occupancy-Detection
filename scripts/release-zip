@@ -6,7 +6,11 @@
 
 set -e
 
-OUT=$(realpath -m "${1:-area_occupancy.zip}")
+OUT=${1:-area_occupancy.zip}
+case $OUT in
+  /*) ;;
+  *) OUT=$PWD/$OUT ;;
+esac
 cd "$(dirname "$0")/.."
 
 # Exactly what package-lock.json names, running none of its install scripts.

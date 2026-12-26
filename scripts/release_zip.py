@@ -8,7 +8,8 @@ module's own name, so the integration serves either without knowing which.
 
 ``scripts/release-zip`` installs esbuild, runs this and checks the result. The
 same source always gives the same files, so anyone can check a published zip
-against its tag by building it again.
+against its tag: build it again and compare the files inside. The zips
+themselves can differ, as machines compress differently.
 """
 
 # ruff: noqa: T201
@@ -26,6 +27,8 @@ COMPONENT = ROOT / "custom_components" / "area_occupancy"
 ESBUILD = ROOT / "node_modules" / ".bin" / "esbuild"
 PANEL = Path("frontend/panel")
 ENTRY = PANEL / "area-occupancy-panel.js"
+# For whoever works on the page.
+NOT_SHIPPED = ("STYLE_GUIDE.md", "demo.html")
 # Loaded by themselves, on every page of Home Assistant.
 SINGLES = (
     Path("frontend/area-occupancy-icons.js"),
@@ -57,15 +60,25 @@ def bundle(source: Path, target: Path) -> None:
 
 
 def stage(folder: Path) -> None:
-    """Fill ``folder`` with the integration as a release has it."""
-    shutil.copytree(
-        COMPONENT,
-        folder,
-        ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
-        dirs_exist_ok=True,
-    )
-    # The modules, their style guide and the demo page.
-    shutil.rmtree(folder / PANEL)
+    """Fill ``folder`` with the integration as a release has it.
+
+    Only what git tracks, so nothing left lying in a checkout gets in.
+    """
+    listed = subprocess.run(
+        ["git", "ls-files", "-z", "."],
+        check=True,
+        cwd=COMPONENT,
+        capture_output=True,
+        text=True,
+    ).stdout
+    for path in map(Path, filter(None, listed.split("\0"))):
+        if path.is_relative_to(PANEL):
+            if path.suffix != ".js" and path.name not in NOT_SHIPPED:
+                raise SystemExit(f"{path} wouldn't be in the release: bundle it")
+            continue
+        (folder / path).parent.mkdir(parents=True, exist_ok=True)
+        _ = shutil.copyfile(COMPONENT / path, folder / path)
+    (folder / PANEL).mkdir(parents=True)
     for path in (ENTRY, *SINGLES):
         bundle(COMPONENT / path, folder / path)
 

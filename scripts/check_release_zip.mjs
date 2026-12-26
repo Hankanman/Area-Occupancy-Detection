@@ -59,6 +59,7 @@ const ask = (file) => {
 for (const script of SCRIPTS) {
   const text = readFileSync(resolve(built, script), "utf8");
   assert.doesNotMatch(text, /(?:^|[;}])import\s*["'{*]|\bimport\(/, `${script} still imports another file`);
+  assert.doesNotMatch(text, /import\.meta/, `${script} looks for a file beside it, which a release doesn't have`);
   const [now, then] = [ask(resolve(built, script)), ask(resolve(source, script))];
   assert.deepEqual(now, then, `${script} offers something else than its source`);
   assert.ok(Object.keys(now.elements).length + now.icons.length, `${script} offers nothing`);
