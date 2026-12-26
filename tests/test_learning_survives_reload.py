@@ -142,7 +142,9 @@ async def _learn(entry: MockConfigEntry, ids: list[str]) -> None:
         c.areas[name].prior.set_global_prior(marker / 10)
         c.accuracy._days[name] = {"2026-12-01": AccuracyTally(samples=marker)}
         c.fusion._learners[name] = FusionLearner(FusionState(samples=marker))
-        c._away_priors[name] = AwayPrior(AwayPriorState(away_seconds=float(marker)))
+        c.household._away_priors[name] = AwayPrior(
+            AwayPriorState(away_seconds=float(marker))
+        )
         c._labelers[name] = LiveLabeler(
             LabelerState(durations={"binary_sensor.a": [float(marker)]})
         )
@@ -150,7 +152,7 @@ async def _learn(entry: MockConfigEntry, ids: list[str]) -> None:
             DoorHoldState(held_from=held, held_since=held, doors_open=False)
         )
         c._room_trackers[name].state.stuck_days = marker
-        c.house_context._counts[name] = ContextCounts(
+        c.household.context._counts[name] = ContextCounts(
             cells={CELL: [1000.0 * marker, 5000.0 * marker]}
         )
         c.prior_statistics._series[name] = AreaSeries(seeded=True)
@@ -175,11 +177,11 @@ def _check(
         assert c.areas[name].prior.global_prior == pytest.approx(marker / 10)
         assert c.accuracy.days_for(name)["2026-12-01"].samples == marker
         assert c.fusion.learner_for(name).state.samples == marker
-        assert c.away_prior_for(name).state.away_seconds == marker
+        assert c.household.away_prior_for(name).state.away_seconds == marker
         assert c._labelers[name].state.durations["binary_sensor.a"] == [marker]
         assert c.door_hold_for(name).state.held_since is not None
         assert c.room_tracker_for(name).state.stuck_days == marker
-        assert c.house_context._counts[name].cells[CELL] == pytest.approx(
+        assert c.household.context._counts[name].cells[CELL] == pytest.approx(
             [1000.0 * marker, 5000.0 * marker], abs=60
         )
         assert c.prior_statistics.series(name).seeded
@@ -272,7 +274,7 @@ async def test_a_setup_that_fails_part_way_writes_no_store(
     coordinator = AreaOccupancyCoordinator(hass, entry)
     target, attribute = {
         "async_validate_areas": (coordinator, "_validate_areas_configured"),
-        "house_context": (coordinator.house_context, "async_load"),
+        "house_context": (coordinator.household.context, "async_load"),
         "_async_restore_learned_state": (coordinator, fails_at),
         "zone_statistics": (coordinator.zone_statistics, "async_load"),
     }[fails_at]

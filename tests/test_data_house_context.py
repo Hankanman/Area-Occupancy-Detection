@@ -304,7 +304,7 @@ class TestCoordinator:
             },
             last_cell="home|1|0",
         )
-        coordinator.house_context._counts[area_name] = counts  # noqa: SLF001
+        coordinator.household.context._counts[area_name] = counts  # noqa: SLF001
 
     async def test_the_prior_in_force_carries_the_shift(
         self, coordinator: AreaOccupancyCoordinator
@@ -316,7 +316,7 @@ class TestCoordinator:
         assert area.area_prior() == home_prior  # nothing counted yet
 
         self._learned(coordinator, area_name)
-        offset = coordinator.house_context.factor_for(area_name)
+        offset = coordinator.household.context.factor_for(area_name)
         assert offset > 0
         assert area.area_prior() == pytest.approx(
             1 / (1 + math.exp(-(logit(home_prior) + offset)))
@@ -333,14 +333,14 @@ class TestCoordinator:
         threshold = area.config.threshold
         assert home_prior < threshold
         # A night context: occupied nearly all of 3 days, the rest 10%.
-        coordinator.house_context._counts[area_name] = ContextCounts(  # noqa: SLF001
+        coordinator.household.context._counts[area_name] = ContextCounts(  # noqa: SLF001
             cells={
                 "home|3|3": [72 * HOUR, 72 * HOUR],
                 "home|0|3": [7.2 * HOUR, 72 * HOUR],
             },
             last_cell="home|3|3",
         )
-        assert coordinator.house_context.factor_for(area_name) > 0
+        assert coordinator.household.context.factor_for(area_name) > 0
         assert area.area_prior() == pytest.approx(threshold - 0.01)
 
     async def test_away_mode_takes_over_while_away(
@@ -357,7 +357,7 @@ class TestCoordinator:
             new_callable=PropertyMock,
             return_value="input_boolean.away",
         ):
-            assert coordinator.household_away() is True
+            assert coordinator.household.away() is True
             assert area.area_prior() == pytest.approx(0.01)
 
     async def test_the_timer_publishes_when_a_context_shift_changes(
@@ -367,7 +367,7 @@ class TestCoordinator:
         area_name = coordinator.get_area_names()[0]
         for area in coordinator.areas.values():
             area.config.decay.enabled = False
-        coordinator._published_shifts = {}  # noqa: SLF001
+        coordinator.household._published_shifts = {}  # noqa: SLF001
         timer = "custom_components.area_occupancy.coordinator.async_track_point_in_time"
         with (
             patch.object(coordinator, "async_refresh") as refresh,
@@ -378,7 +378,7 @@ class TestCoordinator:
             refresh.assert_not_awaited()
 
             self._learned(coordinator, area_name)
-            with patch.object(coordinator.house_context, "observe"):
+            with patch.object(coordinator.household.context, "observe"):
                 await coordinator._handle_decay_timer(dt_util.utcnow())  # noqa: SLF001
             refresh.assert_awaited_once()
 
@@ -394,7 +394,7 @@ class TestCoordinator:
         area_name = coordinator.get_area_names()[0]
         for area in coordinator.areas.values():
             area.config.decay.enabled = False
-        context = coordinator.house_context
+        context = coordinator.household.context
         context._counts[area_name] = ContextCounts(  # noqa: SLF001
             cells={
                 "home|0|0": [20 * HOUR, 24 * HOUR],
@@ -416,14 +416,14 @@ class TestCoordinator:
         ):
             coordinator._latest_labels = {area_name: False}  # noqa: SLF001
             await coordinator._handle_decay_timer(clock["now"])  # noqa: SLF001
-            coordinator._published_shifts = coordinator._context_shifts()  # noqa: SLF001
+            coordinator.household.mark_published(clock["now"])
             refresh.reset_mock()
 
             clock["now"] = start + timedelta(seconds=70)  # under 1 min -> 1-3 min
             await coordinator._handle_decay_timer(clock["now"])  # noqa: SLF001
             refresh.assert_awaited_once()
 
-            coordinator._published_shifts = coordinator._context_shifts()  # noqa: SLF001
+            coordinator.household.mark_published(clock["now"])
             refresh.reset_mock()
             clock["now"] = start + timedelta(seconds=80)
             await coordinator._handle_decay_timer(clock["now"])  # noqa: SLF001
@@ -438,7 +438,7 @@ class TestCoordinator:
         before = area.probability()
         coordinator.hass.states.async_set("person.a", "home")
         await coordinator.update()
-        assert coordinator.house_context.counts_for(area_name) is not None
-        assert coordinator.house_context.last_context["home"] == "home"
+        assert coordinator.household.context.counts_for(area_name) is not None
+        assert coordinator.household.context.last_context["home"] == "home"
         # Under a day of counted context: the probability is untouched.
         assert area.probability() == before

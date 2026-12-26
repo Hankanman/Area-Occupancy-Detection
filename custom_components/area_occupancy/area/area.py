@@ -454,7 +454,7 @@ class Area:
         lasts hours, and an occupied room clears so low that it held an empty
         bedroom for most of them.
         """
-        if self.coordinator.household_away():
+        if self.coordinator.household.away():
             return False
         if self.people_say_asleep is not None and self.people_say_asleep():
             return True
@@ -512,7 +512,7 @@ class Area:
         Returns:
             Prior probability (0.0-1.0)
         """
-        return self.coordinator.prior_in_force(
+        return self.coordinator.household.prior_in_force(
             self.area_name, self.prior.value, self.config.threshold
         )
 

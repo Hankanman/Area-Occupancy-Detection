@@ -449,7 +449,7 @@ async def async_purge_area_data(
     coordinator.sensor_statistics.remove(area_name, area.statistics_key, entity_ids)
     coordinator.transitions.shadow.forget_area(area_name)
     # Its house-wide context counts (#690) are learned history too.
-    coordinator.house_context.forget_area(area_name)
+    coordinator.household.context.forget_area(area_name)
     # Its room tracker's history and fitted values too (#743).
     coordinator.forget_room_tracker(area_name)
     # The live sensors forget too, or the next save would write their
@@ -664,7 +664,7 @@ async def _export_training_data(
             rows.get(area.occupancy_entity_id or "", []),
             _on_off,
         )
-        counts = coordinator.house_context.counts_for(name)
+        counts = coordinator.household.context.counts_for(name)
         raw_areas.append(
             RawArea(
                 purpose=str(area.config.purpose),

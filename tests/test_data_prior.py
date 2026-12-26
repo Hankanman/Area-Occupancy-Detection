@@ -1054,7 +1054,7 @@ class TestAwayPriorIsLive:
         assert area.area_prior() == prior_home
 
         with self._away(coordinator, "on"):
-            assert coordinator.household_away() is True
+            assert coordinator.household.away() is True
             assert area.prior.value == prior_home
             # No away time learned yet: exactly the fixed away prior.
             assert area.area_prior() == AWAY_PRIOR
@@ -1085,5 +1085,5 @@ class TestAwayPriorIsLive:
     ) -> None:
         for state in ("off", "unavailable", "unknown"):
             with self._away(coordinator, state):
-                assert coordinator.household_away() is False
-        assert coordinator.household_away() is False
+                assert coordinator.household.away() is False
+        assert coordinator.household.away() is False

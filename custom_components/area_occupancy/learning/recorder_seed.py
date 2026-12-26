@@ -501,7 +501,7 @@ class RecorderSeed:
     def _prior(self, area_name: str, now: datetime) -> PriorSeed:
         area = self._area(area_name, now)
         start = hour_start(now - timedelta(days=DEFAULT_LOOKBACK_DAYS))
-        away = self._coordinator.away_spans
+        away = self._coordinator.household.away_spans
         return prior_hours(area.occupied, area.observed, away, start, now)
 
     def _zone(self, area_names: Sequence[str], now: datetime) -> PriorSeed:
@@ -509,7 +509,7 @@ class RecorderSeed:
         return zone_hours(
             [area.occupied for area in areas],
             [area.observed for area in areas],
-            self._coordinator.away_spans,
+            self._coordinator.household.away_spans,
             hour_start(now - timedelta(days=DEFAULT_LOOKBACK_DAYS)),
             now,
         )

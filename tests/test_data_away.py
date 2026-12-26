@@ -189,16 +189,16 @@ class TestCoordinator:
         hass = coordinator.hass
         hass.states.async_set("person.a", "not_home")
         hass.states.async_set("person.b", "Work")
-        assert coordinator.household_away() is True
+        assert coordinator.household.away() is True
         hass.states.async_set("person.b", "home")
-        assert coordinator.household_away() is False
+        assert coordinator.household.away() is False
 
     async def test_an_off_away_entity_leaves_it_to_the_phones(
         self, coordinator: AreaOccupancyCoordinator
     ) -> None:
         coordinator.hass.states.async_set("person.a", "not_home")
         with self._away_entity(coordinator, STATE_OFF):
-            assert coordinator.household_away() is True
+            assert coordinator.household.away() is True
 
     async def test_empty_house_reads_lower_and_motion_still_wins(
         self, coordinator_with_sensors: AreaOccupancyCoordinator
@@ -226,15 +226,15 @@ class TestCoordinator:
             )
             await hass.async_block_till_done()
             await coordinator.update()
-            assert coordinator.household_away() is True
+            assert coordinator.household.away() is True
             assert area.probability() >= area.threshold()
 
             # Motion in a second room within five minutes: people are moving
             # about, and the house stops reading away.
-            coordinator._household.saw_motion(  # noqa: SLF001
+            coordinator.household._override.saw_motion(  # noqa: SLF001
                 "Another Room", dt_util.utcnow()
             )
-            assert coordinator.household_away() is False
+            assert coordinator.household.away() is False
 
     async def test_motion_in_two_configured_areas_ends_away(
         self, coordinator: AreaOccupancyCoordinator
@@ -265,14 +265,14 @@ class TestCoordinator:
         with self._away_entity(coordinator, STATE_ON):
             motion(first)
             await coordinator.update()
-            assert coordinator.household_away() is True  # one room: a pet?
+            assert coordinator.household.away() is True  # one room: a pet?
 
             motion(second)
             await coordinator.update()
             now = dt_util.utcnow()
-            assert coordinator.household_away(now) is False
-            assert coordinator.household_away(now + timedelta(minutes=29)) is False
-            assert coordinator.household_away(now + timedelta(minutes=31)) is True
+            assert coordinator.household.away(now) is False
+            assert coordinator.household.away(now + timedelta(minutes=29)) is False
+            assert coordinator.household.away(now + timedelta(minutes=31)) is True
 
     async def test_the_timer_publishes_when_the_house_turns_away(
         self, coordinator: AreaOccupancyCoordinator
@@ -280,7 +280,7 @@ class TestCoordinator:
         """Decay off everywhere: the away flip alone triggers a refresh."""
         for area in coordinator.areas.values():
             area.config.decay.enabled = False
-        coordinator._published_away = False  # noqa: SLF001
+        coordinator.household._published_away = False  # noqa: SLF001
         with (
             self._away_entity(coordinator, STATE_ON),
             patch.object(coordinator, "async_refresh") as refresh,
@@ -293,7 +293,7 @@ class TestCoordinator:
             refresh.assert_awaited_once()
 
             refresh.reset_mock()
-            coordinator._published_away = True  # noqa: SLF001
+            coordinator.household._published_away = True  # noqa: SLF001
             await coordinator._handle_decay_timer(dt_util.utcnow())  # noqa: SLF001
             refresh.assert_not_awaited()
 
@@ -308,11 +308,11 @@ class TestCoordinator:
             patch.object(coordinator.prior_statistics, "observe") as observe,
         ):
             await coordinator.update()
-            assert coordinator.household_away() is True
+            assert coordinator.household.away() is True
             assert observe.call_args.kwargs["observed"] is True
             with self._away_entity(coordinator, STATE_ON):
                 await coordinator.update()
             assert observe.call_args.kwargs["observed"] is False
-        learner = coordinator.away_prior_for(area_name)
+        learner = coordinator.household.away_prior_for(area_name)
         assert learner is not None
         assert learner.state.last_away is True
