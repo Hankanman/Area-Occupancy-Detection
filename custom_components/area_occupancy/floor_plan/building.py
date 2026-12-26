@@ -542,7 +542,8 @@ def _floor_to_use(plan: dict[str, Any], new: dict[str, Any]) -> dict[str, Any]:
     floor (unbound, by id); a different floor already holding that id
     gets ``new`` a fresh one, so two floors are never merged.
     """
-    for floor in plan["floors"]:
+    floors: list[dict[str, Any]] = plan["floors"]
+    for floor in floors:
         if new["ha_floor"] is not None and floor["ha_floor"] == new["ha_floor"]:
             return floor
         if new["ha_floor"] is None and _is_home_floor(floor):
@@ -684,8 +685,9 @@ def named_floor(
     plan: dict[str, Any], floor_id: str, context: PlanContext
 ) -> dict[str, Any] | None:
     """The floor of this id, the plan's or HA's, added to the plan if need be."""
+    floors: list[dict[str, Any]] = plan["floors"]
     for key in ("id", "ha_floor"):
-        for floor in plan["floors"]:
+        for floor in floors:
             if floor[key] == floor_id:
                 return floor
     if floor_id == HOME_FLOOR_ID:
@@ -722,6 +724,7 @@ def set_outline(
     ``MIN_EDGE`` that overlaps no other room on its floor.
     """
     plan = clean_building(building)
+    found: dict[str, Any] | None
     if room_id is not None:
         held = find_room(plan, room_id)
         if held is None:

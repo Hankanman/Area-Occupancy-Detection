@@ -238,7 +238,7 @@ def _replaced(floor: dict[str, Any] | None, msg: Mapping[str, Any]) -> bool:
     wanted = msg.get("media_content_id")
     if wanted is None or floor is None or IMAGE_KEY not in floor:
         return False
-    return floor[IMAGE_KEY]["media_content_id"] != wanted
+    return bool(floor[IMAGE_KEY]["media_content_id"] != wanted)
 
 
 _SET_SCHEMA: VolDictType = {

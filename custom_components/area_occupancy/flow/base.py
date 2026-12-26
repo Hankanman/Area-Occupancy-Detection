@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any
 
 import probatio as vol
 
-from homeassistant.config_entries import ConfigEntry, ConfigFlowResult, ConfigSubentry
+from homeassistant.config_entries import ConfigFlowResult, ConfigSubentry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.selector import SelectOptionDict
@@ -92,6 +92,8 @@ def handle_step_error(err: Exception) -> str:
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from ..coordinator import AreaOccupancyConfigEntry
+
     class _FlowBase:
         """What the mixin below uses from Home Assistant's flow classes.
 
@@ -114,7 +116,7 @@ else:
 
 @callback
 def async_write_area_rows(
-    hass: HomeAssistant, entry: ConfigEntry, areas: list[dict[str, Any]]
+    hass: HomeAssistant, entry: AreaOccupancyConfigEntry, areas: list[dict[str, Any]]
 ) -> None:
     """Write each changed area's data back to its own subentry."""
     by_area_id = {
@@ -135,6 +137,13 @@ class BaseOccupancyFlow(_FlowBase):
     This class provides shared validation logic used by both the config flow
     and options flow. It ensures consistent validation across both flows.
     """
+
+    # The area being added or edited, and how far that has got.
+    _area_being_edited: str | None
+    _area_to_remove: str | None
+    _area_config_draft: dict[str, Any]
+    _area_edit_section: str | None
+    _sensor_group_being_edited: str | None
 
     if TYPE_CHECKING:
 
@@ -281,7 +290,7 @@ class BaseOccupancyFlow(_FlowBase):
 
     def _persist_area_subentry(
         self,
-        entry: ConfigEntry,
+        entry: AreaOccupancyConfigEntry,
         config: dict[str, Any],
         area_id_being_edited: str | None,
         *,
@@ -417,8 +426,9 @@ class BaseOccupancyFlow(_FlowBase):
         area_id = self._area_being_edited
         area_config = find_area_by_id(self._get_wizard_areas(), area_id or "")
         if not area_id or area_config is None:
-            return await self.async_step_area_action()
-        return self.async_show_menu(
+            back: ConfigFlowResult = await self.async_step_area_action()
+            return back
+        menu: ConfigFlowResult = self.async_show_menu(
             step_id="area_sensors_menu",
             menu_options=[f"edit_sensors_{group}" for group in SENSOR_GROUPS]
             + ["cancel_sensors_menu"],
@@ -426,6 +436,7 @@ class BaseOccupancyFlow(_FlowBase):
                 area_config, area_id, self.hass
             ),
         )
+        return menu
 
     async def _start_sensor_group_edit(self, group: str) -> ConfigFlowResult:
         """Open one additional-sensor group as a standalone edit form."""
@@ -481,7 +492,8 @@ class BaseOccupancyFlow(_FlowBase):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Back from the sensor-group menu to the area menu."""
-        return await self.async_step_area_action()
+        menu: ConfigFlowResult = await self.async_step_area_action()
+        return menu
 
     async def async_step_area_basics(
         self, user_input: dict[str, Any] | None = None
@@ -555,13 +567,14 @@ class BaseOccupancyFlow(_FlowBase):
         else:
             placeholders = {"mode": "Adding", "area_name": "New Area"}
 
-        return self.async_show_form(
+        form: ConfigFlowResult = self.async_show_form(
             step_id="area_basics",
             data_schema=data_schema,
             errors=errors,
             description_placeholders=placeholders,
             last_step=self._editing_single_section,
         )
+        return form
 
     async def async_step_area_motion(
         self, user_input: dict[str, Any] | None = None
@@ -628,7 +641,7 @@ class BaseOccupancyFlow(_FlowBase):
                 data_schema = base_schema
 
         self._publish_preview_context()
-        return self.async_show_form(
+        form: ConfigFlowResult = self.async_show_form(
             step_id="area_motion",
             data_schema=data_schema,
             errors=errors,
@@ -636,6 +649,7 @@ class BaseOccupancyFlow(_FlowBase):
             preview=self._preview_component(),
             last_step=self._editing_single_section,
         )
+        return form
 
     async def async_step_area_sensors(
         self, user_input: dict[str, Any] | None = None
@@ -685,7 +699,7 @@ class BaseOccupancyFlow(_FlowBase):
             data_schema = base_schema
 
         self._publish_preview_context()
-        return self.async_show_form(
+        form: ConfigFlowResult = self.async_show_form(
             step_id="area_sensors",
             data_schema=data_schema,
             errors=errors,
@@ -693,6 +707,7 @@ class BaseOccupancyFlow(_FlowBase):
             preview=self._preview_component(),
             last_step=self._editing_single_section,
         )
+        return form
 
     async def async_step_area_behavior(
         self, user_input: dict[str, Any] | None = None
@@ -748,7 +763,7 @@ class BaseOccupancyFlow(_FlowBase):
             data_schema = base_schema
 
         self._publish_preview_context()
-        return self.async_show_form(
+        form: ConfigFlowResult = self.async_show_form(
             step_id="area_behavior",
             data_schema=data_schema,
             errors=errors,
@@ -756,3 +771,4 @@ class BaseOccupancyFlow(_FlowBase):
             preview=self._preview_component(),
             last_step=True,
         )
+        return form

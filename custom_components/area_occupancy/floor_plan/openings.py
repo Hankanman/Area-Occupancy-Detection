@@ -325,6 +325,7 @@ def set_opening(
             n += 1
 
     opening = {**(before or {}), **given, "id": opening_id}
+    its_id: str = opening["id"]
     if before is not None:
         # Any change a person makes, and keeping it, makes a guess theirs.
         # ``between`` stays: a re-sketch that takes it frees that pair.
@@ -351,7 +352,7 @@ def set_opening(
         opening.get(k) == before.get(k)
         for k in ("room_id", "wall", "edge", "offset", "width")
     ):
-        changed = drop_stray_guesses(_with(building, opening_id, floor["id"], opening))
+        changed = drop_stray_guesses(_with(building, its_id, floor["id"], opening))
         return _decide(changed, before), opening, None
     width = opening["width"] = round(float(opening["width"]), 3)
     if width < MIN_OPENING:
@@ -375,7 +376,7 @@ def set_opening(
             name = _NAMES.get(str(item.get("type")), "another opening")
             return building, None, f"It overlaps {name} on the same wall"
 
-    changed = _with(building, opening_id, floor["id"], opening)
+    changed = _with(building, its_id, floor["id"], opening)
     if not opening.get("assumed"):
         changed = drop_stray_guesses(changed)
     return _decide(changed, before or {}), opening, None

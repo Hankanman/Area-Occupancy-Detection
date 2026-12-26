@@ -170,7 +170,9 @@ def save_house_setup(hass: HomeAssistant, changes: dict[str, Any]) -> str | None
         away = settings.get(
             CONF_AWAY_MODE_ENTITY, options.get(CONF_AWAY_MODE_ENTITY, "")
         )
-        given = {k: v for k, v in settings.items() if k != CONF_AWAY_MODE_ENTITY}
+        given: dict[str, Any] = {
+            k: v for k, v in settings.items() if k != CONF_AWAY_MODE_ENTITY
+        }
         if away:
             given[CONF_AWAY_MODE_ENTITY] = away
         try:

@@ -23,7 +23,6 @@ from typing import TYPE_CHECKING, Any, Final, cast
 
 from homeassistant.components.recorder import get_instance
 from homeassistant.components.recorder.statistics import get_metadata
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers.storage import Store
@@ -38,7 +37,7 @@ from .statistics_store import KINDS, async_recorder_settled, clear_series, stati
 from .transitions import UNCONFIGURED
 
 if TYPE_CHECKING:
-    from ..coordinator import AreaOccupancyCoordinator
+    from ..coordinator import AreaOccupancyConfigEntry, AreaOccupancyCoordinator
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -68,7 +67,9 @@ def _entity_ids(area_data: object) -> list[str]:
     return sorted(set(found))
 
 
-def _areas(entries: Iterable[ConfigEntry]) -> dict[str, list[dict[str, Any]]]:
+def _areas(
+    entries: Iterable[AreaOccupancyConfigEntry],
+) -> dict[str, list[dict[str, Any]]]:
     """Every configured area's saved config, by area id (from every entry)."""
     areas: dict[str, list[dict[str, Any]]] = {}
     for entry in entries:
@@ -79,7 +80,7 @@ def _areas(entries: Iterable[ConfigEntry]) -> dict[str, list[dict[str, Any]]]:
 
 
 def wanted_statistic_ids(
-    hass: HomeAssistant, entries: Iterable[ConfigEntry]
+    hass: HomeAssistant, entries: Iterable[AreaOccupancyConfigEntry]
 ) -> set[str] | None:
     """Every statistic id the entries' saved config can have.
 
@@ -138,7 +139,7 @@ async def async_statistic_ids(hass: HomeAssistant, *, settle: bool = True) -> se
 
 
 async def async_delete_entry_statistics(
-    hass: HomeAssistant, entry: ConfigEntry
+    hass: HomeAssistant, entry: AreaOccupancyConfigEntry
 ) -> None:
     """Delete a removed entry's statistics, leftovers included."""
     if not recorder_ready(hass):

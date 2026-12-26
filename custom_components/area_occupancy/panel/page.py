@@ -383,7 +383,8 @@ def _learned_weight(entity: Any) -> float | None:
     configured = entity.configured_weight
     if configured <= 0:
         return None
-    return round(entity.weight * entity.effective_weight / configured, 3)
+    counted: float = round(entity.weight * entity.effective_weight / configured, 3)
+    return counted
 
 
 def _sensor_detail(hass: HomeAssistant, entity: Any) -> dict[str, Any]:

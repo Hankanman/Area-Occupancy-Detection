@@ -102,6 +102,4 @@ rules:
   inject-websession:
     status: exempt
     comment: No Python dependencies.
-  strict-typing:
-    status: todo
-    comment: The type checker still has a baseline of known findings.
+  strict-typing: done

@@ -43,7 +43,7 @@ def channel_on(entity: Any) -> bool | None:
     """
     if getattr(entity, "is_stuck", False) is True:
         return False
-    reading = entity.evidence
+    reading: bool | None = entity.evidence
     if reading is None and entity.type.input_type == InputType.MEDIA:
         return False
     return reading

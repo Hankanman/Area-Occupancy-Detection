@@ -8,12 +8,11 @@ validation of all inputs to ensure a valid configuration.
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import probatio as vol
 
 from homeassistant.config_entries import (
-    ConfigEntry,
     ConfigFlow,
     ConfigFlowResult,
     ConfigSubentryData,
@@ -40,6 +39,9 @@ from .flow.descriptions import (
 )
 from .flow.options import AreaOccupancyOptionsFlow
 from .flow.subentry import AreaSubentryFlowHandler
+
+if TYPE_CHECKING:
+    from .coordinator import AreaOccupancyConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -87,7 +89,7 @@ class AreaOccupancyConfigFlow(ConfigFlow, BaseOccupancyFlow, domain=DOMAIN):
     @classmethod
     @callback
     def async_get_supported_subentry_types(
-        cls, config_entry: ConfigEntry
+        cls, config_entry: AreaOccupancyConfigEntry
     ) -> dict[str, type[ConfigSubentryFlow]]:
         """Areas are configured as subentries of the single entry."""
         return {SUBENTRY_TYPE_AREA: AreaSubentryFlowHandler}
@@ -319,7 +321,7 @@ class AreaOccupancyConfigFlow(ConfigFlow, BaseOccupancyFlow, domain=DOMAIN):
     @staticmethod
     @callback
     def async_get_options_flow(
-        config_entry: ConfigEntry,
+        config_entry: AreaOccupancyConfigEntry,
     ) -> AreaOccupancyOptionsFlow:
         """Get the options flow."""
         return AreaOccupancyOptionsFlow()

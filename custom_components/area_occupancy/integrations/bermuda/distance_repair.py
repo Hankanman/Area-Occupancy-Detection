@@ -20,10 +20,9 @@ from ...panel.bermuda import bermuda_setup
 from .devices import BERMUDA_PLATFORM
 
 if TYPE_CHECKING:
-    from homeassistant.config_entries import ConfigEntry
     from homeassistant.core import HomeAssistant
 
-    from ...coordinator import AreaOccupancyCoordinator
+    from ...coordinator import AreaOccupancyConfigEntry, AreaOccupancyCoordinator
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -131,7 +130,9 @@ def distance_problem(hass: HomeAssistant) -> dict[str, str] | None:
 
 @callback
 def async_watch_distances(
-    hass: HomeAssistant, entry: ConfigEntry, coordinator: AreaOccupancyCoordinator
+    hass: HomeAssistant,
+    entry: AreaOccupancyConfigEntry,
+    coordinator: AreaOccupancyCoordinator,
 ) -> None:
     """Look now, and when a setting or one of Bermuda's sensors changes.
 
@@ -159,7 +160,7 @@ def async_watch_distances(
         hass.bus.async_listen(er.EVENT_ENTITY_REGISTRY_UPDATED, _changed)
     )
 
-    async def _updated(_hass: HomeAssistant, _entry: ConfigEntry) -> None:
+    async def _updated(_hass: HomeAssistant, _entry: AreaOccupancyConfigEntry) -> None:
         again.async_schedule_call()
 
     entry.async_on_unload(entry.add_update_listener(_updated))

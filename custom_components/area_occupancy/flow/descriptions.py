@@ -234,17 +234,10 @@ def create_area_selector_schema(
     Returns:
         Schema with SelectSelector in LIST mode (radio buttons) for area selection
     """
-    # Ensure areas is a list
-    if not isinstance(areas, list):
-        areas = []
-
     options: list[SelectOptionDict] = []
 
     # Add each area as an option
     for area in areas:
-        if not isinstance(area, dict):
-            _LOGGER.warning("Skipping invalid area config (not a dict): %s", area)
-            continue
         area_id = area.get(CONF_AREA_ID)
         if not area_id:
             _LOGGER.warning(

@@ -51,7 +51,7 @@ class AreaSubentryFlowHandler(ConfigSubentryFlow, BaseOccupancyFlow):
 
     # The subentry flow ends with a subentry result, the other flows with a
     # config flow result, and the shared base method is typed for the latter.
-    async def _on_area_config_complete(  # pyright: ignore[reportIncompatibleMethodOverride]
+    async def _on_area_config_complete(  # type: ignore[override]  # pyright: ignore[reportIncompatibleMethodOverride]
         self, config: dict[str, Any]
     ) -> SubentryFlowResult:
         """Write the area, mirroring adjacency onto its neighbours."""

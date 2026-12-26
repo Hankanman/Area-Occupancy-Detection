@@ -165,7 +165,7 @@ class Prior:
             learned = min(DEFAULT_AREA_PRIOR, floor_cap)
         else:
             if self.time_prior is None:
-                prior = self.global_prior
+                prior = self.global_prior  # type: ignore[unreachable]
             else:
                 prior = combine_priors(self.global_prior, self.time_prior)
 

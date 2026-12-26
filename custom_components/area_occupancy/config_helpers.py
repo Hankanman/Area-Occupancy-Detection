@@ -12,7 +12,7 @@ them into an exception as they see fit.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import probatio as vol
 
@@ -96,6 +96,9 @@ from .const import (
     SUBENTRY_TYPE_AREA,
 )
 from .data.purpose import Purpose
+
+if TYPE_CHECKING:
+    from .coordinator import AreaOccupancyConfigEntry
 
 # ── Shared bounds ────────────────────────────────────────────────────
 # One definition for the UI selectors, the server-side validator and the
@@ -476,7 +479,9 @@ def apply_purpose_based_decay_default(
 # ── Area list transforms ─────────────────────────────────────────────
 
 
-def iter_area_subentries(entry: Any) -> list[tuple[str, dict[str, Any]]]:
+def iter_area_subentries(
+    entry: AreaOccupancyConfigEntry,
+) -> list[tuple[str, dict[str, Any]]]:
     """Return ``(subentry_id, area_data)`` for every area subentry of an entry.
 
     Since CONF_VERSION 19 an area lives in its own config subentry. This is
@@ -512,7 +517,7 @@ def areas_to_set_up(coordinator: Any) -> list[tuple[str, str | None]]:
     return found
 
 
-def find_area_subentry_id(entry: Any, area_id: str) -> str | None:
+def find_area_subentry_id(entry: AreaOccupancyConfigEntry, area_id: str) -> str | None:
     """Return the subentry id configured for ``area_id``, if any."""
     for subentry_id, subentry in entry.subentries.items():
         if subentry.subentry_type == SUBENTRY_TYPE_AREA and (

@@ -1255,15 +1255,15 @@ class HealthMonitor:
         # Check stuck inactive
         if evidence is False and check_inactive:
             threshold = STUCK_INACTIVE_THRESHOLDS.get(entity.type.input_type)
-            since = self._inactive_since(entity)
-            duration = now - since if since is not None else duration
+            idle_since = self._inactive_since(entity)
+            duration = now - idle_since if idle_since is not None else duration
             if threshold and duration >= threshold:
                 hours = duration.total_seconds() / 3600
                 return HealthIssue(
                     entity_id=entity.entity_id,
                     issue_type=HealthIssueType.STUCK_INACTIVE,
                     input_type=entity.type.input_type,
-                    since=since or entity.last_updated,
+                    since=idle_since or entity.last_updated,
                     duration_hours=round(hours, 1),
                     details=(
                         f"{entity.type.input_type.value} sensor hasn't changed "

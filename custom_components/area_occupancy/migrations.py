@@ -7,11 +7,11 @@ from collections.abc import Collection
 from difflib import SequenceMatcher
 import logging
 from types import MappingProxyType
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from awesomeversion import AwesomeVersion
 
-from homeassistant.config_entries import ConfigEntry, ConfigSubentry
+from homeassistant.config_entries import ConfigSubentry
 from homeassistant.const import __version__ as HA_VERSION
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import (
@@ -37,6 +37,9 @@ from .const import (
     RETIRED_WASP_KEYS,
     SUBENTRY_TYPE_AREA,
 )
+
+if TYPE_CHECKING:
+    from .coordinator import AreaOccupancyConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -359,7 +362,7 @@ def _migrate_sleep_sensor_to_list(data: dict[str, Any]) -> bool:
 
 
 def _convert_entry_to_area_config(
-    entry: ConfigEntry, hass: HomeAssistant
+    entry: AreaOccupancyConfigEntry, hass: HomeAssistant
 ) -> dict[str, Any] | None:
     """Convert old single-area config entry to new area config dict format.
 
@@ -425,7 +428,7 @@ def _convert_entry_to_area_config(
 
 
 def _combine_config_entries(
-    entries: list[ConfigEntry], hass: HomeAssistant
+    entries: list[AreaOccupancyConfigEntry], hass: HomeAssistant
 ) -> list[dict[str, Any]]:
     """Combine multiple old config entries into list of area config dicts.
 
@@ -448,7 +451,7 @@ def _combine_config_entries(
 
 @callback
 def _migrate_areas_to_subentries(
-    hass: HomeAssistant, config_entry: ConfigEntry
+    hass: HomeAssistant, config_entry: AreaOccupancyConfigEntry
 ) -> None:
     """Move each area from the CONF_AREAS list into its own config subentry.
 
@@ -561,7 +564,7 @@ def _migrate_areas_to_subentries(
 
 def _migrate_motion_timeout_default(
     hass: HomeAssistant,
-    config_entry: ConfigEntry,
+    config_entry: AreaOccupancyConfigEntry,
     skip: Collection[str] = (),
 ) -> None:
     """Move area motion timeouts still at the old 300 s default to 90 s.
@@ -586,7 +589,9 @@ def _migrate_motion_timeout_default(
         )
 
 
-def _migrate_wasp_into_hold(hass: HomeAssistant, config_entry: ConfigEntry) -> None:
+def _migrate_wasp_into_hold(
+    hass: HomeAssistant, config_entry: AreaOccupancyConfigEntry
+) -> None:
     """Wasp in Box 2.0 (#705): the closed-door hold becomes Wasp in Box.
 
     ``closed_door_hold`` is the one switch from now on, shown as Wasp in
@@ -621,7 +626,9 @@ def _migrate_wasp_into_hold(hass: HomeAssistant, config_entry: ConfigEntry) -> N
             )
 
 
-def async_rescue_stranded_areas(hass: HomeAssistant, config_entry: ConfigEntry) -> bool:
+def async_rescue_stranded_areas(
+    hass: HomeAssistant, config_entry: AreaOccupancyConfigEntry
+) -> bool:
     """Move areas left in the legacy list of a current entry into subentries.
 
     Before #878 a v15 entry, or one consolidated from before v13, was stamped
@@ -665,7 +672,7 @@ def async_rescue_stranded_areas(hass: HomeAssistant, config_entry: ConfigEntry) 
 
 def _update_entry(
     hass: HomeAssistant,
-    config_entry: ConfigEntry,
+    config_entry: AreaOccupancyConfigEntry,
     *,
     version: int,
     data: dict[str, Any] | None = None,
@@ -673,20 +680,22 @@ def _update_entry(
 ) -> None:
     """Update an entry's version, and its data and options when given."""
     entries = hass.config_entries
-    if data is None and options is None:
-        _ = entries.async_update_entry(config_entry, version=version)  # pyright: ignore[reportUnknownMemberType]
-    elif options is None:
-        _ = entries.async_update_entry(config_entry, data=data, version=version)  # pyright: ignore[reportUnknownMemberType]
-    else:
+    if options is not None:
         _ = entries.async_update_entry(  # pyright: ignore[reportUnknownMemberType]
             config_entry,
             data=data or dict(config_entry.data),
             options=options,
             version=version,
         )
+    elif data is not None:
+        _ = entries.async_update_entry(config_entry, data=data, version=version)  # pyright: ignore[reportUnknownMemberType]
+    else:
+        _ = entries.async_update_entry(config_entry, version=version)  # pyright: ignore[reportUnknownMemberType]
 
 
-def _step_up_to_current(hass: HomeAssistant, config_entry: ConfigEntry) -> None:
+def _step_up_to_current(
+    hass: HomeAssistant, config_entry: AreaOccupancyConfigEntry
+) -> None:
     """Run each version step from the entry's version up to CONF_VERSION.
 
     Works for any entry at v13 or later, including one the legacy
@@ -776,7 +785,9 @@ def _step_up_to_current(hass: HomeAssistant, config_entry: ConfigEntry) -> None:
         )
 
 
-async def async_migrate_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> bool:  # noqa: C901
+async def async_migrate_entry(  # noqa: C901
+    hass: HomeAssistant, config_entry: AreaOccupancyConfigEntry
+) -> bool:
     """Migrate old entry to the new version.
 
     This migration combines multiple old config entries (each representing one area)

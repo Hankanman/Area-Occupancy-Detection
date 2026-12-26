@@ -29,11 +29,10 @@ from homeassistant.util import slugify
 from .const import DEVICE_AREA_STORE_KEY_PREFIX, DEVICE_AREA_STORE_VERSION, DOMAIN
 
 if TYPE_CHECKING:
-    from homeassistant.config_entries import ConfigEntry
     from homeassistant.core import HomeAssistant
     from homeassistant.helpers.entity import Entity
 
-    from .coordinator import AreaOccupancyCoordinator
+    from .coordinator import AreaOccupancyConfigEntry, AreaOccupancyCoordinator
 
 # A device waits until it has these. Home Assistant puts the area's name in the
 # id of an entity added to a device that is already in one.
@@ -69,7 +68,10 @@ def _has_main_entities(entities: er.EntityRegistry, device_id: str) -> bool:
 
 
 def suggest_matching_ids(
-    hass: HomeAssistant, entry: ConfigEntry, area_id: str, entities: Iterable[Entity]
+    hass: HomeAssistant,
+    entry: AreaOccupancyConfigEntry,
+    area_id: str,
+    entities: Iterable[Entity],
 ) -> None:
     """Name an area's new entities as its older ones are (#1065).
 
@@ -126,7 +128,7 @@ def suggest_matching_ids(
 
 async def async_place_area_devices(
     hass: HomeAssistant,
-    entry: ConfigEntry,
+    entry: AreaOccupancyConfigEntry,
     coordinator: AreaOccupancyCoordinator,
 ) -> None:
     """Give each new area device its Home Assistant area.

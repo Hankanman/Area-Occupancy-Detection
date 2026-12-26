@@ -63,9 +63,10 @@ from ..flow.choices import get_include_entities
 from ..utils import loaded_coordinator
 
 if TYPE_CHECKING:
-    from homeassistant.config_entries import ConfigEntry
     from homeassistant.core import HomeAssistant
     from homeassistant.helpers.typing import VolDictType
+
+    from ..coordinator import AreaOccupancyConfigEntry
 
 # (config key, label, candidate list of the flow, or the domain and device
 # classes its selector filters by).
@@ -125,7 +126,7 @@ def field_labels() -> dict[str, str]:
 
 def _find_area(
     hass: HomeAssistant, area_id: str
-) -> tuple[ConfigEntry, str, dict[str, Any]] | None:
+) -> tuple[AreaOccupancyConfigEntry, str, dict[str, Any]] | None:
     """The entry, subentry id and stored data of an area."""
     # The loaded coordinator's entry, as the page's other commands use.
     if (coordinator := loaded_coordinator(hass)) is None:
