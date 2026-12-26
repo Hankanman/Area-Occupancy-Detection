@@ -520,7 +520,7 @@
         },
         "error": {
             "area_required": "Selecteer een ruimte.",
-            "area_not_found": "De geselecteerde ruimte bestaat niet meer in Home Assistant.",
+            "area_not_found": "Een ruimte is verwijderd in Home Assistant. Verwijder die hier ook. In de lijst staat die met zijn ID.",
             "area_already_configured": "Deze ruimte is al geconfigureerd.",
             "purpose_required": "Een functie is verplicht.",
             "motion_required": "Er is minstens één bewegingssensor nodig.",
@@ -1138,7 +1138,7 @@
         },
         "error": {
             "area_required": "Selecteer een ruimte.",
-            "area_not_found": "De geselecteerde ruimte bestaat niet meer in Home Assistant.",
+            "area_not_found": "Een ruimte is verwijderd in Home Assistant. Verwijder die hier ook. In de lijst staat die met zijn ID.",
             "area_already_configured": "Deze ruimte is al geconfigureerd.",
             "purpose_required": "Een functie is verplicht.",
             "motion_required": "Er is minstens één bewegingssensor nodig.",
@@ -1769,7 +1769,7 @@
             },
             "error": {
                 "area_required": "Selecteer een ruimte.",
-                "area_not_found": "De geselecteerde ruimte bestaat niet meer in Home Assistant.",
+                "area_not_found": "Een ruimte is verwijderd in Home Assistant. Verwijder die hier ook. In de lijst staat die met zijn ID.",
                 "area_already_configured": "Deze ruimte is al geconfigureerd.",
                 "purpose_required": "Een functie is verplicht.",
                 "motion_required": "Er is minstens één bewegingssensor nodig.",

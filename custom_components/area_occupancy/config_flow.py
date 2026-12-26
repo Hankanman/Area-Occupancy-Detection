@@ -10,8 +10,6 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any
 
-import probatio as vol
-
 from homeassistant.config_entries import (
     ConfigFlow,
     ConfigFlowResult,
@@ -20,7 +18,6 @@ from homeassistant.config_entries import (
 )
 from homeassistant.core import callback
 from homeassistant.data_entry_flow import AbortFlow
-from homeassistant.exceptions import HomeAssistantError
 
 from .config_helpers import find_area_by_id, remove_area_from_list, update_area_in_list
 from .const import (
@@ -144,9 +141,12 @@ class AreaOccupancyConfigFlow(ConfigFlow, BaseOccupancyFlow, domain=DOMAIN):
                 if area:
                     self._area_being_edited = area.get(CONF_AREA_ID)
                     return await self.async_step_area_action()
-                # If we couldn't find the area, show error
-                errors["base"] = "Selected area could not be found"
+                errors["base"] = "area_not_found"
 
+        return self._show_areas(errors)
+
+    def _show_areas(self, errors: dict[str, str]) -> ConfigFlowResult:
+        """The areas set up so far, with what's wrong if anything is."""
         return self.async_show_form(
             step_id="manage_areas",
             data_schema=create_area_selector_schema(self._areas, hass=self.hass),
@@ -164,12 +164,7 @@ class AreaOccupancyConfigFlow(ConfigFlow, BaseOccupancyFlow, domain=DOMAIN):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Finish setup and create the config entry."""
-        errors: dict[str, str] = {}
-
         if not self._areas:
-            errors["base"] = (
-                "At least one area must be configured before finishing setup"
-            )
             return await self.async_step_user()
 
         try:
@@ -177,9 +172,8 @@ class AreaOccupancyConfigFlow(ConfigFlow, BaseOccupancyFlow, domain=DOMAIN):
             for area in self._areas:
                 area_errors = self._validate_config(area, self.hass)
                 if area_errors:
-                    # Surface the first error found
-                    errors.update(area_errors)
-                    return await self.async_step_user()
+                    # The menu can't show an error, the list of areas can (#1185).
+                    return self._show_areas({"base": next(iter(area_errors.values()))})
 
             # Store in new multi-area format
             # Use a fixed title for the integration entry
@@ -187,16 +181,14 @@ class AreaOccupancyConfigFlow(ConfigFlow, BaseOccupancyFlow, domain=DOMAIN):
             try:
                 self._abort_if_unique_id_configured()
             except AbortFlow as err:
-                if err.reason == "already_configured":
-                    # Guide user to use Options Flow instead
-                    raise AbortFlow(
-                        "already_configured",
-                        description_placeholders={
-                            "title": "Area Occupancy Detection",
-                            "hint": "To add more areas, please use the Options Flow from Settings > Devices & Services > Area Occupancy Detection > Configure.",
-                        },
-                    ) from err
-                raise
+                # Guide user to use Options Flow instead
+                raise AbortFlow(
+                    "already_configured",
+                    description_placeholders={
+                        "title": "Area Occupancy Detection",
+                        "hint": "To add more areas, please use the Options Flow from Settings > Devices & Services > Area Occupancy Detection > Configure.",
+                    },
+                ) from err
 
             # Each area becomes a config subentry so the integration page
             # lists them natively with their own reconfigure and delete.
@@ -215,17 +207,9 @@ class AreaOccupancyConfigFlow(ConfigFlow, BaseOccupancyFlow, domain=DOMAIN):
             )
         except AbortFlow:
             raise
-        except HomeAssistantError as err:
-            _LOGGER.error("Validation error: %s", err)
-            errors["base"] = str(err)
-        except vol.Invalid as err:
-            _LOGGER.error("Validation error: %s", err)
-            errors["base"] = str(err)
         except Exception:
             _LOGGER.exception("Unexpected error creating entry")
-            errors["base"] = "unknown"
-
-        return await self.async_step_user()
+            return self._show_areas({"base": "unknown"})
 
     async def async_step_area_config(
         self, user_input: dict[str, Any] | None = None

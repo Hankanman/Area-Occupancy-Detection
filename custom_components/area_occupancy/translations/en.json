@@ -520,7 +520,7 @@
         },
         "error": {
             "area_required": "Area selection is required.",
-            "area_not_found": "Selected area no longer exists in Home Assistant.",
+            "area_not_found": "An area was deleted in Home Assistant. Remove it here too. In the list it's shown by its ID.",
             "area_already_configured": "This area is already configured.",
             "purpose_required": "Purpose is required.",
             "motion_required": "At least one motion sensor is required.",
@@ -1138,7 +1138,7 @@
         },
         "error": {
             "area_required": "Area selection is required.",
-            "area_not_found": "Selected area no longer exists in Home Assistant.",
+            "area_not_found": "An area was deleted in Home Assistant. Remove it here too. In the list it's shown by its ID.",
             "area_already_configured": "This area is already configured.",
             "purpose_required": "Purpose is required.",
             "motion_required": "At least one motion sensor is required.",
@@ -1769,7 +1769,7 @@
             },
             "error": {
                 "area_required": "Area selection is required.",
-                "area_not_found": "Selected area no longer exists in Home Assistant.",
+                "area_not_found": "An area was deleted in Home Assistant. Remove it here too. In the list it's shown by its ID.",
                 "area_already_configured": "This area is already configured.",
                 "purpose_required": "Purpose is required.",
                 "motion_required": "At least one motion sensor is required.",

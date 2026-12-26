@@ -170,7 +170,7 @@ class AreaOccupancyOptionsFlow(OptionsFlow, BaseOccupancyFlow):
                 if area:
                     self._area_being_edited = area.get(CONF_AREA_ID)
                     return await self.async_step_area_action()
-                errors["base"] = "Selected area could not be found"
+                errors["base"] = "area_not_found"
 
         return self.async_show_form(
             step_id="manage_areas",

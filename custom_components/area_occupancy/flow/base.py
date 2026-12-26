@@ -206,8 +206,13 @@ class BaseOccupancyFlow(_FlowBase):
             try:
                 resolve_area_id_to_name(hass, area_id)
             except ValueError:
-                errors[CONF_AREA_ID] = "area_not_found"
+                errors[self._area_error_field] = "area_not_found"
         return errors
+
+    @property
+    def _area_error_field(self) -> str:
+        """Where an error about the area shows: only a new area has the field."""
+        return "base" if self._area_being_edited else CONF_AREA_ID
 
     def _prepare_area_action_edit(self) -> None:
         """Prepare state for editing an area."""
@@ -373,8 +378,6 @@ class BaseOccupancyFlow(_FlowBase):
             return await self.async_step_area_basics()
         if section == "motion":
             return await self.async_step_area_motion()
-        if section == "sensors":
-            return await self.async_step_area_sensors()
         return await self.async_step_area_behavior()
 
     async def _complete_section_edit(
@@ -515,7 +518,7 @@ class BaseOccupancyFlow(_FlowBase):
                 try:
                     resolve_area_id_to_name(self.hass, area_id)
                 except ValueError:
-                    errors[CONF_AREA_ID] = "area_not_found"
+                    errors[self._area_error_field] = "area_not_found"
 
             if not errors:
                 areas = self._get_wizard_areas()

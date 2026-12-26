@@ -106,3 +106,38 @@ test("focus stays with the button, or goes to the plan's card once it has gone",
   assert.equal(el._focusTarget(content({ [selector]: button, ".plan-card": "card" }), selector), button);
   assert.equal(el._focusTarget(content({ ".plan-card": "card" }), selector), "card");
 });
+
+test("a sheet's save waits out a reload, and reports any other failure at once", async () => {
+  const handlers = {};
+  const sheet = { isConnected: true, addEventListener: (name, fn) => (handlers[name] = fn), remove() { this.isConnected = false; }, focusDialog() {}, open() {}, fail(text) { this.failed = text; } };
+  const calls = [];
+  let answers;
+  const el = page({
+    _appBar: {},
+    _body: { querySelector: () => null },
+    shadowRoot: { append() {} },
+    _hass: { callWS: async (m) => { calls.push(m.type); const a = answers.shift(); if (a) throw a; return {}; } },
+  });
+  const { createElement } = globalThis.document ?? {};
+  globalThis.document = { ...globalThis.document, createElement: () => sheet };
+  const wait = globalThis.setTimeout;
+  globalThis.setTimeout = (fn) => fn();
+  let saved = 0;
+  try {
+    answers = [null];
+    await el._openSheet("aod-house-setup", "[data-house]", { load: { type: "load" }, save: { type: "save" }, show() {}, saved: () => saved++ });
+    answers = [{ code: "unknown", message: "No" }];
+    await handlers["setup-save"]({ detail: {} });
+    assert.equal(sheet.isConnected, true);
+    assert.ok(sheet.failed);
+    assert.equal(saved, 0);
+    answers = [{ code: "not_loaded" }, { code: "not_loaded" }, null];
+    await handlers["setup-save"]({ detail: {} });
+  } finally {
+    globalThis.setTimeout = wait;
+    globalThis.document.createElement = createElement;
+  }
+  assert.deepEqual(calls, ["load", "save", "save", "save", "save"]);
+  assert.equal(sheet.isConnected, false);
+  assert.equal(saved, 1);
+});

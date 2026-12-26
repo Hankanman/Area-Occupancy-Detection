@@ -12,9 +12,7 @@ rules:
     comment: Calculated from other entities' states, so nothing is polled.
   brands: done
   common-modules: done
-  config-flow-test-coverage:
-    status: todo
-    comment: config_flow.py isn't fully covered.
+  config-flow-test-coverage: done
   config-flow: done
   dependency-transparency:
     status: exempt

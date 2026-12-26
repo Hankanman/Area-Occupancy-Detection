@@ -520,7 +520,7 @@
         },
         "error": {
             "area_required": "Alan seçimi gereklidir.",
-            "area_not_found": "Seçilen alan artık Home Assistant'ta mevcut değil.",
+            "area_not_found": "Bir alan Home Assistant'ta silindi. Buradan da kaldırın. Listede kimliğiyle gösterilir.",
             "area_already_configured": "Bu alan zaten yapılandırılmış.",
             "purpose_required": "Amaç gereklidir.",
             "motion_required": "En az bir hareket sensörü gereklidir.",
@@ -1138,7 +1138,7 @@
         },
         "error": {
             "area_required": "Alan seçimi gereklidir.",
-            "area_not_found": "Seçilen alan artık Home Assistant'ta mevcut değil.",
+            "area_not_found": "Bir alan Home Assistant'ta silindi. Buradan da kaldırın. Listede kimliğiyle gösterilir.",
             "area_already_configured": "Bu alan zaten yapılandırılmış.",
             "purpose_required": "Amaç gereklidir.",
             "motion_required": "En az bir hareket sensörü gereklidir.",
@@ -1769,7 +1769,7 @@
             },
             "error": {
                 "area_required": "Alan seçimi gereklidir.",
-                "area_not_found": "Seçilen alan artık Home Assistant'ta mevcut değil.",
+                "area_not_found": "Bir alan Home Assistant'ta silindi. Buradan da kaldırın. Listede kimliğiyle gösterilir.",
                 "area_already_configured": "Bu alan zaten yapılandırılmış.",
                 "purpose_required": "Amaç gereklidir.",
                 "motion_required": "En az bir hareket sensörü gereklidir.",
