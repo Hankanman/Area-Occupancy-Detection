@@ -6,8 +6,9 @@ installs it if it holds more history than the live tracker.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, Self, cast
 
 from homeassistant.const import STATE_PAUSED
 from homeassistant.util import dt as dt_util
@@ -15,7 +16,7 @@ from homeassistant.util import dt as dt_util
 from ..data.entity_type import InputType
 from ..data.media_support import PlayerLook
 from .backfill import RoomInputs, RoomMedia, Series, replay
-from .readings import channel_reading, door_motion_of, doors_of, read_doors
+from .readings import channel_reading, door_motion_of, read_doors
 from .room_tracker import STEP_SECONDS, RoomTracker, run_adapt
 
 if TYPE_CHECKING:
@@ -23,6 +24,40 @@ if TYPE_CHECKING:
 
     from ..area import Area
     from ..coordinator import AreaOccupancyCoordinator
+    from ..data.entity import Entity
+
+
+@dataclass(frozen=True)
+class _Room:
+    """A room as it was when the backfill began.
+
+    Reading the recorder takes a while, and the live room can change
+    meanwhile: a settings edit rebuilds its entities, a renamed sensor gets a
+    new id, a removed room goes.
+    """
+
+    entities: dict[str, Entity]
+    closed_door_hold: bool
+    door_limit: float
+    door_motion: frozenset[str]
+
+    @classmethod
+    def of(cls, area: Area) -> Self:
+        """Note what the replay needs of an area."""
+        return cls(
+            entities=dict(area.entities.entities),
+            closed_door_hold=area.config.closed_door_hold,
+            door_limit=float(area.config.wasp_in_box.max_duration),
+            door_motion=door_motion_of(area),
+        )
+
+    def ids(self, *kinds: InputType) -> list[str]:
+        """The room's entities of these kinds."""
+        return [
+            entity_id
+            for entity_id, entity in self.entities.items()
+            if entity.type.input_type in kinds
+        ]
 
 
 async def async_backfill_room_tracker(
@@ -65,37 +100,28 @@ async def async_backfill_room_tracker(
             "history_days_before": round(days_before, 2),
         }
 
-    entities = area.entities.entities
-    doors = [
-        entity_id
-        for entity_id, entity in entities.items()
-        if entity.type.input_type == InputType.DOOR
-    ]
-    # Every motion sensor, weighted or not, decides whether a step was
-    # seen, as it does live.
-    motion = [
-        entity_id
-        for entity_id, entity in entities.items()
-        if entity.type.input_type == InputType.MOTION
-    ]
-    neighbour_channels = {
-        name: [
-            entity
-            for entity in coordinator.areas[name].entities.entities.values()
-            if entity.type.input_type in (InputType.MOTION, InputType.MEDIA)
-        ]
+    # From here on, only these and never the live rooms: see _Room.
+    room = _Room.of(area)
+    neighbours = {
+        name: _Room.of(coordinator.areas[name])
         for name in coordinator.transitions.snapshot.adjacency_index.get(
             area_name, set()
         )
         if name in coordinator.areas
     }
+    partial_override = trackers.partial_override(area)
+    doors = room.ids(InputType.DOOR)
+    # Every motion sensor, weighted or not, decides whether a step was
+    # seen, as it does live.
+    motion = room.ids(InputType.MOTION)
     wanted = sorted(
         {*channels, *doors, *motion}
-        | {e.entity_id for es in neighbour_channels.values() for e in es}
         | {
-            e.entity_id
-            for n in neighbour_channels
-            for e in doors_of(coordinator.areas[n])
+            entity_id
+            for neighbour in neighbours.values()
+            for entity_id in neighbour.ids(
+                InputType.MOTION, InputType.MEDIA, InputType.DOOR
+            )
         }
     )
 
@@ -114,45 +140,43 @@ async def async_backfill_room_tracker(
         for entity_id in wanted
     }
 
-    def active(entity: Any, entity_id: str) -> Series[bool | None]:
+    def active(of: _Room, entity_id: str) -> Series[bool | None]:
+        entity = of.entities[entity_id]
         return Series[bool | None].from_changes(
             ((at, channel_reading(entity, state)) for at, state in changes[entity_id]),
             before=channel_reading(entity, None),
         )
 
-    def room_media(of: Area) -> RoomMedia:
+    def room_media(of: _Room) -> RoomMedia:
         """A room's players and what must back them (#1106)."""
-        room = of.entities.entities.values()
         return RoomMedia(
             motion={
-                e.entity_id: active(e, e.entity_id)
-                for e in room
-                if e.type.input_type == InputType.MOTION
-                and e.weight > 0
-                and e.entity_id in changes
+                entity_id: active(of, entity_id)
+                for entity_id in of.ids(InputType.MOTION)
+                if of.entities[entity_id].weight > 0
             },
             doors=[
-                Series[str].from_changes(changes[door.entity_id])
-                for door in doors_of(of)
-                if of.config.closed_door_hold
+                Series[str].from_changes(changes[entity_id])
+                for entity_id in of.ids(InputType.DOOR)
+                if of.closed_door_hold
             ],
-            limit=float(of.config.wasp_in_box.max_duration),
-            door_motion=door_motion_of(of),
+            limit=of.door_limit,
+            door_motion=of.door_motion,
             players={
-                e.entity_id: Series[PlayerLook].from_changes(
+                entity_id: Series[PlayerLook].from_changes(
                     (
                         at,
                         PlayerLook(
-                            on=channel_reading(e, state) is True,
+                            on=channel_reading(of.entities[entity_id], state) is True,
                             paused=state == STATE_PAUSED,
                             changed=at,
                         ),
                     )
-                    for at, state in changes[e.entity_id]
+                    for at, state in changes[entity_id]
                 )
-                for e in room
+                for entity_id in of.ids(InputType.MEDIA)
                 # One weighted 0 isn't read for its own room.
-                if e.type.input_type == InputType.MEDIA and e.entity_id in changes
+                if entity_id in changes
             },
         )
 
@@ -160,22 +184,18 @@ async def async_backfill_room_tracker(
         channels=channels,
         kinds=kinds,
         group=group,
-        channel_on={eid: active(entities[eid], eid) for eid in channels},
-        motion=[active(entities[eid], eid) for eid in motion],
+        channel_on={eid: active(room, eid) for eid in channels},
+        motion=[active(room, eid) for eid in motion],
         doors=[Series[str].from_changes(changes[eid]) for eid in doors],
         neighbours={
-            name: [
-                active(e, e.entity_id)
-                for e in es
-                if e.type.input_type == InputType.MOTION
-            ]
-            for name, es in neighbour_channels.items()
+            name: [active(neighbour, eid) for eid in neighbour.ids(InputType.MOTION)]
+            for name, neighbour in neighbours.items()
         },
-        media=room_media(area),
+        media=room_media(room),
         neighbour_media={
-            name: room_media(coordinator.areas[name]) for name in neighbour_channels
+            name: room_media(neighbour) for name, neighbour in neighbours.items()
         },
-        partial_override=trackers.partial_override(area),
+        partial_override=partial_override,
     )
     sleep_start = coordinator.integration_config.sleep_start
     sleep_end = coordinator.integration_config.sleep_end
