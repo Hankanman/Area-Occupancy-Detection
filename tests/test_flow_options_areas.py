@@ -176,7 +176,7 @@ async def test_an_area_removed_while_listed_is_reported_and_another_can_be_picke
         home, result, {"selected_option": f"{CONF_OPTION_PREFIX_AREA}kitchen"}
     )
     assert result["step_id"] == "manage_areas"
-    assert result["errors"] == {"base": "Selected area could not be found"}
+    assert result["errors"] == {"base": "area_not_found"}
     assert _choices(result) == [f"{CONF_OPTION_PREFIX_AREA}office"]
 
     result = await submit(
@@ -186,21 +186,28 @@ async def test_an_area_removed_while_listed_is_reported_and_another_can_be_picke
     assert result["description_placeholders"]["area_name"] == "Office"
 
 
-async def test_areas_that_cannot_be_listed_are_left_out(
+async def test_a_deleted_room_is_listed_so_it_can_be_removed(
     home: HomeAssistant,  # noqa: F811
 ) -> None:
-    """A stored area without an id, and one whose room has been deleted."""
+    """By its ID (#1185). A stored area without one is left out."""
     broken = {CONF_MOTION_SENSORS: ["binary_sensor.office_motion"]}
     entry = await set_up(home, broken, area("office"), area("kitchen"))
     ar.async_get(home).async_delete("kitchen")
     await home.async_block_till_done()
 
     result = await pick(home, await start_options(home, entry), "manage_areas")
-    assert _choices(result) == [f"{CONF_OPTION_PREFIX_AREA}office"]
+    assert _choices(result) == [
+        f"{CONF_OPTION_PREFIX_AREA}office",
+        f"{CONF_OPTION_PREFIX_AREA}kitchen",
+    ]
     result = await submit(
-        home, result, {"selected_option": f"{CONF_OPTION_PREFIX_AREA}office"}
+        home, result, {"selected_option": f"{CONF_OPTION_PREFIX_AREA}kitchen"}
     )
     assert result["step_id"] == "area_action"
+    result = await pick(home, result, "remove_area_confirm")
+    await pick(home, result, "confirm_remove_area")
+    assert "kitchen" not in stored(entry)
+    assert "office" in stored(entry)
 
 
 async def test_an_area_removed_during_a_learning_reset_is_not_reset(

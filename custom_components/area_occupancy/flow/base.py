@@ -206,7 +206,8 @@ class BaseOccupancyFlow(_FlowBase):
             try:
                 resolve_area_id_to_name(hass, area_id)
             except ValueError:
-                errors[CONF_AREA_ID] = "area_not_found"
+                # At the top: no page that saves has the area's field (#1185).
+                errors["base"] = "area_deleted"
         return errors
 
     def _prepare_area_action_edit(self) -> None:
@@ -373,8 +374,6 @@ class BaseOccupancyFlow(_FlowBase):
             return await self.async_step_area_basics()
         if section == "motion":
             return await self.async_step_area_motion()
-        if section == "sensors":
-            return await self.async_step_area_sensors()
         return await self.async_step_area_behavior()
 
     async def _complete_section_edit(
@@ -515,7 +514,10 @@ class BaseOccupancyFlow(_FlowBase):
                 try:
                     resolve_area_id_to_name(self.hass, area_id)
                 except ValueError:
-                    errors[CONF_AREA_ID] = "area_not_found"
+                    if self._area_being_edited:
+                        errors["base"] = "area_deleted"
+                    else:
+                        errors[CONF_AREA_ID] = "area_not_found"
 
             if not errors:
                 areas = self._get_wizard_areas()

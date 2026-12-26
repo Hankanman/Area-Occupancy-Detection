@@ -252,13 +252,13 @@ def create_area_selector_schema(
             try:
                 area_name = resolve_area_id_to_name(hass, area_id)
             except ValueError as err:
-                # Area was deleted, log and skip it
+                # Deleted in Home Assistant: listed by its ID, to be removed (#1185).
                 _LOGGER.warning(
-                    "Area ID '%s' not found in registry (may have been deleted), skipping: %s",
+                    "Area ID '%s' not found in registry (may have been deleted): %s",
                     area_id,
                     err,
                 )
-                continue
+                area_name = area_id
         else:
             # Fallback to area_id if we can't resolve
             area_name = area_id

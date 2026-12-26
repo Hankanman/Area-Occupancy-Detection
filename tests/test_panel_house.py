@@ -212,3 +212,15 @@ async def test_house_commands_answer_the_page(
     unload(hass)
     assert house_setup(hass) is None
     assert (await call(5, "house"))["error"]["code"] == "not_loaded"
+
+
+async def test_a_save_during_a_reload_says_to_try_again(
+    hass: HomeAssistant, hass_ws_client: Any
+) -> None:
+    """The page waits on this code; any other is shown as a failure (#1186)."""
+    assert await async_setup_component(hass, "websocket_api", {})
+    websocket_api.async_register_command(hass, ws_house_save)
+    unload(hass)
+    client = await hass_ws_client(hass)
+    await client.send_json({"id": 1, "type": f"{DOMAIN}/house/save", "people": []})
+    assert (await client.receive_json())["error"]["code"] == "not_loaded"

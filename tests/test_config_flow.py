@@ -131,7 +131,7 @@ class TestBaseOccupancyFlow:
             (
                 {CONF_AREA_ID: "nonexistent_area_id_12345"},
                 True,
-                "area_not_found",
+                "area_deleted",
             ),  # invalid_area_id
         ],
     )
@@ -1503,13 +1503,14 @@ class TestConfigFlowIntegration:
             else:
                 result = await flow.async_step_finish_setup()
 
-            # If validation fails, it returns to user menu (or form if no areas)
+            # The list of areas can show what's wrong, the menu can't (#1185).
             if not areas:
                 assert result["type"] == FlowResultType.FORM
                 assert result["step_id"] == "area_basics"
             else:
-                assert result["type"] == FlowResultType.MENU
-                assert result["step_id"] == "user"
+                assert result["type"] == FlowResultType.FORM
+                assert result["step_id"] == "manage_areas"
+                assert result["errors"]["base"]
 
     async def test_error_recovery_in_config_flow(
         self, config_flow_flow, hass: HomeAssistant, setup_area_registry: dict[str, str]

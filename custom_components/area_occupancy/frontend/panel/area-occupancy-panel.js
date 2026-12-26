@@ -1079,14 +1079,18 @@ class AreaOccupancyPanel extends HTMLElement {
     }
   }
 
-  /** A save that reloads the integration briefly leaves it not loaded: wait. */
-  async _callWhenLoaded(message) {
+  /**
+   * A save that reloads the integration briefly leaves it not loaded: wait,
+   * for as long as it's still ``wanted`` (a cancelled save must not go through).
+   */
+  async _callWhenLoaded(message, wanted = () => true) {
     for (let tries = 0; ; tries++) {
       try {
         return await this._hass.callWS(message);
       } catch (err) {
         if (err?.code !== "not_loaded" || tries >= 10) throw err;
         await new Promise((resolve) => setTimeout(resolve, 1500));
+        if (!wanted()) throw err;
       }
     }
   }
@@ -1107,7 +1111,7 @@ class AreaOccupancyPanel extends HTMLElement {
     sheet.addEventListener("setup-save", async (e) => {
       try {
         if (typeof save === "function") await save(e.detail);
-        else await this._hass.callWS({ ...save, ...e.detail });
+        else await this._callWhenLoaded({ ...save, ...e.detail }, () => sheet.isConnected);
       } catch (err) {
         if (sheet.isConnected) sheet.fail(errorText(err));
         return;

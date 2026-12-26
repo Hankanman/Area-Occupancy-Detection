@@ -520,6 +520,7 @@
         },
         "error": {
             "area_required": "Selecteer een ruimte.",
+            "area_deleted": "Een ruimte is verwijderd in Home Assistant. Verwijder die hier ook. In de lijst staat die met zijn ID.",
             "area_not_found": "De geselecteerde ruimte bestaat niet meer in Home Assistant.",
             "area_already_configured": "Deze ruimte is al geconfigureerd.",
             "purpose_required": "Een functie is verplicht.",
@@ -1138,6 +1139,7 @@
         },
         "error": {
             "area_required": "Selecteer een ruimte.",
+            "area_deleted": "Een ruimte is verwijderd in Home Assistant. Verwijder die hier ook. In de lijst staat die met zijn ID.",
             "area_not_found": "De geselecteerde ruimte bestaat niet meer in Home Assistant.",
             "area_already_configured": "Deze ruimte is al geconfigureerd.",
             "purpose_required": "Een functie is verplicht.",
@@ -1769,6 +1771,7 @@
             },
             "error": {
                 "area_required": "Selecteer een ruimte.",
+                "area_deleted": "Een ruimte is verwijderd in Home Assistant. Verwijder die hier ook. In de lijst staat die met zijn ID.",
                 "area_not_found": "De geselecteerde ruimte bestaat niet meer in Home Assistant.",
                 "area_already_configured": "Deze ruimte is al geconfigureerd.",
                 "purpose_required": "Een functie is verplicht.",

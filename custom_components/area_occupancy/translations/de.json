@@ -520,6 +520,7 @@
         },
         "error": {
             "area_required": "Ein Bereich muss ausgewählt werden.",
+            "area_deleted": "Ein Bereich wurde in Home Assistant gelöscht. Entferne ihn auch hier. In der Liste steht er mit seiner ID.",
             "area_not_found": "Der ausgewählte Bereich existiert in Home Assistant nicht mehr.",
             "area_already_configured": "Dieser Bereich ist bereits konfiguriert.",
             "purpose_required": "Ein Zweck ist erforderlich.",
@@ -1138,6 +1139,7 @@
         },
         "error": {
             "area_required": "Ein Bereich muss ausgewählt werden.",
+            "area_deleted": "Ein Bereich wurde in Home Assistant gelöscht. Entferne ihn auch hier. In der Liste steht er mit seiner ID.",
             "area_not_found": "Der ausgewählte Bereich existiert in Home Assistant nicht mehr.",
             "area_already_configured": "Dieser Bereich ist bereits konfiguriert.",
             "purpose_required": "Ein Zweck ist erforderlich.",
@@ -1769,6 +1771,7 @@
             },
             "error": {
                 "area_required": "Ein Bereich muss ausgewählt werden.",
+                "area_deleted": "Ein Bereich wurde in Home Assistant gelöscht. Entferne ihn auch hier. In der Liste steht er mit seiner ID.",
                 "area_not_found": "Der ausgewählte Bereich existiert in Home Assistant nicht mehr.",
                 "area_already_configured": "Dieser Bereich ist bereits konfiguriert.",
                 "purpose_required": "Ein Zweck ist erforderlich.",

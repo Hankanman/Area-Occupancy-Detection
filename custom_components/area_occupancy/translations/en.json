@@ -520,6 +520,7 @@
         },
         "error": {
             "area_required": "Area selection is required.",
+            "area_deleted": "An area was deleted in Home Assistant. Remove it here too. In the list it's shown by its ID.",
             "area_not_found": "Selected area no longer exists in Home Assistant.",
             "area_already_configured": "This area is already configured.",
             "purpose_required": "Purpose is required.",
@@ -1138,6 +1139,7 @@
         },
         "error": {
             "area_required": "Area selection is required.",
+            "area_deleted": "An area was deleted in Home Assistant. Remove it here too. In the list it's shown by its ID.",
             "area_not_found": "Selected area no longer exists in Home Assistant.",
             "area_already_configured": "This area is already configured.",
             "purpose_required": "Purpose is required.",
@@ -1769,6 +1771,7 @@
             },
             "error": {
                 "area_required": "Area selection is required.",
+                "area_deleted": "An area was deleted in Home Assistant. Remove it here too. In the list it's shown by its ID.",
                 "area_not_found": "Selected area no longer exists in Home Assistant.",
                 "area_already_configured": "This area is already configured.",
                 "purpose_required": "Purpose is required.",

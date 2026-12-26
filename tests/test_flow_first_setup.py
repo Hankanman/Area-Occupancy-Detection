@@ -151,15 +151,19 @@ async def test_a_failure_while_finishing_can_be_retried(
     error: Exception,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """The area registry fails once; the menu returns and finishing then works."""
+    """Something fails once: it says so, and finishing then works."""
     result = await _start_with_office(home)
-    with patch.object(ar.AreaRegistry, "async_get_area", side_effect=error):
+    with patch.object(AreaOccupancyConfigFlow, "_validate_config", side_effect=error):
         result = await _finish(home, result)
-    assert result["type"] is FlowResultType.MENU
-    assert result["step_id"] == "user"
+    assert result["step_id"] == "manage_areas"
+    assert result["errors"] == {"base": "unknown"}
     assert not home.config_entries.async_entries(DOMAIN)
     assert "boom" in caplog.text
 
+    result = await _configure(
+        home, result, {"selected_option": f"{CONF_OPTION_PREFIX_AREA}office"}
+    )
+    result = await _configure(home, result, {"next_step_id": "cancel_area_action"})
     result = await _finish(home, result)
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["result"].unique_id == DOMAIN
@@ -177,3 +181,26 @@ async def test_confirming_a_removal_with_nothing_chosen_returns_to_the_start(
     flow.context = {"source": "user"}
     result = await flow.async_step_confirm_remove_area()
     assert result.get("step_id") == "area_basics"
+
+
+async def test_a_room_deleted_before_finishing_can_be_taken_out(
+    home: HomeAssistant,  # noqa: F811
+) -> None:
+    """Finish says what's wrong, and the list still has the room (#1185)."""
+    result = await _add_kitchen(home, await _start_with_office(home))
+    ar.async_get(home).async_delete("kitchen")
+
+    result = await _finish(home, result)
+    assert result["step_id"] == "manage_areas"
+    assert result["errors"] == {"base": "area_deleted"}
+
+    result = await _configure(
+        home, result, {"selected_option": f"{CONF_OPTION_PREFIX_AREA}kitchen"}
+    )
+    result = await _configure(home, result, {"next_step_id": "remove_area_confirm"})
+    result = await _configure(home, result, {"next_step_id": "confirm_remove_area"})
+    result = await _finish(home, result)
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert [item.unique_id for item in result["result"].subentries.values()] == [
+        "office"
+    ]

@@ -520,6 +520,7 @@
         },
         "error": {
             "area_required": "La sélection d'une pièce est requise.",
+            "area_deleted": "Une pièce a été supprimée dans Home Assistant. Supprimez-la aussi ici. Dans la liste, elle apparaît avec son identifiant.",
             "area_not_found": "La pièce sélectionnée n'existe plus dans Home Assistant.",
             "area_already_configured": "Cette pièce est déjà configurée.",
             "purpose_required": "L'usage est requis.",
@@ -1138,6 +1139,7 @@
         },
         "error": {
             "area_required": "La sélection d'une pièce est requise.",
+            "area_deleted": "Une pièce a été supprimée dans Home Assistant. Supprimez-la aussi ici. Dans la liste, elle apparaît avec son identifiant.",
             "area_not_found": "La pièce sélectionnée n'existe plus dans Home Assistant.",
             "area_already_configured": "Cette pièce est déjà configurée.",
             "purpose_required": "L'usage est requis.",
@@ -1769,6 +1771,7 @@
             },
             "error": {
                 "area_required": "La sélection d'une pièce est requise.",
+                "area_deleted": "Une pièce a été supprimée dans Home Assistant. Supprimez-la aussi ici. Dans la liste, elle apparaît avec son identifiant.",
                 "area_not_found": "La pièce sélectionnée n'existe plus dans Home Assistant.",
                 "area_already_configured": "Cette pièce est déjà configurée.",
                 "purpose_required": "L'usage est requis.",

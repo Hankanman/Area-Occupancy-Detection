@@ -520,6 +520,7 @@
         },
         "error": {
             "area_required": "Alan seçimi gereklidir.",
+            "area_deleted": "Bir alan Home Assistant'ta silindi. Buradan da kaldırın. Listede kimliğiyle gösterilir.",
             "area_not_found": "Seçilen alan artık Home Assistant'ta mevcut değil.",
             "area_already_configured": "Bu alan zaten yapılandırılmış.",
             "purpose_required": "Amaç gereklidir.",
@@ -1138,6 +1139,7 @@
         },
         "error": {
             "area_required": "Alan seçimi gereklidir.",
+            "area_deleted": "Bir alan Home Assistant'ta silindi. Buradan da kaldırın. Listede kimliğiyle gösterilir.",
             "area_not_found": "Seçilen alan artık Home Assistant'ta mevcut değil.",
             "area_already_configured": "Bu alan zaten yapılandırılmış.",
             "purpose_required": "Amaç gereklidir.",
@@ -1769,6 +1771,7 @@
             },
             "error": {
                 "area_required": "Alan seçimi gereklidir.",
+                "area_deleted": "Bir alan Home Assistant'ta silindi. Buradan da kaldırın. Listede kimliğiyle gösterilir.",
                 "area_not_found": "Seçilen alan artık Home Assistant'ta mevcut değil.",
                 "area_already_configured": "Bu alan zaten yapılandırılmış.",
                 "purpose_required": "Amaç gereklidir.",

@@ -369,19 +369,6 @@ async def test_a_page_with_an_empty_draft_is_blank(
     assert suggested(result) == {}
 
 
-async def test_the_whole_sensors_page_can_be_opened_as_one_spoke(
-    home: HomeAssistant,  # noqa: F811
-) -> None:
-    """No menu offers this any more, so it is called directly."""
-    flow = AreaOccupancyConfigFlow()
-    flow.hass = home
-    flow.context = {"source": "user"}
-
-    result = await flow._start_section_edit("sensors")  # noqa: SLF001
-    assert result.get("step_id") == "area_sensors"
-    assert result.get("last_step") is True
-
-
 async def test_a_room_that_cannot_be_named_is_titled_with_its_id(
     home: HomeAssistant,  # noqa: F811
 ) -> None:
