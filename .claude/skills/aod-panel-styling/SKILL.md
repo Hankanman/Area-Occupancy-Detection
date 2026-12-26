@@ -17,11 +17,16 @@ behind it.
 
 ## Decisions (Seb, 2026-11-29)
 
-- **Native, no toolchain.** Plain ES modules served straight from the
-  integration: no Node, no npm, no Vite, no Lit, no TypeScript, no build
-  step, nothing to commit after a build. Vanilla custom elements with shadow
-  DOM and constructable stylesheets (`adoptedStyleSheets`). If a page feels
-  like it needs a framework, split it into smaller vanilla elements instead.
+- **Native, nothing to build while working.** Plain ES modules served straight
+  from a checkout: no Vite, no Lit, no TypeScript, nothing to commit after a
+  build. Vanilla custom elements with shadow DOM and constructable stylesheets
+  (`adoptedStyleSheets`). If a page feels like it needs a framework, split it
+  into smaller vanilla elements instead.
+- **One bundled file in a release (#947, 2026-12).** `scripts/release-zip` uses
+  esbuild, the only npm dependency, for the release zip alone. So nothing may
+  depend on a module's file name, `import.meta.url` or a class's or function's
+  `name`: bundling and minifying change them. The entry module and the two
+  scripts beside `panel/` keep their names.
 - **Reuse Home Assistant first.** Use HA's own elements and theme variables
   for everything HA already has; write CSS only for what it lacks (the
   probability meter, the drivers list, empty and loading states). Assume HA's

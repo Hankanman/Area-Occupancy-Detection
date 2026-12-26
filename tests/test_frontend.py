@@ -236,7 +236,7 @@ def test_floor_plan_layout() -> None:
     node = shutil.which("node")
     if node is None:
         pytest.skip("node is not installed")
-    # The panel's modules are plain ES modules with no package.json; Node
+    # The panel's modules are plain ES modules in .js files; Node
     # detects that from their syntax only since 22.7.
     version = subprocess.run(
         [node, "--version"], capture_output=True, text=True, check=False

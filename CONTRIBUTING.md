@@ -122,11 +122,17 @@ If you changed the frontend, also run its tests (Node's built-in runner, nothing
 node --test tests/frontend/
 ```
 
+A release carries the page as one bundled file. CI builds and checks that zip for every pull request. To do the same (it installs esbuild from npm):
+```bash
+scripts/release-zip
+```
+
 ## Dependencies
 
 We keep dependencies to a minimum, to limit supply-chain risk.
 
 - No runtime npm dependencies.
+- One npm dev dependency: esbuild, at an exact version, which bundles the Occupancy page for a release. You don't need it to work on the page: a checkout serves the source as it is. Please don't add others; write minimal code of our own instead.
 - Third-party code copied into the repository keeps its LICENSE, records the upstream commit SHA it came from and a short review note, and is updated only by a deliberate pull request.
 - Every `uses:` in a GitHub workflow is pinned to a full commit SHA, with the version (or branch) in a trailing comment. Dependabot keeps the pins up to date.
 

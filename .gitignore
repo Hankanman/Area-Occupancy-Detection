@@ -57,3 +57,7 @@ instances/
 # Local tooling
 .repowise
 .mcp.json
+
+# Installed by npm ci for the release build
+node_modules/
+/area_occupancy.zip

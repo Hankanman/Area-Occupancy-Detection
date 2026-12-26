@@ -4,7 +4,7 @@ The Occupancy panel should look like any other Home Assistant page. It gets
 there by **using HA's own elements** for everything HA already has (app bar,
 tabs, cards, labels, alerts, spinner, icons) and writing CSS only for what HA
 lacks (the probability meter, the drivers list, empty and loading states).
-`styles.js` holds that CSS; there is no Lit, no build step and no
+`styles.js` holds that CSS; there is no Lit, no build step to work on it (a release bundles it, #947) and no
 dependency.
 
 Everything here was checked against Home Assistant 2026.11 (frontend

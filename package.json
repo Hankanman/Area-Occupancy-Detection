@@ -1,0 +1,8 @@
+{
+  "name": "area-occupancy-detection-build",
+  "description": "Bundles the Occupancy page for a release. Nothing here is needed to run or edit it.",
+  "private": true,
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}

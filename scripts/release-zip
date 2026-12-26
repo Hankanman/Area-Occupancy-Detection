@@ -1,0 +1,19 @@
+#!/bin/sh
+
+# scripts/release-zip: Build the zip a release installs, and check it.
+#
+#   scripts/release-zip [area_occupancy.zip]
+
+set -e
+
+OUT=$(realpath -m "${1:-area_occupancy.zip}")
+cd "$(dirname "$0")/.."
+
+# Exactly what package-lock.json names, running none of its install scripts.
+npm ci --ignore-scripts --no-audit --no-fund
+python3 scripts/release_zip.py "$OUT"
+
+FOLDER=$(mktemp -d)
+trap 'rm -rf "$FOLDER"' EXIT
+python3 -m zipfile -e "$OUT" "$FOLDER"
+node scripts/check_release_zip.mjs "$FOLDER"
