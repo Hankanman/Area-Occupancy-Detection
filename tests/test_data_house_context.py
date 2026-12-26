@@ -414,7 +414,7 @@ class TestCoordinator:
             patch.object(coordinator, "async_refresh") as refresh,
             patch(timer, return_value=None),
         ):
-            coordinator._latest_labels = {area_name: False}  # noqa: SLF001
+            coordinator.ground_truth.labels = {area_name: False}
             await coordinator._handle_decay_timer(clock["now"])  # noqa: SLF001
             coordinator.household.mark_published(clock["now"])
             refresh.reset_mock()

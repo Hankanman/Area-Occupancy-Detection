@@ -209,7 +209,9 @@ async def test_a_pir_is_extended_by_the_timeout_and_a_known_presence_sensor_isnt
     hours, _ = await RecorderSeed(house).async_prior("Lounge", NOW)
     assert sum(h.occupied for h in hours.values()) == pytest.approx(700.0)
 
-    with patch.object(house, "sensor_kind", return_value=(KIND_PRESENCE, "test")):
+    with patch.object(
+        house.ground_truth, "sensor_kind", return_value=(KIND_PRESENCE, "test")
+    ):
         hours, _ = await RecorderSeed(house).async_prior("Lounge", NOW)
     assert sum(h.occupied for h in hours.values()) == pytest.approx(100.0)
 
@@ -235,16 +237,18 @@ async def test_the_seed_and_live_labelling_judge_an_unknown_sensor_alike(
 
     # Not one second of motion timeout.
     assert sum(h.occupied for h in hours.values()) == pytest.approx(10 * 2400 + 15 * 60)
-    assert house.sensor_kind(MOTION)[0] == KIND_PRESENCE
+    assert house.ground_truth.sensor_kind(MOTION)[0] == KIND_PRESENCE
     area = house.areas["Lounge"]
-    house._label_ground_truth("Lounge", area, NOW)  # noqa: SLF001
+    house.ground_truth.label("Lounge", area, NOW)
     assert area.entities.entities[MOTION].decay_delay == 0
 
     # After a restart, from what the Store kept, before anything new happens.
     restarted = make_house(hass, config)
-    saved = house._labelers["Lounge"].state.to_dict()  # noqa: SLF001
-    restarted._labelers["Lounge"] = LiveLabeler(LabelerState.from_dict(saved))  # noqa: SLF001
-    assert restarted.sensor_kind(MOTION)[0] == KIND_PRESENCE
+    saved = house.ground_truth.labelers["Lounge"].state.to_dict()
+    restarted.ground_truth.labelers["Lounge"] = LiveLabeler(
+        LabelerState.from_dict(saved)
+    )
+    assert restarted.ground_truth.sensor_kind(MOTION)[0] == KIND_PRESENCE
 
 
 async def test_too_few_activations_seed_as_a_pir(hass: HomeAssistant) -> None:
@@ -256,7 +260,7 @@ async def test_too_few_activations_seed_as_a_pir(hass: HomeAssistant) -> None:
     hours, _ = await RecorderSeed(house).async_prior("Lounge", NOW)
 
     assert sum(h.occupied for h in hours.values()) == pytest.approx(19 * 2460)
-    assert house.sensor_kind(MOTION)[0] == KIND_PIR
+    assert house.ground_truth.sensor_kind(MOTION)[0] == KIND_PIR
 
 
 async def test_a_stretch_still_running_is_not_an_activation(
@@ -267,7 +271,7 @@ async def test_a_stretch_still_running_is_not_an_activation(
 
     await RecorderSeed(house).async_prior("Lounge", NOW)
 
-    assert len(house._labelers["Lounge"].state.durations[MOTION]) == 19  # noqa: SLF001
+    assert len(house.ground_truth.labelers["Lounge"].state.durations[MOTION]) == 19
 
 
 async def test_the_state_at_the_window_start_counts_from_there(
@@ -607,7 +611,7 @@ async def test_transitions_between_neighbours(hass: HomeAssistant) -> None:
         },
     )
     with patch.object(
-        house,
+        house.ground_truth,
         "sensor_kind",
         return_value=(KIND_PRESENCE, "test"),
     ):

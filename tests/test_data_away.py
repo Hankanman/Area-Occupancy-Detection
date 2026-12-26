@@ -304,7 +304,9 @@ class TestCoordinator:
         area_name = coordinator.get_area_names()[0]
         coordinator.hass.states.async_set("person.a", "not_home")
         with (
-            patch.object(coordinator, "_motion_reporting", return_value=True),
+            patch.object(
+                coordinator.ground_truth, "motion_reporting", return_value=True
+            ),
             patch.object(coordinator.prior_statistics, "observe") as observe,
         ):
             await coordinator.update()

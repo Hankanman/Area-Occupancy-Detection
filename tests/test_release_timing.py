@@ -97,15 +97,18 @@ class TestCoordinatorSetsTheDelay:
         now = datetime.now(UTC)
 
         # Nothing on the device says presence: a PIR, at the room's pace.
-        coordinator._label_ground_truth(area_name, area, now)  # noqa: SLF001
+        coordinator.ground_truth.label(area_name, area, now)
         assert all(e.decay_delay == 90.0 for e in motion)
         assert all(e.decay.release_half_life is None for e in motion)
 
         # The device says presence (holds "on"): no timeout, and it releases
         # quickly.
         for e in motion:
-            coordinator._sensor_kinds[e.entity_id] = (KIND_PRESENCE, "test")  # noqa: SLF001
-        coordinator._label_ground_truth(area_name, area, now)  # noqa: SLF001
+            coordinator.ground_truth.sensor_kinds[e.entity_id] = (
+                KIND_PRESENCE,
+                "test",
+            )
+        coordinator.ground_truth.label(area_name, area, now)
         assert all(e.decay_delay == 0.0 for e in motion)
         assert all(
             e.decay.release_half_life == PRESENCE_RELEASE_HALF_LIFE for e in motion

@@ -462,7 +462,9 @@ class TestCoordinatorBackfill:
             result = fn(*args)
             # A related device's entities changed: every channel now reads
             # as presence, with no change of channel.
-            coordinator.sensor_kind = Mock(return_value=("presence", "test"))
+            coordinator.ground_truth.sensor_kind = Mock(
+                return_value=("presence", "test")
+            )
             return result
 
         coordinator.hass.async_add_executor_job = AsyncMock(

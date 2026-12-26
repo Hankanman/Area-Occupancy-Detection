@@ -145,7 +145,7 @@ async def _learn(entry: MockConfigEntry, ids: list[str]) -> None:
         c.household._away_priors[name] = AwayPrior(
             AwayPriorState(away_seconds=float(marker))
         )
-        c._labelers[name] = LiveLabeler(
+        c.ground_truth.labelers[name] = LiveLabeler(
             LabelerState(durations={"binary_sensor.a": [float(marker)]})
         )
         c._door_holds[name] = DoorHold(
@@ -178,7 +178,9 @@ def _check(
         assert c.accuracy.days_for(name)["2026-12-01"].samples == marker
         assert c.fusion.learner_for(name).state.samples == marker
         assert c.household.away_prior_for(name).state.away_seconds == marker
-        assert c._labelers[name].state.durations["binary_sensor.a"] == [marker]
+        assert c.ground_truth.labelers[name].state.durations["binary_sensor.a"] == [
+            marker
+        ]
         assert c.door_hold_for(name).state.held_since is not None
         assert c.room_tracker_for(name).state.stuck_days == marker
         assert c.household.context._counts[name].cells[CELL] == pytest.approx(

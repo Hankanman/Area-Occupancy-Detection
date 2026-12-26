@@ -89,7 +89,11 @@ def _sensing(
     """What (entity id, domain, class) sensors say: presence, motion or None."""
     # The coordinator's answer also weighs behaviour (#1055).
     coordinator = hass.data.get(DOMAIN)
-    read = coordinator.sensor_kind if coordinator else partial(sensor_kind, hass)
+    read = (
+        coordinator.ground_truth.sensor_kind
+        if coordinator
+        else partial(sensor_kind, hass)
+    )
     kinds = {
         read(entity_id)[0]
         for entity_id, domain, cls in entities

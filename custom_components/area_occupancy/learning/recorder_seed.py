@@ -471,7 +471,7 @@ class RecorderSeed:
         }
         pulse_ids = run_callback_threadsafe(
             self._coordinator.hass.loop,
-            self._coordinator.learn_activations,
+            self._coordinator.ground_truth.learn_activations,
             area_name,
             lengths,
         ).result()

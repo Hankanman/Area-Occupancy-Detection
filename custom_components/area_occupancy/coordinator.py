@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 # Standard library imports
-from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 import contextlib
 from datetime import UTC, datetime, timedelta
 import logging
@@ -26,7 +26,6 @@ from homeassistant.core import (
     Event,
     HomeAssistant,
     State,
-    callback,
     valid_entity_id,
 )
 from homeassistant.exceptions import ConfigEntryNotReady, HomeAssistantError
@@ -56,10 +55,7 @@ from .const import (
     DOMAIN,
     DOOR_HOLD_STORE_KEY_PREFIX,
     DOOR_HOLD_STORE_VERSION,
-    GROUND_TRUTH_STORE_KEY_PREFIX,
-    GROUND_TRUTH_STORE_VERSION,
     OBSERVED_GAP_TOLERANCE_SECONDS,
-    PRESENCE_RELEASE_HALF_LIFE,
     RETIRED_STORES,
     ROOM_TRACKER_ADAPT_INTERVAL_SECONDS,
     ROOM_TRACKER_CLEAR_DEFAULT,
@@ -79,13 +75,13 @@ from .data.entity_type import (
 )
 from .data.media_support import MediaSupport, PlayerLook, WayIn
 from .data.purpose import AreaPurpose
-from .data.sensor_kind import has_fixed_tail, sensor_kind, with_behaviour
+from .data.sensor_kind import has_fixed_tail
 from .health.monitor import SensorHealthRepairs
 from .learning.analysis import run_full_analysis
 from .learning.area_accuracy import AreaAccuracy
 from .learning.area_fusion import AreaFusion
+from .learning.area_ground_truth import AreaGroundTruth
 from .learning.area_transitions import AreaTransitions
-from .learning.ground_truth import LabelerState, LiveLabeler, holds_like_presence
 from .learning.house_context import HOUSE_STATISTICS_KEY
 from .learning.household import Household
 from .learning.learned_state import LearnedState, correlation_strength
@@ -117,7 +113,6 @@ from .tracker.room_tracker import (
     GROUP_PASSAGEWAY,
     GROUP_SLEEPING,
     KIND_MEDIA,
-    KIND_PIR,
     KIND_PRESENCE,
     STEP_SECONDS,
     RoomTracker,
@@ -401,20 +396,8 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.zone_statistics: PriorStatistics = PriorStatistics(
             hass, self.entry_id, ZONE_STORE_KEY_PREFIX
         )
-        # When each area last had a motion sensor reporting, for observed
-        # time (gaps up to OBSERVED_GAP_TOLERANCE_SECONDS are bridged).
-        self._motion_reported_at: dict[str, datetime] = {}
-        # Live ground-truth labellers (#603): label each tick by the same
-        # rule the recorder seed applies after the fact.
-        self._labelers: dict[str, LiveLabeler] = {}
-        # Each motion sensor's kind (PIR or presence) and why, read from the
-        # device (data.sensor_kind); cleared when the entity registry changes.
-        self._sensor_kinds: dict[str, tuple[str, str]] = {}
-        self._ground_truth_store: Store[dict[str, dict[str, Any]]] = Store(
-            hass,
-            GROUND_TRUTH_STORE_VERSION,
-            f"{GROUND_TRUTH_STORE_KEY_PREFIX}.{self.entry_id}",
-        )
+        # When someone was really there (#603), and each motion sensor's kind.
+        self.ground_truth: AreaGroundTruth = AreaGroundTruth(self)
         # The room tracker (#743): each area's "is anyone still here?" in
         # place of its decay, once engaged (tracker/room_tracker.py).
         self._room_trackers: dict[str, RoomTracker] = {}
@@ -445,10 +428,6 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             DOOR_HOLD_STORE_VERSION,
             f"{DOOR_HOLD_STORE_KEY_PREFIX}.{self.entry_id}",
         )
-        # Each area's latest ground-truth label.
-        self._latest_labels: dict[str, bool] = {}
-        # Each area's observed flag this tick, for the zones' statistics.
-        self._latest_observed: dict[str, bool] = {}
         # Who is home (#584, #690), and what that does to each area's prior.
         self.household: Household = Household(self)
         # Learned fusion (#501): while an area's gate is open its sensors
@@ -898,15 +877,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
             await self.accuracy.async_restore(names_then)
 
-            # Restore the live ground-truth labellers (#603) for known areas
-            stored_labels = self.by_area_name(
-                await self._ground_truth_store.async_load(), names_then
-            )
-            for area_name in self.areas:
-                if area_name in stored_labels:
-                    self._labelers[area_name] = LiveLabeler(
-                        LabelerState.from_dict(stored_labels[area_name])
-                    )
+            await self.ground_truth.async_restore(names_then)
 
             await self._restore_door_state(names_then)
             await self.transitions.async_restore(names_then)
@@ -970,7 +941,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._stores_loaded = True
             try:
                 await self.transitions.async_save()
-                await self.async_save_ground_truth()
+                await self.ground_truth.async_save()
                 await self.async_save_room_trackers()
                 await self.async_save_door_holds()
                 await self.household.async_save_away_priors()
@@ -1061,7 +1032,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             }
         self._observe_zones(now)
         self.household.observe_context(
-            now, latest=self._latest_labels, observed=self._latest_observed
+            now, latest=self.ground_truth.labels, observed=self.ground_truth.observed
         )
         return result
 
@@ -1075,11 +1046,11 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """
         away = self.household.away_entity_on()
         for key, (_zone, names) in self.zone_members().items():
-            if any(name not in self._latest_labels for name in names):
+            if any(name not in self.ground_truth.labels for name in names):
                 continue
-            occupied = any(self._latest_labels[name] for name in names)
+            occupied = any(self.ground_truth.labels[name] for name in names)
             observed = occupied or all(
-                self._latest_observed.get(name, False) for name in names
+                self.ground_truth.observed.get(name, False) for name in names
             )
             self.zone_statistics.observe(
                 key,
@@ -1105,12 +1076,12 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         ``_handle_decay_timer``) has no effect on entity state or the
         production refresh cadence.
         """
-        truth = self._label_ground_truth(area_name, area, now)
+        truth = self.ground_truth.label(area_name, area, now)
         self._observe_likelihoods(area_name, area, now, truth)
-        self._latest_labels[area_name] = truth
+        self.ground_truth.labels[area_name] = truth
         self.transitions.shadow.observe(
             now=now,
-            labels=self._latest_labels,
+            labels=self.ground_truth.labels,
             adjacency=self.transitions.snapshot.adjacency_index,
         )
         self.accuracy.record(
@@ -1125,8 +1096,8 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         away = self.household.away(now)
         # Every tick, so the last-reported time stays fresh while occupied.
-        reporting = self._motion_reporting(area_name, area, now)
-        self._latest_observed[area_name] = truth or reporting
+        reporting = self.ground_truth.motion_reporting(area_name, area, now)
+        self.ground_truth.observed[area_name] = truth or reporting
         # The prior's statistics (#500): time the away-mode entity is on (a
         # holiday) is neither occupied nor observed. Everyday outings stay
         # in, so the prior is how often the room is occupied at that hour;
@@ -1143,52 +1114,6 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         self.household.record(area_name, area, now, away=away)
         self.fusion.record(area_name, area, now, truth=truth, probability=probability)
-
-    def _label_ground_truth(self, area_name: str, area: Area, now: datetime) -> bool:
-        """This tick's ground-truth label for an area (learning.ground_truth).
-
-        Motion sensors are tracked one by one (for the PIR-or-presence
-        call); media and sleep count as present while active. Sensors
-        flagged stuck active don't count.
-        """
-        motion: dict[str, bool] = {}
-        other_present = False
-        for entity_id, entity in area.entities.entities.items():
-            input_type = entity.type.input_type
-            if input_type not in GROUND_TRUTH_INPUT_TYPES:
-                continue
-            active = (
-                entity.evidence is True
-                and getattr(entity, "is_stuck", False) is not True
-            )
-            if input_type == InputType.MOTION:
-                motion[entity_id] = active
-            elif active:
-                other_present = True
-        labeler = self._labelers.setdefault(area_name, LiveLabeler())
-        timeout = area.config.sensors.motion_timeout
-        label = labeler.observe(
-            now=now,
-            motion=motion,
-            other_present=other_present,
-            timeout_seconds=timeout,
-            pulse={
-                entity_id: self.sensor_kind(entity_id)[0] == KIND_PIR
-                for entity_id in motion
-            },
-        )
-        # The live probability bridges a PIR sensor's gaps the same way:
-        # it counts in full for the motion timeout after it turns off, then
-        # decays. Sensors that hold "on" while someone is there don't.
-        for entity_id in motion:
-            entity = area.entities.entities[entity_id]
-            pulse = labeler.state.pulse.get(entity_id, True)
-            entity.decay_delay = float(timeout) if pulse else 0.0
-            # A presence sensor turning off is the room emptying (#697).
-            entity.decay.release_half_life = (
-                None if pulse else PRESENCE_RELEASE_HALF_LIFE
-            )
-        return label
 
     def _observe_likelihoods(
         self, area_name: str, area: Area, now: datetime, truth: bool
@@ -1221,32 +1146,6 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             },
             numeric={k: v for k, v in numeric.items() if k in learnable.numeric},
             max_gap_seconds=OBSERVED_GAP_TOLERANCE_SECONDS,
-        )
-
-    def learn_activations(
-        self, area_name: str, recorded: Mapping[str, Sequence[float]]
-    ) -> set[str]:
-        """Take the recorder seed's activations, and say which sensors are PIRs.
-
-        The seed and the live labeller so judge a sensor by one history and
-        one rule, and apply the motion timeout to the same sensors (#1055).
-
-        Args:
-            area_name: The area being seeded.
-            recorded: entity_id -> lengths in seconds of its finished "on"
-                stretches, oldest first.
-        """
-        self._labelers.setdefault(area_name, LiveLabeler()).adopt(recorded)
-        return {e for e in recorded if self.sensor_kind(e)[0] == KIND_PIR}
-
-    async def async_save_ground_truth(self) -> None:
-        """Persist the live labellers via the HA storage helper."""
-        if not self.can_save:
-            return
-        await self._ground_truth_store.async_save(
-            self.by_area_id(
-                {n: labeler.state.to_dict() for n, labeler in self._labelers.items()}
-            )
         )
 
     def door_hold_for(self, area_name: str) -> DoorHold | None:
@@ -1310,7 +1209,8 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         # By what the device is (#896), not its device class:
                         # an mmWave reporting ``occupancy`` is presence too.
                         entity.type.input_type == InputType.MOTION
-                        and self.sensor_kind(entity.entity_id)[0] == KIND_PRESENCE
+                        and self.ground_truth.sensor_kind(entity.entity_id)[0]
+                        == KIND_PRESENCE
                     )
                 )
                 for entity in sensors
@@ -1721,38 +1621,6 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """The area's decision as of the last tick."""
         return self._occupied_latch.get(area_name, False)
 
-    def sensor_kind(self, entity_id: str) -> tuple[str, str]:
-        """A motion sensor's kind (PIR or presence) and the reason for it."""
-        found = self._sensor_kinds.get(entity_id)
-        if found is None:
-            found = sensor_kind(self.hass, entity_id)
-            self._sensor_kinds[entity_id] = found
-        # Not cached: behaviour changes as the sensor is used (#1055).
-        return with_behaviour(found, self._holds_like_presence(entity_id))
-
-    def _holds_like_presence(self, entity_id: str) -> bool:
-        """Whether the sensor's recent activations are a presence sensor's.
-
-        Read from the area that has seen the most of them, so a sensor shared
-        between areas has one kind.
-        """
-        seen = [
-            labeler.state
-            for labeler in self._labelers.values()
-            if entity_id in labeler.state.durations
-        ]
-        if not seen:
-            return False
-        state = max(seen, key=lambda s: len(s.durations[entity_id]))
-        return holds_like_presence(
-            state.durations[entity_id], state.pulse.get(entity_id) is False
-        )
-
-    @callback
-    def _clear_sensor_kinds(self, _event: Event[Any]) -> None:
-        """A registry changed (a sibling entity, a model): read kinds again."""
-        self._sensor_kinds.clear()
-
     def _room_tracker_inputs(
         self, area_name: str, area: Area
     ) -> tuple[list[str], list[str], str]:
@@ -1780,7 +1648,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 continue
             if entity.type.input_type == InputType.MOTION:
                 channels.append(entity_id)
-                kinds.append(self.sensor_kind(entity_id)[0])
+                kinds.append(self.ground_truth.sensor_kind(entity_id)[0])
             elif entity.type.input_type == InputType.MEDIA:
                 channels.append(entity_id)
                 kinds.append(KIND_MEDIA)
@@ -1991,26 +1859,6 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
         )
 
-    def _motion_reporting(self, area_name: str, area: Area, now: datetime) -> bool:
-        """Whether the area is watched: a motion sensor reporting (#574).
-
-        Any state but ``unknown``/``unavailable`` counts, as it does for the
-        recorder seed, and a gap of up to
-        ``OBSERVED_GAP_TOLERANCE_SECONDS`` since one last reported is
-        bridged, as the seed merges its spans.
-        """
-        if any(
-            entity.type.input_type is InputType.MOTION and entity.available
-            for entity in area.entities.entities.values()
-        ):
-            self._motion_reported_at[area_name] = now
-            return True
-        last = self._motion_reported_at.get(area_name)
-        return (
-            last is not None
-            and (now - last).total_seconds() <= OBSERVED_GAP_TOLERANCE_SECONDS
-        )
-
     async def async_prepare_prior_statistics(self) -> None:
         """Ready each area's and zone's prior statistics before the priors.
 
@@ -2167,7 +2015,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             ("zone statistics", self.zone_statistics.async_save),
             ("house context", self.household.async_save_context),
             ("live transition counts", self.transitions.async_save),
-            ("ground-truth labellers", self.async_save_ground_truth),
+            ("ground-truth labellers", self.ground_truth.async_save),
             ("room trackers", self.async_save_room_trackers),
             ("closed-door holds", self.async_save_door_holds),
             ("away priors", self.household.async_save_away_priors),
@@ -2457,15 +2305,15 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         # Follow the source sensors' entity ids: Home Assistant regenerates
         # them when an area or device is renamed, and a user can change one.
-        self._sensor_kinds.clear()
+        self.ground_truth.clear_sensor_kinds()
         self._area_state_listeners[f"_kinds_{er.EVENT_ENTITY_REGISTRY_UPDATED}"] = (
             self.hass.bus.async_listen(
-                er.EVENT_ENTITY_REGISTRY_UPDATED, self._clear_sensor_kinds
+                er.EVENT_ENTITY_REGISTRY_UPDATED, self.ground_truth.clear_sensor_kinds
             )
         )
         self._area_state_listeners[f"_kinds_{dr.EVENT_DEVICE_REGISTRY_UPDATED}"] = (
             self.hass.bus.async_listen(
-                dr.EVENT_DEVICE_REGISTRY_UPDATED, self._clear_sensor_kinds
+                dr.EVENT_DEVICE_REGISTRY_UPDATED, self.ground_truth.clear_sensor_kinds
             )
         )
         sources = sorted(set(entity_ids) | self._config_entity_ids())
@@ -2526,9 +2374,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 # Save it with the new config, not up to an hour later: a
                 # crash in between would read the new id as a new channel.
                 self._room_tracker_saved = None
-            labeler = self._labelers.get(area_name)
-            if labeler is not None:
-                labeler.rename(old, new)
+            self.ground_truth.rename_entity(area_name, old, new)
             self.fusion.rename_entity(area_name, old, new)
             hold = self._door_holds.get(area_name)
             if hold is not None and hold.state.motion_active:
@@ -2692,7 +2538,9 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     )
                 self._observe_zones(now)
                 self.household.observe_context(
-                    now, latest=self._latest_labels, observed=self._latest_observed
+                    now,
+                    latest=self.ground_truth.labels,
+                    observed=self.ground_truth.observed,
                 )
                 # The house reading away (or no longer), or an area's context
                 # shift changing, changes priors with no sensor event. Publish

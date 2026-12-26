@@ -329,7 +329,11 @@ def area_snapshot(
         # Each motion sensor's kind and the rule that decided it (#896).
         current["sensor_kinds"] = {
             entity_id: dict(
-                zip(("kind", "why"), coordinator.sensor_kind(entity_id), strict=True)
+                zip(
+                    ("kind", "why"),
+                    coordinator.ground_truth.sensor_kind(entity_id),
+                    strict=True,
+                )
             )
             for entity_id, entity in area.entities.entities.items()
             if entity.type.input_type == InputType.MOTION

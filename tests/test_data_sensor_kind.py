@@ -740,16 +740,25 @@ class TestCoordinatorCache:
     async def test_cached_then_cleared_on_registry_update(
         self, hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
     ) -> None:
-        coordinator._sensor_kinds["binary_sensor.x"] = (KIND_PRESENCE, "cached")  # noqa: SLF001
-        assert coordinator.sensor_kind("binary_sensor.x") == (KIND_PRESENCE, "cached")
+        coordinator.ground_truth.sensor_kinds["binary_sensor.x"] = (
+            KIND_PRESENCE,
+            "cached",
+        )
+        assert coordinator.ground_truth.sensor_kind("binary_sensor.x") == (
+            KIND_PRESENCE,
+            "cached",
+        )
         await coordinator.track_entity_state_changes(["binary_sensor.x"])
-        coordinator._sensor_kinds["binary_sensor.x"] = (KIND_PRESENCE, "cached")  # noqa: SLF001
+        coordinator.ground_truth.sensor_kinds["binary_sensor.x"] = (
+            KIND_PRESENCE,
+            "cached",
+        )
         hass.bus.async_fire(
             er.EVENT_ENTITY_REGISTRY_UPDATED,
             {"action": "create", "entity_id": "sensor.new_sibling"},
         )
         await hass.async_block_till_done()
-        assert "binary_sensor.x" not in coordinator._sensor_kinds  # noqa: SLF001
+        assert "binary_sensor.x" not in coordinator.ground_truth.sensor_kinds
         await coordinator.track_entity_state_changes([])
 
 
@@ -795,14 +804,14 @@ class TestBehaviourDecidesOnlyTheUnknown:
         """Shared between areas, one kind; and it stays presence near the line."""
         sensor = "binary_sensor.unknown"
         few = LabelerState(durations={sensor: [3600.0] * 19})
-        coordinator._labelers = {"a": LiveLabeler(few)}  # noqa: SLF001
-        assert coordinator.sensor_kind(sensor)[0] == KIND_PIR
+        coordinator.ground_truth.labelers = {"a": LiveLabeler(few)}
+        assert coordinator.ground_truth.sensor_kind(sensor)[0] == KIND_PIR
 
         near = LabelerState(durations={sensor: [3600.0] * 3 + [60.0] * 47})
-        coordinator._labelers["b"] = LiveLabeler(near)  # noqa: SLF001
-        assert coordinator.sensor_kind(sensor)[0] == KIND_PIR
+        coordinator.ground_truth.labelers["b"] = LiveLabeler(near)
+        assert coordinator.ground_truth.sensor_kind(sensor)[0] == KIND_PIR
         near.pulse[sensor] = False
-        kind, why = coordinator.sensor_kind(sensor)
+        kind, why = coordinator.ground_truth.sensor_kind(sensor)
         assert kind == KIND_PRESENCE
         assert "30 minutes" in why
 
