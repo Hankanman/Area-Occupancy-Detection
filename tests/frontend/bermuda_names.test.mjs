@@ -412,15 +412,29 @@ test("the choice is saved before the names, so closing the guide loses neither",
   assert.equal(savedFirst, 1);
   assert.deepEqual(saved, [["BB", "CC"]]);
   assert.deepEqual(sent, [["id-bb", "Tag"]]);
+  // Done, so it isn't waited for as a new one is.
+  assert.equal(namingSays(), "");
 });
 
-test("a name refused after the choice was saved is told with it", async () => {
-  const { guide, name } = await finding(true);
+test("a name refused after the choice was saved is tried again with the new ones", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { guide, sent, name } = await finding();
+  const { callWS } = guide._hass;
+  let refuse = true;
+  guide._hass.callWS = async (message) => {
+    if (refuse && message.type === "config/device_registry/update") throw new Error("no");
+    return callWS(message);
+  };
   name("Tag");
   guide._choices = ["BB", "CC"];
   assert.equal(await guide._saveChoices(), true);
-  assert.match(guide._notice, /^Saved\..*Couldn't rename it \(no\)\.$/);
   assert.equal(guide._busy, false);
+  assert.match(namingSays(), /^Naming Tag/);
+  refuse = false;
+  t.mock.timers.tick(5000);
+  await settle();
+  assert.deepEqual(sent, [["id-bb", "Tag"]]);
+  assert.equal(namingSays(), "");
 });
 
 test("with one of two names refused, the other stays shown and can be put back", async () => {

@@ -685,10 +685,10 @@ class BermudaGuide extends HTMLElement {
     try {
       await actions.saveChooser(this._hass, chooser, this._choices);
       this._notice = "Saved. Bermuda is restarting; new devices take up to a minute to appear. Then press Check again.";
+      // After the choice, which closing the guide meanwhile would lose. One
+      // refused is tried again with the new ones, which says so if it fails.
+      await this._nameFollowed(chooser);
       this._nameNew(chooser);
-      // After the choice, which closing the guide meanwhile would lose.
-      const refused = await this._nameFollowed(chooser);
-      if (refused) this._notice += ` ${refused}`;
     } catch (err) {
       saved = false;
       this._chooserFailed = `Couldn't save (${actions.reason(err)}). Press Check again to see what Bermuda follows.`;
