@@ -233,7 +233,7 @@ export const rowHtml = (row, under, ctx, hidden) => {
     <input type="checkbox"${row.offered ? ` data-choice="${escape(row.value)}" data-key="choice-${escape(row.value)}"` : " disabled"}${row.ticked ? " checked" : ""}>
     <span class="about"><span class="top"><span class="name">${escape(row.title)}</span>
       <span class="signal" data-level="${signal.level}">${signalHtml(signal)}</span></span>
-      <small class="sub">${row.notes.length ? `${escape(row.notes.join(" "))} ` : ""}<span class="address">${escape(row.address)}</span></small></span></label>${row.fresh ? nameField(row.value, row.title, ctx.names?.get(row.value)?.name ?? "") : ""}`;
+      <small class="sub">${row.notes.length ? `${escape(row.notes.join(" "))} ` : ""}<span class="address">${escape(row.address)}</span></small></span></label>${row.fresh || (ctx.find && row.ticked) ? nameField(row.value, row.title, ctx.names?.get(row.value)?.name ?? "") : ""}`;
 };
 
 export const moreText = (count, all) =>

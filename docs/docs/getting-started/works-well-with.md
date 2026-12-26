@@ -111,7 +111,7 @@ Not sure which row is yours? Press **Which one is this?**
 
 Anything else you carry comes closer too, so put your other Bluetooth devices down first. A device that keeps changing its address is shown only when nothing else came closer. If nothing shows, the device may not be sending: see below. You can also sort the list by **Strongest signal** or **Last heard**.
 
-A device you've just ticked gets a box for its name. Bermuda takes up to a minute to add a new device, and it's named then, so keep the page open. A phone starts with its own name, and a name you gave a device before is only replaced if you type a new one. To rename a device later, press **Rename** beside it in the **Devices** step.
+A device you've just ticked gets a box for its name. Bermuda takes up to a minute to add a new device, and it's named then, so keep the page open. A phone starts with its own name, and a name you gave a device before is only replaced if you type a new one. To name a device Bermuda already follows, press **Rename** beside it in the **Devices** step. If you don't know which one it is, find it with **Which one is this?**, which has a box for its name too. The name is the device's name in Home Assistant; entity ids stay as they are.
 
 Weak devices and those not heard lately are hidden behind **Show more**. So are devices that keep changing their address, counted by maker, because ticking one won't last. Searching finds everything, and hides whatever doesn't match, ticked or not. Without a search, a ticked device stays in view.
 

@@ -52,6 +52,13 @@ const afterAway = (...rows) => {
   return find;
 };
 
+const afterFound = () => {
+  const find = afterAway(heard("AA", { hall: -85 }));
+  const found = map(heard("AA", { hall: -45 }));
+  takeReading(find, found);
+  return { find, found };
+};
+
 test("nothing is taken in before Start, then it listens away before close", () => {
   const find = newFind();
   assert.equal(takeReading(find, map(heard("AA", { hall: -40 }))), false);
@@ -141,6 +148,16 @@ test("a screen reader is told each stage and the result", () => {
   assert.match(says(find, found), /probably it.*Watch/);
 });
 
+test("one Bermuda follows already is said to be, with a box for its name", () => {
+  const { find, found } = afterFound();
+  const show = (chosen, ticks) => findHtml(find, { ...CHOOSER, chosen }, ticks, found, { ...CTX, find });
+  assert.match(show(["AA"], ["AA"]), /probably it\. Bermuda follows it already[\s\S]*data-naming="AA"/);
+  assert.match(show([], []), /Tick it to have Bermuda follow it/);
+  assert.doesNotMatch(show([], []), /data-naming/);
+  // Ticked a moment ago isn't followed yet.
+  assert.match(show([], ["AA"]), /Tick it to have Bermuda follow it[\s\S]*data-naming="AA"/);
+});
+
 test("two that rose alike aren't called certain", () => {
   const find = afterAway();
   const found = map(heard("AA", { hall: -45 }), heard("BB", { hall: -50 }));
@@ -171,7 +188,7 @@ const DATA = {
   rooms_without_receiver: [],
   devices: [],
   plan: { source: "aod" },
-  distances: { devices: [] },
+  distances: { receivers: [], devices: [] },
   steps: Object.fromEntries(STEPS.map((s) => [s.key, "todo"])),
 };
 const fake = () => {

@@ -83,8 +83,9 @@ function verdict(find, rows) {
   if (first.changes) {
     return "What came closer keeps changing its address, so ticking it won't last. If it's your phone or watch, set it up with Home Assistant's Private BLE Device.";
   }
-  if (!second) return "This is probably it. Tick it to have Bermuda follow it.";
-  if (first.rise - second.rise >= CLEAR_LEAD) return "The first one is probably it. Tick it to have Bermuda follow it.";
+  const next = rows[0].ticked && !rows[0].fresh ? "Bermuda follows it already: give it a name below if it needs one." : "Tick it to have Bermuda follow it.";
+  if (!second) return `This is probably it. ${next}`;
+  if (first.rise - second.rise >= CLEAR_LEAD) return `The first one is probably it. ${next}`;
   return "More than one came closer. Put down anything else you're carrying and start again, or tick the one you know.";
 }
 
