@@ -672,8 +672,10 @@ class BermudaGuide extends HTMLElement {
   /** Save the choice. True once the chooser is gone and saved. */
   async _saveChoices() {
     const chooser = this._chooser;
-    if (!(await this._nameFollowed(chooser))) return false;
     if (sameSet(chooser.chosen, this._choices)) {
+      const refused = await this._nameFollowed(chooser);
+      this._error(refused);
+      if (refused) return false;
       this._nameNew(chooser);
       this._drop();
       return true;
@@ -684,6 +686,9 @@ class BermudaGuide extends HTMLElement {
       await actions.saveChooser(this._hass, chooser, this._choices);
       this._notice = "Saved. Bermuda is restarting; new devices take up to a minute to appear. Then press Check again.";
       this._nameNew(chooser);
+      // After the choice, which closing the guide meanwhile would lose.
+      const refused = await this._nameFollowed(chooser);
+      if (refused) this._notice += ` ${refused}`;
     } catch (err) {
       saved = false;
       this._chooserFailed = `Couldn't save (${actions.reason(err)}). Press Check again to see what Bermuda follows.`;
@@ -699,21 +704,22 @@ class BermudaGuide extends HTMLElement {
     return saved;
   }
 
-  /** Name what Bermuda follows already, which needs no waiting. False if refused. */
+  /** Name what Bermuda follows already, which needs no waiting. "" or what went wrong. */
   async _nameFollowed(chooser) {
     this._busy = true;
-    this._error("");
     try {
       for (const [value, { name, typed }] of [...this._names]) {
         const device = this._data.devices.find((d) => d.address === value.toLowerCase());
-        if (!device || !typed || !name.trim() || !chooser.chosen.includes(value) || !this._choices.includes(value)) continue;
-        if (name.trim() !== device.name) await nameDevice(this._hass, device.device_id, name.trim());
-        this._names.delete(value);
+        const wanted = name.trim();
+        if (!device || !typed || !wanted || !chooser.chosen.includes(value) || !this._choices.includes(value)) continue;
+        if (wanted !== device.name) await nameDevice(this._hass, device.device_id, wanted);
+        device.name = wanted;
+        // Done, and still in its box if another is refused.
+        this._names.set(value, { name: wanted, typed: false });
       }
-      return true;
+      return "";
     } catch (err) {
-      this._error(`Couldn't rename it (${errorText(err)}).`);
-      return false;
+      return `Couldn't rename it (${errorText(err)}).`;
     } finally {
       this._busy = false;
     }
@@ -835,7 +841,10 @@ class BermudaGuide extends HTMLElement {
         if (this.isConnected) this._emit("setup-close");
         return;
       }
-      if (move) this._current += 1;
+      if (move) {
+        this._renaming = null;
+        this._current += 1;
+      }
       await this.refresh();
     } finally {
       body.inert = false;

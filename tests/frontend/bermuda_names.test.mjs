@@ -396,3 +396,60 @@ test("a redraw keeps what was selected", async () => {
   guide._render();
   assert.deepEqual(kept, [[0, 10]]);
 });
+
+test("the choice is saved before the names, so closing the guide loses neither", async () => {
+  const { guide, sent, saved, name } = await finding();
+  name("Tag");
+  guide._choices = ["BB", "CC"];
+  const { callWS } = guide._hass;
+  let savedFirst;
+  guide._hass.callWS = async (message) => {
+    savedFirst ??= saved.length;
+    guide.disconnectedCallback();
+    return callWS(message);
+  };
+  assert.equal(await guide._saveChoices(), true);
+  assert.equal(savedFirst, 1);
+  assert.deepEqual(saved, [["BB", "CC"]]);
+  assert.deepEqual(sent, [["id-bb", "Tag"]]);
+});
+
+test("a name refused after the choice was saved is told with it", async () => {
+  const { guide, name } = await finding(true);
+  name("Tag");
+  guide._choices = ["BB", "CC"];
+  assert.equal(await guide._saveChoices(), true);
+  assert.match(guide._notice, /^Saved\..*Couldn't rename it \(no\)\.$/);
+  assert.equal(guide._busy, false);
+});
+
+test("with one of two names refused, the other stays shown and can be put back", async () => {
+  const { guide, sent, name } = await finding();
+  guide._chooser.options.unshift({ value: "AA", label: "[AA] " });
+  guide._chooser.chosen = ["AA", "BB"];
+  guide._choices = ["AA", "BB"];
+  const { callWS } = guide._hass;
+  let refuse = true;
+  guide._hass.callWS = async (message) => {
+    if (refuse && message.device_id === "id-bb") throw new Error("no");
+    return callWS(message);
+  };
+  const first = (value) => guide._onFilter({ target: { dataset: { naming: "AA" }, value } });
+  first("New");
+  name("Tag");
+  assert.equal(await guide._saveChoices(), false);
+  assert.deepEqual(guide._names.get("AA"), { name: "New", typed: false });
+  assert.equal(guide._data.devices.find((d) => d.address === "aa").name, "New");
+  refuse = false;
+  first("aa");
+  assert.equal(await guide._saveChoices(), true);
+  assert.deepEqual(sent, [["id-aa", "New"], ["id-aa", "aa"], ["id-bb", "Tag"]]);
+});
+
+test("saving another step's ticks shuts the box as it moves on", async () => {
+  const { guide, press } = await renamer();
+  await press("rename", { rename: "id-bb" });
+  await guide._saveAndShow(async () => true, {});
+  assert.equal(guide._current, 3);
+  assert.equal(guide._renaming, null);
+});
