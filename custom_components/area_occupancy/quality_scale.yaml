@@ -87,7 +87,9 @@ rules:
   docs-supported-functions: done
   docs-troubleshooting: done
   docs-use-cases: done
-  dynamic-devices: done
+  dynamic-devices:
+    status: todo
+    comment: A floor added while AOD runs gets its device at the next reload.
   entity-category: done
   entity-device-class: done
   entity-disabled-by-default: done
@@ -98,7 +100,9 @@ rules:
   icon-translations: done
   reconfiguration-flow: done
   repair-issues: done
-  stale-devices: done
+  stale-devices:
+    status: todo
+    comment: A floor's device stays after its floor is deleted or has no areas left.
 
   # Platinum
   async-dependency:

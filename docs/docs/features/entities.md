@@ -85,6 +85,11 @@ The IDs below are the defaults in an English-language Home Assistant: the device
         *   `people_sleeping`: List of friendly names of people currently sleeping.
         *   `people`: Detailed list with person name, state, sleep sensor states, threshold, and sleeping status per person.
 
+*   **`binary_sensor.<area_name>_wasp_in_box` (Wasp in Box)**
+    *   **State:** `on` while the area is held behind its closed doors, `off` otherwise.
+    *   **Description:** Only there for areas with [Wasp in Box](wasp-in-box.md) on.
+    *   **Device Class:** `occupancy`
+
 ## Diagnostic Entities
 
 !!! info "Disabled by default for new areas"

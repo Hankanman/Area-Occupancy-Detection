@@ -32,7 +32,7 @@
                     "selected_option": "Sélectionnez une pièce"
                 },
                 "data_description": {
-                    "selected_option": "La zone à modifier ou à supprimer."
+                    "selected_option": "La pièce à modifier ou à supprimer."
                 }
             },
             "area_action": {
@@ -577,7 +577,7 @@
                     "selected_option": "Sélectionnez une pièce"
                 },
                 "data_description": {
-                    "selected_option": "La zone à modifier ou à supprimer."
+                    "selected_option": "La pièce à modifier ou à supprimer."
                 }
             },
             "area_action": {

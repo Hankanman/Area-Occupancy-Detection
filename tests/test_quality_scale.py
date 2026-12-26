@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from custom_components.area_occupancy import number
 from homeassistant.util.yaml import load_yaml_dict
 
 COMPONENT = Path(__file__).parent.parent / "custom_components" / "area_occupancy"
@@ -126,6 +127,11 @@ def test_platforms_say_how_many_updates_run_at_once(platform: str) -> None:
     assert "PARALLEL_UPDATES" in names
 
 
+def test_thresholds_are_saved_one_at_a_time() -> None:
+    """Each saves the configuration, so two at once could lose one."""
+    assert number.PARALLEL_UPDATES == 1
+
+
 def test_icons_are_in_the_icons_file() -> None:
     """The icon-translations rule: each entity and action, and none in code."""
     icons = json.loads((COMPONENT / "icons.json").read_text())
@@ -133,6 +139,14 @@ def test_icons_are_in_the_icons_file() -> None:
     for platform, entities in strings["entity"].items():
         assert set(icons["entity"][platform]) == set(entities)
     assert set(icons["services"]) == set(strings["services"])
+    # The ones that say something: each follows its entity's state.
+    occupancy = icons["entity"]["binary_sensor"]["occupancy_status"]
+    assert occupancy["default"] == "mdi:home-outline"
+    assert occupancy["state"] == {"on": "mdi:home-account"}
+    health = icons["entity"]["sensor"]["sensor_health"]
+    assert health["range"] == {"0": "mdi:heart-pulse", "1": "mdi:alert-circle"}
+    accuracy = icons["entity"]["sensor"]["accuracy"]
+    assert accuracy["state"] == {"unknown": "mdi:school-outline"}
     for platform in (*PLATFORMS, "carried_sensor"):
         source = (COMPONENT / f"{platform}.py").read_text()
         assert "_attr_icon" not in source

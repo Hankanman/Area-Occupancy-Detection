@@ -312,6 +312,47 @@ Structural configuration stays in the UI: which entities belong to an area, the 
 
 Per-sensor-type weights are also not settable. They are calibration rather than automation, and from 2026.12.1 learned sensor fusion adjusts them per home.
 
+## `area_occupancy.tag_area`
+
+Record that an area was occupied or clear over a period, and what was happening, as you can on the Occupancy page. Tags never change the area's occupancy: they are what AOD checks its accuracy against and [learns your activities from](activity-detection.md#learning-from-your-tags).
+
+| Field | Required | Description |
+| --- | --- | --- |
+| `area_id` | yes | The Home Assistant area of the configured area to tag |
+| `occupied` | yes | Whether someone was in the area |
+| `activities` | no | What was happening, as a list such as `[cooking, eating]`; the action's form in **Developer tools** lists them all |
+| `note` | no | Anything else worth remembering |
+| `start` | no | When the period started; now if left out |
+| `end` | no | When it ended; if left out, the tag stays open until `end_area_tag` or the area's next tag |
+
+The response is the saved tag.
+
+```yaml
+# A button by the hob that says "cooking from now on".
+automation:
+  - alias: "Tag cooking"
+    triggers:
+      - trigger: state
+        entity_id: input_button.cooking
+    actions:
+      - action: area_occupancy.tag_area
+        data:
+          area_id: kitchen
+          occupied: true
+          activities: [cooking]
+```
+
+## `area_occupancy.end_area_tag`
+
+End the area's open tag.
+
+| Field | Required | Description |
+| --- | --- | --- |
+| `area_id` | yes | The Home Assistant area whose open tag to end |
+| `at` | no | When it ended; now if left out |
+
+The response's `ended` is the tag, or empty if none was open.
+
 ## `area_occupancy.get_prompts`
 
 The moments from the last day most worth checking, best first across your areas: the same ones the Occupancy page's **Was this right?** list asks about (see [Activity Detection](activity-detection.md#learning-from-your-tags)). Use it to send yourself a reminder; answering is on the page, where correcting a moment teaches AOD your activities.
