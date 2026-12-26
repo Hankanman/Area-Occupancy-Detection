@@ -41,22 +41,6 @@ from .const import (
     FLOOR_PLAN_STORE_VERSION,
     SIGNAL_PLAN_SAVED,
 )
-from .data.bermuda import (
-    bermuda_receivers,
-    carried_device_candidates,
-    distance_sensors,
-    placed_receivers,
-    wanted_receivers,
-)
-from .data.external_plan import (
-    TOOLS,
-    ExternalPlan,
-    PlanRead,
-    PlanReason,
-    Tool,
-    has_own_name,
-    parse_plan,
-)
 from .data.floor_plan import (
     MAX_ROOM_POINTS,
     OSM_OUTLINE_KEY,
@@ -98,6 +82,22 @@ from .data.plan_placements import (
     remove_guesses,
     remove_placement,
     set_placement,
+)
+from .integrations.bermuda.devices import (
+    bermuda_receivers,
+    carried_device_candidates,
+    distance_sensors,
+    placed_receivers,
+    wanted_receivers,
+)
+from .integrations.external_plan import (
+    TOOLS,
+    ExternalPlan,
+    PlanRead,
+    PlanReason,
+    Tool,
+    has_own_name,
+    parse_plan,
 )
 from .panel_devices import (
     Registry,

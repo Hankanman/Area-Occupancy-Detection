@@ -17,7 +17,6 @@ import pytest
 
 from custom_components.area_occupancy.const import DOMAIN
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
-from custom_components.area_occupancy.data.external_plan import NEONPLAN, ExternalPlan
 from custom_components.area_occupancy.data.floor_plan import clean_building
 from custom_components.area_occupancy.data.osm_geometry import Frame, turn
 from custom_components.area_occupancy.data.osm_outline import (
@@ -25,6 +24,10 @@ from custom_components.area_occupancy.data.osm_outline import (
     outline_from_corners,
     remove_outline_from,
     set_outline_from,
+)
+from custom_components.area_occupancy.integrations.external_plan import (
+    NEONPLAN,
+    ExternalPlan,
 )
 from custom_components.area_occupancy.panel import async_register_panel
 from homeassistant.components.met.const import (

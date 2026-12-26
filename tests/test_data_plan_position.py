@@ -6,9 +6,9 @@ import math
 
 import pytest
 
-from custom_components.area_occupancy.data import plan_position
 from custom_components.area_occupancy.data.plan_links import contains
-from custom_components.area_occupancy.data.plan_position import (
+from custom_components.area_occupancy.radio import position as plan_position
+from custom_components.area_occupancy.radio.position import (
     HEIGHT_DIFFERENCE,
     Reading,
     estimate,

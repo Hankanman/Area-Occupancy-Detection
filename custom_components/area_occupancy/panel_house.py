@@ -39,7 +39,7 @@ from .const import (
     DEFAULT_SLEEP_START,
     DOMAIN,
 )
-from .data.bermuda import CarriedDevice, carried_device_candidates
+from .integrations.bermuda.devices import CarriedDevice, carried_device_candidates
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant

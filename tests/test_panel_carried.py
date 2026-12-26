@@ -5,7 +5,7 @@ from types import MappingProxyType
 from typing import Any
 
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
-from custom_components.area_occupancy.data.external_plan import NEXTFLOOR
+from custom_components.area_occupancy.integrations.external_plan import NEXTFLOOR
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 

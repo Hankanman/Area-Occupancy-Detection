@@ -15,15 +15,15 @@ from homeassistant.core import Event, callback
 from homeassistant.helpers import entity_registry as er, issue_registry as ir
 from homeassistant.helpers.debounce import Debouncer
 
-from .const import CONF_CARRIED_DEVICES, DOMAIN
-from .data.bermuda import BERMUDA_PLATFORM
-from .panel_bermuda import bermuda_setup
+from ...const import CONF_CARRIED_DEVICES, DOMAIN
+from ...panel_bermuda import bermuda_setup
+from .devices import BERMUDA_PLATFORM
 
 if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry
     from homeassistant.core import HomeAssistant
 
-    from .coordinator import AreaOccupancyCoordinator
+    from ...coordinator import AreaOccupancyCoordinator
 
 _LOGGER = logging.getLogger(__name__)
 

@@ -139,7 +139,7 @@ async def run_full_analysis(
 
     async def _distance_sensors_check() -> None:
         # Lazy: it reads the page's Bermuda setup, which reads the coordinator.
-        from ..distance_repair import async_check_distances  # noqa: PLC0415
+        from ..integrations.bermuda.distance_repair import async_check_distances  # noqa: PLC0415
 
         # A failed step runs the whole analysis again soon, which this isn't worth.
         try:

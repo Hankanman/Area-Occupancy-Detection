@@ -7,12 +7,12 @@ from typing import Any
 
 from pytest_homeassistant.common import MockConfigEntry
 
-from custom_components.area_occupancy.data.external_plan import (
+from custom_components.area_occupancy.data.floor_plan import MAX_PAGE_WALLS, for_page
+from custom_components.area_occupancy.integrations.external_plan import (
     NEONPLAN,
     Tool,
     parse_plan,
 )
-from custom_components.area_occupancy.data.floor_plan import MAX_PAGE_WALLS, for_page
 from homeassistant.core import HomeAssistant
 
 

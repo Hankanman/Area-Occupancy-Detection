@@ -37,7 +37,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.util.unit_conversion import DistanceConverter
 
-from .plan_position import MIN_RECEIVERS
+from ...radio.position import MIN_RECEIVERS
 
 if TYPE_CHECKING:
     from collections.abc import (

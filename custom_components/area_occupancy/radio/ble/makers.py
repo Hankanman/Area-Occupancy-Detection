@@ -13,7 +13,7 @@ from collections.abc import Callable, Iterable, Mapping
 from functools import cache
 import re
 
-from .bermuda_devices import AddressType
+from .adverts import AddressType
 
 # Bluetooth SIG assigned numbers, "company identifiers".
 _APPLE = 0x004C

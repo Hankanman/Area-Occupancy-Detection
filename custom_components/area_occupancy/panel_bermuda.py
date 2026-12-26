@@ -24,7 +24,7 @@ from homeassistant.helpers import area_registry as ar, entity_registry as er
 from homeassistant.loader import async_get_custom_components
 
 from .const import CARRIED_SETTLE_SECONDS, CONF_CARRIED_DEVICES, DOMAIN
-from .data.bermuda import (
+from .integrations.bermuda.devices import (
     BERMUDA_PLATFORM,
     bermuda_receivers,
     carried_device_candidates,
@@ -34,11 +34,11 @@ from .data.bermuda import (
     receiver_at,
     receivers_by_floor,
 )
-from .data.bermuda_setup import bermuda_steps
-from .data.plan_position import MIN_RECEIVERS
+from .integrations.bermuda.setup_steps import bermuda_steps
 from .panel_devices import Registry, placements_view
 from .panel_floor_plan import async_load_plans, receiver_problem
 from .panel_house import carried_rows
+from .radio.position import MIN_RECEIVERS
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant

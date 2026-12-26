@@ -10,7 +10,7 @@ from collections import Counter
 from collections.abc import Mapping, Sequence
 from typing import Any, Literal
 
-from .plan_position import MIN_RECEIVERS
+from ...radio.position import MIN_RECEIVERS
 
 StepStatus = Literal["done", "todo", "blocked", "open"]
 

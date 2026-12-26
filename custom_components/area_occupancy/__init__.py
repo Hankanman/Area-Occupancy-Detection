@@ -81,7 +81,7 @@ from .data.sensor_statistics import (
     STORE_KEY_PREFIX as SENSOR_STATISTICS_STORE_KEY_PREFIX,
     STORE_VERSION as SENSOR_STATISTICS_STORE_VERSION,
 )
-from .distance_repair import DISTANCE_ISSUE, async_watch_distances
+from .integrations.bermuda.distance_repair import DISTANCE_ISSUE, async_watch_distances
 from .migrations import async_migrate_entry, async_rescue_stranded_areas
 from .old_database import delete_files, old_database_files, seed_copy_files
 from .panel import async_register_panel, async_unregister_panel

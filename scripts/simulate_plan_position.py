@@ -42,7 +42,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from custom_components.area_occupancy.data.plan_position import Reading, estimate
+from custom_components.area_occupancy.radio.position import Reading, estimate
 
 REF_POWER = -55.0
 ATTENUATION = 3.0

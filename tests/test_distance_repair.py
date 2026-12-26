@@ -7,21 +7,18 @@ from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 
-from custom_components.area_occupancy import (
-    async_remove_entry,
-    distance_repair,
-    repairs,
-)
+from custom_components.area_occupancy import async_remove_entry, repairs
 from custom_components.area_occupancy.const import DOMAIN
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.data.analysis import run_full_analysis
-from custom_components.area_occupancy.data.external_plan import NEXTFLOOR
-from custom_components.area_occupancy.distance_repair import (
+from custom_components.area_occupancy.integrations.bermuda import distance_repair
+from custom_components.area_occupancy.integrations.bermuda.distance_repair import (
     DISTANCE_ISSUE,
     async_check_distances,
     async_watch_distances,
     distance_problem,
 )
+from custom_components.area_occupancy.integrations.external_plan import NEXTFLOOR
 from custom_components.area_occupancy.panel import health
 from custom_components.area_occupancy.repairs import (
     DistanceSensorsFlow,

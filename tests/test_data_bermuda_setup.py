@@ -4,7 +4,9 @@ from typing import Any
 
 import pytest
 
-from custom_components.area_occupancy.data.bermuda_setup import bermuda_steps
+from custom_components.area_occupancy.integrations.bermuda.setup_steps import (
+    bermuda_steps,
+)
 
 PROXY = {
     "area_id": "hall",
