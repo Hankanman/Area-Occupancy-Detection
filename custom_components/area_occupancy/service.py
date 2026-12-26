@@ -61,6 +61,7 @@ from .learning.prior import DEFAULT_SLOT_MINUTES, PRIOR_FACTOR
 from .learning.training_export import Point, RawArea, RawSensor, build_export
 from .panel.page import async_area_prompts, tagged_areas
 from .time_utils import to_local
+from .tracker.recorder_backfill import async_backfill_room_tracker
 from .utils import get_coordinator
 
 if TYPE_CHECKING:
@@ -554,7 +555,7 @@ async def _backfill_room_tracker(
     for name in names:
         _LOGGER.info("Backfilling the room tracker for '%s' from %s days", name, days)
         try:
-            results[name] = await coordinator.async_backfill_room_tracker(name, days)
+            results[name] = await async_backfill_room_tracker(coordinator, name, days)
         except Exception as err:
             _LOGGER.warning("Room tracker backfill failed for %s", name, exc_info=True)
             results[name] = {"backfilled": False, "reason": f"failed: {err}"}

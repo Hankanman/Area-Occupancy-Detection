@@ -20,6 +20,9 @@ from custom_components.area_occupancy.service import (
 from custom_components.area_occupancy.tracker import room_tracker as rt
 from custom_components.area_occupancy.tracker.backfill import RoomInputs, Series, replay
 from custom_components.area_occupancy.tracker.readings import read_doors
+from custom_components.area_occupancy.tracker.recorder_backfill import (
+    async_backfill_room_tracker,
+)
 from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant, ServiceCall, State
 from homeassistant.exceptions import ServiceValidationError
@@ -262,7 +265,7 @@ def _motion_of(coordinator: AreaOccupancyCoordinator, area_name: str) -> list[st
     return channels
 
 
-class TestCoordinatorBackfill:
+class TestRecorderBackfill:
     """``async_backfill_room_tracker`` reads the recorder and installs."""
 
     async def test_backfill_installs_a_longer_history(
@@ -279,7 +282,7 @@ class TestCoordinatorBackfill:
         coordinator.room_trackers.async_save = AsyncMock()
         recorder_patch, instance_patch = _recorder(recorded)
         with recorder_patch, instance_patch:
-            result = await coordinator.async_backfill_room_tracker(area_name, 2)
+            result = await async_backfill_room_tracker(coordinator, area_name, 2)
 
         assert result["backfilled"] is True
         assert result["history_days"] == pytest.approx(2, abs=0.01)
@@ -309,7 +312,7 @@ class TestCoordinatorBackfill:
         coordinator.room_trackers.async_save = AsyncMock()
         recorder_patch, instance_patch = _recorder(recorded)
         with recorder_patch, instance_patch:
-            result = await coordinator.async_backfill_room_tracker(area_name, 2)
+            result = await async_backfill_room_tracker(coordinator, area_name, 2)
 
         assert result["backfilled"] is False
         assert "stopped" in result["reason"]
@@ -339,7 +342,7 @@ class TestCoordinatorBackfill:
             instance_patch,
             patch.object(coordinator.room_trackers.store, "async_save", _save),
         ):
-            result = await coordinator.async_backfill_room_tracker(area_name, 8)
+            result = await async_backfill_room_tracker(coordinator, area_name, 8)
 
         assert result["backfilled"] is True
         assert result["engaged"] is True
@@ -367,7 +370,7 @@ class TestCoordinatorBackfill:
             {eid: [(start, "off")] for eid in channels}
         )
         with recorder_patch, instance_patch:
-            result = await coordinator.async_backfill_room_tracker(area_name, 2)
+            result = await async_backfill_room_tracker(coordinator, area_name, 2)
 
         assert result["backfilled"] is False
         assert coordinator.room_trackers.tracker_for(area_name) is live
@@ -396,7 +399,7 @@ class TestCoordinatorBackfill:
             {eid: [(start, STATE_UNAVAILABLE)] for eid in channels}
         )
         with recorder_patch, instance_patch:
-            result = await coordinator.async_backfill_room_tracker(area_name, 2)
+            result = await async_backfill_room_tracker(coordinator, area_name, 2)
 
         assert result["backfilled"] is False
         assert result["history_days_before"] == 0
@@ -416,7 +419,7 @@ class TestCoordinatorBackfill:
             {eid: [(start, STATE_UNAVAILABLE)] for eid in channels}
         )
         with recorder_patch, instance_patch:
-            result = await coordinator.async_backfill_room_tracker(area_name, 2)
+            result = await async_backfill_room_tracker(coordinator, area_name, 2)
 
         assert result["backfilled"] is False
         assert coordinator.room_trackers.tracker_for(area_name) is None
@@ -442,7 +445,7 @@ class TestCoordinatorBackfill:
             {eid: [(start, "off")] for eid in channels}
         )
         with recorder_patch, instance_patch:
-            result = await coordinator.async_backfill_room_tracker(area_name, 2)
+            result = await async_backfill_room_tracker(coordinator, area_name, 2)
 
         assert result["backfilled"] is False
         assert coordinator.room_trackers.tracker_for(area_name) is None
@@ -474,7 +477,7 @@ class TestCoordinatorBackfill:
             {eid: [(start, "off")] for eid in channels}
         )
         with recorder_patch, instance_patch:
-            result = await coordinator.async_backfill_room_tracker(area_name, 2)
+            result = await async_backfill_room_tracker(coordinator, area_name, 2)
 
         assert result["backfilled"] is False
         assert coordinator.room_trackers.tracker_for(area_name) is before
@@ -494,7 +497,7 @@ class TestCoordinatorBackfill:
             {eid: [(start, "nan")] for eid in channels}
         )
         with recorder_patch, instance_patch:
-            result = await coordinator.async_backfill_room_tracker(area_name, 2)
+            result = await async_backfill_room_tracker(coordinator, area_name, 2)
 
         assert result["backfilled"] is False
 
@@ -517,18 +520,22 @@ class TestBackfillService:
     ) -> None:
         hass.data[DOMAIN] = coordinator
         hass.config.components.add("recorder")
-        coordinator.async_backfill_room_tracker = AsyncMock(
+        backfill = AsyncMock(
             side_effect=[{"backfilled": True}, RuntimeError("boom")]
             + [{"backfilled": True}] * 10
         )
         coordinator.async_request_refresh = AsyncMock()
         call = Mock(spec=ServiceCall)
         call.data = {"days": 7.0}
-        result = await _backfill_room_tracker(hass, call)
+        with patch(
+            "custom_components.area_occupancy.service.async_backfill_room_tracker",
+            backfill,
+        ):
+            result = await _backfill_room_tracker(hass, call)
 
         names = coordinator.get_area_names()
         assert set(result["areas"]) == set(names)
-        assert coordinator.async_backfill_room_tracker.await_count == len(names)
+        assert backfill.await_count == len(names)
         if len(names) > 1:
             # One area failing doesn't stop the rest.
             assert result["areas"][names[1]]["backfilled"] is False

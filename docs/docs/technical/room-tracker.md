@@ -296,7 +296,7 @@ doesn't flip it. Areas with decay turned off never engage.
 The week can come from the recorder instead: the `backfill_room_tracker`
 service replays the room's recorded states through the same live step, one
 10 s step at a time, and fits the result at once
-(`tracker/backfill.py`).
+(`tracker/recorder_backfill.py`, with the replay in `tracker/backfill.py`).
 
 An earlier design asked for 95% agreement with the hindsight empty labels.
 In some rooms those labels are only 74-87% right (two people sharing a
