@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 # Standard library imports
-from collections.abc import Awaitable, Callable, Iterable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 import contextlib
 from datetime import UTC, datetime, timedelta
 import logging
@@ -14,13 +14,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 # Home Assistant imports
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import (
-    EVENT_HOMEASSISTANT_STOP,
-    STATE_ON,
-    STATE_PAUSED,
-    STATE_UNAVAILABLE,
-    STATE_UNKNOWN,
-)
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP, STATE_PAUSED
 from homeassistant.core import (
     CALLBACK_TYPE,
     Event,
@@ -53,8 +47,6 @@ from .const import (
     CONF_AREA_ID,
     DEFAULT_NAME,
     DOMAIN,
-    DOOR_HOLD_STORE_KEY_PREFIX,
-    DOOR_HOLD_STORE_VERSION,
     OBSERVED_GAP_TOLERANCE_SECONDS,
     RETIRED_STORES,
     ROOM_TRACKER_ADAPT_INTERVAL_SECONDS,
@@ -65,7 +57,6 @@ from .const import (
     SAVE_INTERVAL,
 )
 from .data.config import IntegrationConfig
-from .data.entity import Entity
 from .data.entity_type import (
     BINARY_INPUT_TYPES,
     GROUND_TRUTH_INPUT_TYPES,
@@ -75,7 +66,6 @@ from .data.entity_type import (
 )
 from .data.media_support import MediaSupport, PlayerLook, WayIn
 from .data.purpose import AreaPurpose
-from .data.sensor_kind import has_fixed_tail
 from .health.monitor import SensorHealthRepairs
 from .learning.analysis import run_full_analysis
 from .learning.area_accuracy import AreaAccuracy
@@ -97,7 +87,7 @@ from .learning.prior_statistics import (
     keyed_store_data,
     zone_statistics_key,
 )
-from .learning.recorder_seed import RecorderSeed, async_clear_times
+from .learning.recorder_seed import RecorderSeed
 from .learning.removal import async_statistic_ids, async_sweep_removed
 from .learning.sensor_statistics import (
     LearnableSensors,
@@ -106,18 +96,25 @@ from .learning.sensor_statistics import (
 )
 from .learning.statistics_store import one_wait
 from .tracker.backfill import RoomInputs, RoomMedia, Series, replay
-from .tracker.door_hold import DOOR_HOLD_CONFIRMING_TYPES, DoorHold, DoorHoldState
+from .tracker.door_holds import DoorHolds
+from .tracker.readings import (
+    channel_on,
+    channel_reading,
+    door_motion_of,
+    door_reading,
+    doors_of,
+    raw_activity,
+    read_doors,
+)
 from .tracker.room_tracker import (
     GROUP_BATHROOM,
     GROUP_OTHER,
     GROUP_PASSAGEWAY,
     GROUP_SLEEPING,
     KIND_MEDIA,
-    KIND_PRESENCE,
     STEP_SECONDS,
     RoomTracker,
     TrackerState,
-    any_reading,
     is_night,
     run_adapt,
 )
@@ -176,49 +173,6 @@ def _ground_truth_present(area: Area, *, include_stuck: bool = False) -> bool:
     )
 
 
-#: Recorded states that read as unreadable, as ``Entity.state`` treats them.
-_UNREADABLE_STATES = frozenset({STATE_UNKNOWN, STATE_UNAVAILABLE, "", "NaN", "nan"})
-
-
-def _channel_reading(entity: Any, state: Any) -> bool | None:
-    """Read a room-tracker channel, treating unavailable media as off."""
-    if state is None or state in _UNREADABLE_STATES:
-        return False if entity.type.input_type == InputType.MEDIA else None
-    return entity.evidence_for(state) is True
-
-
-def _channel_on(entity: Any) -> bool | None:
-    """A room tracker channel's raw state, without the motion timeout.
-
-    An unreadable entity stays unknown; unavailable media is off, and a
-    sensor flagged stuck active is off.
-    """
-    if getattr(entity, "is_stuck", False) is True:
-        return False
-    reading = entity.evidence
-    if reading is None and entity.type.input_type == InputType.MEDIA:
-        return False
-    return reading
-
-
-def _raw_activity(
-    area: Area, media: Mapping[str, bool | None] | None = None
-) -> bool | None:
-    """Whether a neighbour's sensors are on; None when none can be read.
-
-    One dead sensor doesn't hide what the room's others say. ``media`` is
-    what its players say (:meth:`AreaOccupancyCoordinator.media_readings`):
-    one that came on by itself is no one next door either, so it mustn't pass
-    for someone walking between the rooms (#1106).
-    """
-    says = media or {}
-    return any_reading(
-        says[entity.entity_id] if entity.entity_id in says else _channel_on(entity)
-        for entity in area.entities.entities.values()
-        if entity.type.input_type in (InputType.MOTION, InputType.MEDIA)
-    )
-
-
 # Presence types whose "active" state is a standing condition (a door left open,
 # a lock or window in its usual state, a cover raised, a phone left on a desk)
 # rather than a sign of someone being there right now. They can sit active all
@@ -232,71 +186,6 @@ _STANDING_STATE_INPUT_TYPES = frozenset(
         InputType.CARRIED_DEVICES,
     }
 )
-
-
-_DOOR_OPEN_STATES = frozenset({"on", "open"})
-_DOOR_CLOSED_STATES = frozenset({"off", "closed"})
-
-
-# Device classes of a motion channel that report the room itself, so one on
-# a door sensor's device is not that door's own swing detector.
-_ROOM_PRESENCE_DEVICE_CLASSES = frozenset({"presence", "occupancy"})
-
-
-def _is_door_motion_channel(entity: Any, door_devices: set[str]) -> bool:
-    """Whether a motion entity is a door sensor's own swing channel (#558).
-
-    It shares a device with one of the area's doors and does not report
-    room presence or occupancy (a "moving" or vibration entity does not).
-    """
-    return (
-        entity.type.input_type == InputType.MOTION
-        and entity.device_id in door_devices
-        and entity.ha_device_class not in _ROOM_PRESENCE_DEVICE_CLASSES
-    )
-
-
-def _doors(area: Area) -> list[Entity]:
-    """The area's door sensors."""
-    return [
-        entity
-        for entity in area.entities.entities.values()
-        if entity.type.input_type == InputType.DOOR
-    ]
-
-
-def _door_motion(area: Area) -> frozenset[str]:
-    """The area's motion entities that report a door, not the room (#558)."""
-    devices = {
-        device_id for door in _doors(area) if (device_id := door.device_id) is not None
-    }
-    return frozenset(
-        entity.entity_id
-        for entity in area.entities.entities.values()
-        if _is_door_motion_channel(entity, devices)
-    )
-
-
-def _doors_open(states: Iterable[str]) -> bool | None:
-    """Whether an area's doors are open: True, False, or None if unreadable.
-
-    Open wins (one open door releases the hold whatever the others read).
-    Otherwise a door that isn't plainly closed, such as ``unknown``,
-    ``unavailable`` or mid-travel, makes the answer None: it must neither
-    arm a closed-door hold nor release one.
-    """
-    seen_unknown = False
-    for state in states:
-        if state in _DOOR_OPEN_STATES:
-            return True
-        if state not in _DOOR_CLOSED_STATES:
-            seen_unknown = True
-    return None if seen_unknown else False
-
-
-def _door_reading(state: Any) -> bool | None:
-    """One door's state as the hold reads it: open, closed or unreadable."""
-    return _doors_open([str(state.state)] if state is not None else ["unavailable"])
 
 
 def _area_is_fading(area: Area) -> bool:
@@ -416,18 +305,11 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Each area's decision last tick: an engaged area stays occupied
         # until its probability falls below the clear level.
         self._occupied_latch: dict[str, bool] = {}
-        # Closed-door holds (#558), persisted so a restart keeps a hold.
-        self._door_holds: dict[str, DoorHold] = {}
-        # Motion sensors' clear times in seconds (#868), from the recorder.
-        self.motion_clear_times: dict[str, float] = {}
+        # Closed-door holds (#558) and motion sensors' clear times (#868).
+        self.door_holds: DoorHolds = DoorHolds(self)
         # Areas whose Wasp in Box sensor the platform created; when the
         # setting changes, the entry reloads to add or remove it (#705).
         self.wasp_sensor_areas: set[str] = set()
-        self._door_hold_store: Store[dict[str, dict[str, Any]]] = Store(
-            hass,
-            DOOR_HOLD_STORE_VERSION,
-            f"{DOOR_HOLD_STORE_KEY_PREFIX}.{self.entry_id}",
-        )
         # Who is home (#584, #690), and what that does to each area's prior.
         self.household: Household = Household(self)
         # Learned fusion (#501): while an area's gate is open its sensors
@@ -879,7 +761,8 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
             await self.ground_truth.async_restore(names_then)
 
-            await self._restore_door_state(names_then)
+            await self.door_holds.async_restore(names_then)
+            await self._restore_room_trackers(names_then)
             await self.transitions.async_restore(names_then)
 
             await self.household.async_restore(names_then)
@@ -943,7 +826,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 await self.transitions.async_save()
                 await self.ground_truth.async_save()
                 await self.async_save_room_trackers()
-                await self.async_save_door_holds()
+                await self.door_holds.async_save()
                 await self.household.async_save_away_priors()
                 await self.accuracy.async_save()
                 await self.fusion.async_save()
@@ -1010,7 +893,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._ground_truth_presence[area_name] = present
 
         for area_name, area in self.areas.items():
-            self._observe_door_hold(area_name, area, now)
+            self.door_holds.observe(area_name, area, now)
 
         # Step the room trackers before any probability is read, so this
         # refresh's evidence (an arrival) counts on this refresh (#743).
@@ -1148,112 +1031,10 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             max_gap_seconds=OBSERVED_GAP_TOLERANCE_SECONDS,
         )
 
-    def door_hold_for(self, area_name: str) -> DoorHold | None:
-        """The area's closed-door hold, if it has one (#558)."""
-        return self._door_holds.get(area_name)
-
-    def _observe_door_hold(self, area_name: str, area: Area, now: datetime) -> None:
-        """Update an area's closed-door hold from its doors and motion (#558).
-
-        Doors are read by their raw state (``on``/``open`` is open), so the
-        hold works whatever the door's configured active state is.
-
-        Motion channels of a door sensor itself (a contact sensor's
-        vibration or "moving" entity, configured as motion) are left out:
-        they fire whenever the door swings, so one going on just before the
-        door shuts looked like someone arriving, and the hold armed for
-        someone who had just left. They still count as motion evidence.
-        A presence or occupancy channel on the door's device reports the
-        room, not the door, so it still arms the hold.
-        """
-        doors = _doors(area)
-        if not area.config.closed_door_hold or not doors:
-            self._door_holds.pop(area_name, None)
-            return
-        door_motion = _door_motion(area)
-        sensors = [
-            entity
-            for entity in area.entities.entities.values()
-            if getattr(entity, "is_stuck", False) is not True
-            and entity.entity_id not in door_motion
-        ]
-        decay = area.config.decay
-        media = self.media_readings(area_name, area, now)
-        active_motion = [
-            entity.entity_id
-            for entity in sensors
-            if entity.evidence is True and entity.type.input_type == InputType.MOTION
-        ]
-        motion_runs = {
-            entity.entity_id: (since, self.motion_clear_times[entity.entity_id])
-            for entity in sensors
-            if entity.entity_id in active_motion
-            and entity.entity_id in self.motion_clear_times
-            and (since := entity.state_changed_at) is not None
-        }
-        self._door_holds.setdefault(area_name, DoorHold()).observe(
-            now,
-            doors_open=_doors_open(str(door.state) for door in doors),
-            motion_on=bool(active_motion),
-            # Per sensor, so a second PIR starting while the first is still
-            # on counts as fresh motion behind the shut door.
-            active_motion=active_motion,
-            motion_runs=motion_runs,
-            presence_on=any(
-                entity.evidence is True
-                # A player that came on by itself confirms no one (#1106).
-                and media.get(entity.entity_id, True) is True
-                and (
-                    entity.type.input_type in DOOR_HOLD_CONFIRMING_TYPES
-                    or (
-                        # By what the device is (#896), not its device class:
-                        # an mmWave reporting ``occupancy`` is presence too.
-                        entity.type.input_type == InputType.MOTION
-                        and self.ground_truth.sensor_kind(entity.entity_id)[0]
-                        == KIND_PRESENCE
-                    )
-                )
-                for entity in sensors
-            ),
-            # The area's motion timeout, for every area (the Wasp in Box
-            # timeout no longer feeds the hold).
-            motion_window=float(area.config.sensors.motion_timeout),
-            max_hold=float(area.config.wasp_in_box.max_duration),
-            fade_half_life=decay.half_life,
-        )
-
-    async def async_learn_clear_times(self) -> None:
-        """Learn the clear times the closed-door holds use (#868).
-
-        From the recorder's history of each motion sensor in an area with a
-        hold. Without them (no recorder yet, too little history) a hold arms
-        as it would without this.
-        """
-        if "recorder" not in self.hass.config.components:
-            return
-        sensors = {
-            entity.entity_id: entity.active_states or [STATE_ON]
-            for area in self.areas.values()
-            if area.config.closed_door_hold and _doors(area)
-            for entity in area.entities.entities.values()
-            if entity.type.input_type == InputType.MOTION
-            and entity.entity_id not in _door_motion(area)
-            and has_fixed_tail(self.hass, entity.entity_id)
-        }
-        try:
-            self.motion_clear_times = await async_clear_times(
-                self.hass, sensors, dt_util.utcnow()
-            )
-        except SQLAlchemyError as err:
-            _LOGGER.warning("Could not read motion sensor history: %s", err)
-
-    async def _restore_door_state(
+    async def _restore_room_trackers(
         self, names_then: Mapping[str, str] | None = None
     ) -> None:
-        """Restore closed-door holds (#558) and the room trackers (#743)."""
-        stored_holds = self.by_area_name(
-            await self._door_hold_store.async_load(), names_then or {}
-        )
+        """Restore the room trackers (#743)."""
         stored_trackers = self.by_area_name(
             await self._room_tracker_store.async_load(), names_then or {}
         )
@@ -1275,11 +1056,6 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             except (ValueError, KeyError, TypeError, AttributeError) as err:
                 # A malformed store starts the room over (on decay meanwhile).
                 _LOGGER.warning("Room tracker for %s not restored: %s", area_name, err)
-        for area_name in self.areas:
-            if area_name in stored_holds:
-                self._door_holds[area_name] = DoorHold(
-                    DoorHoldState.from_dict(stored_holds[area_name])
-                )
 
     def _resume_media(self, area_name: str, tracker: RoomTracker) -> None:
         """Let a restored, occupied room's media players go on counting (#1106).
@@ -1395,7 +1171,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         wanted = sorted(
             {*channels, *doors, *motion}
             | {e.entity_id for es in neighbour_channels.values() for e in es}
-            | {e.entity_id for n in neighbour_channels for e in _doors(self.areas[n])}
+            | {e.entity_id for n in neighbour_channels for e in doors_of(self.areas[n])}
         )
 
         end = dt_util.utcnow()
@@ -1416,10 +1192,10 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         def active(entity: Any, entity_id: str) -> Series[bool | None]:
             return Series[bool | None].from_changes(
                 (
-                    (at, _channel_reading(entity, state))
+                    (at, channel_reading(entity, state))
                     for at, state in changes[entity_id]
                 ),
-                before=_channel_reading(entity, None),
+                before=channel_reading(entity, None),
             )
 
         def room_media(of: Area) -> RoomMedia:
@@ -1435,17 +1211,17 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 },
                 doors=[
                     Series[str].from_changes(changes[door.entity_id])
-                    for door in _doors(of)
+                    for door in doors_of(of)
                     if of.config.closed_door_hold
                 ],
                 limit=float(of.config.wasp_in_box.max_duration),
-                door_motion=_door_motion(of),
+                door_motion=door_motion_of(of),
                 players={
                     e.entity_id: Series[PlayerLook].from_changes(
                         (
                             at,
                             PlayerLook(
-                                on=_channel_reading(e, state) is True,
+                                on=channel_reading(e, state) is True,
                                 paused=state == STATE_PAUSED,
                                 changed=at,
                             ),
@@ -1488,7 +1264,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 inputs,
                 start,
                 end,
-                doors_open=_doors_open,
+                doors_open=read_doors,
                 sleep_start=sleep_start,
                 sleep_end=sleep_end,
             )
@@ -1687,7 +1463,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         entities = area.entities.entities
         players = {
             entity_id: PlayerLook(
-                on=_channel_on(entity) is True,
+                on=channel_on(entity) is True,
                 paused=entity.state == STATE_PAUSED,
                 changed=entity.state_changed_at,
             )
@@ -1697,18 +1473,18 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if not players:
             return {}
         motion = {
-            entity_id: _channel_on(entity)
+            entity_id: channel_on(entity)
             for entity_id, entity in entities.items()
             if entity.type.input_type == InputType.MOTION and entity.weight > 0
         }
         # Whether a room has one way in is the closed-door hold's setting:
         # with it off, there may be a doorway nothing watches.
         way_in = None
-        if area.config.closed_door_hold and (doors := _doors(area)):
+        if area.config.closed_door_hold and (doors := doors_of(area)):
             way_in = WayIn(
-                doors_open=_doors_open(str(door.state) for door in doors),
+                doors_open=read_doors(str(door.state) for door in doors),
                 limit=float(area.config.wasp_in_box.max_duration),
-                door_motion=_door_motion(area),
+                door_motion=door_motion_of(area),
             )
         return self._media_support.setdefault(area_name, MediaSupport()).observe(
             now, motion, players, way_in
@@ -1729,7 +1505,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # None when a door can't be read: the tracker keeps the last known
         # state rather than see an opening when it comes back.
         doors = [e for e in entities if e.type.input_type == InputType.DOOR]
-        doors_open = _doors_open(str(e.state) for e in doors)
+        doors_open = read_doors(str(e.state) for e in doors)
         # Motion that can't be read is unseen, not quiet. Media players are
         # often unavailable when off, so they don't count here.
         motion = [e for e in entities if e.type.input_type == InputType.MOTION]
@@ -1743,7 +1519,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         raw = {
             entity_id: media[entity_id]
             if entity_id in media
-            else _channel_on(area.entities.entities[entity_id])
+            else channel_on(area.entities.entities[entity_id])
             for entity_id in channels
         }
         held_off = {
@@ -1759,7 +1535,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             },
             doors_open=doors_open,
             neighbour_present={
-                name: _raw_activity(
+                name: raw_activity(
                     self.areas[name],
                     self.media_readings(name, self.areas[name], now),
                 )
@@ -1848,16 +1624,6 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
         )
         self._room_tracker_saved = now
-
-    async def async_save_door_holds(self) -> None:
-        """Persist the closed-door holds via the HA storage helper."""
-        if not self.can_save:
-            return
-        await self._door_hold_store.async_save(
-            self.by_area_id(
-                {name: hold.state.to_dict() for name, hold in self._door_holds.items()}
-            )
-        )
 
     async def async_prepare_prior_statistics(self) -> None:
         """Ready each area's and zone's prior statistics before the priors.
@@ -2017,7 +1783,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             ("live transition counts", self.transitions.async_save),
             ("ground-truth labellers", self.ground_truth.async_save),
             ("room trackers", self.async_save_room_trackers),
-            ("closed-door holds", self.async_save_door_holds),
+            ("closed-door holds", self.door_holds.async_save),
             ("away priors", self.household.async_save_away_priors),
             ("accuracy history", self.accuracy.async_save),
             ("learned-fusion state", self.fusion.async_save),
@@ -2276,8 +2042,8 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     if (
                         area.config.closed_door_hold
                         and entity.type.input_type is InputType.DOOR
-                        and _door_reading(event.data.get("old_state"))
-                        != _door_reading(event.data.get("new_state"))
+                        and door_reading(event.data.get("old_state"))
+                        != door_reading(event.data.get("new_state"))
                     ):
                         changed = True
                     # Take down repairs the change resolved (sensor back
@@ -2376,12 +2142,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._room_tracker_saved = None
             self.ground_truth.rename_entity(area_name, old, new)
             self.fusion.rename_entity(area_name, old, new)
-            hold = self._door_holds.get(area_name)
-            if hold is not None and hold.state.motion_active:
-                # Or a sensor that is on would read as having just come on.
-                hold.state.motion_active = sorted(
-                    new if e == old else e for e in hold.state.motion_active
-                )
+            self.door_holds.rename_entity(area_name, old, new)
             area.health_monitor.rename_entity(old, new)
             try:
                 await self.sensor_statistics.async_rename_entity(
@@ -2495,13 +2256,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
             # A Wasp in Box hold must expire and fade on time even where no
             # area decays (#705): nothing else refreshes a quiet closed room.
-            hold_running = any(
-                hold.state.held_from is not None
-                or hold.state.fade_from is not None
-                or (hold.waiting_on_trailing and self.motion_clear_times)
-                for hold in self._door_holds.values()
-            )
-            if decay_enabled or hold_running:
+            if decay_enabled or self.door_holds.running:
                 await self.async_refresh()
             else:
                 # This path computes probabilities without update(), so a fusion
@@ -2647,7 +2402,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             with one_wait(self.hass):
                 await run_full_analysis(self, _now)
                 if not self._stop_requested:
-                    await self.async_learn_clear_times()
+                    await self.door_holds.async_learn_clear_times()
                 if not self._stop_requested:
                     await async_sweep_removed(self)
         except (HomeAssistantError, OSError, RuntimeError) as err:

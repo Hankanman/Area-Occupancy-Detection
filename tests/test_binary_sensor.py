@@ -255,7 +255,7 @@ class TestWaspInBoxSensor:
     def test_follows_the_hold(self, coordinator: AreaOccupancyCoordinator) -> None:
         area_name = coordinator.get_area_names()[0]
         hold = DoorHold()
-        coordinator._door_holds[area_name] = hold
+        coordinator.door_holds.holds[area_name] = hold
         sensor = self._sensor(coordinator)
 
         def observe(seconds: int, *, doors_open: bool, motion_on: bool) -> None:

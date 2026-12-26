@@ -352,7 +352,7 @@ class Area:
         """
         if not self.config.closed_door_hold:
             return result
-        hold = self.coordinator.door_hold_for(self.area_name)
+        hold = self.coordinator.door_holds.hold_for(self.area_name)
         if not isinstance(hold, DoorHold):
             return result
         if self.room_tracker() is not None and not hold.state.confirmed:

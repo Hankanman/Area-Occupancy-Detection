@@ -12,11 +12,7 @@ from unittest.mock import patch
 import numpy as np
 import pytest
 
-from custom_components.area_occupancy.coordinator import (
-    AreaOccupancyCoordinator,
-    _doors_open,
-    _raw_activity,
-)
+from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.data.decay import Decay
 from custom_components.area_occupancy.data.entity import Entity
 from custom_components.area_occupancy.data.entity_type import EntityType, InputType
@@ -35,6 +31,7 @@ from custom_components.area_occupancy.tracker.backfill import (
     Series,
     replay,
 )
+from custom_components.area_occupancy.tracker.readings import raw_activity, read_doors
 from homeassistant.core import HomeAssistant, State
 from homeassistant.util import dt as dt_util
 
@@ -289,7 +286,7 @@ def _replay(inputs: RoomInputs, minutes: float) -> rt.RoomTracker:
         inputs,
         T0,
         _at(minutes),
-        doors_open=_doors_open,
+        doors_open=read_doors,
         sleep_start=None,
         sleep_end=None,
     )
@@ -411,7 +408,7 @@ class TestLive:
     @staticmethod
     def _tick(coordinator: AreaOccupancyCoordinator, name: str, now: datetime) -> None:
         area = coordinator.areas[name]
-        coordinator._observe_door_hold(name, area, now)
+        coordinator.door_holds.observe(name, area, now)
         coordinator._observe_room_tracker(name, area, now)
 
     def test_a_player_alone_doesnt_arm_the_door_hold(
@@ -420,7 +417,7 @@ class TestLive:
         self._tick(coordinator, area_name, T0)
         _set(hass, TV, "playing", _at(1))
         self._tick(coordinator, area_name, _at(1))
-        hold = coordinator.door_hold_for(area_name)
+        hold = coordinator.door_holds.hold_for(area_name)
         assert hold is not None
         assert not hold.held
 
@@ -433,12 +430,12 @@ class TestLive:
         _set(hass, PIR, "off", _at(1))
         _set(hass, DOOR, "off", _at(1))
         self._tick(coordinator, area_name, _at(7))
-        coordinator._door_holds.clear()  # the player's own doing from here
+        coordinator.door_holds.holds.clear()  # the player's own doing from here
         self._tick(coordinator, area_name, _at(8))
-        assert not coordinator.door_hold_for(area_name).held
+        assert not coordinator.door_holds.hold_for(area_name).held
         _set(hass, TV, "playing", _at(8.5))
         self._tick(coordinator, area_name, _at(8.5))
-        hold = coordinator.door_hold_for(area_name)
+        hold = coordinator.door_holds.hold_for(area_name)
         assert hold.held
         assert hold.state.confirmed
 
@@ -479,12 +476,12 @@ class TestLive:
         area = coordinator.areas[area_name]
         _set(hass, TV, "playing", T0)
         media = coordinator.media_readings(area_name, area, _at(1))
-        assert _raw_activity(area, media) is False
+        assert raw_activity(area, media) is False
         _set(hass, PIR, "on", _at(2))
         _ = coordinator.media_readings(area_name, area, _at(2))
         _set(hass, PIR, "off", _at(3))
         media = coordinator.media_readings(area_name, area, _at(4))
-        assert _raw_activity(area, media) is True
+        assert raw_activity(area, media) is True
 
     def test_decay_areas_dont_switch_on_for_it_either(
         self, hass: HomeAssistant, coordinator: AreaOccupancyCoordinator, area_name: str
@@ -542,9 +539,9 @@ class TestRestart:
         coordinator._room_trackers.clear()
         coordinator._media_support.clear()
         coordinator._occupied_latch.clear()
-        coordinator._door_holds.clear()
+        coordinator.door_holds.holds.clear()
         with patch.object(store, "async_load", return_value=saved["data"]):
-            await coordinator._restore_door_state()
+            await coordinator._restore_room_trackers()
 
     async def _film(
         self,

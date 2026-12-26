@@ -456,7 +456,7 @@ async def test_a_renamed_sensor_keeps_its_learned_weight(
     coordinator.fusion._learners[area_name] = FusionLearner(state)
     tick = FusionTick(dt_util.utcnow(), 0.0, {old: 1.0})
     hold = DoorHold(DoorHoldState(motion_active=[old]))
-    coordinator._door_holds[area_name] = hold
+    coordinator.door_holds.holds[area_name] = hold
     issue = f"sensor_health_{old}_unavailable"
     coordinator.sensor_health_repairs._ignored_issue_ids.add(issue)
     area.health_monitor._unavailable_since[old] = tick.timestamp

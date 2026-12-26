@@ -424,7 +424,7 @@ async def _run_shadow_metrics(coordinator: AreaOccupancyCoordinator) -> None:
     await coordinator.accuracy.async_save()
     await coordinator.household.async_save_away_priors()
     await coordinator.ground_truth.async_save()
-    await coordinator.async_save_door_holds()
+    await coordinator.door_holds.async_save()
     await coordinator.async_save_room_trackers()
     await coordinator.fusion.async_save()
 

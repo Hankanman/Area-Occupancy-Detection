@@ -234,7 +234,7 @@ class TestDoorHold:
         *,
         confirmed: bool = True,
     ) -> None:
-        coordinator._door_holds[area_name] = DoorHold(
+        coordinator.door_holds.holds[area_name] = DoorHold(
             DoorHoldState(
                 held_from=dt_util.utcnow(), doors_open=False, confirmed=confirmed
             )
@@ -287,7 +287,7 @@ class TestDoorHold:
         area = coordinator.get_area(area_name)
         _engage(coordinator, area_name, 0.01)
         self._held(coordinator, area_name)
-        hold = coordinator._door_holds[area_name]
+        hold = coordinator.door_holds.holds[area_name]
         biases: list[float] = []
 
         def _floor(_now: Any, *, bias: float, **_kw: Any) -> float | None:
@@ -307,7 +307,7 @@ class TestDoorHold:
     ) -> None:
         area = coordinator.get_area(area_name)
         _engage(coordinator, area_name, 0.2)
-        coordinator._door_holds.pop(area_name, None)
+        coordinator.door_holds.holds.pop(area_name, None)
         with patch.object(area.config, "closed_door_hold", True):
             assert area._apply_door_hold(0.2) == 0.2
 
@@ -384,7 +384,7 @@ class TestFeeding:
                 return_value=([motion, media], [rt.KIND_PIR, rt.KIND_MEDIA], "other"),
             ),
             patch(
-                "custom_components.area_occupancy.coordinator._channel_on",
+                "custom_components.area_occupancy.coordinator.channel_on",
                 return_value=True,
             ),
             patch.object(coordinator.household, "away", return_value=away),
@@ -462,9 +462,8 @@ class TestStoreIsJsonSafe:
             patch.object(
                 coordinator._room_tracker_store, "async_load", return_value=stored
             ),
-            patch.object(coordinator._door_hold_store, "async_load", return_value={}),
         ):
-            await coordinator._restore_door_state()
+            await coordinator._restore_room_trackers()
         assert type(coordinator._occupied_latch[area_name]) is bool
 
 
@@ -486,12 +485,11 @@ class TestReviewFixes:
                 "async_load",
                 return_value={damaged_name: [], removed_name: saved, area_name: saved},
             ),
-            patch.object(coordinator._door_hold_store, "async_load", return_value={}),
             patch.dict(
                 coordinator.areas, {damaged_name: coordinator.get_area(area_name)}
             ),
         ):
-            await coordinator._restore_door_state()
+            await coordinator._restore_room_trackers()
 
         assert coordinator.room_tracker_for(damaged_name) is None
         assert coordinator.room_tracker_for(removed_name) is None
@@ -579,9 +577,8 @@ class TestReviewFixes:
             patch.object(
                 coordinator._room_tracker_store, "async_load", return_value=stored
             ),
-            patch.object(coordinator._door_hold_store, "async_load", return_value={}),
         ):
-            await coordinator._restore_door_state()
+            await coordinator._restore_room_trackers()
         assert coordinator.occupied_latch(area_name) is True
 
     async def test_the_refresh_steps_the_tracker_before_reading_it(
@@ -615,7 +612,7 @@ class TestReviewFixes:
     def test_a_paused_player_is_on_when_paused_is_active(
         self, coordinator: AreaOccupancyCoordinator, area_name: str
     ) -> None:
-        from custom_components.area_occupancy.coordinator import _channel_on  # noqa: PLC0415
+        from custom_components.area_occupancy.tracker.readings import channel_on  # noqa: PLC0415
 
         # A real entity: the configured active states decide, not a flag.
         entity = next(iter(coordinator.get_area(area_name).entities.entities.values()))
@@ -624,18 +621,18 @@ class TestReviewFixes:
             patch.object(entity_class, "state", "paused"),
             patch.object(entity.type, "active_states", ["playing", "paused"]),
         ):
-            assert _channel_on(entity) is True
+            assert channel_on(entity) is True
         with (
             patch.object(entity_class, "state", "paused"),
             patch.object(entity.type, "active_states", ["playing"]),
         ):
-            assert _channel_on(entity) is False
+            assert channel_on(entity) is False
         with (
             patch.object(entity_class, "state", "playing"),
             patch.object(entity.type, "active_states", ["playing"]),
             patch.object(entity_class, "is_stuck", True),
         ):
-            assert _channel_on(entity) is False
+            assert channel_on(entity) is False
 
     def test_a_zero_weight_sensor_is_not_a_channel(
         self, coordinator: AreaOccupancyCoordinator, area_name: str
@@ -663,9 +660,8 @@ class TestReviewFixes:
             patch.object(
                 coordinator._room_tracker_store, "async_load", return_value=stored
             ),
-            patch.object(coordinator._door_hold_store, "async_load", return_value={}),
         ):
-            await coordinator._restore_door_state()
+            await coordinator._restore_room_trackers()
         assert coordinator.occupied_latch(area_name) is False
 
     async def test_the_latch_is_saved_with_the_trackers(

@@ -272,7 +272,7 @@ class WaspInBoxSensor(
 
     @property
     def _hold(self) -> DoorHold | None:
-        return self.coordinator.door_hold_for(self._area_name)
+        return self.coordinator.door_holds.hold_for(self._area_name)
 
     @property
     @override

@@ -19,12 +19,14 @@ from custom_components.area_occupancy.const import (
 from custom_components.area_occupancy.coordinator import (
     AreaOccupancyCoordinator,
     _area_is_fading,
-    _channel_reading,
-    _raw_activity,
 )
 from custom_components.area_occupancy.data.config import Sensors
 from custom_components.area_occupancy.data.entity_type import InputType
 from custom_components.area_occupancy.tracker.door_hold import DoorHold
+from custom_components.area_occupancy.tracker.readings import (
+    channel_reading,
+    raw_activity,
+)
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady, HomeAssistantError
@@ -535,7 +537,7 @@ class TestAreaOccupancyCoordinator:
         area.config.decay.enabled = False
         hold = DoorHold()
         hold.state.held_from = dt_util.utcnow()
-        coordinator._door_holds["Test Area"] = hold
+        coordinator.door_holds.holds["Test Area"] = hold
 
         with (
             patch.object(coordinator, "async_refresh", new=AsyncMock()) as mock_refresh,
@@ -820,13 +822,13 @@ class TestAreaOccupancyCoordinator:
         save_names = [
             "async_save_learned_state",
             "async_save_room_trackers",
-            "async_save_door_holds",
         ]
         mocks = {name: AsyncMock() for name in save_names}
         save_fusion = AsyncMock()
         save_accuracy = AsyncMock()
         save_transitions = AsyncMock()
         save_ground_truth = AsyncMock()
+        save_door_holds = AsyncMock()
         save_household = {
             "async_save_away_priors": AsyncMock(),
             "async_save_context": AsyncMock(),
@@ -843,6 +845,7 @@ class TestAreaOccupancyCoordinator:
             patch.object(coordinator.accuracy, "async_save", save_accuracy),
             patch.object(coordinator.transitions, "async_save", save_transitions),
             patch.object(coordinator.ground_truth, "async_save", save_ground_truth),
+            patch.object(coordinator.door_holds, "async_save", save_door_holds),
             patch.multiple(coordinator.household, **save_household),
         ):
             hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
@@ -855,6 +858,7 @@ class TestAreaOccupancyCoordinator:
         assert save_accuracy.await_count == 1
         assert save_transitions.await_count == 1
         assert save_ground_truth.await_count == 1
+        assert save_door_holds.await_count == 1
         for name, mock in save_household.items():
             assert mock.await_count == 1, name
 
@@ -2094,9 +2098,9 @@ class TestDoorReading:
         [("on", True), ("off", False), ("unavailable", None), (None, None)],
     )
     def test_reading(self, state: str | None, expected: bool | None) -> None:
-        from custom_components.area_occupancy.coordinator import _door_reading  # noqa: PLC0415
+        from custom_components.area_occupancy.tracker.readings import door_reading  # noqa: PLC0415
 
-        assert _door_reading(Mock(state=state) if state else None) is expected
+        assert door_reading(Mock(state=state) if state else None) is expected
 
 
 class TestRoomTrackerNeighbourReadings:
@@ -2121,7 +2125,7 @@ class TestRoomTrackerNeighbourReadings:
             )
             for index, reading in enumerate(readings)
         }
-        assert _raw_activity(area) is expected
+        assert raw_activity(area) is expected
 
     def test_unavailable_media_is_off_for_neighbours(self) -> None:
         """Treat unavailable adjacent media as inactive."""
@@ -2134,7 +2138,7 @@ class TestRoomTrackerNeighbourReadings:
                 state="unavailable",
             )
         }
-        assert _raw_activity(area) is False
+        assert raw_activity(area) is False
 
     def test_unavailable_media_is_off_when_read_from_history(self) -> None:
         """Treat unavailable media as inactive in recorder readings."""
@@ -2142,7 +2146,7 @@ class TestRoomTrackerNeighbourReadings:
             type=Mock(input_type=InputType.MEDIA),
             evidence_for=Mock(return_value=None),
         )
-        assert _channel_reading(entity, "unavailable") is False
+        assert channel_reading(entity, "unavailable") is False
 
 
 class TestTimersSurviveErrors:
