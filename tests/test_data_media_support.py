@@ -32,6 +32,9 @@ from custom_components.area_occupancy.tracker.backfill import (
     replay,
 )
 from custom_components.area_occupancy.tracker.readings import raw_activity, read_doors
+from custom_components.area_occupancy.tracker.recorder_backfill import (
+    async_backfill_room_tracker,
+)
 from homeassistant.core import HomeAssistant, State
 from homeassistant.util import dt as dt_util
 
@@ -738,8 +741,8 @@ async def test_backfill_and_live_ticks_agree(
         patch.object(hass, "async_add_executor_job", _inline),
         patch.object(coordinator.room_trackers, "async_save", _no_save),
     ):
-        result = await coordinator.async_backfill_room_tracker(
-            area_name, minutes / 1440
+        result = await async_backfill_room_tracker(
+            coordinator, area_name, minutes / 1440
         )
     assert result["backfilled"] is True
     rebuilt = coordinator.room_trackers.trackers[area_name]

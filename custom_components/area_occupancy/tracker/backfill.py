@@ -12,9 +12,9 @@ off live, but reads as active here. Unreadable sensors stay unknown and
 unreadable media players read as off, both as live. A player counts by the
 live rule (``media_support``, #1106).
 
-:func:`replay` is pure (no Home Assistant) and runs in an executor; the
-coordinator reads the recorder and turns each state into the values it
-needs (:class:`Series`) before handing them over.
+:func:`replay` is pure (no Home Assistant) and runs in an executor;
+``recorder_backfill`` reads the recorder and turns each state into the
+values it needs (:class:`Series`) before handing them over.
 """
 
 from __future__ import annotations
