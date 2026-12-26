@@ -106,3 +106,46 @@ test("focus stays with the button, or goes to the plan's card once it has gone",
   assert.equal(el._focusTarget(content({ [selector]: button, ".plan-card": "card" }), selector), button);
   assert.equal(el._focusTarget(content({ ".plan-card": "card" }), selector), "card");
 });
+
+test("a sheet save waits for a reload through the retry helper instead of failing", async () => {
+  const sheet = {
+    isConnected: true,
+    handlers: {},
+    addEventListener(type, fn) { this.handlers[type] = fn; },
+    open() {},
+    remove() { this.isConnected = false; },
+    focusDialog() {},
+    fail(message) { this.failed = message; },
+  };
+  const hadDocument = "document" in globalThis;
+  const previous = globalThis.document;
+  globalThis.document = { createElement: () => sheet };
+  try {
+    const sent = [];
+    let home = 0;
+    const el = Object.assign(page(), {
+      _sheet: null,
+      _appBar: { inert: false },
+      _body: { querySelector: () => null },
+      shadowRoot: { append() {} },
+      _bermuda: true,
+      _fetchHome: () => (home += 1),
+      _callWhenLoaded: async (message) => { sent.push(message); return {}; },
+    });
+    const loads = [];
+    el._hass.callWS = async (message) => {
+      loads.push(message.type);
+      return { people: [], carried_devices: [], areas: [], candidates: {} };
+    };
+    el._openHouse();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await sheet.handlers["setup-save"]({ detail: { carried_devices: ["aa"] } });
+    assert.deepEqual(sent, [{ type: "area_occupancy/house/save", carried_devices: ["aa"] }]);
+    assert.deepEqual(loads, ["area_occupancy/house"]);
+    assert.equal(sheet.failed, undefined);
+    assert.equal(home, 1);
+  } finally {
+    if (hadDocument) globalThis.document = previous;
+    else delete globalThis.document;
+  }
+});

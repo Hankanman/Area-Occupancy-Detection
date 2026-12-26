@@ -1107,7 +1107,7 @@ class AreaOccupancyPanel extends HTMLElement {
     sheet.addEventListener("setup-save", async (e) => {
       try {
         if (typeof save === "function") await save(e.detail);
-        else await this._hass.callWS({ ...save, ...e.detail });
+        else await this._callWhenLoaded({ ...save, ...e.detail });
       } catch (err) {
         if (sheet.isConnected) sheet.fail(errorText(err));
         return;
