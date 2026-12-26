@@ -18,10 +18,10 @@ from typing import Any, Final, cast
 
 from homeassistant.core import valid_entity_id
 
-from .floor_plan import DEFAULT_FLOOR_HEIGHT, MAX_COORD
-from .plan_links import dicts, room_beyond, signed_area, wall_reach
-from .plan_openings import opening_line
-from .plan_placements import number, text
+from .building import DEFAULT_FLOOR_HEIGHT, MAX_COORD
+from .links import dicts, room_beyond, signed_area, wall_reach
+from .openings import opening_line
+from .placements import number, text
 
 # This document's own version, not the Store's: it starts at 2, as #939 asks.
 # Adding a key keeps it; anything a consumer could break on raises it.

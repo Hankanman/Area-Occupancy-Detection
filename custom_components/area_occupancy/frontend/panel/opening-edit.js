@@ -1,6 +1,6 @@
 // Placing doors and windows on a room's walls (#933): pure functions in
 // metres. The server checks an opening before keeping it (set_opening in
-// data/plan_openings.py); these keep it sensible while it's being placed.
+// floor_plan/openings.py); these keep it sensible while it's being placed.
 
 import { GRID, snapTo } from "./outline-edit.js";
 import { drawnFloors, placeOpenings, wallThickness } from "./plan-geometry.js";

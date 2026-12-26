@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Final, cast
 
-from .floor_plan import (
+from .building import (
     MAX_COORD,
     MAX_ROOM_POINTS,
     OSM_OUTLINE_KEY,
@@ -26,7 +26,7 @@ from .osm_geometry import (
     square_north,
     turn,
 )
-from .plan_shapes import MIN_EDGE, outline_problem
+from .shapes import MIN_EDGE, outline_problem
 
 # A corner this close to the straight wall without it says nothing. No less
 # than the shortest wall a plan holds, or a small step drops the whole house.

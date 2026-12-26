@@ -6,7 +6,7 @@ import copy
 import json
 from typing import Any
 
-from custom_components.area_occupancy.data.floor_plan import (
+from custom_components.area_occupancy.floor_plan.building import (
     DEFAULT_SETTINGS,
     HOME_FLOOR_ID,
     PlanContext,

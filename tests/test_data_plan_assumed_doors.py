@@ -10,7 +10,7 @@ import pytest
 
 from custom_components.area_occupancy.const import DOMAIN
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
-from custom_components.area_occupancy.data.floor_plan import (
+from custom_components.area_occupancy.floor_plan.building import (
     PlanContext,
     apply_rects,
     empty_building,
@@ -19,9 +19,9 @@ from custom_components.area_occupancy.data.floor_plan import (
     resketch_floor,
     set_outline,
 )
-from custom_components.area_occupancy.data.plan_document import plan_document
-from custom_components.area_occupancy.data.plan_links import neighbour_suggestions
-from custom_components.area_occupancy.data.plan_openings import (
+from custom_components.area_occupancy.floor_plan.document import plan_document
+from custom_components.area_occupancy.floor_plan.links import neighbour_suggestions
+from custom_components.area_occupancy.floor_plan.openings import (
     assume_doors,
     decided_doors,
     remove_opening,

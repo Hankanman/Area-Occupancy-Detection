@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from custom_components.area_occupancy.data.floor_plan import (
+from custom_components.area_occupancy.floor_plan.building import (
     HOME_FLOOR_ID,
     PlanContext,
     apply_rects,
@@ -17,7 +17,7 @@ from custom_components.area_occupancy.data.floor_plan import (
     remove_room,
     set_outline,
 )
-from custom_components.area_occupancy.data.plan_links import (
+from custom_components.area_occupancy.floor_plan.links import (
     door_links,
     neighbour_suggestions,
 )

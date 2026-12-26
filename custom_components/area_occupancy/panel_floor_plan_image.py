@@ -29,8 +29,8 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.typing import VolDictType
 
 from .const import DOMAIN
-from .data.floor_plan import drop_if_empty
-from .data.plan_image import (
+from .floor_plan.building import drop_if_empty
+from .floor_plan.image import (
     IMAGE_FOLDER,
     IMAGE_KEY,
     MAX_IMAGE_BYTES,

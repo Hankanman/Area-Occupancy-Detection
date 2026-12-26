@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from custom_components.area_occupancy.data.plan_shapes import outline_problem, overlaps
+from custom_components.area_occupancy.floor_plan.shapes import outline_problem, overlaps
 
 
 def rect(x0: float, z0: float, x1: float, z1: float) -> list[list[float]]:

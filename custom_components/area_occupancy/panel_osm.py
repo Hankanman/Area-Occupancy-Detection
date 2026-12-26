@@ -20,8 +20,8 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.typing import VolDictType
 
 from .const import DOMAIN
-from .data.floor_plan import OSM_OUTLINE_KEY, outline_for_page
-from .data.osm_outline import (
+from .floor_plan.building import OSM_OUTLINE_KEY, outline_for_page
+from .floor_plan.osm_outline import (
     MoveError,
     move_outline_in,
     outline_from_corners,

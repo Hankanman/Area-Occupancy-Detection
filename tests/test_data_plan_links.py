@@ -1,4 +1,4 @@
-"""Neighbours from the floor plan's doors (data/plan_links.py, #934)."""
+"""Neighbours from the floor plan's doors (floor_plan/links.py, #934)."""
 
 from __future__ import annotations
 
@@ -6,8 +6,8 @@ from typing import Any
 
 import pytest
 
-from custom_components.area_occupancy.data.floor_plan import clean_building
-from custom_components.area_occupancy.data.plan_links import (
+from custom_components.area_occupancy.floor_plan.building import clean_building
+from custom_components.area_occupancy.floor_plan.links import (
     DISMISSED_KEY,
     SUGGESTION_KEY,
     DismissedFull,
@@ -406,7 +406,7 @@ def test_a_key_is_a_suggestion_and_nothing_more() -> None:
 
 
 def test_moving_rooms_keeps_the_dismissed_suggestions() -> None:
-    from custom_components.area_occupancy.data.floor_plan import (  # noqa: PLC0415
+    from custom_components.area_occupancy.floor_plan.building import (  # noqa: PLC0415
         PlanContext,
         apply_rects,
     )

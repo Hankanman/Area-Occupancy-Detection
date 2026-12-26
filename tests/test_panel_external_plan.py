@@ -15,7 +15,7 @@ import pytest
 
 from custom_components.area_occupancy.const import DOMAIN
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
-from custom_components.area_occupancy.floor_plan_api import async_floor_plan
+from custom_components.area_occupancy.floor_plan.api import async_floor_plan
 from custom_components.area_occupancy.integrations.external_plan import (
     NEONPLAN,
     NEXTFLOOR,

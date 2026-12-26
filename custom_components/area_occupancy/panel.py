@@ -107,7 +107,7 @@ from .data.tags import (
     tag_store,
 )
 from .diagnostics import area_snapshot
-from .floor_plan_api import ws_floor_plan_get
+from .floor_plan.api import ws_floor_plan_get
 from .integrations.bermuda.devices import BERMUDA_PLATFORM
 from .integrations.bermuda.distance_repair import distance_problem
 from .panel_bermuda import ws_bermuda_setup

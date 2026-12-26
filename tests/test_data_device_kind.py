@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from custom_components.area_occupancy.data.device_kind import (
+from custom_components.area_occupancy.floor_plan.device_kind import (
     SENSING_DEFAULTS,
     DeviceFacts,
     suggest_kind,

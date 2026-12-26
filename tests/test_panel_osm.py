@@ -17,9 +17,9 @@ import pytest
 
 from custom_components.area_occupancy.const import DOMAIN
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
-from custom_components.area_occupancy.data.floor_plan import clean_building
-from custom_components.area_occupancy.data.osm_geometry import Frame, turn
-from custom_components.area_occupancy.data.osm_outline import (
+from custom_components.area_occupancy.floor_plan.building import clean_building
+from custom_components.area_occupancy.floor_plan.osm_geometry import Frame, turn
+from custom_components.area_occupancy.floor_plan.osm_outline import (
     move_outline_in,
     outline_from_corners,
     remove_outline_from,

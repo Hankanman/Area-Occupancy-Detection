@@ -7,14 +7,14 @@ from typing import Any
 
 import pytest
 
-from custom_components.area_occupancy.data.floor_plan import (
+from custom_components.area_occupancy.floor_plan.building import (
     PlanContext,
     apply_rects,
     clean_building,
     set_outline,
 )
-from custom_components.area_occupancy.data.plan_links import door_links
-from custom_components.area_occupancy.data.plan_openings import (
+from custom_components.area_occupancy.floor_plan.links import door_links
+from custom_components.area_occupancy.floor_plan.openings import (
     remove_opening,
     set_opening,
 )

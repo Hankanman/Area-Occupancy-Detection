@@ -12,7 +12,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 import math
 
-from ..data.plan_links import contains
+from ..floor_plan.links import contains
 
 MIN_RECEIVERS = 3
 # Heights the plan doesn't hold: a phone in a pocket or on a table, and a

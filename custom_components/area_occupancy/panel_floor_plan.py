@@ -41,7 +41,7 @@ from .const import (
     FLOOR_PLAN_STORE_VERSION,
     SIGNAL_PLAN_SAVED,
 )
-from .data.floor_plan import (
+from .floor_plan.building import (
     MAX_ROOM_POINTS,
     OSM_OUTLINE_KEY,
     PlanContext,
@@ -59,8 +59,8 @@ from .data.floor_plan import (
     resketch_floor,
     set_outline,
 )
-from .data.plan_image import pictures_by_floor, with_pictures
-from .data.plan_links import (
+from .floor_plan.image import pictures_by_floor, with_pictures
+from .floor_plan.links import (
     DISMISSED_KEY,
     SUGGESTION_KEY,
     DismissedFull,
@@ -68,7 +68,7 @@ from .data.plan_links import (
     neighbour_suggestions,
     with_dismissed,
 )
-from .data.plan_openings import (
+from .floor_plan.openings import (
     MAX_OPENING,
     OPENING_STYLES,
     OPENING_TYPES,
@@ -77,7 +77,7 @@ from .data.plan_openings import (
     remove_opening,
     set_opening,
 )
-from .data.plan_placements import (
+from .floor_plan.placements import (
     find_placement,
     remove_guesses,
     remove_placement,
