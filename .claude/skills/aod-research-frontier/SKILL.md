@@ -39,7 +39,7 @@ prove (or falsify) the idea — without re-deriving any of this from scratch.
 | Fact | Value | Verify with |
 |---|---|---|
 | Integration version | 2026.7.1-pre1 (pre-release, published 2026-07-07; last GA 2026.5.17) | `cat custom_components/area_occupancy/manifest.json \| grep version` |
-| Quality scale (HA manifest) | `silver` | `grep quality_scale custom_components/area_occupancy/manifest.json` |
+| Quality scale (HA manifest) | `platinum`, our own claim (#1157) | `grep quality_scale custom_components/area_occupancy/manifest.json` |
 | Runtime pip requirements | `numpy`, without a version so Home Assistant picks the one it ships (#1191) | `grep -A2 '"requirements"' custom_components/area_occupancy/manifest.json` |
 | Test coverage gate | `fail_under = 85` in pyproject, comment now reads "Enforced global minimum; aim for 90%+ on core calculation modules" — the old stale-comment mismatch was fixed by #495 (CI hygiene) | `grep -n fail_under pyproject.toml` |
 | Live probability engine | sigmoid/logit pipeline in `utils.py` (`sigmoid_probability`, `presence_probability`, `environmental_confidence`, `combined_probability`), driven from `area/area.py::Area._base_probability/probability` | `grep -n "def sigmoid_probability\|def presence_probability\|def combined_probability" custom_components/area_occupancy/utils.py` |
@@ -250,49 +250,23 @@ sees a new entity.
 
 ## Frontier 4 — HA-core quality: gaps vs. Home Assistant core acceptance bar
 
-**The ambition:** this integration should be engineerable to the standard
-of a Home Assistant **core** (bundled) integration, even though it will
-likely remain a HACS custom component. `manifest.json` already declares
-`"quality_scale": "silver"` — treat "gold"/"platinum"-equivalent rigor
-(HA's own scale; see HA developer docs for the current rubric, which
-changes over time and should be re-checked, not assumed) as the frontier
-target.
+**Status: reached (#1157, 2027.1.1).** AOD declares `platinum` on Home
+Assistant's quality scale. Home Assistant doesn't review custom
+integrations, so this is our own claim, and it has to stay true:
 
-**What's already aligned (verified, don't re-litigate):**
-- `manifest.json` `"requirements": []` — zero extra pip dependencies beyond
-  Home Assistant itself and its declared `"dependencies": ["recorder",
-  "sensor", "binary_sensor", "number"]` HA-domain dependencies. This matches
-  core's strong preference against adding new third-party packages.
-- Google-style docstrings enforced by ruff's `pydocstyle` convention
-  (`pyproject.toml`, `[tool.ruff.lint.pydocstyle] convention = "google"`).
-- Full type annotations required per AGENTS.md, Python 3.14+ (`pyproject.toml`
-  `requires-python = ">=3.14.2"`, bumped via #496 2026-07-06 alongside the
-  HA 2026.7.1 dependency refresh).
+- `custom_components/area_occupancy/quality_scale.yaml` says for each rule
+  whether it is done or doesn't apply, and why.
+- `tests/test_quality_scale.py` fails if a rule is missing, or if the
+  manifest claims a tier with rules still to do.
+- Errors go through `errors.py`, with their texts in every language;
+  `tests/test_errors.py` refuses English-only ones.
+- basedpyright runs in CI. Home Assistant's strict mypy settings passed when
+  the tier was claimed, but nothing runs them automatically.
 
-**Concrete gaps to verify and close (check current state before acting —
-these move over time):**
-| Gap | How to check | Owning skill for the fix itself |
-|---|---|---|
-| No `quality_scale.yaml` rule-by-rule justification file (core integrations at gold/platinum carry one) | `find custom_components/area_occupancy -iname '*quality_scale*'` (empty as of this writing) | aod-architecture-and-config |
-| Coverage gate stale-comment mismatch — **fixed by #495 (merged 2026-07-06)**; comment now reads "Enforced global minimum; aim for 90%+ on core calculation modules", matching the enforced `fail_under = 85` | `grep -n fail_under pyproject.toml` | aod-change-and-validation |
-| No `mypy`/`pyright` static-type gate found in `pyproject.toml` or `scripts/` (only ruff) — core increasingly expects strict typing enforcement, not just annotations-present. Still an open gap as of 2026-07-06. | `grep -n 'mypy\|pyright' pyproject.toml scripts/*` | aod-build-run-and-release |
-| Branch strategy documented in AGENTS.md (`dev`→`preview`/`rc`→`main`) is stale — CI now triggers lint/test/validate on `main` only (rc/dev removed, per #495), and `dev`/`preview`/`rc` branches no longer exist on the remote; AGENTS.md itself has not been corrected yet | `git ls-remote --heads origin \| grep -E 'dev$\|preview$\|rc$'` (expect empty) | aod-change-and-validation |
-
-**First three concrete steps in this repo:**
-1. Pull HA's current Integration Quality Scale rubric (it is versioned and
-   changes — do not rely on a cached copy) and diff it rule-by-rule against
-   this integration; write the `quality_scale.yaml` even if the target
-   stays "silver" for now, since the act of writing it surfaces gaps.
-2. Add a static type-checking gate (`mypy` or `pyright`) to `scripts/lint`
-   or CI, scoped narrowly at first (e.g. `utils.py`, `learning/prior.py`, the
-   calculation hot path) since full-repo strict typing is a bigger lift.
-3. File the AGENTS.md branch-strategy correction as its own small PR (docs
-   only, low risk) — this is a "the repo shows AGENTS.md is stale" case
-   explicitly called out for correction, not a silent change.
-
-**You have a result when:** a rule-by-rule `quality_scale.yaml` exists and
-is checked against HA's current published rubric, and CI enforces at least
-one static-typing gate beyond ruff's lint rules.
+**What can still slip:** the rules change over time, and `done` is a judgement.
+Re-read Home Assistant's current list before a big release, and add new rules
+to the file and the test. New modules need tests above 95%, and new entities
+need translated names, icons and the shared base in `entity.py`.
 
 ---
 
@@ -354,6 +328,6 @@ grep -n fail_under pyproject.toml
 # Branch strategy reality check (should be empty if dev/preview/rc are gone)
 git ls-remote --heads origin | grep -E 'dev$|preview$|rc$'
 
-# Does a quality_scale.yaml exist yet?
-find custom_components/area_occupancy -iname '*quality_scale*'
+# Which quality scale rules are still to do?
+grep -B1 'status: todo' custom_components/area_occupancy/quality_scale.yaml
 ```
