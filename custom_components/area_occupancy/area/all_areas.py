@@ -205,8 +205,7 @@ class FloorAreas:
     Provides the same aggregation methods as AllAreas, but scoped to areas
     that belong to a specific Home Assistant floor.
 
-    Floor assignments are resolved at startup / options update time.
-    Changing floor assignments in HA requires an integration reload.
+    Changing floors in Home Assistant reloads the entry (``floor_devices``).
     """
 
     def __init__(
