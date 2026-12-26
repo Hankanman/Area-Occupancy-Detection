@@ -1944,3 +1944,209 @@ class TestLegacyEntriesReachCurrent:
         }
         assert timeouts["Kitchen"] == 300
         assert timeouts["Living Room"] != 300
+
+
+class TestOldSettingsAreCleanedUp:
+    """Version steps tidy what old releases stored and keep the rest."""
+
+    async def test_energy_sensors_go_and_other_settings_stay(
+        self, hass: HomeAssistant, setup_area_registry: dict[str, str]
+    ) -> None:
+        """v15: Wh sensors and their weight were never usable as power."""
+        entry = MockConfigEntry(
+            domain=DOMAIN,
+            version=15,
+            data={
+                CONF_AREAS: [
+                    {
+                        CONF_AREA_ID: setup_area_registry["Living Room"],
+                        CONF_MOTION_SENSORS: ["binary_sensor.motion1"],
+                        CONF_THRESHOLD: 63.0,
+                        "energy_sensors": ["sensor.tv_energy"],
+                        "weight_energy": 0.4,
+                    }
+                ]
+            },
+        )
+        entry.add_to_hass(hass)
+
+        assert await async_migrate_entry(hass, entry) is True
+
+        (subentry,) = entry.subentries.values()
+        assert "energy_sensors" not in subentry.data
+        assert "weight_energy" not in subentry.data
+        assert subentry.data[CONF_THRESHOLD] == 63.0
+        assert subentry.data[CONF_MOTION_SENSORS] == ["binary_sensor.motion1"]
+
+    async def test_sleep_sensors_become_lists_in_data_and_options(
+        self, hass: HomeAssistant
+    ) -> None:
+        """v16: each person's one sleep sensor becomes a list, wherever stored."""
+
+        def person(name: str) -> dict:
+            return {
+                CONF_PERSON_ENTITY: f"person.{name}",
+                CONF_PERSON_SLEEP_SENSOR: f"binary_sensor.{name}_asleep",
+                CONF_PERSON_SLEEP_AREA: "bedroom",
+            }
+
+        entry = MockConfigEntry(
+            domain=DOMAIN,
+            version=16,
+            data={CONF_PEOPLE: [person("sam")]},
+            # A broken row is left as it is rather than failing the upgrade.
+            options={CONF_PEOPLE: ["broken", person("alex")], "sleep_start": "22:00"},
+        )
+        entry.add_to_hass(hass)
+
+        assert await async_migrate_entry(hass, entry) is True
+
+        assert entry.version == CONF_VERSION
+        [sam] = entry.data[CONF_PEOPLE]
+        assert sam[CONF_PERSON_SLEEP_SENSORS] == ["binary_sensor.sam_asleep"]
+        broken, alex = entry.options[CONF_PEOPLE]
+        assert broken == "broken"
+        assert alex[CONF_PERSON_SLEEP_SENSORS] == ["binary_sensor.alex_asleep"]
+        assert alex[CONF_PERSON_SLEEP_AREA] == "bedroom"
+        assert entry.options["sleep_start"] == "22:00"
+
+    async def test_subentries_other_than_areas_are_left_alone(
+        self, hass: HomeAssistant
+    ) -> None:
+        """The timeout and Wasp in Box steps only touch area subentries."""
+        stored = {CONF_MOTION_TIMEOUT: 300, CONF_WASP_ENABLED: True}
+        entry = MockConfigEntry(
+            domain=DOMAIN,
+            version=19,
+            subentries_data=[
+                {
+                    "data": stored,
+                    "subentry_type": "other",
+                    "title": "Other",
+                    "unique_id": "other",
+                }
+            ],
+        )
+        entry.add_to_hass(hass)
+
+        assert await async_migrate_entry(hass, entry) is True
+
+        (subentry,) = entry.subentries.values()
+        assert dict(subentry.data) == stored
+
+    async def test_the_areas_list_stays_until_every_area_has_moved(
+        self, hass: HomeAssistant, setup_area_registry: dict[str, str]
+    ) -> None:
+        """A move that didn't happen leaves the old list to retry from."""
+        areas = [{CONF_AREA_ID: setup_area_registry["Living Room"]}]
+        entry = MockConfigEntry(domain=DOMAIN, version=18, data={CONF_AREAS: areas})
+        entry.add_to_hass(hass)
+
+        with patch.object(hass.config_entries, "async_add_subentry"):
+            _migrate_areas_to_subentries(hass, entry)
+
+        assert entry.data[CONF_AREAS] == areas
+
+
+class TestConsolidationFailures:
+    """Several old single-area entries, and what goes wrong on the way."""
+
+    @staticmethod
+    def _old_entries(
+        hass: HomeAssistant, setup_area_registry: dict[str, str]
+    ) -> list[MockConfigEntry]:
+        entries = [
+            MockConfigEntry(
+                domain=DOMAIN,
+                entry_id=entry_id,
+                title=name,
+                version=12,
+                data={
+                    CONF_AREA_ID: setup_area_registry[name],
+                    CONF_MOTION_SENSORS: [f"binary_sensor.{entry_id}"],
+                },
+            )
+            for entry_id, name in (("a_first", "Living Room"), ("b_second", "Kitchen"))
+        ]
+        for entry in entries:
+            entry.add_to_hass(hass)
+        return entries
+
+    async def test_an_entry_merged_into_another_stops_its_setup(
+        self, hass: HomeAssistant, setup_area_registry: dict[str, str]
+    ) -> None:
+        """The second entry's area moves to the first, and it is removed."""
+        first, second = self._old_entries(hass, setup_area_registry)
+
+        assert await async_migrate_entry(hass, second) is False
+        await hass.async_block_till_done()
+
+        assert hass.config_entries.async_entries(DOMAIN) == [first]
+        assert {s.title for s in first.subentries.values()} == {
+            "Living Room",
+            "Kitchen",
+        }
+
+    async def test_an_old_entry_that_cant_be_removed_is_reported(
+        self,
+        hass: HomeAssistant,
+        setup_area_registry: dict[str, str],
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """The survivor still migrates; the leftover is logged and marked."""
+        first, second = self._old_entries(hass, setup_area_registry)
+
+        with patch.object(
+            hass.config_entries, "async_remove", side_effect=OSError("disk full")
+        ):
+            assert await async_migrate_entry(hass, first) is True
+            await hass.async_block_till_done()
+
+        assert "Failed to remove old entry b_second: disk full" in caplog.text
+        assert first.version == CONF_VERSION
+        # Marked so that its own setup stops instead of migrating again.
+        assert dict(second.data) == {"deleted": True}
+
+    @pytest.mark.parametrize(
+        ("registry", "method", "expected"),
+        [
+            # Two entities on two devices; the first removal of one kind fails.
+            ("entity", "async_remove", (2, 1)),
+            ("device", "async_remove_device", (1, 2)),
+        ],
+    )
+    async def test_cleanup_carries_on_past_a_removal_that_fails(
+        self,
+        hass: HomeAssistant,
+        caplog: pytest.LogCaptureFixture,
+        registry: str,
+        method: str,
+        expected: tuple[int, int],
+    ) -> None:
+        """One stubborn entity or device doesn't keep the others."""
+        entry = MockConfigEntry(domain=DOMAIN, entry_id="old")
+        entry.add_to_hass(hass)
+        devices = dr.async_get(hass)
+        entities = er.async_get(hass)
+        for name in ("one", "two"):
+            device = devices.async_get_or_create(
+                config_entry_id="old", identifiers={(DOMAIN, name)}
+            )
+            entities.async_get_or_create(
+                "sensor", DOMAIN, name, config_entry=entry, device_id=device.id
+            )
+        target = entities if registry == "entity" else devices
+        real = getattr(target, method)
+        calls: list[str] = []
+
+        def fail_once(item_id: str) -> None:
+            calls.append(item_id)
+            if len(calls) == 1:
+                raise KeyError(item_id)
+            real(item_id)
+
+        with patch.object(target, method, side_effect=fail_once):
+            removed = await _cleanup_registry_devices_and_entities(hass, ["old"])
+
+        assert removed == expected
+        assert f"Failed to remove {registry}" in caplog.text

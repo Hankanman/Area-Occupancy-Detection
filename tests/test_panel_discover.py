@@ -1,23 +1,29 @@
 """Finding areas and sensors worth adding, from Home Assistant's areas (#712)."""
 
+from typing import Any
 from unittest.mock import patch
 
 from custom_components.area_occupancy.config_helpers import iter_area_subentries
+from custom_components.area_occupancy.const import DOMAIN
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.panel.discover import (
     _slug,
     create_area,
     discover,
     guess_purpose,
+    ws_area_create,
+    ws_discover,
 )
+from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import (
     area_registry as ar,
     device_registry as dr,
     entity_registry as er,
 )
+from homeassistant.setup import async_setup_component
 
-from .loaded import load
+from .loaded import load, unload
 
 
 def _entity(
@@ -184,3 +190,58 @@ def test_create_area_validates_like_the_flow(
     assert subentry.title == "Study" and subentry.unique_id == study.id
     assert subentry.data["motion_sensors"] == [motion]
     assert subentry.data["closed_door_hold"] is False
+
+
+async def test_auto_setup_commands_answer_the_page(
+    hass: HomeAssistant,
+    coordinator: AreaOccupancyCoordinator,
+    hass_ws_client: Any,
+) -> None:
+    """Proposals, adding a room, a refusal, and a retry code while reloading."""
+    assert await async_setup_component(hass, "websocket_api", {})
+    websocket_api.async_register_command(hass, ws_discover)
+    websocket_api.async_register_command(hass, ws_area_create)
+    load(hass, coordinator)
+    study = ar.async_get(hass).async_create("Study")
+    motion = _entity(
+        hass, "binary_sensor", "study_pir", area=study.id, device_class="motion"
+    )
+    client = await hass_ws_client(hass)
+    room = {
+        "area_id": study.id,
+        "purpose": "working",
+        "sensors": {"motion_sensors": [motion]},
+    }
+
+    async def call(msg_id: int, command: str, **fields: Any) -> dict[str, Any]:
+        await client.send_json({"id": msg_id, "type": f"{DOMAIN}/{command}", **fields})
+        return await client.receive_json()
+
+    found = (await call(1, "discover"))["result"]
+    assert [r["area_id"] for r in found["new_areas"]] == [study.id]
+
+    with patch.object(hass.config_entries, "async_add_subentry") as add:
+        assert (await call(2, "area/create", **room))["success"] is True
+        assert add.call_args.args[1].unique_id == study.id
+        add.reset_mock()
+        reply = await call(3, "area/create", **{**room, "area_id": "nowhere"})
+        assert reply["error"]["code"] == "invalid_format"
+        add.assert_not_called()
+
+    # A room already set up isn't added twice.
+    configured = coordinator.get_area(coordinator.get_area_names()[0]).config.area_id
+    ar.async_get(hass).async_create("unused")
+    with patch(
+        "custom_components.area_occupancy.panel.discover.ar.async_get"
+    ) as registry:
+        registry.return_value.async_get_area.return_value = study
+        assert create_area(hass, configured, "social", {}) == {
+            "area_id": "area_already_configured"
+        }
+
+    unload(hass)
+    assert discover(hass) is None
+    assert create_area(hass, study.id, "working", {}) == {"area_id": "area_not_found"}
+    assert (await call(4, "discover"))["error"]["code"] == "not_loaded"
+    reply = await call(5, "area/create", **room)
+    assert reply["error"]["code"] == "not_loaded"

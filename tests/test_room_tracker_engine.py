@@ -14,8 +14,15 @@ import pytest
 from custom_components.area_occupancy.const import ROOM_TRACKER_CLEAR_DEFAULT
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.data.entity_type import InputType
+from custom_components.area_occupancy.data.purpose import AreaPurpose
 from custom_components.area_occupancy.tracker import room_tracker as rt
 from custom_components.area_occupancy.tracker.door_hold import DoorHold, DoorHoldState
+from custom_components.area_occupancy.tracker.room_tracker import (
+    GROUP_BATHROOM,
+    GROUP_OTHER,
+    GROUP_PASSAGEWAY,
+    GROUP_SLEEPING,
+)
 from custom_components.area_occupancy.utils import clamp_probability, logit, sigmoid
 from homeassistant.helpers.json import json_bytes
 from homeassistant.util import dt as dt_util
@@ -803,3 +810,21 @@ async def test_the_decay_tick_is_scheduled_on_the_clock(
     ):
         coordinator._start_decay_timer()
     assert track.call_args.args[2] == datetime(2026, 11, 20, 12, 0, 10, tzinfo=UTC)
+
+
+@pytest.mark.parametrize(
+    ("purpose", "group"),
+    [
+        (AreaPurpose.SLEEPING, GROUP_SLEEPING),
+        (AreaPurpose.PASSAGEWAY, GROUP_PASSAGEWAY),
+        (AreaPurpose.BATHROOM, GROUP_BATHROOM),
+        (AreaPurpose.SOCIAL, GROUP_OTHER),
+    ],
+)
+def test_the_tracker_starts_from_its_purposes_group(
+    coordinator: AreaOccupancyCoordinator, purpose: AreaPurpose, group: str
+) -> None:
+    """Bedrooms, halls and bathrooms start from their own shipped defaults."""
+    area = coordinator.get_area(coordinator.get_area_names()[0])
+    with patch.object(area.purpose, "purpose", purpose):
+        assert coordinator.room_trackers.inputs(area.area_name, area)[2] == group

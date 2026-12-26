@@ -16,6 +16,7 @@ from custom_components.area_occupancy.activity.detection import (
     ActivityId,
     DetectedActivity,
 )
+from custom_components.area_occupancy.activity.tags import tag_store
 from custom_components.area_occupancy.const import (
     DOMAIN,
     FLOOR_PLAN_STORE_KEY,
@@ -51,7 +52,7 @@ from custom_components.area_occupancy.panel.page import (
 )
 from custom_components.area_occupancy.tracker import room_tracker as rt
 from homeassistant.components import frontend
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, State
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.loader import async_get_integration
@@ -1398,3 +1399,272 @@ async def test_neighbour_suggestions_from_neonplans_doors(
         }
     )
     assert (await client.receive_json())["error"]["code"] == "invalid_format"
+
+
+# --- Commands: error answers and the harder paths (#1157) ---
+
+
+async def _page_client(
+    hass: HomeAssistant,
+    coordinator: AreaOccupancyCoordinator,
+    hass_ws_client: Any,
+) -> Any:
+    """A websocket client on the registered page."""
+    assert await async_setup_component(hass, "websocket_api", {})
+    load(hass, coordinator)
+    with (
+        patch.object(hass.http, "register_view", Mock(), create=True),
+        patch(
+            "custom_components.area_occupancy.panel.page.panel_custom.async_register_panel",
+            AsyncMock(),
+        ),
+    ):
+        await async_register_panel(hass)
+    return await hass_ws_client(hass)
+
+
+async def test_commands_say_when_the_integration_isnt_loaded(
+    hass: HomeAssistant,
+    coordinator: AreaOccupancyCoordinator,
+    hass_ws_client: Any,
+) -> None:
+    """The page retries on this code, as during a reload."""
+    client = await _page_client(hass, coordinator, hass_ws_client)
+    unload(hass)
+    area = {"area_id": "lounge"}
+    commands: list[tuple[str, dict[str, Any]]] = [
+        ("area", {"area_name": "Lounge"}),
+        ("home", {}),
+        ("accuracy", {}),
+        ("tags", area),
+        (
+            "tags/save",
+            {**area, "start": dt_util.utcnow().isoformat(), "occupied": True},
+        ),
+        ("tags/delete", {**area, "tag_id": "a"}),
+        ("prompts", area),
+        ("prompts/summary", {}),
+    ]
+    for msg_id, (command, fields) in enumerate(commands, start=1):
+        await client.send_json({"id": msg_id, "type": f"{DOMAIN}/{command}", **fields})
+        reply = await client.receive_json()
+        assert reply["error"]["code"] == "not_loaded", command
+
+
+async def test_a_failing_overview_keeps_the_subscription(
+    hass: HomeAssistant,
+    coordinator: AreaOccupancyCoordinator,
+    hass_ws_client: Any,
+) -> None:
+    """The page is told what failed, and hears again on the next refresh."""
+    client = await _page_client(hass, coordinator, hass_ws_client)
+    with patch(
+        "custom_components.area_occupancy.panel.page.overview",
+        side_effect=RuntimeError("boom"),
+    ):
+        await client.send_json({"id": 1, "type": f"{DOMAIN}/overview"})
+        assert (await client.receive_json())["success"] is True
+        event = (await client.receive_json())["event"]
+    assert event["areas"] == []
+    assert event["error"] == "boom"
+    assert "plan_revision" in event
+
+    # A load signal for the coordinator already followed adds no second listener.
+    async_dispatcher_send(hass, SIGNAL_LOADED)
+    await hass.async_block_till_done()
+    coordinator.async_update_listeners()
+    event = (await client.receive_json())["event"]
+    assert [a["area_name"] for a in event["areas"]] == list(coordinator.areas)
+    await client.send_json({"id": 2, "type": "ping"})
+    assert (await client.receive_json())["type"] == "pong"
+
+
+async def test_accuracy_is_scored_against_the_households_tags(
+    hass: HomeAssistant,
+    coordinator: AreaOccupancyCoordinator,
+    hass_ws_client: Any,
+) -> None:
+    """One area's recorder failing leaves the others' scores (#888)."""
+    client = await _page_client(hass, coordinator, hass_ws_client)
+    areas = list(coordinator.areas.values())
+    area = areas[0]
+    area.occupancy_entity_id = "binary_sensor.scored_occupancy"
+    now = dt_util.utcnow()
+    store = tag_store(hass)
+    await store.async_save(
+        area.config.area_id,
+        start=now - timedelta(hours=2),
+        end=now - timedelta(hours=1),
+        occupied=True,
+    )
+    recorded = {
+        area.occupancy_entity_id: [
+            State(
+                area.occupancy_entity_id,
+                "on",
+                last_changed=now - timedelta(hours=3),
+            ),
+            State(
+                area.occupancy_entity_id,
+                "off",
+                last_changed=now - timedelta(minutes=90),
+            ),
+        ]
+    }
+    recorder = Mock(async_add_executor_job=hass.async_add_executor_job)
+    with (
+        patch(
+            "custom_components.area_occupancy.panel.page.get_instance",
+            return_value=recorder,
+        ),
+        patch(
+            "custom_components.area_occupancy.panel.page.history.state_changes_during_period",
+            return_value=recorded,
+        ),
+    ):
+        await client.send_json({"id": 1, "type": f"{DOMAIN}/accuracy"})
+        rows = (await client.receive_json())["result"]["areas"]
+    score = rows[0]["checked_by_you"]
+    assert score["tags"] == 1
+    assert score["agreement"] == pytest.approx(0.5)
+    # No occupancy entity yet: nothing to score, which is not an error.
+    assert [r["checked_by_you"] for r in rows[1:]] == [None] * (len(areas) - 1)
+
+    with patch(
+        "custom_components.area_occupancy.panel.page.get_instance",
+        side_effect=RuntimeError("no recorder"),
+    ):
+        await client.send_json({"id": 2, "type": f"{DOMAIN}/accuracy"})
+        reply = await client.receive_json()
+    assert reply["success"] is True
+    assert reply["result"]["areas"][0]["checked_by_you"] is None
+
+    # Without tags there is nothing to score.
+    await store.async_delete(
+        area.config.area_id, (await store.async_list(area.config.area_id))[0].tag_id
+    )
+    await client.send_json({"id": 3, "type": f"{DOMAIN}/accuracy"})
+    rows = (await client.receive_json())["result"]["areas"]
+    assert rows[0]["checked_by_you"] is None
+
+
+async def test_suggestions_from_a_compact_history(
+    hass: HomeAssistant,
+    coordinator: AreaOccupancyCoordinator,
+    hass_ws_client: Any,
+) -> None:
+    """The recorder's short rows count, and an unreadable confidence is left out."""
+    client = await _page_client(hass, coordinator, hass_ws_client)
+    area = next(iter(coordinator.areas.values()))
+    entry = MockConfigEntry(domain=DOMAIN)
+    entry.add_to_hass(hass)
+    device = dr.async_get(hass).async_get_or_create(
+        config_entry_id=entry.entry_id, identifiers={(DOMAIN, "compact")}
+    )
+    registry = er.async_get(hass)
+    occupancy, confidence = (
+        registry.async_get_or_create(
+            domain,
+            DOMAIN,
+            key,
+            device_id=device.id,
+            config_entry=entry,
+            translation_key=key,
+        ).entity_id
+        for domain, key in (
+            ("binary_sensor", "occupancy_status"),
+            ("sensor", "activity_confidence"),
+        )
+    )
+    start = dt_util.utcnow() - timedelta(hours=3)
+
+    def row(state: str, minutes: int) -> dict[str, str]:
+        when = start + timedelta(minutes=minutes)
+        return {"state": state, "last_changed": when.isoformat()}
+
+    history_by_id = {
+        occupancy: [row("on", 0), row("off", 60)],
+        confidence: [row("unavailable", 0), row("55", 30)],
+    }
+    recorder = Mock(async_add_executor_job=hass.async_add_executor_job)
+
+    async def suggestions(msg_id: int, begin: Any, hours: int) -> list[Any]:
+        await client.send_json(
+            {
+                "id": msg_id,
+                "type": f"{DOMAIN}/tags",
+                "area_id": area.config.area_id,
+                "start": begin.isoformat(),
+                "end": (begin + timedelta(hours=hours)).isoformat(),
+                "suggest": True,
+            }
+        )
+        reply = await client.receive_json()
+        assert reply["success"] is True, reply
+        return reply["result"]["suggestions"]
+
+    with (
+        patch(
+            "custom_components.area_occupancy.panel.page.get_instance",
+            return_value=recorder,
+        ),
+        patch(
+            "custom_components.area_occupancy.panel.page.history.get_significant_states",
+            return_value=history_by_id,
+        ) as read,
+    ):
+        # Nothing to read before the area has its occupancy sensor.
+        area.occupancy_entity_id = None
+        assert await suggestions(1, start, 2) == []
+        area.occupancy_entity_id = occupancy
+        # Nor for a period that hasn't started.
+        assert await suggestions(2, dt_util.utcnow() + timedelta(hours=1), 1) == []
+        read.assert_not_called()
+
+        found = await suggestions(3, start, 2)
+    assert [s["occupied"] for s in found] == [True, False]
+
+
+def test_area_detail_copes_with_what_isnt_there_yet(
+    hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
+) -> None:
+    """No stored settings, no device and a zero weight leave their fields empty."""
+    area = coordinator.get_area(coordinator.get_area_names()[0])
+    orphan = er.async_get(hass).async_get_or_create("binary_sensor", DOMAIN, "orphan")
+    area.occupancy_entity_id = orphan.entity_id
+    assert _probability_entity_id(hass, area) is None
+
+    entity = next(iter(area.entities.entities.values()))
+    entity.learned_fusion = (0.5, 100)
+    with (
+        patch.object(area.config, "subentry_id", "gone"),
+        patch.object(
+            type(entity), "configured_weight", new_callable=PropertyMock
+        ) as weight,
+    ):
+        weight.return_value = 0.0
+        data = area_detail(hass, area)
+    assert data["settings"] is None
+    sensor = next(s for s in data["sensors"] if s["entity_id"] == entity.entity_id)
+    assert sensor["learned_weight"] is None
+
+
+async def test_area_command_sends_the_room_trackers_card(
+    hass: HomeAssistant,
+    coordinator: AreaOccupancyCoordinator,
+    hass_ws_client: Any,
+) -> None:
+    client = await _page_client(hass, coordinator, hass_ws_client)
+    name = coordinator.get_area_names()[0]
+    tracker = rt.RoomTracker()
+    tracker.configure(["binary_sensor.motion"], [rt.KIND_PIR], rt.GROUP_OTHER)
+    tracker.state.stuck_days = 3
+    coordinator.room_trackers.trackers[name] = tracker
+
+    await client.send_json({"id": 1, "type": f"{DOMAIN}/area", "area_name": name})
+    detail = (await client.receive_json())["result"]["tracker_detail"]
+
+    assert detail["channels"] == {"binary_sensor.motion": rt.KIND_PIR}
+    assert detail["stuck_days"] == 3
+    assert detail["stuck_share"] == rt.STUCK_SHARE
+    assert detail["clear_threshold"] == rt.CLEAR_DEFAULT

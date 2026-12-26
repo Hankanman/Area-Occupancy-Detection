@@ -37,7 +37,7 @@ from homeassistant.components.met.const import (
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 
-from .loaded import load
+from .loaded import load, unload
 
 LAT, LON = -42.123456, -123.654321
 SAVE = f"{DOMAIN}/floor_plan/osm_save"
@@ -326,3 +326,11 @@ def test_the_page_knows_a_home_nobody_set() -> None:
     )
     factory = f"[{DEFAULT_HOME_LATITUDE}, {DEFAULT_HOME_LONGITUDE}]"
     assert f"FACTORY_HOME = {factory};" in page.read_text()
+
+
+async def test_nothing_changes_while_the_integration_isnt_loaded(
+    hass: HomeAssistant, send: Any
+) -> None:
+    unload(hass)
+    for type_, more in ((SAVE, HOUSE), (REMOVE, {})):
+        assert (await send(type_, **more))["error"]["code"] == "not_loaded"

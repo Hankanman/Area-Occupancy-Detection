@@ -1005,3 +1005,34 @@ class TestGetCorrelatableEntitiesByArea:
                 entity_info = result[area_name][entity_id]
                 # Should not have motion sensors
                 assert entity_info["input_type"] != InputType.MOTION
+
+
+async def test_the_health_check_leaves_the_sleep_sensor_alone(
+    coordinator: AreaOccupancyCoordinator,
+) -> None:
+    """It is AOD's own, so an idle night isn't a stuck sensor."""
+    area = coordinator.get_area()
+    area.sleep_entity_id = "binary_sensor.asleep"
+    with (
+        patch.object(
+            type(coordinator.integration_config),
+            "health_enabled",
+            new_callable=PropertyMock,
+            return_value=True,
+        ),
+        patch.object(area.health_monitor, "check_health", return_value=[]) as check,
+    ):
+        await _run_sensor_health_check(coordinator)
+
+    assert check.call_args.kwargs["excluded_entity_ids"] == {"binary_sensor.asleep"}
+
+
+async def test_a_prior_for_a_removed_area_is_skipped(
+    coordinator: AreaOccupancyCoordinator,
+) -> None:
+    """An area removed while the analysis ran keeps nothing and raises nothing."""
+    prior = Mock(spec=[])
+
+    await start_prior_analysis(coordinator, "Removed", prior)
+
+    assert "Removed" not in coordinator.areas

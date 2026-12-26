@@ -8,6 +8,7 @@ from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.area_occupancy import (
     _async_entry_updated,
@@ -30,6 +31,7 @@ from custom_components.area_occupancy.const import (
     WASP_IN_BOX_DEPRECATION_ISSUE,
 )
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
+from custom_components.area_occupancy.errors import not_ready
 from custom_components.area_occupancy.utils import loaded_coordinator
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
@@ -383,6 +385,34 @@ class TestAsyncSetupEntry:
         mock_forward_setups.assert_awaited_once_with(new_entry, PLATFORMS)
         # Verify runtime_data was set
         assert new_entry.runtime_data == existing_coordinator
+
+    @pytest.mark.parametrize(
+        ("outcome", "key"),
+        [
+            # A migration that says it failed, and one that says to try later.
+            ({"return_value": False}, "migration_failed"),
+            ({"side_effect": not_ready("setup_failed", error="x")}, "setup_failed"),
+        ],
+    )
+    async def test_a_migration_that_doesnt_finish_retries_later(
+        self, hass: HomeAssistant, outcome: dict[str, Any], key: str
+    ) -> None:
+        """The entry keeps its version, so the migration runs again."""
+        entry = MockConfigEntry(domain=DOMAIN_CONST, version=CONF_VERSION - 1)
+        entry.add_to_hass(hass)
+
+        with (
+            patch(
+                "custom_components.area_occupancy.async_migrate_entry",
+                new=AsyncMock(**outcome),
+            ),
+            pytest.raises(ConfigEntryNotReady) as err,
+        ):
+            await async_setup_entry(hass, entry)
+
+        assert err.value.translation_key == key
+        assert entry.version == CONF_VERSION - 1
+        assert loaded_coordinator(hass) is None
 
 
 class TestAsyncUnloadEntry:
@@ -886,3 +916,21 @@ class TestAsyncRemoveEntry:
 
         # Should not raise
         await async_remove_entry(hass, mock_config_entry)
+
+    async def test_a_database_file_that_cant_be_deleted_is_reported(
+        self,
+        hass: HomeAssistant,
+        mock_config_entry: Mock,
+        isolated_db: Path,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """Removal finishes, and the log names what was left behind."""
+        await hass.async_add_executor_job(
+            isolated_db.mkdir
+        )  # a directory can't be unlinked
+        hass.config_entries.async_entries = Mock(return_value=[])
+
+        await async_remove_entry(hass, mock_config_entry)
+
+        assert "Failed to remove a database file" in caplog.text
+        assert DB_NAME in caplog.text

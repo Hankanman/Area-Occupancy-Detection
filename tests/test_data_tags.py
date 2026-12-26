@@ -1435,3 +1435,32 @@ async def test_one_failing_area_leaves_accuracy_working(
     assert reply["success"] is True, reply
     assert reply["result"]["areas"]
     assert all(a["checked_by_you"] is None for a in reply["result"]["areas"])
+
+
+async def test_service_get_prompts_for_one_area_asks_about_empty_time(
+    hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
+) -> None:
+    from custom_components.area_occupancy.service import async_setup_services  # noqa: PLC0415
+
+    load(hass, coordinator)
+    await async_setup_services(hass)
+    area = coordinator.areas[coordinator.get_area_names()[0]]
+    asked: list[str] = []
+
+    async def fake(_hass: HomeAssistant, one: Any) -> list[dict[str, Any]]:
+        asked.append(one.area_name)
+        return [_prompt(3, 30, 0.3, occupied=False)]
+
+    with patch("custom_components.area_occupancy.service.async_area_prompts", fake):
+        reply = await hass.services.async_call(
+            DOMAIN,
+            "get_prompts",
+            {"area_id": area.config.area_id},
+            blocking=True,
+            return_response=True,
+        )
+
+    assert asked == [area.area_name]
+    [prompt] = reply["prompts"]
+    assert prompt["message"].endswith(": was it really empty?")
+    assert prompt["message"].startswith(f"{area.area_name}, ")

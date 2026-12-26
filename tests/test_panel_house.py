@@ -10,6 +10,7 @@ from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinato
 from custom_components.area_occupancy.panel.house import (
     house_setup,
     save_house_setup,
+    ws_house,
     ws_house_save,
 )
 from homeassistant.components import websocket_api
@@ -17,7 +18,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.setup import async_setup_component
 
-from .loaded import load
+from .loaded import load, unload
 from .test_data_bermuda import add_device
 
 PERSON = {
@@ -171,3 +172,43 @@ async def test_carried_devices_command_is_strict_and_for_admins(
         )
         assert (await client.receive_json())["error"]["code"] == "unauthorized"
     assert not update.called
+
+
+async def test_house_commands_answer_the_page(
+    hass: HomeAssistant,
+    coordinator: AreaOccupancyCoordinator,
+    hass_ws_client: Any,
+) -> None:
+    """The sheet's data, a save, and errors in words the reader can act on."""
+    assert await async_setup_component(hass, "websocket_api", {})
+    websocket_api.async_register_command(hass, ws_house)
+    websocket_api.async_register_command(hass, ws_house_save)
+    load(hass, coordinator)
+    coordinator.config_entry.options = {}
+    client = await hass_ws_client(hass)
+
+    async def call(msg_id: int, command: str, **fields: Any) -> dict[str, Any]:
+        await client.send_json({"id": msg_id, "type": f"{DOMAIN}/{command}", **fields})
+        return await client.receive_json()
+
+    assert (await call(1, "house"))["result"]["people"] == []
+    with patch.object(hass.config_entries, "async_update_entry") as update:
+        reply = await call(2, "house/save", sleep_start="22:30:00")
+        assert reply["success"] is True
+        assert update.call_args.kwargs["options"] == {"sleep_start": "22:30:00"}
+        update.reset_mock()
+
+        reply = await call(3, "house/save", sleep_start="bedtime")
+        assert reply["error"] == {
+            "code": "invalid_format",
+            "message": "Check the sleep times and the away mode entity.",
+        }
+        reply = await call(4, "house/save", people=[PERSON, PERSON])
+        assert reply["error"]["code"] == "invalid_format"
+        # The options flow's own sentence, not its key.
+        assert " " in reply["error"]["message"]
+        update.assert_not_called()
+
+    unload(hass)
+    assert house_setup(hass) is None
+    assert (await call(5, "house"))["error"]["code"] == "not_loaded"

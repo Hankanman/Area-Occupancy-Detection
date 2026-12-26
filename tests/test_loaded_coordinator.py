@@ -1,4 +1,4 @@
-"""Finding the running coordinator, through a real set-up and unload (#1157)."""
+"""Set-up, unload and their failures, through a real entry (#1157)."""
 
 from collections.abc import Iterator
 from unittest.mock import AsyncMock, patch
@@ -14,11 +14,15 @@ from custom_components.area_occupancy.const import (
     SUBENTRY_TYPE_AREA,
 )
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
+from custom_components.area_occupancy.panel.page import PANEL_URL_PATH
 from custom_components.area_occupancy.utils import loaded_coordinator
+from homeassistant.components import frontend
 from homeassistant.components.recorder import Recorder
+from homeassistant.config_entries import ConfigEntryDisabler, ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
-from homeassistant.helpers import area_registry as ar
+from homeassistant.helpers import area_registry as ar, device_registry as dr
+from homeassistant.helpers.update_coordinator import UpdateFailed
 
 # The recorder must be set up before ``hass``; these conftest fixtures are
 # autouse and request ``hass`` first, so they're replaced here.
@@ -106,3 +110,93 @@ async def test_the_coordinator_is_found_only_while_the_entry_is_loaded(
         await hass.services.async_call(
             DOMAIN, "export_config", blocking=True, return_response=True
         )
+
+
+def _entry(hass: HomeAssistant, *names: str) -> MockConfigEntry:
+    """An added entry with one motion-sensed area for each name."""
+    areas = []
+    for name in names:
+        area_id = ar.async_get(hass).async_create(name).id
+        hass.states.async_set(f"binary_sensor.{area_id}_motion", "off")
+        areas.append(
+            {
+                "data": {
+                    CONF_AREA_ID: area_id,
+                    CONF_MOTION_SENSORS: [f"binary_sensor.{area_id}_motion"],
+                },
+                "subentry_type": SUBENTRY_TYPE_AREA,
+                "title": name,
+                "unique_id": area_id,
+            }
+        )
+    entry = MockConfigEntry(domain=DOMAIN, version=CONF_VERSION, subentries_data=areas)
+    entry.add_to_hass(hass)
+    return entry
+
+
+async def test_a_failed_first_refresh_is_tried_again_later(
+    hass: HomeAssistant,
+) -> None:
+    """Home Assistant retries, and nothing is left running meanwhile."""
+    entry = _entry(hass, "Office")
+
+    with patch.object(
+        AreaOccupancyCoordinator,
+        "_async_update_data",
+        side_effect=UpdateFailed("no readings"),
+    ):
+        assert not await hass.config_entries.async_setup(entry.entry_id)
+
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert loaded_coordinator(hass) is None
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_disabling_the_entry_takes_the_page_out_of_the_sidebar(
+    hass: HomeAssistant,
+) -> None:
+    """A reload keeps the page; disabling removes it."""
+    entry = _entry(hass, "Office")
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    panels = hass.data[frontend.DATA_PANELS]
+    assert PANEL_URL_PATH in panels
+
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert PANEL_URL_PATH in panels
+
+    assert await hass.config_entries.async_set_disabled_by(
+        entry.entry_id, ConfigEntryDisabler.USER
+    )
+    await hass.async_block_till_done()
+    assert PANEL_URL_PATH not in panels
+
+
+async def test_moving_an_area_elsewhere_removes_its_old_device(
+    hass: HomeAssistant,
+) -> None:
+    """Home Assistant keeps the subentry's device, so AOD removes it."""
+    entry = _entry(hass, "Office", "Study")
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    devices = dr.async_get(hass)
+
+    def names() -> set[str | None]:
+        return {
+            device.name
+            for device in dr.async_entries_for_config_entry(devices, entry.entry_id)
+        }
+
+    assert {"Office", "Study"} <= names()
+    study = next(s for s in entry.subentries.values() if s.title == "Study")
+    den = ar.async_get(hass).async_create("Den").id
+    hass.config_entries.async_update_subentry(
+        entry, study, data={**study.data, CONF_AREA_ID: den}
+    )
+    await hass.async_block_till_done()
+
+    assert {"Office", "Den"} <= names()
+    assert "Study" not in names()
+    assert sorted(loaded_coordinator(hass).areas) == ["Den", "Office"]
+    assert await hass.config_entries.async_unload(entry.entry_id)

@@ -302,3 +302,17 @@ class TestAccumulator:
         assert SensorHourAccumulator.from_dict({"hour": 5, "binary": [1]}) == (
             SensorHourAccumulator()
         )
+
+
+def test_a_sensor_never_seen_in_a_clear_room_says_so() -> None:
+    """With nothing to compare against, the sensor learns nothing yet."""
+    always_occupied = NumericHour(60, 1200, 25000, 0, 0, 0)
+    result = numeric_likelihood(always_occupied)
+    assert result["analysis_error"] == "no_unoccupied_samples"
+    assert result["sample_count"] == 60
+
+
+def test_a_stored_hour_too_large_to_read_starts_afresh() -> None:
+    assert SensorHourAccumulator.from_dict({"occupied": 10**400}) == (
+        SensorHourAccumulator()
+    )
