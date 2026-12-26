@@ -59,6 +59,7 @@ from .const import (
     NAME_CARRIED_DEVICES,
 )
 from .data.entity_type import InputType
+from .entity import AreaOccupancyEntity
 from .integrations.bermuda.devices import (
     BERMUDA_PLATFORM,
     area_id_from_state,
@@ -370,14 +371,13 @@ class CarriedDevicesMonitor:
 
 
 @final
-class CarriedDevicesSensor(BinarySensorEntity):
+class CarriedDevicesSensor(AreaOccupancyEntity, BinarySensorEntity):
     """On while a device somebody carries is in the area.
 
     Never ground truth: off or unavailable, it says nothing about the area.
     """
 
-    _attr_has_entity_name = True
-    _attr_should_poll = False
+    _id_name: str = NAME_CARRIED_DEVICES
     _attr_translation_key = "carried_devices"
     _attr_device_class = BinarySensorDeviceClass.OCCUPANCY
     # Who was where stays out of the recorder's history.
@@ -387,17 +387,11 @@ class CarriedDevicesSensor(BinarySensorEntity):
         self, area_handle: AreaDeviceHandle, monitor: CarriedDevicesMonitor
     ) -> None:
         """Initialize the sensor."""
-        area = area_handle.resolve()
-        if area is None:
+        if area_handle.resolve() is None:
             raise ValueError(f"Area '{area_handle.area_name}' is not available")
         self._handle = area_handle
         self._monitor = monitor
-        self._attr_unique_id = generate_entity_unique_id(
-            area_handle.coordinator.entry_id,
-            area.device_info(),
-            NAME_CARRIED_DEVICES,
-        )
-        self._attr_device_info = area.device_info()
+        self._belongs_to(area_handle)
         self._devices_here = 0
         self._people_here: list[str] = []
         self._attr_available = False

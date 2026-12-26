@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING
 
 from homeassistant.components.number import NumberEntity, NumberMode
 from homeassistant.components.sensor import SensorStateClass
@@ -11,7 +10,6 @@ from homeassistant.const import PERCENTAGE, EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .area import AreaDeviceHandle
 from .config_helpers import (
@@ -22,10 +20,7 @@ from .config_helpers import (
 )
 from .const import CONF_THRESHOLD
 from .coordinator import AreaOccupancyConfigEntry, AreaOccupancyCoordinator
-from .utils import generate_entity_unique_id
-
-if TYPE_CHECKING:
-    from .area import Area
+from .entity import AreaOccupancyCoordinatorEntity
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -35,8 +30,10 @@ PARALLEL_UPDATES = 1
 NAME_THRESHOLD_NUMBER = "Occupancy Threshold"
 
 
-class Threshold(CoordinatorEntity["AreaOccupancyCoordinator"], NumberEntity):
+class Threshold(AreaOccupancyCoordinatorEntity, NumberEntity):
     """Number entity for adjusting occupancy threshold."""
+
+    _id_name: str = NAME_THRESHOLD_NUMBER
 
     def __init__(
         self,
@@ -47,25 +44,14 @@ class Threshold(CoordinatorEntity["AreaOccupancyCoordinator"], NumberEntity):
         Args:
             area_handle: Stable reference to the parent Area.
         """
-        super().__init__(area_handle.coordinator)
-        self._area_name = area_handle.area_name
-        self._area_handle = area_handle
-        self._attr_has_entity_name = True
+        super().__init__(area_handle)
         self._attr_translation_key = "threshold"
-        # Unique ID: use entry_id, device_id, and entity_name
-        self._attr_unique_id = generate_entity_unique_id(
-            area_handle.coordinator.entry_id,
-            area_handle.device_info(),
-            NAME_THRESHOLD_NUMBER,
-        )
         self._attr_native_min_value = float(THRESHOLD_MIN)
         self._attr_native_max_value = float(THRESHOLD_MAX)
         self._attr_native_step = 1.0
         self._attr_mode = NumberMode.BOX
         self._attr_native_unit_of_measurement = PERCENTAGE
         self._attr_entity_category = EntityCategory.CONFIG
-        # Get device_info directly from Area
-        self._attr_device_info = area_handle.device_info()
         self._attr_state_class = SensorStateClass.MEASUREMENT
 
     @property
@@ -91,10 +77,6 @@ class Threshold(CoordinatorEntity["AreaOccupancyCoordinator"], NumberEntity):
             )
         # Store percentage directly; _load_config will convert to 0.0–1.0 for internal use
         await area.config.update_config({CONF_THRESHOLD: value})
-
-    def _get_area(self) -> Area | None:
-        """Resolve the current Area instance for this entity."""
-        return self._area_handle.resolve()
 
 
 async def async_setup_entry(

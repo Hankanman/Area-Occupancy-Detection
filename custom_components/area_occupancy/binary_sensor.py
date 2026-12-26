@@ -21,13 +21,11 @@ from homeassistant.const import (
     STATE_UNKNOWN,
 )
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.event import (
     async_track_state_change_event,
     async_track_time_interval,
 )
 from homeassistant.helpers.restore_state import RestoreEntity
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
 from .area import AllAreas, AreaDeviceHandle, FloorAreas
@@ -35,7 +33,6 @@ from .area_devices import suggest_matching_ids
 from .carried_sensor import carried_sensors
 from .config_helpers import areas_to_set_up
 from .const import (
-    ALL_AREAS_IDENTIFIER,
     ATTR_DOOR_STATE,
     ATTR_HELD_SINCE,
     ATTR_MAX_DURATION,
@@ -51,8 +48,8 @@ from .const import (
     NAME_SLEEP_PRESENCE,
     NAME_WASP_IN_BOX,
 )
+from .entity import AreaOccupancyCoordinatorEntity, AreaOccupancyEntity
 from .tracker.room_tracker import in_sleep_window
-from .utils import generate_entity_unique_id
 
 if TYPE_CHECKING:
     from .area import Area
@@ -72,9 +69,7 @@ DOOR_OPEN = STATE_ON
 DOOR_CLOSED = STATE_OFF
 
 
-class Occupancy(
-    CoordinatorEntity["AreaOccupancyCoordinator"], RestoreEntity, BinarySensorEntity
-):
+class Occupancy(AreaOccupancyCoordinatorEntity, RestoreEntity, BinarySensorEntity):
     """Binary sensor for the occupancy status.
 
     Home Assistant resets ``last_changed`` of every entity on restart, so
@@ -84,16 +79,13 @@ class Occupancy(
     restart, and exposes it as ``occupied_since`` / ``vacant_since``.
 
     Attributes:
-        _handle: Handle of the area this sensor reports on; None for the
-            All Areas and floor aggregates.
-        _all_areas: The aggregate (All Areas or a floor) this sensor reports
-            on; None for a per-area sensor.
-        _area_name: Area name, ``floor_<id>`` or the All Areas identifier.
         _tracked_is_on: State the timestamp refers to; None until the entity
             is added to Home Assistant.
         _state_since: UTC time of the last real transition into
             ``_tracked_is_on``; None until the entity is added.
     """
+
+    _id_name: str = NAME_BINARY_SENSOR
 
     def __init__(
         self,
@@ -101,38 +93,18 @@ class Occupancy(
         all_areas: AllAreas | FloorAreas | None = None,
     ) -> None:
         """Initialize the sensor."""
-        source = area_handle or all_areas
-        if source is None:
-            raise ValueError("area_handle or all_areas is required")
-        super().__init__(source.coordinator)
-        self._handle = area_handle
-        self._all_areas = all_areas
-        if area_handle:
-            self._area_name = area_handle.area_name
-        elif isinstance(all_areas, FloorAreas):
-            self._area_name = f"floor_{all_areas.floor_id}"
-        else:
-            self._area_name = ALL_AREAS_IDENTIFIER
-        self._attr_has_entity_name = True
+        super().__init__(area_handle, all_areas)
         self._tracked_is_on: bool | None = None
         self._state_since: datetime | None = None
 
-        # Unique ID: use entry_id, device_id, and entity_name
-        self._attr_unique_id = generate_entity_unique_id(
-            source.coordinator.entry_id,
-            source.device_info(),
-            NAME_BINARY_SENSOR,
-        )
         self._attr_translation_key = "occupancy_status"
         self._attr_device_class = BinarySensorDeviceClass.OCCUPANCY
-        # Get device_info directly from Area or AllAreas
-        self._attr_device_info = source.device_info()
 
     async def async_added_to_hass(self) -> None:
         """Handle entity which will be added."""
         await super().async_added_to_hass()
         # Let the coordinator know our entity_id. Only for per-area entities, not aggregates.
-        if self._handle is not None and (area := self._get_area()) is not None:
+        if (area := self._get_area()) is not None:
             area.occupancy_entity_id = self.entity_id
         await self._restore_state_since()
 
@@ -173,10 +145,8 @@ class Occupancy(
         """Handle entity which will be removed."""
         # Clear the entity_id from coordinator. Only for per-area entities, not aggregates.
         if (
-            self._handle is not None
-            and (area := self._get_area()) is not None
-            and area.occupancy_entity_id == self.entity_id
-        ):
+            area := self._get_area()
+        ) is not None and area.occupancy_entity_id == self.entity_id:
             area.occupancy_entity_id = None
         await super().async_will_remove_from_hass()
 
@@ -186,10 +156,8 @@ class Occupancy(
         """Keep the area's record of this sensor's id after a rename (#614)."""
         super().async_entity_id_changed(old_entity_id)
         if (
-            self._handle is not None
-            and (area := self._get_area()) is not None
-            and area.occupancy_entity_id == old_entity_id
-        ):
+            area := self._get_area()
+        ) is not None and area.occupancy_entity_id == old_entity_id:
             area.occupancy_entity_id = self.entity_id
 
     @property
@@ -223,16 +191,8 @@ class Occupancy(
             ATTR_VACANT_SINCE: None if occupied else since,
         }
 
-    def _get_area(self) -> Area | None:
-        """Resolve the current Area instance for this entity."""
-        if self._handle is None:
-            return None
-        return self._handle.area
 
-
-class WaspInBoxSensor(
-    CoordinatorEntity["AreaOccupancyCoordinator"], BinarySensorEntity
-):
+class WaspInBoxSensor(AreaOccupancyCoordinatorEntity, BinarySensorEntity):
     """Wasp in Box: on while the area's closed-door hold is on (#705).
 
     Once someone is inside with the doors closed, they can't have left until
@@ -242,6 +202,8 @@ class WaspInBoxSensor(
     keep working. It is not an input to the area's probability: the hold
     floors the probability directly.
     """
+
+    _id_name: str = NAME_WASP_IN_BOX
 
     def __init__(
         self,
@@ -254,21 +216,11 @@ class WaspInBoxSensor(
             area_handle: Stable reference to the parent Area.
             config_entry: The config entry (unused; kept for the platform).
         """
-        super().__init__(area_handle.coordinator)
-        self._attr_has_entity_name = True
+        super().__init__(area_handle)
+        if self._get_area() is None:
+            raise ValueError(f"Area '{area_handle.area_name}' is not available")
         self._attr_translation_key = "wasp_in_box"
         self._attr_device_class = BinarySensorDeviceClass.OCCUPANCY
-        self._handle: AreaDeviceHandle = area_handle
-        self._area_name: str = area_handle.area_name
-        area = area_handle.resolve()
-        if area is None:
-            raise ValueError(f"Area '{area_handle.area_name}' is not available")
-        self._attr_unique_id = generate_entity_unique_id(
-            area_handle.coordinator.entry_id,
-            area.device_info(),
-            NAME_WASP_IN_BOX,
-        )
-        self._attr_device_info: DeviceInfo | None = area.device_info()
 
     @property
     def _hold(self) -> DoorHold | None:
@@ -286,7 +238,7 @@ class WaspInBoxSensor(
     def extra_state_attributes(self) -> dict[str, Any]:
         """When the hold began, the doors' state and the maximum duration."""
         hold = self._hold
-        area = self._handle.resolve()
+        area = self._get_area()
         state = hold.state if hold is not None else None
         doors_open = state.doors_open if state is not None else None
         return {
@@ -306,7 +258,7 @@ class WaspInBoxSensor(
         }
 
 
-class SleepPresenceSensor(RestoreEntity, BinarySensorEntity):
+class SleepPresenceSensor(AreaOccupancyEntity, RestoreEntity, BinarySensorEntity):
     """Sleep Presence binary sensor implementation.
 
     This sensor detects sleep presence based on HA person entity state
@@ -315,7 +267,7 @@ class SleepPresenceSensor(RestoreEntity, BinarySensorEntity):
     into the area's occupancy calculation as a SLEEP input type.
     """
 
-    _attr_should_poll = False
+    _id_name: str = NAME_SLEEP_PRESENCE
 
     def __init__(
         self,
@@ -336,20 +288,13 @@ class SleepPresenceSensor(RestoreEntity, BinarySensorEntity):
         self._area_name: str = area_handle.area_name
         self._people = people
 
-        area = area_handle.resolve()
-        if area is None:
+        if area_handle.resolve() is None:
             raise ValueError(f"Area '{area_handle.area_name}' is not available")
 
         # Configure entity properties
-        self._attr_has_entity_name = True
-        self._attr_unique_id = generate_entity_unique_id(
-            area_handle.coordinator.entry_id,
-            area.device_info(),
-            NAME_SLEEP_PRESENCE,
-        )
+        self._belongs_to(area_handle)
         self._attr_translation_key = "sleeping"
         self._attr_device_class = BinarySensorDeviceClass.OCCUPANCY
-        self._attr_device_info: DeviceInfo | None = area.device_info()
         self._attr_available = True
         self._attr_is_on = False
 
