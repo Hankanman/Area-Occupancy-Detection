@@ -62,6 +62,7 @@ async def run_full_analysis(
     6. Pipeline health check (per-area calc anomalies → repair issues)
     7. Refresh coordinator
     8. Save the learned state
+    9. Bermuda's distance sensors (off, and wanted → a repair, #1146)
 
     Args:
         coordinator: The coordinator instance containing the areas
@@ -73,7 +74,7 @@ async def run_full_analysis(
     analysis_start_time = time.perf_counter()
     failed_steps: list[str] = []
     cancelled = False
-    total_steps = 9
+    total_steps = 10
 
     async def _run_step(
         step_num: int, step_name: str, coro: Coroutine[Any, Any, object]
@@ -136,6 +137,16 @@ async def run_full_analysis(
     async def _pipeline_health_check() -> None:
         await _run_pipeline_health_check(coordinator)
 
+    async def _distance_sensors_check() -> None:
+        # Lazy: it reads the page's Bermuda setup, which reads the coordinator.
+        from ..distance_repair import async_check_distances  # noqa: PLC0415
+
+        # A failed step runs the whole analysis again soon, which this isn't worth.
+        try:
+            await async_check_distances(coordinator.hass, coordinator)
+        except Exception:
+            _LOGGER.exception("Could not check Bermuda's distance sensors")
+
     async def _refresh() -> None:
         # The refresh path reads adjacency data from memory. Rebuild it
         # first so it has the transitions seeded or learned since.
@@ -157,6 +168,7 @@ async def run_full_analysis(
         await _run_step(7, "pipeline_health_check", _pipeline_health_check())
         await _run_step(8, "refresh_coordinator", _refresh())
         await _run_step(9, "save_learned_state", _save_learned_state())
+        await _run_step(10, "distance_sensors_check", _distance_sensors_check())
 
     except Exception as err:
         _LOGGER.error("Fatal error during analysis pipeline: %s", err)

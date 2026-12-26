@@ -140,7 +140,7 @@ AreaOccupancyCoordinator (global singleton)
 - `data/learned_state.py`: the Store that restores priors, likelihoods, decay and evidence at startup
 - `recorder_seed.py`: seeds a new area or sensor from the recorder's history
 
-**Analysis Pipeline**: Every hour, `run_full_analysis()` runs 9 steps in order. A step that fails is logged and the rest still run:
+**Analysis Pipeline**: Every hour, `run_full_analysis()` runs 10 steps in order. A step that fails is logged and the rest still run:
 1. Sensor health check → per-entity anomalies raised as HA repair issues
 2. Recalculate priors → areas and zones, from long-term statistics
 3. Learn likelihoods → each sensor against the area's occupied time
@@ -150,6 +150,7 @@ AreaOccupancyCoordinator (global singleton)
 7. Pipeline health check → per-area calculation anomalies as repair issues
 8. Refresh coordinator → publish the new probabilities
 9. Save the learned state
+10. Distance sensors check → a repair when Bermuda's are off and would be used
 
 ### Critical Files
 

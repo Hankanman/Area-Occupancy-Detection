@@ -447,3 +447,17 @@ test("a saved threshold is read again even while an older read is in flight (#11
   await first;
   assert.equal(p._insights.health.data, "new");
 });
+
+test("distance sensors being off is a row of its own, with the guide for an administrator", () => {
+  const show = (extra = {}, data = {}) =>
+    panel({ _bermuda: true, _insights: { health: { data: { enabled: true, areas: [], distances: { devices: HOSTILE, count: "8" }, ...data }, error: null } }, ...extra })._renderHealth();
+  const html = show();
+  assert.match(html, /Distance sensors are off/);
+  assert.match(html, /data-bermuda="distances"/);
+  assert.doesNotMatch(html, /<img src=x|No problems found|Not checked yet/);
+  // Not a room, so its name opens none.
+  assert.doesNotMatch(html, /data-area="Bermuda"/);
+  assert.doesNotMatch(show({ _hass: { user: { is_admin: false }, states: {} } }), /data-bermuda/);
+  assert.doesNotMatch(show({}, { distances: null }), /Distance sensors are off/);
+  assert.doesNotMatch(show({}, { enabled: false }), /Distance sensors are off/);
+});

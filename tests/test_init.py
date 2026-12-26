@@ -193,8 +193,9 @@ class TestAsyncSetupEntry:
         # Verify platforms were set up
         mock_forward_setups.assert_awaited_once_with(mock_config_entry, PLATFORMS)
 
-        # Verify update listener was added
-        mock_add_listener.assert_called_once()
+        # The update listener, and the watch on Bermuda's sensors (#1146).
+        assert mock_add_listener.call_count == 4
+        mock_add_listener.call_args[0][0]()
 
         # Verify coordinator is stored in hass.data[DOMAIN]
         assert hass.data[DOMAIN_CONST] == coordinator

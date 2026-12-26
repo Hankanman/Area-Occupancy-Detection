@@ -33,7 +33,7 @@ import { panelStyles } from "./styles.js";
 import { accuracyHtml, accuracyStyle, toggleRow } from "./accuracy.js";
 import { factHtml, fitTiles, overviewStyle, summaryHtml } from "./overview.js";
 import { peopleHtml, peopleText, updatePeople } from "./people.js";
-import { healthStyle, problemsHtml } from "./health.js";
+import { distancesRow, healthStyle, problemsHtml } from "./health.js";
 import {
   areaLayoutHtml,
   areaViewStyle,
@@ -1002,7 +1002,7 @@ class AreaOccupancyPanel extends HTMLElement {
    * The step-by-step Bermuda setup (#1109). Closing it goes back to
    * ``opener``: the button it was opened from, or the device tray.
    */
-  _openBermuda(opener = "[data-house]") {
+  _openBermuda(opener = "[data-house]", step = "") {
     if (this._sheet?.isConnected) return;
     const guide = document.createElement("aod-bermuda-guide");
     this._sheet = guide;
@@ -1015,6 +1015,8 @@ class AreaOccupancyPanel extends HTMLElement {
       // Its ticks may have been saved.
       this._fetchHome();
       this._refreshPlan();
+      // Its distance sensors row is looked at again 2 s after they come on.
+      if (this._tab === "health") setTimeout(() => this._tab === "health" && this._fetchInsight("health", true), 3000);
       if (typeof opener === "string") this._focusTarget(this._body, opener)?.focus();
       else opener.focusBermuda();
     });
@@ -1025,7 +1027,7 @@ class AreaOccupancyPanel extends HTMLElement {
     this.shadowRoot.append(guide);
     this._appBar.inert = true;
     guide.focusDialog();
-    guide.open(this._hass);
+    guide.open(this._hass, step);
   }
 
   /** Go to the floor plan, with **Place devices** open. */
@@ -3485,13 +3487,17 @@ class AreaOccupancyPanel extends HTMLElement {
     const data = this._insights.health.data;
     const areas = data.areas || [];
     const withIssues = areas.filter((a) => (a.issues || []).length);
+    const problems = withIssues.map((a) => ({ name: a.area_name, rows: a.issues.map((issue) => this._issueRow(issue, a)).join("") }));
+    if (data.enabled && data.distances) {
+      problems.push({ name: "Bermuda", house: true, rows: distancesRow(data.distances, this._bermuda && this._hass.user?.is_admin) });
+    }
     let status;
     if (!data.enabled) {
       status = `<ha-alert alert-type="info" title="Health checks are off">Turn on sensor health monitoring in the integration's options.</ha-alert>`;
-    } else if (!withIssues.length && !areas.some((a) => Number.isFinite(Date.parse(a.last_check)))) {
+    } else if (!problems.length && !areas.some((a) => Number.isFinite(Date.parse(a.last_check)))) {
       // Nothing found because nothing has looked yet, not because all is well.
       status = `<ha-alert alert-type="info" title="Not checked yet">The first check runs with the next hourly analysis.</ha-alert>`;
-    } else if (!withIssues.length) {
+    } else if (!problems.length) {
       status = `<ha-alert alert-type="success">No problems found.</ha-alert>`;
     } else {
       status = "";
@@ -3503,7 +3509,7 @@ class AreaOccupancyPanel extends HTMLElement {
         ${this._staleNotice("health")}
         <div class="cards">
           ${status}
-          ${problemsHtml(withIssues.map((a) => ({ name: a.area_name, rows: a.issues.map((issue) => this._issueRow(issue, a)).join("") })))}
+          ${problemsHtml(problems)}
           ${this._trackerProblemsCard()}
           ${this._learningCard(areas)}
         </div>
@@ -3726,8 +3732,9 @@ class AreaOccupancyPanel extends HTMLElement {
       if (event.type === "click") this._openAuto();
       return;
     }
-    if (event.target.closest("[data-bermuda]")) {
-      if (event.type === "click") this._openBermuda("[data-bermuda]");
+    const guide = event.target.closest("[data-bermuda]");
+    if (guide) {
+      if (event.type === "click") this._openBermuda("[data-bermuda]", guide.dataset.bermuda);
       return;
     }
     if (event.target.closest("[data-house]")) {

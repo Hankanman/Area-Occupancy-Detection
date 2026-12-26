@@ -107,6 +107,7 @@ from .data.tags import (
     tag_store,
 )
 from .diagnostics import area_snapshot
+from .distance_repair import distance_problem
 from .floor_plan_api import ws_floor_plan_get
 from .panel_bermuda import ws_bermuda_setup
 from .panel_bermuda_devices import ws_bermuda_devices
@@ -744,6 +745,8 @@ def health(
     return {
         "enabled": coordinator.integration_config.health_enabled,
         "areas": [area_health(hass, area) for area in coordinator.areas.values()],
+        # The whole home's, not a room's: Bermuda's distance sensors are off.
+        "distances": distance_problem(hass),
     }
 
 
