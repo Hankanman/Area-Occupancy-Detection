@@ -23,9 +23,9 @@ from custom_components.area_occupancy.const import (
 )
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.data.entity_type import AnalysisStatus
-from custom_components.area_occupancy.data.metrics import AccuracyTally
 from custom_components.area_occupancy.health.monitor import HealthIssue, HealthIssueType
 from custom_components.area_occupancy.integrations.external_plan import NEONPLAN
+from custom_components.area_occupancy.learning.metrics import AccuracyTally
 from custom_components.area_occupancy.panel.floor_plan import (
     _floor_plan_store,
     _saved_measured,

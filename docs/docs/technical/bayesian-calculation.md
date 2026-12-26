@@ -33,7 +33,7 @@ Where, for entity \(i\):
 
 - \(w_i\): **effective weight** (`entity.effective_weight`, falling back to `entity.weight`) — the entity's configured weight, reduced for sensors with low learned information gain
 - \(e_i\): **evidence** — `1.0` if actively providing evidence, a fractional **decay factor** (0.0–1.0) if decaying from recent activity, or `0.0` if inactive and not decaying
-- \(c_i\): **correlation** — a learned 0.0–1.0 multiplier from the hourly analysis (`data/likelihood_statistics.py`) (defaults to `1.0` if no correlation data exists yet)
+- \(c_i\): **correlation** — a learned 0.0–1.0 multiplier from the hourly analysis (`learning/likelihood_statistics.py`) (defaults to `1.0` if no correlation data exists yet)
 - \(s_i\): **strength factor** — `prob_given_true × strength_multiplier`, i.e. the sensor's learned reliability (`prob_given_true`) scaled by a per-`InputType` constant (`3.0` for motion, `2.0` for most other types — see `DEFAULT_TYPES` in `data/entity_type.py`) that gives ground-truth-quality sensors a stronger say
 
 ## Why Logit Space?
@@ -158,7 +158,7 @@ An empty `entities` dict, or every entity having `weight <= 0`, returns the (cla
 ## Performance Considerations
 
 - **Single pass, O(n)**: one loop over entities accumulating a running sum — no separate "true" and "false" accumulators to maintain in parallel, and no final normalization/division step (`sigmoid()` is already bounded).
-- **Correlation lookups**: correlation strengths are precomputed by the hourly analysis pipeline (`data/likelihood_statistics.py`) and passed in as a plain dict, not queried per-entity during the hot path.
+- **Correlation lookups**: correlation strengths are precomputed by the hourly analysis pipeline (`learning/likelihood_statistics.py`) and passed in as a plain dict, not queried per-entity during the hot path.
 - **Prior caching**: time-based priors are cached by `(day_of_week, hour_slot)` and replaced when an analysis publishes new ones, so the real-time calculation never waits for a read.
 
 ## See Also

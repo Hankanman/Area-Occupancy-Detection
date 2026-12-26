@@ -18,7 +18,7 @@ from custom_components.area_occupancy.data.entity_type import (
     PRESENCE_INPUT_TYPES,
     InputType,
 )
-from custom_components.area_occupancy.data.fusion import (
+from custom_components.area_occupancy.learning.fusion import (
     CalibrationTally,
     FusionLearner,
     FusionState,

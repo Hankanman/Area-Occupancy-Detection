@@ -21,17 +21,20 @@ from custom_components.area_occupancy.const import (
     SUBENTRY_TYPE_AREA,
 )
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
-from custom_components.area_occupancy.data.occupancy_statistics import HourTotals, utc
-from custom_components.area_occupancy.data.prior_statistics import keyed_store_data
-from custom_components.area_occupancy.data.statistics_store import (
-    prior_series,
-    prior_values,
-    write_series,
+from custom_components.area_occupancy.learning.occupancy_statistics import (
+    HourTotals,
+    utc,
 )
-from custom_components.area_occupancy.old_database import (
+from custom_components.area_occupancy.learning.old_database import (
     delete_files,
     old_database_files,
     seed_copy_files,
+)
+from custom_components.area_occupancy.learning.prior_statistics import keyed_store_data
+from custom_components.area_occupancy.learning.statistics_store import (
+    prior_series,
+    prior_values,
+    write_series,
 )
 from homeassistant.components.recorder import Recorder
 from homeassistant.core import HomeAssistant
@@ -292,7 +295,7 @@ async def test_unreadable_statistics_dont_stop_the_start(
     _, entry = _home(hass)
     _write(old_database_files(hass)[:1])
     with patch(
-        "custom_components.area_occupancy.data.removal.get_metadata",
+        "custom_components.area_occupancy.learning.removal.get_metadata",
         side_effect=OperationalError("select", {}, Exception("locked")),
     ):
         await _start(hass, entry)

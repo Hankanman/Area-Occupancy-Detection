@@ -36,8 +36,8 @@ from ..const import (
     SENSOR_HEALTH_IGNORE_STORE_VERSION,
 )
 from ..data.entity_type import BINARY_INPUT_TYPES, InputType
-from ..data.likelihood_statistics import rekey
 from ..data.purpose import AreaPurpose
+from ..learning.likelihood_statistics import rekey
 from .feedback import own_source
 
 if TYPE_CHECKING:

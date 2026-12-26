@@ -30,10 +30,10 @@ from custom_components.area_occupancy.data.entity_type import (
     GROUND_TRUTH_INPUT_TYPES,
     InputType,
 )
-from custom_components.area_occupancy.data.fusion import FusionLearner, FusionState
 from custom_components.area_occupancy.diagnostics import (
     async_get_config_entry_diagnostics,
 )
+from custom_components.area_occupancy.learning.fusion import FusionLearner, FusionState
 from custom_components.area_occupancy.panel.page import overview
 from custom_components.area_occupancy.tracker.door_hold import (
     DOOR_HOLD_CONFIRMING_TYPES,

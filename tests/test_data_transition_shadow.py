@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, Mock, patch
 import pytest
 
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
-from custom_components.area_occupancy.data.transition_shadow import (
+from custom_components.area_occupancy.learning.transitions import (
     TransitionShadow,
     TransitionShadowState,
     _hour_of_week,

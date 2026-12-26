@@ -298,7 +298,7 @@ MAX_WEIGHT: Final[float] = 0.99
 PRIOR_FLOOR_THRESHOLD_MARGIN: Final[float] = 0.01
 
 # The away prior an area starts from while the house is away (#584), before
-# it has learned its own (data/away.py). With it, one active motion sensor
+# it has learned its own (learning/away.py). With it, one active motion sensor
 # (its hold floor scales with the prior) still reads ~99%; a TV left
 # playing reads ~3%.
 AWAY_PRIOR: Final[float] = 0.01
@@ -378,7 +378,7 @@ RETENTION_RAW_NUMERIC_SAMPLES_DAYS: Final = (
 # ────────────────────────────────────── The old database ─────────────────────────────
 
 # The SQLite file AOD learned in before 2026.12, in .storage. Never opened;
-# deleted only with the integration (old_database.py, #721).
+# deleted only with the integration (learning/old_database.py, #721).
 DB_NAME: Final = "area_occupancy.db"
 # The throwaway copy of it that 2026.12's upgrade made; deleted at startup.
 SEED_DB_NAME: Final = "area_occupancy.seed.db"

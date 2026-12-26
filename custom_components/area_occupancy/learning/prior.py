@@ -28,7 +28,7 @@ from .forecast import forecast_prior, shrink_slot_prior
 
 if TYPE_CHECKING:
     from ..coordinator import AreaOccupancyCoordinator
-    from .config import AreaConfig
+    from ..data.config import AreaConfig
 
 _LOGGER = logging.getLogger(__name__)
 

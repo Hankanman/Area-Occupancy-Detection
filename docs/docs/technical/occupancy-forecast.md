@@ -13,7 +13,7 @@ radiator, an underfloor loop, a heat pump — where you must act **before**
 occupancy in order to be comfortable **at** occupancy.
 
 The learned time priors already contain what such a consumer needs: a weekly
-profile of how often each area is occupied at each hour. `data/forecast.py`
+profile of how often each area is occupied at each hour. `learning/forecast.py`
 exposes that profile for arbitrary — including future — slots.
 
 !!! info "Scope: the integration is a pure oracle"
@@ -31,9 +31,9 @@ exposes that profile for arbitrary — including future — slots.
 
 | File | Role |
 |---|---|
-| `data/forecast.py` | Forecast maths and service-response shaping. Holds no state |
-| `data/prior.py` | `Prior` — cache accessors `all_time_priors()`, `all_time_prior_points()`, `prior_for()` |
-| `data/occupancy_statistics.py` | `priors_from_hours()`: builds the weekly matrix from the hourly totals |
+| `learning/forecast.py` | Forecast maths and service-response shaping. Holds no state |
+| `learning/prior.py` | `Prior` — cache accessors `all_time_priors()`, `all_time_prior_points()`, `prior_for()` |
+| `learning/occupancy_statistics.py` | `priors_from_hours()`: builds the weekly matrix from the hourly totals |
 | `service.py` | `area_occupancy.get_time_priors` — the read-only service entry point |
 | `frontend/area-occupancy-time-priors-card.js` | Heatmap card rendering the weekly matrix, served by the integration |
 
@@ -107,7 +107,7 @@ each member keeps its own persistence.
 
 ### Step 1 — Occupied time
 
-Occupied time is the area's live ground-truth label (`data/ground_truth.py`),
+Occupied time is the area's live ground-truth label (`learning/ground_truth.py`),
 summed per hour in long-term statistics; see
 [Time Prior Flow](time-prior-flow.md).
 

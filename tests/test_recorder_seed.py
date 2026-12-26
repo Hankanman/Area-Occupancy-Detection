@@ -18,20 +18,26 @@ from sqlalchemy.exc import OperationalError
 from custom_components.area_occupancy.const import CONF_VERSION, DOMAIN
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.data.entity_type import InputType
-from custom_components.area_occupancy.data.ground_truth import LabelerState, LiveLabeler
-from custom_components.area_occupancy.data.likelihood_statistics import (
+from custom_components.area_occupancy.learning.ground_truth import (
+    LabelerState,
+    LiveLabeler,
+)
+from custom_components.area_occupancy.learning.likelihood_statistics import (
     BinaryHour,
     NumericHour,
 )
-from custom_components.area_occupancy.data.occupancy_statistics import HourTotals, utc
-from custom_components.area_occupancy.data.transition_shadow import Counts
-from custom_components.area_occupancy.recorder_seed import (
+from custom_components.area_occupancy.learning.occupancy_statistics import (
+    HourTotals,
+    utc,
+)
+from custom_components.area_occupancy.learning.recorder_seed import (
     RecorderSeed,
     async_clear_times,
     numeric_samples,
     sensor_hours,
     state_rows,
 )
+from custom_components.area_occupancy.learning.transitions import Counts
 from custom_components.area_occupancy.time_utils import to_local
 from custom_components.area_occupancy.tracker.room_tracker import (
     KIND_PIR,

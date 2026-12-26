@@ -92,23 +92,23 @@ from ..const import (
     SIGNAL_LOADED,
     SIGNAL_PLAN_SAVED,
 )
-from ..data.analysis import warnable_peak_prior
 from ..data.entity_type import AnalysisStatus
-from ..data.forecast import build_area_time_priors
-from ..data.house_context import NEIGHBOUR_BIN_LABELS, parse_cell
-from ..data.metrics import (
+from ..data.purpose import get_default_decay_half_life
+from ..diagnostics import area_snapshot
+from ..floor_plan.api import ws_floor_plan_get
+from ..integrations.bermuda.devices import BERMUDA_PLATFORM
+from ..integrations.bermuda.distance_repair import distance_problem
+from ..learning.analysis import warnable_peak_prior
+from ..learning.forecast import build_area_time_priors
+from ..learning.house_context import NEIGHBOUR_BIN_LABELS, parse_cell
+from ..learning.metrics import (
     ACCURACY_MIN_CLASS_SECONDS,
     accuracy_summary,
     metrics_from_tally,
     pool_days,
     threshold_cost,
 )
-from ..data.prior import DEFAULT_SLOT_MINUTES
-from ..data.purpose import get_default_decay_half_life
-from ..diagnostics import area_snapshot
-from ..floor_plan.api import ws_floor_plan_get
-from ..integrations.bermuda.devices import BERMUDA_PLATFORM
-from ..integrations.bermuda.distance_repair import distance_problem
+from ..learning.prior import DEFAULT_SLOT_MINUTES
 from ..tracker.room_tracker import ENGAGE_DAYS, STEP_SECONDS, STUCK_SHARE
 from ..utils import clamp_probability, evidence_value, logit
 from .bermuda import ws_bermuda_setup

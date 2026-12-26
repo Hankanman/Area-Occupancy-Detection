@@ -24,8 +24,8 @@ from .area_devices import suggest_matching_ids
 from .config_helpers import areas_to_set_up
 from .const import ALL_AREAS_IDENTIFIER, DEFAULT_SENSOR_PRECISION
 from .data.entity_type import InputType
-from .data.forecast_hours import ForecastEntry, hourly_forecast, next_hour
-from .data.metrics import AccuracyMetrics, suggest_threshold
+from .learning.forecast_hours import ForecastEntry, hourly_forecast, next_hour
+from .learning.metrics import AccuracyMetrics, suggest_threshold
 from .utils import format_float, format_percentage, generate_entity_unique_id
 
 if TYPE_CHECKING:

@@ -12,7 +12,7 @@ from pathlib import Path
 
 from homeassistant.core import HomeAssistant
 
-from .const import DB_NAME, SEED_DB_NAME
+from ..const import DB_NAME, SEED_DB_NAME
 
 # The file itself, what SQLite keeps beside it, and AOD's own backup of it.
 _SUFFIXES = ("", "-wal", "-shm", "-journal", ".backup")

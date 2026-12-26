@@ -13,11 +13,11 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from custom_components.area_occupancy.const import MAX_PRIOR, MIN_PRIOR
-from custom_components.area_occupancy.data.analysis import (
+from custom_components.area_occupancy.learning.analysis import (
     compute_slot_priors,
     observed_coverage,
 )
-from custom_components.area_occupancy.data.occupancy_statistics import (
+from custom_components.area_occupancy.learning.occupancy_statistics import (
     HourAccumulator,
     HourTotals,
     half_hour_offsets,

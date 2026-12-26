@@ -9,7 +9,7 @@ to give the baseline the sensors' evidence starts from.
 ## Calculation
 
 The hourly analysis computes the slots and the global prior together, in
-`priors_from_hours()` (`data/occupancy_statistics.py`), from the same hourly
+`priors_from_hours()` (`learning/occupancy_statistics.py`), from the same hourly
 occupied and observed seconds in long-term statistics:
 
 ```text

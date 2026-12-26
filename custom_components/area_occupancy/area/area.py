@@ -27,9 +27,9 @@ from ..const import (
     DOMAIN,
     MIN_PROBABILITY,
 )
-from ..data.analysis import start_prior_analysis
 from ..data.entity_type import InputType
 from ..health.monitor import HealthMonitor, delete_pipeline_repairs
+from ..learning.analysis import start_prior_analysis
 from ..tracker.door_hold import DoorHold
 from ..tracker.room_tracker import RoomTracker, in_sleep_window
 from ..utils import (
@@ -50,13 +50,13 @@ if TYPE_CHECKING:
     from ..coordinator import AreaOccupancyCoordinator
     from ..data.config import AreaConfig
     from ..data.entity import Entity, EntityFactory, EntityManager
-    from ..data.prior import Prior
     from ..data.purpose import Purpose
+    from ..learning.prior import Prior
 else:
     from ..data.config import AreaConfig
     from ..data.entity import EntityFactory, EntityManager
-    from ..data.prior import Prior
     from ..data.purpose import Purpose
+    from ..learning.prior import Prior
 
 _LOGGER = logging.getLogger(__name__)
 

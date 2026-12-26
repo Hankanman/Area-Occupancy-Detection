@@ -240,7 +240,7 @@ A `config/.storage/area_occupancy.db` is what 2026.11 and earlier learned in. No
 
 ### 4. The analysis pipeline as an operational process
 
-`run_full_analysis()` in `data/analysis.py` runs on an hourly timer (see below) and orchestrates the whole learning loop. Each of its 10 steps is wrapped by an inner `_run_step()` that times it, logs on success/failure, and — critically — **swallows the exception and continues to the next step** rather than aborting the whole run:
+`run_full_analysis()` in `learning/analysis.py` runs on an hourly timer (see below) and orchestrates the whole learning loop. Each of its 10 steps is wrapped by an inner `_run_step()` that times it, logs on success/failure, and — critically — **swallows the exception and continues to the next step** rather than aborting the whole run:
 
 | # | Step name (as logged) | What it does |
 |---|---|---|
@@ -281,7 +281,7 @@ Two other always-on timers worth knowing about while reading logs: a **decay tim
 
 ### 5. Seeding from the recorder
 
-A new area, sensor or zone starts from the recorder's history (`recorder_seed.py`), during the next analysis; everything after that is counted live. If a read fails, nothing is marked as seeded and the next analysis tries again.
+A new area, sensor or zone starts from the recorder's history (`learning/recorder_seed.py`), during the next analysis; everything after that is counted live. If a read fails, nothing is marked as seeded and the next analysis tries again.
 
 ---
 
@@ -325,8 +325,8 @@ Re-verification commands for volatile facts:
 
 | Fact category | Re-check with |
 |---|---|
-| Current version / step count / whether PR #454 has merged | `git log -1 --format=%H main`; `grep '"version"' custom_components/area_occupancy/manifest.json`; `grep -n 'total_steps' custom_components/area_occupancy/data/analysis.py` |
-| Analysis pipeline step list/order | `grep -n '_run_step(' custom_components/area_occupancy/data/analysis.py` |
+| Current version / step count / whether PR #454 has merged | `git log -1 --format=%H main`; `grep '"version"' custom_components/area_occupancy/manifest.json`; `grep -n 'total_steps' custom_components/area_occupancy/learning/analysis.py` |
+| Analysis pipeline step list/order | `grep -n '_run_step(' custom_components/area_occupancy/learning/analysis.py` |
 | Analysis timer intervals / backoff | `grep -n 'ANALYSIS_INTERVAL\|DECAY_INTERVAL\|SAVE_INTERVAL' custom_components/area_occupancy/const.py`; `grep -n 'timedelta(minutes=15)\|timedelta(minutes=5)' custom_components/area_occupancy/coordinator.py` |
 | Release list / changelog | `gh release list --limit 10` |
 | Branch strategy reality (dev/preview/rc dead?) | `git ls-remote --heads origin`; `gh pr list --state merged --limit 15 --json number,baseRefName` |

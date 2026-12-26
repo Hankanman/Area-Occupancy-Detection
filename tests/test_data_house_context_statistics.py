@@ -5,7 +5,7 @@ from datetime import timedelta
 import pytest
 from pytest_homeassistant.components.recorder.common import async_wait_recording_done
 
-from custom_components.area_occupancy.data.house_context import (
+from custom_components.area_occupancy.learning.house_context import (
     ANYONE_HOME,
     COUNTED,
     PRESENCE_KNOWN,
@@ -13,8 +13,8 @@ from custom_components.area_occupancy.data.house_context import (
     HouseContext,
     house_series,
 )
-from custom_components.area_occupancy.data.occupancy_statistics import utc
-from custom_components.area_occupancy.data.statistics_store import async_read_series
+from custom_components.area_occupancy.learning.occupancy_statistics import utc
+from custom_components.area_occupancy.learning.statistics_store import async_read_series
 from homeassistant.components.recorder import Recorder
 from homeassistant.core import HomeAssistant
 

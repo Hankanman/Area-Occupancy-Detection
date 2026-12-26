@@ -21,7 +21,7 @@ Two questions get answered per area:
    decision disagree with the truth (false-on / false-off rates)?
 
 This module deliberately has no coordinator dependencies —
-callers gather inputs and pass them in, mirroring ``data/adjacency.py``,
+callers gather inputs and pass them in, mirroring ``learning/adjacency.py``,
 so the math stays testable without Home Assistant.
 
 Each window is first reduced to an ``AccuracyTally``: the seconds behind

@@ -689,7 +689,7 @@ class TestAreaOccupancyCoordinator:
 
         with (
             patch(
-                "custom_components.area_occupancy.data.analysis.run_full_analysis",
+                "custom_components.area_occupancy.learning.analysis.run_full_analysis",
                 new=AsyncMock(),
             ) as mock_full_analysis,
             patch(

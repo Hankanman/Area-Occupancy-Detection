@@ -32,8 +32,8 @@ from ..const import (
     CORRELATION_WEAK_THRESHOLD,
     MIN_CORRELATION_SAMPLES,
 )
+from ..data.entity_type import CorrelationType
 from ..time_utils import ensure_utc_datetime
-from .entity_type import CorrelationType
 from .occupancy_statistics import HOUR, clock_went_back, hour_start
 
 # The clamp on binary likelihoods.

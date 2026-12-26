@@ -1123,7 +1123,7 @@ class TestClearTimeWiring:
         with (
             patch("homeassistant.helpers.recorder.get_instance", return_value=instance),
             patch(
-                "custom_components.area_occupancy.recorder_seed._read_states",
+                "custom_components.area_occupancy.learning.recorder_seed._read_states",
                 return_value=_rows([10.0] * 20),
             ),
         ):

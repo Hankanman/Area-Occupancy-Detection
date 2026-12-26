@@ -1696,7 +1696,7 @@
                 }
             }
         ],
-        "./custom_components/area_occupancy/data/analysis.py": [
+        "./custom_components/area_occupancy/learning/analysis.py": [
             {
                 "code": "reportPrivateUsage",
                 "range": {
@@ -2420,7 +2420,7 @@
                 }
             }
         ],
-        "./custom_components/area_occupancy/data/fusion.py": [
+        "./custom_components/area_occupancy/learning/fusion.py": [
             {
                 "code": "reportPrivateUsage",
                 "range": {
@@ -2630,7 +2630,7 @@
                 }
             }
         ],
-        "./custom_components/area_occupancy/data/ground_truth.py": [
+        "./custom_components/area_occupancy/learning/ground_truth.py": [
             {
                 "code": "reportUnknownArgumentType",
                 "range": {
@@ -2866,7 +2866,7 @@
                 }
             }
         ],
-        "./custom_components/area_occupancy/data/metrics.py": [
+        "./custom_components/area_occupancy/learning/metrics.py": [
             {
                 "code": "reportUnannotatedClassAttribute",
                 "range": {
@@ -2884,7 +2884,7 @@
                 }
             }
         ],
-        "./custom_components/area_occupancy/data/prior.py": [
+        "./custom_components/area_occupancy/learning/prior.py": [
             {
                 "code": "reportUnannotatedClassAttribute",
                 "range": {
@@ -3008,7 +3008,7 @@
                 }
             }
         ],
-        "./custom_components/area_occupancy/data/trajectory.py": [
+        "./custom_components/area_occupancy/learning/trajectory.py": [
             {
                 "code": "reportUnannotatedClassAttribute",
                 "range": {
@@ -3026,7 +3026,7 @@
                 }
             }
         ],
-        "./custom_components/area_occupancy/data/transition_shadow.py": [
+        "./custom_components/area_occupancy/learning/transitions.py": [
             {
                 "code": "reportUnannotatedClassAttribute",
                 "range": {

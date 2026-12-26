@@ -82,8 +82,8 @@ from custom_components.area_occupancy.data.config import (
 from custom_components.area_occupancy.data.decay import Decay as DecayClass
 from custom_components.area_occupancy.data.entity import Entity, EntityManager
 from custom_components.area_occupancy.data.entity_type import EntityType, InputType
-from custom_components.area_occupancy.data.prior import Prior as PriorClass
 from custom_components.area_occupancy.data.purpose import AreaPurpose, Purpose
+from custom_components.area_occupancy.learning.prior import Prior as PriorClass
 from homeassistant.config_entries import (
     ConfigEntry,
     ConfigEntryState,
@@ -423,7 +423,7 @@ def mock_purpose_manager() -> Purpose:
 def mock_significant_states() -> Generator[Mock]:
     """Mock significant states from recorder."""
     with patch(
-        "custom_components.area_occupancy.data.prior.get_significant_states"
+        "custom_components.area_occupancy.learning.prior.get_significant_states"
     ) as mock_states:
         # Create mock states for testing
         mock_state_on = Mock()

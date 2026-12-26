@@ -15,12 +15,6 @@ from custom_components.area_occupancy.coordinator import (
     AreaOccupancyCoordinator,
     _ground_truth_present,
 )
-from custom_components.area_occupancy.data.analysis import (
-    _peak_learned_prior,
-    _run_sensor_health_check,
-    recheck_thresholds,
-    warnable_peak_prior,
-)
 from custom_components.area_occupancy.data.decay import Decay
 from custom_components.area_occupancy.data.entity import Entity
 from custom_components.area_occupancy.data.entity_type import EntityType, InputType
@@ -36,6 +30,12 @@ from custom_components.area_occupancy.health.monitor import (
     delete_pipeline_repairs,
     stuck_active_threshold,
     suggested_threshold,
+)
+from custom_components.area_occupancy.learning.analysis import (
+    _peak_learned_prior,
+    _run_sensor_health_check,
+    recheck_thresholds,
+    warnable_peak_prior,
 )
 from custom_components.area_occupancy.utils import evidence_value, sigmoid_probability
 from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNAVAILABLE, STATE_UNKNOWN

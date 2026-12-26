@@ -10,7 +10,6 @@ import pytest
 from custom_components.area_occupancy import async_remove_entry, repairs
 from custom_components.area_occupancy.const import DOMAIN
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
-from custom_components.area_occupancy.data.analysis import run_full_analysis
 from custom_components.area_occupancy.integrations.bermuda import distance_repair
 from custom_components.area_occupancy.integrations.bermuda.distance_repair import (
     DISTANCE_ISSUE,
@@ -19,6 +18,7 @@ from custom_components.area_occupancy.integrations.bermuda.distance_repair impor
     distance_problem,
 )
 from custom_components.area_occupancy.integrations.external_plan import NEXTFLOOR
+from custom_components.area_occupancy.learning.analysis import run_full_analysis
 from custom_components.area_occupancy.panel.page import health
 from custom_components.area_occupancy.repairs import (
     DistanceSensorsFlow,

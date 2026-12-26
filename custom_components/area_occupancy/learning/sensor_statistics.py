@@ -34,8 +34,8 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
 
 from ..const import DOMAIN
+from ..data.entity_type import BINARY_INPUT_TYPES, NUMERIC_INPUT_TYPES, InputType
 from ..time_utils import ensure_utc_datetime
-from .entity_type import BINARY_INPUT_TYPES, NUMERIC_INPUT_TYPES, InputType
 from .likelihood_statistics import (
     LIKELIHOOD_WINDOW_DAYS,
     BinaryHour,

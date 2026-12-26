@@ -90,8 +90,8 @@ def _zone_prior(areas: list[Area], empirical: ZonePriors | None) -> float:
     """
     # Imported here: data.forecast and data.prior reach back into the area
     # package at import time.
-    from ..data.forecast import forecast_prior  # noqa: PLC0415
-    from ..data.prior import PRIOR_FACTOR  # noqa: PLC0415
+    from ..learning.forecast import forecast_prior  # noqa: PLC0415
+    from ..learning.prior import PRIOR_FACTOR  # noqa: PLC0415
 
     if empirical is None or not areas:
         return _max(areas, lambda a: a.area_prior(), MIN_PROBABILITY)

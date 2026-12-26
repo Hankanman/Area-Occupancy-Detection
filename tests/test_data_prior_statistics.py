@@ -8,21 +8,21 @@ import pytest
 from pytest_homeassistant.components.recorder.common import async_wait_recording_done
 
 from custom_components.area_occupancy.const import MAX_PRIOR, MIN_PRIOR
-from custom_components.area_occupancy.data.analysis import (
+from custom_components.area_occupancy.learning.analysis import (
     compute_slot_priors,
     observed_coverage,
 )
-from custom_components.area_occupancy.data.occupancy_statistics import (
+from custom_components.area_occupancy.learning.occupancy_statistics import (
     HourlyTotals,
     HourTotals,
     utc,
 )
-from custom_components.area_occupancy.data.prior_statistics import (
+from custom_components.area_occupancy.learning.prior_statistics import (
     KEYED_MARKER,
     PriorStatistics,
 )
-from custom_components.area_occupancy.data.statistics_store import async_read_hours
-from custom_components.area_occupancy.recorder_seed import prior_hours
+from custom_components.area_occupancy.learning.recorder_seed import prior_hours
+from custom_components.area_occupancy.learning.statistics_store import async_read_hours
 from homeassistant.components.recorder import Recorder, get_instance
 from homeassistant.components.recorder.tasks import SynchronizeTask
 from homeassistant.core import HomeAssistant
@@ -499,7 +499,7 @@ async def test_the_read_waits_for_the_recorder(
     with (
         patch.object(instance, "queue_task", _queue),
         patch(
-            "custom_components.area_occupancy.data.prior_statistics.statistics_store.async_read_hours",
+            "custom_components.area_occupancy.learning.prior_statistics.statistics_store.async_read_hours",
             _read,
         ),
     ):
@@ -517,7 +517,7 @@ async def test_a_stuck_recorder_doesnt_hang_the_read(
     with (
         patch.object(instance, "queue_task"),
         patch(
-            "custom_components.area_occupancy.data.statistics_store.RECORDER_WAIT_SECONDS",
+            "custom_components.area_occupancy.learning.statistics_store.RECORDER_WAIT_SECONDS",
             0.05,
         ),
     ):

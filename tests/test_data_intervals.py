@@ -12,7 +12,7 @@ from custom_components.area_occupancy.const import (
 )
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.data.entity_type import InputType
-from custom_components.area_occupancy.data.intervals import (
+from custom_components.area_occupancy.learning.intervals import (
     area_active_states_by_type,
     coalesce_state_rows,
     entity_active_states,

@@ -4,14 +4,16 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
-from custom_components.area_occupancy.data.ground_truth import (
+from custom_components.area_occupancy.learning.ground_truth import (
     LONG_HOLD_MIN_ACTIVATIONS,
     LabelerState,
     LiveLabeler,
     extend_pulses,
     holds_like_presence,
 )
-from custom_components.area_occupancy.data.intervals import merge_overlapping_intervals
+from custom_components.area_occupancy.learning.intervals import (
+    merge_overlapping_intervals,
+)
 
 T = datetime(2026, 10, 6, 12, 0, tzinfo=UTC)
 

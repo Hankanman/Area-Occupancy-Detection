@@ -27,7 +27,7 @@ from homeassistant.const import (
 from homeassistant.util import dt as dt_util
 from homeassistant.util.async_ import run_callback_threadsafe
 
-from .const import (
+from ..const import (
     DEFAULT_LOOKBACK_DAYS,
     HA_RECORDER_DAYS,
     MAX_INTERVAL_SECONDS,
@@ -35,9 +35,12 @@ from .const import (
     OBSERVED_GAP_TOLERANCE_SECONDS,
     RETENTION_RAW_NUMERIC_SAMPLES_DAYS,
 )
-from .data.entity_type import InputType
-from .data.ground_truth import extend_pulses
-from .data.intervals import (
+from ..data.entity_type import InputType
+from ..health.monitor import stuck_active_threshold
+from ..time_utils import ensure_utc_datetime
+from ..tracker.door_hold import clear_time
+from .ground_truth import extend_pulses
+from .intervals import (
     Row,
     Span,
     coalesce_state_rows,
@@ -53,23 +56,20 @@ from .data.intervals import (
     resolve_active_states,
     subtract_intervals,
 )
-from .data.likelihood_statistics import BinaryHour, NumericHour, SensorHours
-from .data.occupancy_statistics import (
+from .likelihood_statistics import BinaryHour, NumericHour, SensorHours
+from .occupancy_statistics import (
     HourlyTotals,
     HourTotals,
     hour_start,
     hourly_totals,
     seconds_per_hour,
 )
-from .data.transition_shadow import Counts, TransitionShadow, TransitionShadowState
-from .health.monitor import stuck_active_threshold
-from .time_utils import ensure_utc_datetime
-from .tracker.door_hold import clear_time
+from .transitions import Counts, TransitionShadow, TransitionShadowState
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
 
-    from .coordinator import AreaOccupancyCoordinator
+    from ..coordinator import AreaOccupancyCoordinator
 
 _LOGGER = logging.getLogger(__name__)
 
