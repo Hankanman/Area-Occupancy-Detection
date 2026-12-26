@@ -168,8 +168,8 @@ def logit(p: float) -> float:
 def evidence_value(entity: Entity) -> float:
     """Return one entity's 0..1 evidence factor (active / decaying / off).
 
-    Extracted from ``sigmoid_probability``'s loop so the shadow fusion
-    learner (#501, ``learning/fusion.py``) builds its training features from
+    Extracted from ``sigmoid_probability``'s loop so learned fusion
+    (#501, ``learning/area_fusion.py``) builds its training features from
     the exact factor the live pipeline uses — a copy of this branch in
     two places is how the two would silently drift. Pure refactor: the
     live pipeline's behavior is unchanged.

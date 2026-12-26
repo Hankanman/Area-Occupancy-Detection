@@ -10,7 +10,7 @@ strength_multiplier_i``: every factor but the weight is already learned or
 derived per home. This module learns the weights per sensor, by online
 logistic-regression steps against the ground-truth label (the one the
 accuracy metrics score against), batched once per analysis cycle over the
-coordinator's tick window.
+ticks ``area_fusion`` keeps.
 
 Each sensor's weight is fitted on the rest of the live logit as a fixed
 offset (prior, motion, sleep, every other sensor), so it learns only what

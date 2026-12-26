@@ -303,14 +303,14 @@ class TestGateCalendar:
         area_name = coordinator.get_area_names()[0]
         area = coordinator.get_area(area_name)
         entity_id, entity = _learnable(area)
-        learner = coordinator.ensure_fusion_learner(area_name)
+        learner = coordinator.fusion.ensure_learner(area_name)
         learner.state.weights = {entity_id: 0.9}
         _open_gate(learner)
         now = dt_util.utcnow()
-        coordinator.refresh_fusion_gates(now)
+        coordinator.fusion.refresh_gates(now)
         assert entity.learned_fusion is not None
 
-        coordinator.refresh_fusion_gates(now + timedelta(days=15))
+        coordinator.fusion.refresh_gates(now + timedelta(days=15))
         assert entity.learned_fusion is None
 
 
@@ -401,7 +401,7 @@ class TestUncappedLogit:
             ),
         ):
             await coordinator.async_refresh()
-            tick = coordinator.fusion_ticks_for(area_name)[-1]
+            tick = coordinator.fusion.ticks_for(area_name)[-1]
             learnable = sum(
                 area.entities.entities[e].effective_weight * x
                 for e, x in tick.features.items()
@@ -426,10 +426,10 @@ class TestGateOnTheDecayTimer:
         area_name = coordinator.get_area_names()[0]
         area = coordinator.get_area(area_name)
         entity_id, entity = _learnable(area)
-        learner = coordinator.ensure_fusion_learner(area_name)
+        learner = coordinator.fusion.ensure_learner(area_name)
         learner.state.weights = {entity_id: 0.9}
         _open_gate(learner)
-        coordinator.refresh_fusion_gates(dt_util.utcnow())
+        coordinator.fusion.refresh_gates(dt_util.utcnow())
         assert entity.learned_fusion is not None
         for each in coordinator.areas.values():
             each.config.decay.enabled = False
@@ -721,7 +721,7 @@ class TestCoordinatorWiring:
     ) -> None:
         area_name = coordinator.get_area_names()[0]
         await coordinator.async_refresh()
-        ticks = coordinator.fusion_ticks_for(area_name)
+        ticks = coordinator.fusion.ticks_for(area_name)
         assert ticks, "update() should record a fusion tick per area"
         area = coordinator.get_area(area_name)
         for entity_id in ticks[-1].features:
@@ -733,7 +733,7 @@ class TestCoordinatorWiring:
     ) -> None:
         area_name = coordinator.get_area_names()[0]
         await coordinator.async_refresh()
-        tick = coordinator.fusion_ticks_for(area_name)[-1]
+        tick = coordinator.fusion.ticks_for(area_name)[-1]
         area = coordinator.get_area(area_name)
         learnable = sum(
             area.entities.entities[e].effective_weight * x
@@ -755,11 +755,11 @@ class TestCoordinatorWiring:
         area_name = coordinator.get_area_names()[0]
         area = coordinator.get_area(area_name)
         entity_id, entity = _learnable(area)
-        learner = coordinator.ensure_fusion_learner(area_name)
+        learner = coordinator.fusion.ensure_learner(area_name)
         learner.state.weights = {entity_id: MAX_WEIGHT}
         learner.state.entity_samples = {entity_id: 10**6}
 
-        assert coordinator.apply_learned_fusion(area_name) is False
+        assert coordinator.fusion.apply(area_name) is False
         assert entity.learned_fusion is None
         assert entity.effective_weight == entity.configured_weight
 
@@ -774,12 +774,12 @@ class TestCoordinatorWiring:
             for e in area.entities.entities.values()
             if e.type.input_type == InputType.MOTION
         ]
-        learner = coordinator.ensure_fusion_learner(area_name)
+        learner = coordinator.fusion.ensure_learner(area_name)
         learner.state.weights = {entity_id: 0.9, **{m.entity_id: 0.0 for m in motion}}
         learner.state.entity_samples = {entity_id: FUSION_SHRINK_SAMPLES}
         _open_gate(learner)
 
-        assert coordinator.apply_learned_fusion(area_name) is True
+        assert coordinator.fusion.apply(area_name) is True
         assert entity.learned_fusion == (0.9, FUSION_SHRINK_SAMPLES)
         assert entity.effective_weight == pytest.approx(
             (entity.configured_weight + 0.9) / 2
@@ -790,7 +790,7 @@ class TestCoordinatorWiring:
 
         # The gate shutting again restores the configured weights.
         learner.state.score_days = {}
-        assert coordinator.apply_learned_fusion(area_name) is False
+        assert coordinator.fusion.apply(area_name) is False
         assert entity.learned_fusion is None
 
     async def test_a_changed_sensor_loses_its_weight_before_it_applies(
@@ -800,14 +800,14 @@ class TestCoordinatorWiring:
         area_name = coordinator.get_area_names()[0]
         area = coordinator.get_area(area_name)
         entity_id, entity = _learnable(area)
-        learner = coordinator.ensure_fusion_learner(area_name)
+        learner = coordinator.fusion.ensure_learner(area_name)
         learner.state.weights = {entity_id: 0.9}
         learner.state.entity_samples = {entity_id: FUSION_SHRINK_SAMPLES}
         learner.state.signatures = {entity_id: "meant|something|else"}
         _open_gate(learner)
 
         # The weight goes, and with it the scores that vouched for it.
-        assert coordinator.apply_learned_fusion(area_name) is False
+        assert coordinator.fusion.apply(area_name) is False
         assert entity.learned_fusion is None
         assert entity_id not in learner.state.weights
         assert learner.state.score_days == {}
@@ -819,10 +819,10 @@ class TestCoordinatorWiring:
         area_name = coordinator.get_area_names()[0]
         area = coordinator.get_area(area_name)
         entity_id, entity = _learnable(area)
-        learner = coordinator.ensure_fusion_learner(area_name)
+        learner = coordinator.fusion.ensure_learner(area_name)
         learner.state.weights = {entity_id: 0.9}
 
-        coordinator.apply_learned_fusion(area_name)
+        coordinator.fusion.apply(area_name)
 
         assert learner.state.signatures == {entity_id: entity_signature(entity)}
 
@@ -858,12 +858,12 @@ class TestCoordinatorWiring:
         self, coordinator: AreaOccupancyCoordinator
     ) -> None:
         area_name = coordinator.get_area_names()[0]
-        learner = coordinator.ensure_fusion_learner(area_name)
+        learner = coordinator.fusion.ensure_learner(area_name)
         learner.state.weights["binary_sensor.test"] = 0.33
         learner.state.samples = 42
 
-        await coordinator.async_save_fusion_state()
-        stored = await coordinator._fusion_store.async_load()  # noqa: SLF001
+        await coordinator.fusion.async_save()
+        stored = await coordinator.fusion._store.async_load()  # noqa: SLF001
         key = coordinator.get_area(area_name).statistics_key
         restored = FusionState.from_dict(stored[key])
         assert restored.weights == {"binary_sensor.test": 0.33}

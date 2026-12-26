@@ -453,14 +453,14 @@ async def test_a_renamed_sensor_keeps_its_learned_weight(
         signatures={old: entity_signature(area.entities.get_entity(old))},
         score_days={"2026-12-01": {}},
     )
-    coordinator._fusion_learners[area_name] = FusionLearner(state)
+    coordinator.fusion._learners[area_name] = FusionLearner(state)
     tick = FusionTick(dt_util.utcnow(), 0.0, {old: 1.0})
     hold = DoorHold(DoorHoldState(motion_active=[old]))
     coordinator._door_holds[area_name] = hold
     issue = f"sensor_health_{old}_unavailable"
     coordinator.sensor_health_repairs._ignored_issue_ids.add(issue)
     area.health_monitor._unavailable_since[old] = tick.timestamp
-    coordinator._fusion_ticks[area_name] = deque([tick])
+    coordinator.fusion._ticks[area_name] = deque([tick])
 
     with (
         patch.object(coordinator.sensor_statistics, "async_rename_entity", AsyncMock()),
@@ -468,7 +468,7 @@ async def test_a_renamed_sensor_keeps_its_learned_weight(
         patch.object(coordinator, "async_save_stores", AsyncMock()),
     ):
         await coordinator.async_rename_source_entity(old, new)
-    _ = coordinator.apply_learned_fusion(area_name)
+    _ = coordinator.fusion.apply(area_name)
 
     assert state.weights == {new: 0.42}
     assert state.entity_samples == {new: 900}
