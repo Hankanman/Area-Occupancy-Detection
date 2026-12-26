@@ -1489,13 +1489,24 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 format_area_names(self),
             )
 
-            self._analysis_timer = async_track_point_in_time(
-                self.hass, self.run_analysis, next_update
-            )
+            self._arm_analysis(next_update)
 
         # Use async_at_started to defer analysis until after bootstrap completes
         # This prevents the analysis from blocking HA startup
         self._at_started_remove = async_at_started(self.hass, _schedule_first_analysis)
+
+    def _disarm_analysis(self) -> None:
+        """Cancel the waiting analysis, if there is one."""
+        if self._analysis_timer is not None:
+            self._analysis_timer()
+            self._analysis_timer = None
+
+    def _arm_analysis(self, when: datetime) -> None:
+        """Run the analysis at ``when``, in place of any that is waiting."""
+        self._disarm_analysis()
+        self._analysis_timer = async_track_point_in_time(
+            self.hass, self.run_analysis, when
+        )
 
     async def run_analysis(self, _now: datetime | None = None) -> None:
         """Handle the historical data import timer.
@@ -1519,10 +1530,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Prevent concurrent analysis runs
         if self._analysis_running:
             _LOGGER.debug("Analysis already running, skipping this trigger")
-            # Cancel existing timer before rescheduling to avoid orphaned timers
-            if self._analysis_timer is not None:
-                self._analysis_timer()
-                self._analysis_timer = None
+            self._disarm_analysis()
             # Don't re-arm if shutdown has been signalled while another
             # analysis is in flight — the EVENT_HOMEASSISTANT_STOP listener
             # already cancelled the timer slot, and a callback we know
@@ -1532,14 +1540,12 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 return
             # Reschedule to try again later
             next_update = _now + timedelta(minutes=5)
-            self._analysis_timer = async_track_point_in_time(
-                self.hass, self.run_analysis, next_update
-            )
+            self._arm_analysis(next_update)
             return
 
-        # Clear timer reference now that we're actually running
-        # (timer has fired and called this function)
-        self._analysis_timer = None
+        # The timer has fired; or it is still waiting, when the action asked
+        # for this run, and would go on repeating beside the next one (#1178).
+        self._disarm_analysis()
 
         self._analysis_running = True
         _failed = False
@@ -1578,6 +1584,4 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             next_update = _now + timedelta(
                 seconds=self.integration_config.analysis_interval
             )
-        self._analysis_timer = async_track_point_in_time(
-            self.hass, self.run_analysis, next_update
-        )
+        self._arm_analysis(next_update)
