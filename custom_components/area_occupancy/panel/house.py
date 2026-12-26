@@ -158,7 +158,7 @@ def _people(
 def save_house_setup(hass: HomeAssistant, changes: dict[str, Any]) -> str | None:
     """Apply ``changes`` to the entry options; returns an error key, if any."""
     if (coordinator := loaded_coordinator(hass)) is None:
-        return "area_not_found"
+        return "not_loaded"
     entry = coordinator.config_entry
     options = dict(entry.options)
     settings = {
@@ -268,6 +268,9 @@ async def ws_house_save(
     """Save the changed home-wide settings."""
     if (error := save_house_setup(hass, msg)) is None:
         connection.send_result(msg["id"], {})
+        return
+    if error == "not_loaded":
+        connection.send_error(msg["id"], "not_loaded", "Area Occupancy is not loaded")
         return
     translations = await async_get_translations(
         hass, hass.config.language, "options", [DOMAIN]

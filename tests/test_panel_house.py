@@ -148,6 +148,29 @@ def test_carried_devices_are_listed_saved_and_kept_while_missing(
     assert saved is not None and saved["carried_devices"] == ["gone"]
 
 
+def test_save_while_not_loaded_asks_the_page_to_retry(
+    hass: HomeAssistant,
+) -> None:
+    assert save_house_setup(hass, {"sleep_start": "22:30:00"}) == "not_loaded"
+
+
+async def test_house_save_answers_not_loaded_while_reloading(
+    hass: HomeAssistant,
+    hass_ws_client: Any,
+    hass_admin_user: Any,
+) -> None:
+    assert await async_setup_component(hass, "websocket_api", {})
+    websocket_api.async_register_command(hass, ws_house_save)
+    client = await hass_ws_client(hass)
+
+    await client.send_json(
+        {"id": 1, "type": f"{DOMAIN}/house/save", "sleep_start": "22:30:00"}
+    )
+    reply = await client.receive_json()
+    assert reply["success"] is False
+    assert reply["error"]["code"] == "not_loaded"
+
+
 async def test_carried_devices_command_is_strict_and_for_admins(
     hass: HomeAssistant,
     coordinator: AreaOccupancyCoordinator,
