@@ -11,6 +11,7 @@ import numpy as np
 import pytest
 import voluptuous as vol
 
+from custom_components.area_occupancy.area import Area
 from custom_components.area_occupancy.const import DOMAIN
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.service import (
@@ -231,8 +232,14 @@ def test_replayed_week_engages_on_fit() -> None:
     assert tracker.engaged, tracker.state.reason
 
 
-def _recorder(states: dict[str, list[tuple[datetime, str]]]) -> Any:
-    """Patch the recorder to return ``states`` (entity -> (when, state))."""
+def _recorder(
+    states: dict[str, list[tuple[datetime, str]]],
+    meanwhile: Callable[[], object] = lambda: None,
+) -> Any:
+    """Patch the recorder to return ``states`` (entity -> (when, state)).
+
+    ``meanwhile`` runs while the backfill waits for the answer.
+    """
 
     def significant(_hass, _start, _end, entity_ids, **_kwargs):
         return {
@@ -246,7 +253,9 @@ def _recorder(states: dict[str, list[tuple[datetime, str]]]) -> Any:
     instance = Mock()
 
     async def run(job):
-        return job()
+        result = job()
+        meanwhile()
+        return result
 
     instance.async_add_executor_job = run
     return (
@@ -291,6 +300,64 @@ class TestRecorderBackfill:
         assert tracker.state.fitted_at is not None  # fitted straight away
         assert tracker.state.channels == channels
         coordinator.room_trackers.async_save.assert_awaited_once()
+
+    @pytest.mark.parametrize(
+        ("change", "reason"),
+        [
+            ("settings", None),
+            ("rename", "reconfigured"),
+            ("unload", "stopped"),
+            ("neighbour rename", None),
+            ("neighbour removed", None),
+        ],
+    )
+    async def test_a_change_during_the_read_doesnt_fail_it(
+        self, coordinator: AreaOccupancyCoordinator, change: str, reason: str | None
+    ) -> None:
+        """The replay uses the rooms as they were when the backfill began."""
+        area_name = coordinator.get_area_names()[0]
+        area = coordinator.get_area(area_name)
+        subentry = next(iter(coordinator.config_entry.subentries.values()))
+        neighbour = Area(coordinator, "Next door", dict(subentry.data))
+        coordinator.areas["Next door"] = neighbour
+        coordinator.transitions.snapshot = Mock(
+            adjacency_index={area_name: {"Next door"}}
+        )
+        channels = _motion_of(coordinator, area_name)
+        start = dt_util.utcnow() - timedelta(days=3, minutes=1)
+        coordinator.hass.async_add_executor_job = AsyncMock(
+            side_effect=lambda fn, *args: fn(*args)
+        )
+        coordinator.room_trackers.async_save = AsyncMock()
+        happened: list[str] = []
+
+        def _meanwhile() -> None:
+            happened.append(change)
+            if change == "settings":
+                area.entities.refresh_from_config()
+            elif change == "rename":
+                assert area.entities.rename_entity(channels[0], "binary_sensor.new")
+            elif change == "unload":
+                coordinator._stop_requested = True  # noqa: SLF001
+                area.entities.entities.clear()
+            elif change == "neighbour rename":
+                assert neighbour.entities.rename_entity(
+                    channels[0], "binary_sensor.new"
+                )
+            else:
+                del coordinator.areas["Next door"]
+                neighbour.entities.entities.clear()
+
+        recorder_patch, instance_patch = _recorder(
+            {eid: [(start, "off")] for eid in channels}, _meanwhile
+        )
+        with recorder_patch, instance_patch:
+            result = await async_backfill_room_tracker(coordinator, area_name, 2)
+
+        assert happened == [change]
+        assert result["backfilled"] is (reason is None)
+        if reason is not None:
+            assert reason in result["reason"]
 
     async def test_a_backfill_finishing_after_stop_installs_nothing(
         self, coordinator: AreaOccupancyCoordinator
