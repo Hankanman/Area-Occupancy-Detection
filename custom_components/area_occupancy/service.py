@@ -331,34 +331,30 @@ async def _run_analysis(hass: HomeAssistant, call: ServiceCall) -> dict[str, Any
 
     Always runs analysis for all areas.
     """
-    try:
-        coordinator = get_coordinator(hass)
+    coordinator = get_coordinator(hass)
 
-        _LOGGER.info("Running analysis for all areas")
-        analysis_start_time = time.perf_counter()
-        await coordinator.run_analysis()
-        analysis_time_ms = (time.perf_counter() - analysis_start_time) * 1000
+    _LOGGER.info("Running analysis for all areas")
+    analysis_start_time = time.perf_counter()
+    if failure := await coordinator.async_analyse():
+        raise HomeAssistantError(f"Failed to run analysis: {failure}")
+    analysis_time_ms = (time.perf_counter() - analysis_start_time) * 1000
 
-        # Aggregate data from all areas
-        all_areas_data = {}
-        for area_name_item in coordinator.get_area_names():
-            area = coordinator.get_area(area_name_item)
-            if area is None:
-                continue
-            all_areas_data[area_name_item] = _build_analysis_data(
-                hass, area, area_name_item
-            )
+    # Aggregate data from all areas
+    all_areas_data = {}
+    for area_name_item in coordinator.get_area_names():
+        area = coordinator.get_area(area_name_item)
+        if area is None:
+            continue
+        all_areas_data[area_name_item] = _build_analysis_data(
+            hass, area, area_name_item
+        )
 
-        return {
-            "areas": all_areas_data,
-            "update_timestamp": dt_util.utcnow().isoformat(),
-            "analysis_time_ms": analysis_time_ms,
-            "device_sw_version": DEVICE_SW_VERSION,
-        }
-    except Exception as err:
-        error_msg = f"Failed to run analysis: {err}"
-        _LOGGER.error(error_msg)
-        raise HomeAssistantError(error_msg) from err
+    return {
+        "areas": all_areas_data,
+        "update_timestamp": dt_util.utcnow().isoformat(),
+        "analysis_time_ms": analysis_time_ms,
+        "device_sw_version": DEVICE_SW_VERSION,
+    }
 
 
 async def _export_config(hass: HomeAssistant, call: ServiceCall) -> dict[str, Any]:
@@ -370,30 +366,24 @@ async def _export_config(hass: HomeAssistant, call: ServiceCall) -> dict[str, An
     export is what users paste into bug reports, so it has
     to describe the whole instance either way.
     """
-    try:
-        coordinator = get_coordinator(hass)
-        config_entry = coordinator.config_entry
+    coordinator = get_coordinator(hass)
+    config_entry = coordinator.config_entry
 
-        config = dict(config_entry.data) | dict(config_entry.options)
-        areas = [area for _, area in iter_area_subentries(config_entry)] or config.get(
-            CONF_AREAS
-        )
+    config = dict(config_entry.data) | dict(config_entry.options)
+    areas = [area for _, area in iter_area_subentries(config_entry)] or config.get(
+        CONF_AREAS
+    )
 
-        if areas:
-            # Reorder area dicts so area_id comes first
-            config[CONF_AREAS] = [
-                {
-                    CONF_AREA_ID: area.get(CONF_AREA_ID),
-                    **{k: v for k, v in area.items() if k != CONF_AREA_ID},
-                }
-                for area in areas
-            ]
-    except Exception as err:
-        error_msg = f"Failed to export config: {err}"
-        _LOGGER.error(error_msg)
-        raise HomeAssistantError(error_msg) from err
-    else:
-        return config
+    if areas:
+        # Reorder area dicts so area_id comes first
+        config[CONF_AREAS] = [
+            {
+                CONF_AREA_ID: area.get(CONF_AREA_ID),
+                **{k: v for k, v in area.items() if k != CONF_AREA_ID},
+            }
+            for area in areas
+        ]
+    return config
 
 
 def _find_area_by_area_id(
@@ -552,18 +542,26 @@ async def _backfill_room_tracker(
         names = list(coordinator.areas)
 
     results: dict[str, Any] = {}
+    failed: list[str] = []
     for name in names:
         if coordinator.stop_requested:
-            results[name] = {"backfilled": False, "reason": "the integration stopped"}
+            result = {"backfilled": False, "reason": "the integration stopped"}
+            failed.append(f"{name}: {result['reason']}")
+            results[name] = result
             continue
         _LOGGER.info("Backfilling the room tracker for '%s' from %s days", name, days)
         try:
-            results[name] = await async_backfill_room_tracker(coordinator, name, days)
+            result = await async_backfill_room_tracker(coordinator, name, days)
         except Exception as err:
             _LOGGER.warning("Room tracker backfill failed for %s", name, exc_info=True)
-            if area_id is not None:
-                raise HomeAssistantError(f"Backfill failed for {name}: {err}") from err
-            results[name] = {"backfilled": False, "reason": f"failed: {err}"}
+            result = {"backfilled": False, "reason": f"failed: {err}"}
+            failed.append(f"{name}: {err}")
+        else:
+            if result.get("interrupted"):
+                failed.append(f"{name}: {result['reason']}")
+        results[name] = result
+    if failed and len(failed) == len(names):
+        raise HomeAssistantError(f"Backfill failed for {', '.join(failed)}")
     # Once the integration has stopped, a refresh would update after the
     # final save (#881).
     if not coordinator.stop_requested:
@@ -1090,7 +1088,15 @@ async def async_setup_services(hass: HomeAssistant) -> None:
     def _loaded(handler: _Handler) -> Callable[[ServiceCall], Any]:
         async def _call(call: ServiceCall) -> dict[str, Any]:
             _ = get_coordinator(hass)  # says so when AOD isn't loaded
-            return await handler(hass, call)
+            try:
+                return await handler(hass, call)
+            except HomeAssistantError:
+                raise
+            except Exception as err:
+                _LOGGER.exception("%s.%s failed", DOMAIN, call.service)
+                raise HomeAssistantError(
+                    f"{DOMAIN}.{call.service} failed: {str(err) or type(err).__name__}"
+                ) from err
 
         return _call
 

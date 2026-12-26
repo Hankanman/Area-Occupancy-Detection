@@ -132,6 +132,7 @@ class AreaTransitions:
             counts = await self._coordinator.seed_source().async_transitions()
         except (HomeAssistantError, SQLAlchemyError, OSError, RuntimeError) as err:
             _LOGGER.warning("Could not seed the area transitions: %s", err)
+            self._coordinator.analysis_problems.append("the moves between rooms")
             return
         if counts is None:
             return

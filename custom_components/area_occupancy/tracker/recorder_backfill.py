@@ -224,6 +224,7 @@ async def async_backfill_room_tracker(
     if coordinator.stop_requested:
         return {
             "backfilled": False,
+            "interrupted": True,
             "reason": "the integration stopped during the backfill",
             "history_days_before": round(days_before, 2),
         }
@@ -242,6 +243,7 @@ async def async_backfill_room_tracker(
     ):
         return {
             "backfilled": False,
+            "interrupted": True,
             "reason": "the area was reset or reconfigured during the backfill",
             "history_days_before": round(days_before, 2),
         }

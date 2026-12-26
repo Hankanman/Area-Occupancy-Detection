@@ -43,8 +43,9 @@ rules:
 
   # Silver
   action-exceptions:
-    status: todo
-    comment: run_analysis, and a purge whose save fails, only log it.
+    status: done
+    comment: >-
+      Except a full disk: Home Assistant's Store only logs a failed write.
   config-entry-unloading: done
   docs-configuration-parameters: done
   docs-installation-parameters: done

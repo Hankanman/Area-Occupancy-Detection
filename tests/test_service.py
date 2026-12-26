@@ -2,7 +2,7 @@
 
 from dataclasses import asdict
 from typing import Any
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 import voluptuous as vol
@@ -176,7 +176,7 @@ class TestRunAnalysis:
         assert len(area.entities.entities) > 0
 
         # Mock run_analysis method - it always runs for all areas
-        coordinator.run_analysis = AsyncMock()
+        coordinator.async_analyse = AsyncMock(return_value=None)
 
         _setup_coordinator_test(hass, mock_config_entry, coordinator)
         mock_service_call = _create_service_call()
@@ -231,29 +231,85 @@ class TestRunAnalysis:
 
         with pytest.raises(
             HomeAssistantError,
-            match="Failed to run analysis.*isn't loaded",
+            match="isn't loaded",
         ):
             await _run_analysis(hass, mock_service_call)
 
-    async def test_run_analysis_coordinator_error(
+    async def test_run_analysis_reports_a_failure(
         self,
         hass: HomeAssistant,
         mock_config_entry: Mock,
         coordinator: AreaOccupancyCoordinator,
     ) -> None:
-        """Test analysis run with coordinator error."""
-        coordinator.run_analysis = AsyncMock(
-            side_effect=RuntimeError("Analysis failed")
+        """The analysis itself only logs a failure, so the action must say it."""
+        _setup_coordinator_test(hass, mock_config_entry, coordinator)
+        with (
+            patch(
+                "custom_components.area_occupancy.coordinator.run_full_analysis",
+                AsyncMock(side_effect=RuntimeError("Analysis failed")),
+            ),
+            pytest.raises(
+                HomeAssistantError, match="Failed to run analysis: Analysis failed"
+            ),
+        ):
+            await _run_analysis(hass, _create_service_call())
+
+    async def test_run_analysis_reports_what_it_went_on_without(
+        self,
+        hass: HomeAssistant,
+        mock_config_entry: Mock,
+        coordinator: AreaOccupancyCoordinator,
+    ) -> None:
+        """Failing statistics don't stop the rest, nor go unsaid; each once."""
+        _setup_coordinator_test(hass, mock_config_entry, coordinator)
+        name = coordinator.get_area_names()[0]
+        broken = AsyncMock(side_effect=OSError("disk"))
+        for store, methods in (
+            (coordinator.prior_statistics, ("async_prepare", "async_priors")),
+            (coordinator.zone_statistics, ("async_prepare", "async_priors")),
+            (coordinator.sensor_statistics, ("async_prepare",)),
+            (coordinator.household.context, ("async_prepare",)),
+        ):
+            for method in methods:
+                setattr(store, method, broken)
+        coordinator.seed_source = Mock(side_effect=OSError("disk"))
+        with pytest.raises(HomeAssistantError) as raised:
+            await _run_analysis(hass, _create_service_call())
+        assert str(raised.value) == (
+            f"Failed to run analysis: it couldn't use the prior statistics for {name}, "
+            "the statistics for All Areas, the house statistics, the sensor "
+            f"statistics for {name}, the moves between rooms"
         )
 
-        _setup_coordinator_test(hass, mock_config_entry, coordinator)
-        mock_service_call = _create_service_call()
-
-        with pytest.raises(
-            HomeAssistantError,
-            match="Failed to run analysis.*Analysis failed",
+        # And a later run that works says nothing of it.
+        coordinator.analysis_problems.append("something from before")
+        with patch(
+            "custom_components.area_occupancy.coordinator.run_full_analysis",
+            AsyncMock(),
         ):
-            await _run_analysis(hass, mock_service_call)
+            assert (await _run_analysis(hass, _create_service_call()))["areas"]
+
+    async def test_run_analysis_while_one_is_running(
+        self,
+        hass: HomeAssistant,
+        mock_config_entry: Mock,
+        coordinator: AreaOccupancyCoordinator,
+    ) -> None:
+        _setup_coordinator_test(hass, mock_config_entry, coordinator)
+        coordinator._analysis_running = True  # noqa: SLF001
+        with pytest.raises(HomeAssistantError, match="already running"):
+            await _run_analysis(hass, _create_service_call())
+
+    async def test_run_analysis_while_stopping(
+        self,
+        hass: HomeAssistant,
+        mock_config_entry: Mock,
+        coordinator: AreaOccupancyCoordinator,
+    ) -> None:
+        _setup_coordinator_test(hass, mock_config_entry, coordinator)
+        coordinator._stop_requested = True  # noqa: SLF001
+        with pytest.raises(HomeAssistantError, match="is stopping"):
+            await _run_analysis(hass, _create_service_call())
 
 
 class TestCollectEntityStates:
@@ -534,7 +590,7 @@ class TestRunAnalysisMultipleAreas:
         hass.states.async_set("binary_sensor.kitchen_motion", "on")
 
         # Mock run_analysis method
-        coordinator.run_analysis = AsyncMock()
+        coordinator.async_analyse = AsyncMock(return_value=None)
 
         _setup_coordinator_test(hass, mock_config_entry, coordinator)
         mock_service_call = _create_service_call()
@@ -581,7 +637,7 @@ class TestAsyncSetupServices:
         assert service.schema is None
 
         # Mock run_analysis to avoid actual execution
-        coordinator.run_analysis = AsyncMock()
+        coordinator.async_analyse = AsyncMock(return_value=None)
 
         # Call service through Home Assistant
         response = await hass.services.async_call(
@@ -601,7 +657,7 @@ class TestAsyncSetupServices:
         assert response["device_sw_version"] == DEVICE_SW_VERSION
 
         # Verify run_analysis was called
-        coordinator.run_analysis.assert_called_once()
+        coordinator.async_analyse.assert_called_once()
 
     async def test_async_setup_services_supports_response_only(
         self, hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
@@ -990,6 +1046,23 @@ CALLS: dict[str, dict[str, Any]] = {
     "end_area_tag": {"area_id": "office"},
     "get_prompts": {},
 }
+
+
+async def test_an_unexpected_error_reaches_the_caller_as_one_of_home_assistants(
+    hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
+) -> None:
+    load(hass, coordinator)
+    await async_setup_services(hass)
+    with (
+        patch(
+            "custom_components.area_occupancy.service.iter_area_subentries",
+            side_effect=OSError("disk"),
+        ),
+        pytest.raises(HomeAssistantError, match="export_config failed: disk"),
+    ):
+        await hass.services.async_call(
+            DOMAIN, "export_config", blocking=True, return_response=True
+        )
 
 
 class TestActionsWhileNotLoaded:

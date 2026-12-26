@@ -183,6 +183,8 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.source_entities: SourceEntities = SourceEntities(self)
         self._global_decay_timer: CALLBACK_TYPE | None = None
         self._analysis_timer: CALLBACK_TYPE | None = None
+        #: What the current analysis went on without, for whoever asked for it.
+        self.analysis_problems: list[str] = []
         self._save_timer: CALLBACK_TYPE | None = None
         self._setup_complete: bool = False
         # Set while what's in memory came from the Stores, so a save can't
@@ -979,7 +981,8 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     area_name,
                     err,
                 )
-        for key, (_zone, names) in self.zone_members().items():
+                self.analysis_problems.append(f"the prior statistics for {area_name}")
+        for key, (zone, names) in self.zone_members().items():
 
             async def zone_seed(
                 at: datetime, members: list[str] = names
@@ -994,10 +997,12 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 _LOGGER.warning(
                     "Could not prepare the zone statistics for %s: %s", key, err
                 )
+                self.analysis_problems.append(f"the statistics for {zone.name}")
         try:
             await self.household.context.async_prepare(HOUSE_STATISTICS_KEY)
         except (HomeAssistantError, OSError, RuntimeError) as err:
             _LOGGER.warning("Could not prepare the house context statistics: %s", err)
+            self.analysis_problems.append("the house statistics")
 
     async def async_apply_sensor_statistics(self) -> None:
         """Put the statistics' likelihoods in use (#500, #721).
@@ -1035,6 +1040,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     area_name,
                     err,
                 )
+                self.analysis_problems.append(f"the sensor statistics for {area_name}")
                 continue
             if results is None:
                 continue
@@ -1509,13 +1515,19 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
 
     async def run_analysis(self, _now: datetime | None = None) -> None:
-        """Handle the historical data import timer.
+        """Run the analysis on its timer, which has nobody to tell if it fails."""
+        _ = await self.async_analyse(_now)
 
-        Always runs analysis for all areas. Prevents concurrent runs by checking
-        and setting the _analysis_running flag.
+    async def async_analyse(self, _now: datetime | None = None) -> str | None:
+        """Analyse every area, and arm the timer for the next time.
+
+        One at a time: a call while another runs only tries again later.
 
         Args:
             _now: Optional timestamp for the analysis run (used by timer)
+
+        Returns:
+            Why the analysis didn't complete, or None if it did.
         """
         if _now is None:
             _now = dt_util.utcnow()
@@ -1524,8 +1536,9 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # EVENT_HOMEASSISTANT_STOP listener already cancelled the timer,
         # but a previously-fired timer's callback can still land here
         # before the listener runs.
+        stopping = "Area Occupancy Detection is stopping"
         if self._stop_requested:
-            return
+            return stopping
 
         # Prevent concurrent analysis runs
         if self._analysis_running:
@@ -1537,17 +1550,18 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # will hit the stop_requested guard is just a registry leak
             # until ``async_shutdown`` cleans it up.
             if self._stop_requested:
-                return
+                return stopping
             # Reschedule to try again later
             next_update = _now + timedelta(minutes=5)
             self._arm_analysis(next_update)
-            return
+            return "an analysis is already running"
 
         # When the action asked for this run, the timer is still waiting. It
         # stays until the next one replaces it below: the call can be
         # cancelled with its automation, and something must run the next (#1178).
         self._analysis_running = True
-        _failed = False
+        self.analysis_problems.clear()
+        failure: str | None = None
         try:
             # Run the full analysis chain
             with one_wait(self.hass):
@@ -1558,11 +1572,11 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     await async_sweep_removed(self)
         except (HomeAssistantError, OSError, RuntimeError) as err:
             _LOGGER.error("Failed to run historical analysis: %s", err)
-            _failed = True
-        except Exception:
+            failure = str(err) or type(err).__name__
+        except Exception as err:
             # Last-resort safety net — keeps the analysis timer alive
             _LOGGER.exception("Unexpected analysis error")
-            _failed = True
+            failure = str(err) or type(err).__name__
         finally:
             self._analysis_running = False
 
@@ -1575,12 +1589,18 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # would only be cleaned up later by ``async_shutdown``.
         # Skip the re-arm entirely.
         if self._stop_requested:
-            return
+            return stopping
         # Always reschedule — retry sooner on failure
-        if _failed:
+        if failure is not None:
             next_update = _now + timedelta(minutes=15)
         else:
             next_update = _now + timedelta(
                 seconds=self.integration_config.analysis_interval
             )
         self._arm_analysis(next_update)
+        if failure is None and self.analysis_problems:
+            # Each was logged with its cause. The rest of the analysis is done,
+            # so it isn't tried again sooner.
+            unused = ", ".join(dict.fromkeys(self.analysis_problems))
+            failure = f"it couldn't use {unused}"
+        return failure
