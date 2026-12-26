@@ -1048,3 +1048,27 @@ class TestIntegrationConfigPeople:
         config = IntegrationConfig(coordinator, mock_realistic_config_entry)
 
         assert len(config.people) == 0
+
+
+def test_people_stored_in_odd_shapes_are_read_or_dropped(
+    hass: HomeAssistant, mock_realistic_config_entry: Mock
+) -> None:
+    """Hand-edited options: fix what's plain, drop what names no person."""
+    base = {CONF_PERSON_ENTITY: "person.alice", CONF_PERSON_SLEEP_AREA: "bedroom"}
+    mock_realistic_config_entry.options = {
+        CONF_PEOPLE: [
+            "nonsense",
+            {
+                **base,
+                CONF_PERSON_SLEEP_SENSORS: "sensor.phone_sleep",
+                CONF_PERSON_CONFIDENCE_THRESHOLD: "high",
+            },
+            {**base, CONF_PERSON_SLEEP_SENSORS: {"not": "a list"}},
+        ]
+    }
+    coordinator = AreaOccupancyCoordinator(hass, mock_realistic_config_entry)
+
+    [person] = IntegrationConfig(coordinator, mock_realistic_config_entry).people
+
+    assert person.sleep_sensors == ["sensor.phone_sleep"]
+    assert person.confidence_threshold == DEFAULT_SLEEP_CONFIDENCE_THRESHOLD

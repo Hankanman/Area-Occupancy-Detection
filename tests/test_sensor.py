@@ -5,13 +5,22 @@ from unittest.mock import Mock, PropertyMock, patch
 
 import pytest
 
-from custom_components.area_occupancy.const import ALL_AREAS_IDENTIFIER
+from custom_components.area_occupancy.const import (
+    ALL_AREAS_IDENTIFIER,
+    DEFAULT_SENSOR_PRECISION,
+)
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.sensor import (
+    AccuracySensor,
+    ActivityConfidenceSensor,
     DecaySensor,
+    DetectedActivitySensor,
+    EnvironmentalConfidenceSensor,
     EvidenceSensor,
+    PresenceProbabilitySensor,
     PriorsSensor,
     ProbabilitySensor,
+    SensorHealthSensor,
     async_setup_entry,
 )
 from custom_components.area_occupancy.utils import generate_entity_unique_id
@@ -1697,3 +1706,88 @@ class TestChurningAttributesNotRecorded:
         assert (
             "matching_indicators" not in DetectedActivitySensor._unrecorded_attributes
         )
+
+
+_AREA_SENSORS = (
+    EvidenceSensor,
+    DecaySensor,
+    PresenceProbabilitySensor,
+    EnvironmentalConfidenceSensor,
+    DetectedActivitySensor,
+    ActivityConfidenceSensor,
+    SensorHealthSensor,
+)
+
+
+@pytest.mark.parametrize("sensor_class", [ProbabilitySensor, *_AREA_SENSORS])
+def test_a_sensor_whose_area_is_gone_reports_nothing(
+    coordinator: AreaOccupancyCoordinator, sensor_class: type
+) -> None:
+    """Between an area's removal and the reload, no sensor raises."""
+    handle = coordinator.get_area_handle(coordinator.get_area_names()[0])
+    sensor = sensor_class(area_handle=handle)
+    coordinator.data = {"stale": {}}
+
+    with patch.object(handle, "resolve", return_value=None):
+        if sensor_class in (
+            PresenceProbabilitySensor,
+            EnvironmentalConfidenceSensor,
+            DetectedActivitySensor,
+            ActivityConfidenceSensor,
+            SensorHealthSensor,
+        ):
+            assert sensor.native_value is None
+        assert not sensor.extra_state_attributes
+
+
+@pytest.mark.parametrize(
+    ("sensor_class", "broken"),
+    [
+        (ProbabilitySensor, "prior"),
+        (EvidenceSensor, "entities"),
+        (DetectedActivitySensor, "detected_activity"),
+        (SensorHealthSensor, "health_monitor"),
+        (AccuracySensor, "accuracy"),
+    ],
+)
+def test_attributes_that_cant_be_built_are_left_empty(
+    coordinator: AreaOccupancyCoordinator, sensor_class: type, broken: str
+) -> None:
+    """A part-built area never takes the state write down."""
+    handle = coordinator.get_area_handle(coordinator.get_area_names()[0])
+    sensor = sensor_class(area_handle=handle)
+    coordinator.data = {"ready": {}}
+    half_built = Mock(spec=[] if broken != "accuracy" else ["area_name"])
+    half_built.area_name = handle.area_name
+
+    with (
+        patch.object(handle, "resolve", return_value=half_built),
+        patch.object(coordinator.accuracy, "metrics_for", return_value=object()),
+    ):
+        assert sensor.extra_state_attributes == {}
+
+
+def test_the_sleep_sensor_is_left_out_of_health(
+    hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
+) -> None:
+    """A virtual sensor is never checked, so the evidence list says so."""
+    handle = coordinator.get_area_handle(coordinator.get_area_names()[0])
+    area = handle.resolve()
+    area.sleep_entity_id = "binary_sensor.asleep"
+    area.entities.register_entity("binary_sensor.asleep", "sleep")
+    coordinator.data = {handle.area_name: {}}
+
+    details = EvidenceSensor(area_handle=handle).extra_state_attributes["details"]
+
+    status = {d["id"]: d["health_status"] for d in details}
+    assert status.pop("binary_sensor.asleep") == "excluded"
+    assert "excluded" not in status.values()
+
+
+def test_precision_falls_back_before_the_settings_are_there(
+    coordinator: AreaOccupancyCoordinator,
+) -> None:
+    handle = coordinator.get_area_handle(coordinator.get_area_names()[0])
+    sensor = PriorsSensor(area_handle=handle)
+    with patch.object(coordinator, "integration_config", object()):
+        assert sensor._get_sensor_precision() == DEFAULT_SENSOR_PRECISION

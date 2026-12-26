@@ -7,7 +7,11 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from custom_components.area_occupancy.time_utils import to_local, to_utc
+from custom_components.area_occupancy.time_utils import (
+    ensure_timezone_aware,
+    to_local,
+    to_utc,
+)
 from homeassistant.util import dt as dt_util
 
 
@@ -42,3 +46,11 @@ class TestTimeUtils:
         assert out.tzinfo is not None
         # 12:00 UTC => 07:00 local (winter, UTC-5)
         assert out.hour == 7
+
+
+def test_ensure_timezone_aware_only_fills_in_a_missing_timezone() -> None:
+    """Naive values are read as UTC; aware ones keep their own zone."""
+    naive = datetime(2025, 1, 1, 12, 0, 0)
+    assert ensure_timezone_aware(naive) == naive.replace(tzinfo=dt_util.UTC)
+    aware = datetime(2025, 1, 1, 12, 0, 0, tzinfo=ZoneInfo("America/New_York"))
+    assert ensure_timezone_aware(aware) is aware

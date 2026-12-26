@@ -258,3 +258,9 @@ def test_leave_one_day_out_beats_rules_that_only_know_tv() -> None:
     # ... and learning never overrides a minute the rules had as unoccupied.
     empty = dict.fromkeys(rules, "unoccupied")
     assert leave_one_day_out(samples, TYPES, empty)["learned"] == 0.0
+
+
+def test_nothing_is_predicted_where_no_learned_activity_fits() -> None:
+    """A purpose that allows none of them leaves it to the rules."""
+    model = ActivityModel(household(), TYPES)
+    assert model.predict(TV, allowed=["cooking"]) is None

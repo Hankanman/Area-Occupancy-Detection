@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
-from unittest.mock import PropertyMock, patch
+from unittest.mock import AsyncMock, Mock, PropertyMock, patch
 
 import pytest
 
@@ -22,6 +22,7 @@ from custom_components.area_occupancy.learning.away import (
     anyone_home,
 )
 from homeassistant.const import STATE_OFF, STATE_ON
+from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 from tests.conftest import create_test_area
 
@@ -318,3 +319,26 @@ class TestCoordinator:
         learner = coordinator.household.away_prior_for(area_name)
         assert learner is not None
         assert learner.state.last_away is True
+
+
+async def test_an_unreadable_away_history_is_noted_and_skipped(
+    hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
+) -> None:
+    """The seed goes on with no away spans, and the run says what it lacked."""
+    coordinator.household.away_spans = [Mock()]
+    recorder = Mock(
+        async_add_executor_job=AsyncMock(side_effect=RuntimeError("shut down"))
+    )
+    with (
+        patch.object(
+            type(coordinator.integration_config),
+            "away_mode_entity",
+            new_callable=PropertyMock,
+            return_value="input_boolean.away",
+        ),
+        patch("homeassistant.helpers.recorder.get_instance", return_value=recorder),
+    ):
+        await coordinator.household.async_refresh_away_spans()
+
+    assert coordinator.household.away_spans == []
+    assert "the away-mode history" in coordinator.analysis_problems

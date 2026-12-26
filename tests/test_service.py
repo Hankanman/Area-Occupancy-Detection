@@ -1229,3 +1229,14 @@ class TestGetTimePriors:
         result = await _get_time_priors(hass, _create_service_call(area_id="all_areas"))
 
         assert set(result["areas"]) == {"All Areas"}
+
+
+def test_an_automatic_half_life_is_reported_as_the_purposes(
+    hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
+) -> None:
+    """0 means automatic; the analysis result gives the number in use."""
+    area = coordinator.get_area(coordinator.get_area_names()[0])
+    with patch.object(area.config.decay, "half_life", 0):
+        result = _build_analysis_data(hass, area, area.area_name)
+    assert result["current_prior"] is not None
+    assert result["half_life"] == get_default_decay_half_life(area.config.purpose)

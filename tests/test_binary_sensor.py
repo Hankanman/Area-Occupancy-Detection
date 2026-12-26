@@ -1,6 +1,8 @@
 """Tests for binary_sensor module."""
 
 from datetime import UTC, datetime, timedelta
+from functools import partial
+from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
@@ -11,7 +13,13 @@ from custom_components.area_occupancy.binary_sensor import (
     WaspInBoxSensor,
     async_setup_entry,
 )
-from custom_components.area_occupancy.const import MIN_PROBABILITY, NAME_WASP_IN_BOX
+from custom_components.area_occupancy.const import (
+    ATTR_PERSON_SLEEPING,
+    ATTR_PERSON_STATE,
+    ATTR_SLEEP_SENSORS,
+    MIN_PROBABILITY,
+    NAME_WASP_IN_BOX,
+)
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.data.config import PersonConfig
 from custom_components.area_occupancy.data.entity_type import InputType
@@ -769,3 +777,141 @@ class TestEntityIdChangedInPlace:
         entity.async_entity_id_changed("binary_sensor.old_occupancy")
 
         assert area.occupancy_entity_id == "binary_sensor.someone_else"
+
+
+class TestSensorsAtTheirEdges:
+    """Missing areas, restored state, the clock and unreadable sleep sensors."""
+
+    @staticmethod
+    def _person(**kwargs: Any) -> PersonConfig:
+        values: dict[str, Any] = {
+            "person_entity": "person.test",
+            "sleep_sensors": ["sensor.sleep_confidence"],
+            "sleep_area_id": "bedroom",
+        }
+        return PersonConfig(**{**values, **kwargs})
+
+    @pytest.mark.parametrize("kind", ["wasp", "sleep"])
+    def test_a_sensor_for_a_missing_area_is_refused(
+        self, coordinator: AreaOccupancyCoordinator, kind: str
+    ) -> None:
+        handle = coordinator.get_area_handle(coordinator.get_area_names()[0])
+        build = (
+            partial(WaspInBoxSensor, area_handle=handle, config_entry=Mock())
+            if kind == "wasp"
+            else partial(
+                SleepPresenceSensor,
+                area_handle=handle,
+                config_entry=Mock(),
+                people=[self._person()],
+            )
+        )
+        with (
+            patch.object(handle, "resolve", return_value=None),
+            pytest.raises(ValueError, match="is not available"),
+        ):
+            build()
+
+    async def test_the_last_state_comes_back_and_the_clock_moves_it_on(
+        self, hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        """Restored on; the minute tick notices the sleep window has ended."""
+        sensor = TestSleepPresenceSensor._make_sensor(
+            hass, coordinator, self._person(device_tracker="device_tracker.phone")
+        )
+        sensor.entity_id = "binary_sensor.asleep"
+        hass.states.async_set("person.test", "not_home")
+        hass.states.async_set("device_tracker.phone", "home")
+        hass.states.async_set("sensor.sleep_confidence", "90")
+        with (
+            patch.object(
+                sensor,
+                "async_get_last_state",
+                AsyncMock(return_value=_stored_state(STATE_ON, {})),
+            ),
+            patch.object(sensor, "async_write_ha_state") as write,
+            patch.object(coordinator.source_entities, "async_track_areas", AsyncMock()),
+            patch(
+                "custom_components.area_occupancy.binary_sensor.async_track_time_interval"
+            ) as timer,
+        ):
+            await sensor.async_added_to_hass()
+            assert sensor.is_on is True
+            tick = timer.call_args.args[1]
+
+            # The phone at home outranks the person entity.
+            details = sensor.extra_state_attributes["people"][0]
+            assert details[ATTR_PERSON_STATE] == "home"
+            assert details[ATTR_PERSON_SLEEPING] is True
+
+            write.reset_mock()
+            tick(dt_util.utcnow())
+            write.assert_not_called()  # nothing changed
+
+            sensor._in_sleep_window = lambda: False  # type: ignore[method-assign]
+            coordinator.data = {coordinator.get_area_names()[0]: {}}
+            area = sensor._get_area()
+            with patch.object(type(area), "occupied_without_sleep", return_value=False):
+                tick(dt_util.utcnow())
+            assert sensor.is_on is False
+            write.assert_called_once()
+            await sensor.async_will_remove_from_hass()
+        for remove in sensor._on_remove or []:
+            remove()
+
+    def test_an_unreadable_confidence_is_not_asleep(
+        self, hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        sensor = TestSleepPresenceSensor._make_sensor(hass, coordinator, self._person())
+        hass.states.async_set("person.test", "home")
+        hass.states.async_set("sensor.sleep_confidence", "calibrating")
+
+        assert sensor._sleep_sensors_say_asleep() is False
+        details = sensor.extra_state_attributes["people"][0]
+        assert details[ATTR_PERSON_SLEEPING] is False
+        assert details[ATTR_SLEEP_SENSORS][0]["active"] is False
+        assert details[ATTR_SLEEP_SENSORS][0]["state"] == "calibrating"
+
+    def test_nobody_to_follow_is_reported(
+        self,
+        hass: HomeAssistant,
+        coordinator: AreaOccupancyCoordinator,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        handle = coordinator.get_area_handle(coordinator.get_area_names()[0])
+        sensor = SleepPresenceSensor(area_handle=handle, config_entry=Mock(), people=[])
+        sensor.hass = hass
+
+        sensor._setup_entity_tracking()
+
+        assert "No entities to track" in caplog.text
+        assert sensor._remove_state_listener is None
+
+    def test_tracking_again_drops_the_old_listener(
+        self, hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        sensor = TestSleepPresenceSensor._make_sensor(hass, coordinator, self._person())
+        old = Mock()
+        sensor._remove_state_listener = old
+
+        with patch.object(sensor, "async_write_ha_state"):
+            sensor._setup_entity_tracking()
+
+        old.assert_called_once_with()
+        assert sensor._remove_state_listener is not old
+        sensor._remove_state_listener()
+
+    async def test_renaming_a_sensor_that_feeds_nothing_leaves_the_area_alone(
+        self, hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        sensor = TestSleepPresenceSensor._make_sensor(hass, coordinator, self._person())
+        area = sensor._get_area()
+        assert area is not None
+        area.sleep_entity_id = "binary_sensor.another"
+        before = set(area.entities.entity_ids)
+        sensor.entity_id = "binary_sensor.new"
+
+        sensor.async_entity_id_changed("binary_sensor.old")
+
+        assert area.sleep_entity_id == "binary_sensor.another"
+        assert set(area.entities.entity_ids) == before

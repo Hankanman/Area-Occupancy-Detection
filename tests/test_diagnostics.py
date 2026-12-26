@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from unittest.mock import patch
+from unittest.mock import Mock, PropertyMock, patch
 
 import pytest
 
@@ -17,6 +17,7 @@ from custom_components.area_occupancy.tracker.room_tracker import (
     KIND_PIR,
     RoomTracker,
 )
+from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 
 
@@ -359,3 +360,125 @@ class TestDiagnosticsExport:
 
         area_snapshot = next(a for a in result["areas"] if a["area_name"] == area_name)
         assert "house_context" not in area_snapshot["current"]
+
+
+class TestDiagnosticsFailures:
+    """Whatever can't be read is named, and the rest still comes."""
+
+    @pytest.mark.parametrize(
+        ("broken", "error_key", "still_there"),
+        [
+            ("purpose", "config_error", "entities"),
+            ("weights", "config_snapshot_error", "current"),
+            ("prior", "prior_error", "entities"),
+            ("entities", "entities_error", "health"),
+            ("health", "health_error", "entities"),
+        ],
+    )
+    async def test_one_unreadable_part_of_an_area(
+        self,
+        hass: HomeAssistant,
+        coordinator: AreaOccupancyCoordinator,
+        entry_with_runtime_data: ConfigEntry,
+        monkeypatch: pytest.MonkeyPatch,
+        broken: str,
+        error_key: str,
+        still_there: str,
+    ) -> None:
+        """The section says what failed; the others are filled in."""
+        area = next(iter(coordinator.areas.values()))
+        boom = Mock(side_effect=RuntimeError("boom"))
+        if broken in ("purpose", "weights"):
+            monkeypatch.delattr(area.config, broken)
+        elif broken == "prior":
+            monkeypatch.setattr(area.prior, "diagnostic_snapshot", boom)
+        elif broken == "entities":
+            monkeypatch.setattr(coordinator, "get_cached_correlations", boom)
+        else:
+            monkeypatch.setattr(
+                type(area), "health_monitor", property(lambda _: object())
+            )
+
+        result = await async_get_config_entry_diagnostics(hass, entry_with_runtime_data)
+
+        snapshot = next(a for a in result["areas"] if a["area_name"] == area.area_name)
+        assert snapshot[error_key]
+        assert still_there in snapshot
+        assert result["storage"]["backend"] == "statistics"
+        json.dumps(result, allow_nan=False)
+
+    async def test_unreadable_settings_and_storage(
+        self,
+        hass: HomeAssistant,
+        coordinator: AreaOccupancyCoordinator,
+        entry_with_runtime_data: ConfigEntry,
+    ) -> None:
+        """Both are named, and every area is still described."""
+        with (
+            patch.object(
+                type(coordinator.integration_config),
+                "people",
+                new_callable=PropertyMock,
+                side_effect=TypeError("bad people"),
+            ),
+            patch.object(
+                coordinator, "zone_members", side_effect=RuntimeError("no zones")
+            ),
+        ):
+            result = await async_get_config_entry_diagnostics(
+                hass, entry_with_runtime_data
+            )
+
+        assert "bad people" in result["integration"]["config_error"]
+        assert "people_count" not in result["integration"]
+        assert "no zones" in result["storage"]["error"]
+        assert len(result["areas"]) == len(coordinator.areas)
+
+    async def test_learned_fusion_weights_are_shown(
+        self,
+        hass: HomeAssistant,
+        coordinator: AreaOccupancyCoordinator,
+        entry_with_runtime_data: ConfigEntry,
+    ) -> None:
+        """The learner is given each sensor's configured weight to compare with."""
+        area = next(iter(coordinator.areas.values()))
+        learner = Mock()
+        learner.snapshot.return_value = {"gate": "closed"}
+        with patch.object(coordinator.fusion, "learner_for", return_value=learner):
+            result = await async_get_config_entry_diagnostics(
+                hass, entry_with_runtime_data
+            )
+
+        snapshot = next(a for a in result["areas"] if a["area_name"] == area.area_name)
+        assert snapshot["current"]["fusion"] == {"gate": "closed"}
+        assert learner.snapshot.call_args_list[0].args[0] == {
+            entity_id: entity.configured_weight
+            for entity_id, entity in area.entities.entities.items()
+        }
+
+    async def test_the_settings_snapshot_counts_without_naming_people(
+        self,
+        hass: HomeAssistant,
+        coordinator: AreaOccupancyCoordinator,
+        entry_with_runtime_data: ConfigEntry,
+    ) -> None:
+        """People are a number, and an area's settings count its sensors."""
+        entry_with_runtime_data.options = {
+            "people": [
+                {
+                    "person_entity": "person.private_name",
+                    "sleep_sensors": ["binary_sensor.private_bed"],
+                    "sleep_area_id": "elsewhere",
+                }
+            ]
+        }
+
+        result = await async_get_config_entry_diagnostics(hass, entry_with_runtime_data)
+
+        assert result["integration"]["people_count"] == 1
+        assert "private_" not in json.dumps(result)
+        for area in result["areas"]:
+            assert all(
+                isinstance(count, int)
+                for count in area["config"]["sensor_counts"].values()
+            )
