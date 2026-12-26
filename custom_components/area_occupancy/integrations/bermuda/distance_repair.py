@@ -20,7 +20,6 @@ from ...panel.bermuda import bermuda_setup
 from .devices import BERMUDA_PLATFORM
 
 if TYPE_CHECKING:
-    from homeassistant.config_entries import ConfigEntry
     from homeassistant.core import HomeAssistant
 
     from ...coordinator import AreaOccupancyConfigEntry, AreaOccupancyCoordinator
@@ -161,7 +160,7 @@ def async_watch_distances(
         hass.bus.async_listen(er.EVENT_ENTITY_REGISTRY_UPDATED, _changed)
     )
 
-    async def _updated(_hass: HomeAssistant, _entry: ConfigEntry) -> None:
+    async def _updated(_hass: HomeAssistant, _entry: AreaOccupancyConfigEntry) -> None:
         again.async_schedule_call()
 
     entry.async_on_unload(entry.add_update_listener(_updated))

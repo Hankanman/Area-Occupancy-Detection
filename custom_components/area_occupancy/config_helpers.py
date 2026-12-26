@@ -479,7 +479,9 @@ def apply_purpose_based_decay_default(
 # ── Area list transforms ─────────────────────────────────────────────
 
 
-def iter_area_subentries(entry: Any) -> list[tuple[str, dict[str, Any]]]:
+def iter_area_subentries(
+    entry: AreaOccupancyConfigEntry,
+) -> list[tuple[str, dict[str, Any]]]:
     """Return ``(subentry_id, area_data)`` for every area subentry of an entry.
 
     Since CONF_VERSION 19 an area lives in its own config subentry. This is
