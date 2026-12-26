@@ -571,6 +571,45 @@ class TestHelperFunctions:
         assert "input_boolean.test_enabled_flag" in result["custom_binary"]
         assert "input_boolean.yaml_flag" in result["custom_binary"]
 
+    def test_get_include_entities_without_registry_entry(self, hass, entity_registry):
+        """Sensors with no unique_id are offered by what their state says.
+
+        BPS sets its zone counts straight into the state machine, and a YAML
+        sensor needs no unique_id, so neither is in the entity registry.
+        """
+        count = "sensor.bps_zone_lounge"
+        hass.states.async_set(count, "2", {"unit_of_measurement": "people"})
+        hass.states.async_set("binary_sensor.radar", "on", {"device_class": "presence"})
+        hass.states.async_set("binary_sensor.patio", "on", {"device_class": "door"})
+        hass.states.async_set("sensor.warmth", "20", {"device_class": "temperature"})
+        hass.states.async_set("sensor.weather_wind", "3")
+
+        result = get_include_entities(hass)
+
+        assert result["custom_numeric"].count(count) == 1
+        assert count in result["custom_binary"]
+        assert count in result["wifi_clients"]
+        assert count not in result["temperature"]
+        assert "binary_sensor.radar" in result["motion"]
+        assert "binary_sensor.patio" in result["door"]
+        assert "sensor.warmth" in result["temperature"]
+        offered = {entity for found in result.values() for entity in found}
+        assert "sensor.weather_wind" not in offered
+
+    def test_get_include_entities_registered_once_and_not_our_own(
+        self, hass, entity_registry
+    ):
+        """Having a state doesn't list a registered sensor twice, or list ours."""
+        theirs = entity_registry.async_get_or_create("sensor", "test", "power")
+        ours = entity_registry.async_get_or_create("sensor", DOMAIN, "probability")
+        for entry in (theirs, ours):
+            hass.states.async_set(entry.entity_id, "1")
+
+        result = get_include_entities(hass)
+
+        assert result["custom_numeric"].count(theirs.entity_id) == 1
+        assert ours.entity_id not in result["custom_numeric"]
+
     def test_get_include_entities_window_by_original_device_class(
         self, hass, entity_registry
     ):
@@ -2693,6 +2732,43 @@ class TestSectionEditing:
         assert saved[CONF_MOTION_SENSORS] == ["binary_sensor.motion1"]
         assert saved[CONF_THRESHOLD] == 60.0
         assert flow._sensor_group_being_edited is None
+
+    async def test_a_chosen_sensor_that_is_missing_does_not_block_saving(
+        self, hass, config_flow_options_flow
+    ) -> None:
+        """BPS takes its zone counts away when it stops; the form still saves."""
+        flow = config_flow_options_flow
+        flow._area_being_edited = self._area_id(flow)
+        count = "sensor.bps_zone_lounge"
+        chosen = {"custom": {CONF_CUSTOM_NUMERIC_SENSORS: [count]}}
+        hass.states.async_set(count, "1")
+        await flow.async_step_edit_sensors_custom()
+        await flow.async_step_area_sensors(chosen)
+        assert _saved_area(flow)[CONF_CUSTOM_NUMERIC_SENSORS] == [count]
+
+        hass.states.async_remove(count)
+        flow._area_being_edited = self._area_id(flow)
+        form = await flow.async_step_edit_sensors_custom()
+
+        # Home Assistant puts what is submitted through the form's schema.
+        checked = form["data_schema"](chosen)
+        assert checked["custom"][CONF_CUSTOM_NUMERIC_SENSORS] == [count]
+        with pytest.raises(vol.Invalid):
+            form["data_schema"](
+                {"custom": {CONF_CUSTOM_NUMERIC_SENSORS: ["sensor.never_chosen"]}}
+            )
+
+    async def test_a_chosen_motion_sensor_that_is_missing_does_not_block_saving(
+        self, config_flow_options_flow
+    ) -> None:
+        """The motion page too, whose saved sensor has no state here."""
+        flow = config_flow_options_flow
+        flow._area_being_edited = self._area_id(flow)
+
+        form = await flow.async_step_edit_motion()
+
+        checked = form["data_schema"]({CONF_MOTION_SENSORS: ["binary_sensor.motion1"]})
+        assert checked[CONF_MOTION_SENSORS] == ["binary_sensor.motion1"]
 
     async def test_cancel_sensors_menu_returns_to_area_action(
         self, config_flow_options_flow

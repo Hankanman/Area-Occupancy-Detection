@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 import contextlib
+from dataclasses import dataclass
 import logging
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, cast
@@ -355,6 +356,35 @@ def _is_weather_entity(entity_id: str, platform: str | None) -> bool:
     return any(keyword in entity_lower for keyword in weather_keywords)
 
 
+@dataclass(frozen=True, slots=True)
+class _Unregistered:
+    """What the lists below need to know of an entity with no unique ID.
+
+    Home Assistant's registry leaves such entities out: YAML sensors without
+    a ``unique_id``, or states an integration sets directly (BPS's zone
+    counts). Their state is all there is to go by.
+    """
+
+    entity_id: str
+    domain: str
+    device_class: str | None
+    platform: str = ""
+    original_device_class: None = None
+
+
+def _unregistered(
+    hass: HomeAssistant, registry: er.EntityRegistry, domains: tuple[str, ...]
+) -> list[_Unregistered]:
+    """Entities of these domains that have a state but no registry entry."""
+    return [
+        _Unregistered(
+            state.entity_id, state.domain, state.attributes.get("device_class")
+        )
+        for state in hass.states.async_all(domains)
+        if registry.async_get(state.entity_id) is None
+    ]
+
+
 def get_include_entities(hass: HomeAssistant) -> dict[str, list[str]]:
     """Get lists of entities to include for specific selectors."""
     registry = er.async_get(hass)
@@ -419,8 +449,11 @@ def get_include_entities(hass: HomeAssistant) -> dict[str, list[str]]:
         *hass.states.async_entity_ids(Platform.EVENT),
     ]
 
-    # Check registry for specific door/window classes
-    for entry in registry.entities.values():
+    # Check for specific door/window classes
+    for entry in (
+        *registry.entities.values(),
+        *_unregistered(hass, registry, (Platform.BINARY_SENSOR, Platform.SENSOR)),
+    ):
         if entry.domain == Platform.BINARY_SENSOR:
             # Custom binary sensors have no device_class/domain filter at
             # all — every binary_sensor or sensor entity (except this
@@ -1207,6 +1240,45 @@ def _create_basics_step_schema(
             )
         )
     return fields
+
+
+# The list each sensor field is picked from.
+_PICKED_FROM = (
+    (CONF_MOTION_SENSORS, "motion"),
+    (CONF_PARTIAL_COVERAGE_SENSORS, "motion"),
+    (CONF_WHOLE_ROOM_SENSORS, "motion"),
+    (CONF_DOOR_SENSORS, "door"),
+    (CONF_WINDOW_SENSORS, "window"),
+    (CONF_COVER_SENSORS, "cover"),
+    (CONF_LOCK_SENSORS, "lock"),
+    (CONF_APPLIANCES, "appliance"),
+    (CONF_BUTTON_SENSORS, "button"),
+    (CONF_TEMPERATURE_SENSORS, "temperature"),
+    (CONF_HUMIDITY_SENSORS, "humidity"),
+    (CONF_PRESSURE_SENSORS, "pressure"),
+    (CONF_AIR_QUALITY_SENSORS, "air_quality"),
+    (CONF_PM25_SENSORS, "pm25"),
+    (CONF_PM10_SENSORS, "pm10"),
+    (CONF_WIFI_CLIENTS_SENSORS, "wifi_clients"),
+    (CONF_CUSTOM_BINARY_SENSORS, "custom_binary"),
+    (CONF_CUSTOM_NUMERIC_SENSORS, "custom_numeric"),
+)
+
+
+def _include_with_chosen(
+    hass: HomeAssistant, draft: Mapping[str, Any]
+) -> dict[str, list[str]]:
+    """The lists to pick from, with what the area already uses.
+
+    A chosen sensor can be missing for a while, such as when the integration
+    that makes it is stopped. The form refuses an entity it doesn't offer, so
+    without this the area couldn't be saved until the sensor came back.
+    """
+    included = get_include_entities(hass)
+    for key, source in _PICKED_FROM:
+        chosen: list[str] = draft.get(key) or []
+        included[source].extend(set(chosen).difference(included[source]))
+    return included
 
 
 def _create_motion_step_schema(
@@ -2414,7 +2486,9 @@ class BaseOccupancyFlow(_FlowBase):
                     self._area_config_draft.update(flattened)
                     return await self.async_step_area_sensors()
 
-        schema_dict = _create_motion_step_schema(self.hass)
+        schema_dict = _create_motion_step_schema(
+            self.hass, _include_with_chosen(self.hass, self._area_config_draft)
+        )
         base_schema = vol.Schema(schema_dict)
 
         # Suggested values
@@ -2477,7 +2551,11 @@ class BaseOccupancyFlow(_FlowBase):
             if self._sensor_group_being_edited
             else SENSOR_GROUPS
         )
-        schema_dict = _create_sensors_step_schema(self.hass, groups=groups)
+        schema_dict = _create_sensors_step_schema(
+            self.hass,
+            _include_with_chosen(self.hass, self._area_config_draft),
+            groups,
+        )
         base_schema = vol.Schema(schema_dict)
 
         # For edit mode with sections, need nested suggested values
