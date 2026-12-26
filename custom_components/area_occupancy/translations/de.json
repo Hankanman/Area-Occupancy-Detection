@@ -1133,7 +1133,7 @@
                 "name": "Schläft"
             },
             "carried_devices": {
-              "name": "Mitgeführte Geräte"
+                "name": "Mitgeführte Geräte"
             }
         },
         "sensor": {
@@ -1430,6 +1430,25 @@
         "pipeline_health_prior_above_threshold": {
             "title": "{area}: Bereich ist laut Gelerntem meistens belegt",
             "description": "Für **{area}** wurde gelernt, dass der Bereich zu bestimmten Zeiten so oft belegt ist, dass seine Grundwahrscheinlichkeit jetzt den Belegungsschwellenwert erreicht.\n\n{details}\n\nDie Grundwahrscheinlichkeit wird knapp unter dem Schwellenwert gehalten, sodass der Bereich weiterhin einen Sensor braucht, um als belegt zu gelten – den Sensoren bleibt aber wenig zu entscheiden. Meist ist der Schwellenwert für diesen Raum zu niedrig, oder etwas anderes als Menschen, etwa Haustiere, löst seine Bewegungsmelder aus. Liegt es am Schwellenwert, ändere ihn unter **Neu konfigurieren → Erkennungsverhalten** des Bereichs. Diese Reparaturmeldung verschwindet von selbst, sobald der Schwellenwert hoch genug ist."
+        },
+        "bermuda_distance_sensors_off": {
+            "title": "Abstandssensoren sind aus für {devices}",
+            "fix_flow": {
+                "step": {
+                    "init": {
+                        "title": "Abstandssensoren einschalten?",
+                        "description": "Bermuda lässt seine Sensoren **Distance to** ausgeschaltet. Ohne sie kann Area Occupancy auf dem Grundriss nicht zeigen, wo ungefähr im Raum **{devices}** ist. Der Raum selbst wird auch so erkannt.\n\nEinzuschaltende Sensoren: {count}. Selbst ausgeschaltete bleiben aus. Home Assistant lädt Bermuda etwa 30 Sekunden später neu.",
+                        "menu_options": {
+                            "turn_on": "Einschalten",
+                            "ignore": "Ausgeschaltet lassen und ignorieren"
+                        }
+                    }
+                },
+                "abort": {
+                    "not_loaded": "Area Occupancy ist nicht geladen. Versuche es gleich noch einmal.",
+                    "ignored": "Sie bleiben aus, und diese Meldung wird nicht mehr angezeigt. Du kannst sie weiterhin in der Bermuda-Anleitung unter **Distance sensors** einschalten."
+                }
+            }
         }
     },
     "config_subentries": {

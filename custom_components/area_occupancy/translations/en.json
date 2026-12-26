@@ -1133,7 +1133,7 @@
                 "name": "Sleeping"
             },
             "carried_devices": {
-              "name": "Carried devices"
+                "name": "Carried devices"
             }
         },
         "sensor": {
@@ -1430,6 +1430,25 @@
         "pipeline_health_prior_above_threshold": {
             "title": "{area} has learned it is occupied most of the time",
             "description": "**{area}** has learned that it is occupied so often at certain times that its baseline now reaches the occupancy threshold.\n\n{details}\n\nThe baseline is kept just under the threshold, so the area still needs a sensor to show as occupied, but it leaves the sensors little to decide. This usually means the threshold is too low for this room, or something other than people, such as pets, is setting off its motion sensors. If the threshold is the cause, change it under the area's **Reconfigure → Detection behaviour**. This repair clears itself once the threshold is high enough."
+        },
+        "bermuda_distance_sensors_off": {
+            "title": "Distance sensors are off for {devices}",
+            "fix_flow": {
+                "step": {
+                    "init": {
+                        "title": "Turn on the distance sensors?",
+                        "description": "Bermuda leaves its **Distance to** sensors off. Without them, Area Occupancy can't show roughly where in a room **{devices}** is on the floor plan. Knowing which room works either way.\n\nSensors to turn on: {count}. Any you turned off yourself stay off. Home Assistant reloads Bermuda about 30 seconds later.",
+                        "menu_options": {
+                            "turn_on": "Turn them on",
+                            "ignore": "Leave them off and ignore this"
+                        }
+                    }
+                },
+                "abort": {
+                    "not_loaded": "Area Occupancy isn't loaded. Try again in a moment.",
+                    "ignored": "They stay off, and this repair won't be shown again. You can still turn them on in the Bermuda guide, under **Distance sensors**."
+                }
+            }
         }
     },
     "config_subentries": {

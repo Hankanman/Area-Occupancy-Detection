@@ -240,7 +240,7 @@ A `config/.storage/area_occupancy.db` is what 2026.11 and earlier learned in. No
 
 ### 4. The analysis pipeline as an operational process
 
-`run_full_analysis()` in `data/analysis.py` runs on an hourly timer (see below) and orchestrates the whole learning loop. Each of its 9 steps is wrapped by an inner `_run_step()` that times it, logs on success/failure, and — critically — **swallows the exception and continues to the next step** rather than aborting the whole run:
+`run_full_analysis()` in `data/analysis.py` runs on an hourly timer (see below) and orchestrates the whole learning loop. Each of its 10 steps is wrapped by an inner `_run_step()` that times it, logs on success/failure, and — critically — **swallows the exception and continues to the next step** rather than aborting the whole run:
 
 | # | Step name (as logged) | What it does |
 |---|---|---|
@@ -253,6 +253,7 @@ A `config/.storage/area_occupancy.db` is what 2026.11 and earlier learned in. No
 | 7 | `pipeline_health_check` | Area-scope anomalies (no global prior after the grace period, slow analysis, high correlation-failure rate) → repair issues |
 | 8 | `refresh_coordinator` | Recompute `probability()` for every area |
 | 9 | `save_learned_state` | Save the results to the learned-state Store |
+| 10 | `distance_sensors_check` | A repair when Bermuda's distance sensors are off and would be used (`distance_repair.py`); never fails the run |
 
 Each step logs one of:
 
@@ -264,8 +265,8 @@ Step N: <step_name> FAILED in X.XX ms          # ERROR (via _LOGGER.exception, i
 **What "Step N FAILED" means operationally:** that one step raised (any `Exception`), the pipeline logged it and moved on to step N+1 — a failure in `learn_likelihoods` does not stop `pipeline_health_check` or the refresh from running. At the end of the run you get one summary line:
 
 ```
-Analysis completed: S/9 steps succeeded (FAILED: step_a, step_b) in X.XX ms   # WARNING, if any step failed
-Full analysis completed: 9/9 steps succeeded in X.XX ms                      # INFO, if all succeeded
+Analysis completed: S/10 steps succeeded (FAILED: step_a, step_b) in X.XX ms   # WARNING, if any step failed
+Full analysis completed: 10/10 steps succeeded in X.XX ms                      # INFO, if all succeeded
 ```
 
 If *any* step failed, `run_full_analysis` raises `HomeAssistantError` after the finally-block summary, which the coordinator's timer handler (`coordinator.run_analysis`) catches. **Backoff on failure: retry in 15 minutes** instead of the normal hourly cadence (`coordinator.py`, `run_analysis`: `next_update = _now + timedelta(minutes=15)` when `_failed`). On a clean run it reschedules for `analysis_interval` seconds later (`ANALYSIS_INTERVAL = 3600`, not currently exposed as a config-flow option — it's a fixed constant, not per-area). Note: the analysis-timer re-arm logic was moved out of the `finally` block in this same merge wave (Python 3.14 `SyntaxWarning` fix) — functionally identical, but if you're diffing `coordinator.run_analysis` against an older read of this code, that's why the shape changed.

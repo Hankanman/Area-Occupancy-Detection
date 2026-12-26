@@ -1133,7 +1133,7 @@
                 "name": "Slapen"
             },
             "carried_devices": {
-              "name": "Meegedragen apparaten"
+                "name": "Meegedragen apparaten"
             }
         },
         "sensor": {
@@ -1430,6 +1430,25 @@
         "pipeline_health_prior_above_threshold": {
             "title": "{area} is volgens de geleerde gegevens meestal bezet",
             "description": "**{area}** heeft geleerd dat het op bepaalde tijden zo vaak bezet is dat de basiswaarde nu de bezettingsdrempel bereikt.\n\n{details}\n\nDe basiswaarde wordt net onder de drempel gehouden, zodat de ruimte nog steeds een sensor nodig heeft om als bezet te worden getoond, maar de sensoren hebben dan weinig meer te beslissen. Meestal betekent dit dat de drempel te laag is voor deze kamer, of dat iets anders dan mensen, zoals huisdieren, de bewegingssensoren activeert. Ligt het aan de drempel, wijzig die dan via **Opnieuw configureren → Detectiegedrag** van de ruimte. Deze reparatiemelding verdwijnt vanzelf zodra de drempel hoog genoeg is."
+        },
+        "bermuda_distance_sensors_off": {
+            "title": "Afstandssensoren staan uit voor {devices}",
+            "fix_flow": {
+                "step": {
+                    "init": {
+                        "title": "Afstandssensoren inschakelen?",
+                        "description": "Bermuda laat zijn sensoren **Distance to** uitgeschakeld. Zonder die sensoren kan Area Occupancy op de plattegrond niet tonen waar **{devices}** ongeveer in een kamer is. In welke kamer dat is, werkt ook zonder.\n\nIn te schakelen sensoren: {count}. Sensoren die je zelf hebt uitgeschakeld, blijven uit. Home Assistant herlaadt Bermuda ongeveer 30 seconden later.",
+                        "menu_options": {
+                            "turn_on": "Inschakelen",
+                            "ignore": "Uit laten en negeren"
+                        }
+                    }
+                },
+                "abort": {
+                    "not_loaded": "Area Occupancy is niet geladen. Probeer het zo nog eens.",
+                    "ignored": "Ze blijven uit en deze melding wordt niet meer getoond. Je kunt ze nog steeds inschakelen in de Bermuda-gids, onder **Distance sensors**."
+                }
+            }
         }
     },
     "config_subentries": {

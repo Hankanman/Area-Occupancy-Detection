@@ -272,15 +272,15 @@ On failure: `Step %d: %s FAILED in %.2f ms` (via `_LOGGER.exception`, so a
 full traceback follows). At the end of a full cycle:
 
 ```
-Full analysis completed: 9/9 steps succeeded in 4213.87 ms
+Full analysis completed: 10/10 steps succeeded in 4213.87 ms
 ```
 
-or, with failures: `Analysis completed: 8/9 steps succeeded (FAILED: learn_likelihoods) in ... ms`. A cycle cancelled by
+or, with failures: `Analysis completed: 9/10 steps succeeded (FAILED: learn_likelihoods) in ... ms`. A cycle cancelled by
 `EVENT_HOMEASSISTANT_STOP` mid-run logs
 `Analysis cancelled mid-run after ... ms — shutdown in progress` instead —
 deliberately not counted toward the slow-analysis health threshold.
 
-The 9 steps are listed in `aod-architecture-and-config`. Re-verify:
+The 10 steps are listed in `aod-architecture-and-config`. Re-verify:
 `grep -n "total_steps" custom_components/area_occupancy/data/analysis.py`.
 
 ### Prior calculation

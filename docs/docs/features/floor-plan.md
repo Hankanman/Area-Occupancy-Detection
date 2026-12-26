@@ -320,7 +320,7 @@ To set it up:
 
 1. Set up [carried devices](../getting-started/works-well-with.md#bermuda).
 2. Place at least three of Bermuda's [receivers](#bluetooth-receivers) on the same floor of the plan, where they really are. On a NeonPlan or NextFloor plan, place them in that tool.
-3. Turn on each carried device's **Distance to** sensors for those receivers, which Bermuda leaves off. Administrators are told which in **Place devices** (on a NeonPlan or NextFloor plan, beside the plan), with a link to the device's page. AOD never turns them on itself.
+3. Turn on each carried device's **Distance to** sensors for those receivers, which Bermuda leaves off. The [Bermuda guide](../getting-started/works-well-with.md#bermuda) does it when you tick a device, and a repair offers it if they are off later. AOD never turns them on without asking, and leaves alone any you turned off yourself. **Place devices** also names them for administrators (on a NeonPlan or NextFloor plan, beside the plan), with a link to the device's page.
 
 There is no circle, and the marker is as before, when:
 

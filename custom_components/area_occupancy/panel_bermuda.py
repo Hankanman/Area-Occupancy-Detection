@@ -20,7 +20,7 @@ from homeassistant.components.websocket_api import (
 )
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import CoreState
-from homeassistant.helpers import area_registry as ar
+from homeassistant.helpers import area_registry as ar, entity_registry as er
 from homeassistant.loader import async_get_custom_components
 
 from .const import CARRIED_SETTLE_SECONDS, CONF_CARRIED_DEVICES, DOMAIN
@@ -191,7 +191,8 @@ def _distance_rows(
 
     A position comes from one floor's receivers, so ``found`` is the best
     floor's count, and ``off`` holds only sensors of floors that can reach
-    ``MIN_RECEIVERS``.
+    ``MIN_RECEIVERS``. ``reachable`` are the receivers of floors that reach it
+    without a sensor somebody turned off.
     """
     rows: list[dict[str, Any]] = []
     for device in devices:
@@ -203,6 +204,15 @@ def _distance_rows(
         per_floor = [sensors.keys() & floor for floor in floors]
         useful = set[str]().union(
             *(mine for mine in per_floor if len(mine) >= MIN_RECEIVERS)
+        )
+        # What could be had without turning on any that a person turned off.
+        by_hand = {
+            receiver
+            for receiver, sensor in sensors.items()
+            if sensor.disabled_by not in (None, er.RegistryEntryDisabler.INTEGRATION)
+        }
+        reachable = set[str]().union(
+            *(mine for mine in per_floor if len(mine - by_hand) >= MIN_RECEIVERS)
         )
         off: list[dict[str, Any]] = [
             {
@@ -222,6 +232,7 @@ def _distance_rows(
                 "device_id": device["device_id"],
                 "found": max(map(len, per_floor), default=0),
                 "off": sorted(off, key=lambda sensor: sensor["entity_id"]),
+                "reachable": sorted(reachable - by_hand),
             }
         )
     return rows

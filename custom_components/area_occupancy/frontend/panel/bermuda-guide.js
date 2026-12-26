@@ -192,9 +192,15 @@ const peopleStep = (data, ctx) => {
   const unlinked = data.devices.some((d) => !d.people.length)
     ? hint(`To show whose a device is, add its tracker to that person. ${haLink(ctx, "/config/person", "Open People")}`)
     : "";
+  // Only where they'd be used: with too few proxies placed they show nothing.
+  const distances = data.distances.receivers.length
+    ? `<label class="check carried also"><input type="checkbox" data-with-distances data-key="with-distances"${ctx.withDistances ? " checked" : ""}>
+      <span>Also turn on their distance sensors <small class="hint">To show roughly where in a room they are. Any you turned off yourself stay off.</small></span></label>`
+    : "";
   return (
     para("Tick what people carry. A phone isn't a person: it stays on the desk when you go out. Leave out pets and appliances.") +
     checks.join("") +
+    distances +
     startingHint(data) +
     unlinked
   );
@@ -202,8 +208,9 @@ const peopleStep = (data, ctx) => {
 
 const PLACEMENT_WHY = "Only needed to show roughly <em>where in a room</em> someone is. Knowing which room works without it.";
 
-const placementStep = (data) => {
-  const why = para(PLACEMENT_WHY);
+const placementStep = (data, ctx) => {
+  // What the save just before did, if it turned sensors on.
+  const why = notice(ctx) + para(PLACEMENT_WHY);
   const { source } = data.plan;
   if (source === "none") {
     return (
@@ -379,6 +386,7 @@ details[open] > summary::before { content: "▾"; }
 .check.carried { min-height: 44px; align-items: center; }
 .choose-bar { position: sticky; top: calc(-1 * var(--ha-space-4, 16px)); z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: var(--ha-space-2, 8px); padding-block: var(--ha-space-2, 8px); background: var(--card-background-color, #fff); }
 .found[hidden] + .naming { display: none; }
+.also { margin-block-start: var(--ha-space-2, 8px); padding-block-start: var(--ha-space-2, 8px); border-block-start: 1px solid var(--divider-color, #0000001f); }
 .naming { padding-block: var(--ha-space-1, 4px) var(--ha-space-2, 8px); padding-inline-start: 32px; }
 .naming input { width: min(360px, 100%); height: 44px; box-sizing: border-box; font: inherit; color: inherit; background: none; padding-inline: var(--ha-space-3, 12px); border: 1px solid var(--divider-color, #0000001f); border-radius: var(--ha-border-radius-md, 8px); }
 .say { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -449,6 +457,8 @@ class BermudaGuide extends HTMLElement {
       this._watch();
     };
     this._choices = [];
+    /** Whether People's save turns on the distance sensors too. */
+    this._withDistances = true;
     /** Names for what was just ticked: `{name, typed}` by choice. */
     this._names = new Map();
     this._filter = "";
@@ -574,9 +584,11 @@ class BermudaGuide extends HTMLElement {
     this.shadowRoot.querySelector(".sheet").focus();
   }
 
-  /** Load and show the first unfinished step. */
-  open(hass) {
+  /** Load and show `step`, by its key, or else the first unfinished one. */
+  open(hass, step) {
     this._hass = hass;
+    const at = STEPS.findIndex((s) => s.key === step);
+    if (at >= 0) this._current = at;
     return this.refresh();
   }
 
@@ -718,6 +730,14 @@ class BermudaGuide extends HTMLElement {
     return !sameSet(saved, this._ticks);
   }
 
+  /** Whether leaving this step has something to save, or sensors to turn on. */
+  _pending() {
+    return (
+      this._dirty() ||
+      Boolean(this._data && STEPS[this._current].key === "people" && this._withDistances && actions.enableable(this._data).length)
+    );
+  }
+
   /**
    * Save, then read it back, with the step inert until it's on screen so
    * nothing is edited only to be overwritten. `move` goes on a step, or
@@ -744,16 +764,35 @@ class BermudaGuide extends HTMLElement {
 
   async _save() {
     this._busy = true;
+    // What an earlier step said isn't about this save.
+    this._notice = "";
+    const wanted = STEPS[this._current].key === "people" && this._withDistances && this._ticks.length;
     try {
-      await this._call({ type: HOUSE_SAVE, carried_devices: this._ticks });
+      if (this._dirty()) await this._call({ type: HOUSE_SAVE, carried_devices: this._ticks });
       // Saved: the next read is the truth.
       this._data = null;
+      if (wanted) await this._turnOnNew();
       return true;
     } catch (err) {
       this._error(errorText(err));
       return false;
     } finally {
       this._busy = false;
+    }
+  }
+
+  /**
+   * Turn on the ticked devices' distance sensors with the save. The ticks are
+   * saved by now, so a failure is only said: the Distance sensors step, and
+   * the repair, still offer it.
+   */
+  async _turnOnNew() {
+    try {
+      const now = await this._call({ type: SETUP });
+      const listed = actions.enableable(now);
+      if (listed.length) this._notice = actions.enabledText(await actions.enableSensors(this._hass, listed, now));
+    } catch (err) {
+      this._notice = `Saved, but the distance sensors couldn't be turned on (${errorText(err)}). Try again under Distance sensors.`;
     }
   }
 
@@ -805,6 +844,7 @@ class BermudaGuide extends HTMLElement {
     return {
       app: Boolean(hass.auth?.external),
       ticks: this._ticks,
+      withDistances: this._withDistances,
       chooser: this._chooser,
       choices: this._choices,
       filter: this._filter,
@@ -872,7 +912,7 @@ class BermudaGuide extends HTMLElement {
     const next = this.shadowRoot.querySelector("[data-next]");
     next.removeAttribute("disabled");
     const last = this._current === STEPS.length - 1;
-    next.textContent = this._dirty() ? (last ? "Save and close" : "Save and next") : last ? "Done" : "Next";
+    next.textContent = this._pending() ? (last ? "Save and close" : "Save and next") : last ? "Done" : "Next";
   }
 
   _go(index) {
@@ -895,6 +935,10 @@ class BermudaGuide extends HTMLElement {
       this._offerName(event.target, choice);
       this._renderNext();
       return;
+    }
+    if (event.target.dataset?.withDistances !== undefined) {
+      this._withDistances = event.target.checked;
+      return this._renderNext();
     }
     const id = event.target.dataset?.carried;
     if (!id) return;
@@ -966,7 +1010,7 @@ class BermudaGuide extends HTMLElement {
     if (!t.closest("[data-next]")) return;
     const last = this._current === STEPS.length - 1;
     if (this._chooser) return this._saveAndShow(() => this._saveChoices(), { last });
-    if (this._dirty()) return this._saveAndShow(() => this._save(), { last });
+    if (this._pending()) return this._saveAndShow(() => this._save(), { last });
     if (last) return this._emit("setup-close");
     this._go(this._current + 1);
   }

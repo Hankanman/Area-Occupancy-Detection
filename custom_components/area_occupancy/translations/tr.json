@@ -1133,7 +1133,7 @@
                 "name": "Uyku"
             },
             "carried_devices": {
-              "name": "Taşınan cihazlar"
+                "name": "Taşınan cihazlar"
             }
         },
         "sensor": {
@@ -1430,6 +1430,25 @@
         "pipeline_health_prior_above_threshold": {
             "title": "{area}, çoğu zaman dolu olduğunu öğrendi",
             "description": "**{area}**, belirli saatlerde o kadar sık dolu olduğunu öğrendi ki temel değeri artık doluluk eşiğine ulaşıyor.\n\n{details}\n\nTemel değer eşiğin hemen altında tutulur; bu nedenle alanın dolu görünmesi için hâlâ bir sensör gerekir, ancak sensörlere karar verecek çok az pay kalır. Bu genellikle bu oda için eşiğin çok düşük olduğu veya evcil hayvanlar gibi insan dışındaki bir şeyin hareket sensörlerini tetiklediği anlamına gelir. Nedeni eşik ise alanın **Yeniden yapılandır → Algılama davranışı** altından değiştirin. Eşik yeterince yükseldiğinde bu onarım kendiliğinden temizlenir."
+        },
+        "bermuda_distance_sensors_off": {
+            "title": "{devices} için mesafe sensörleri kapalı",
+            "fix_flow": {
+                "step": {
+                    "init": {
+                        "title": "Mesafe sensörleri açılsın mı?",
+                        "description": "Bermuda, **Distance to** sensörlerini kapalı bırakır. Bunlar olmadan Area Occupancy, **{devices}** cihazının odanın yaklaşık neresinde olduğunu kat planında gösteremez. Hangi odada olduğu yine de bilinir.\n\nAçılacak sensör sayısı: {count}. Kendi kapattıklarınız kapalı kalır. Home Assistant yaklaşık 30 saniye sonra Bermuda'yı yeniden yükler.",
+                        "menu_options": {
+                            "turn_on": "Aç",
+                            "ignore": "Kapalı bırak ve yok say"
+                        }
+                    }
+                },
+                "abort": {
+                    "not_loaded": "Area Occupancy yüklü değil. Birazdan yeniden deneyin.",
+                    "ignored": "Kapalı kalırlar ve bu onarım bir daha gösterilmez. İsterseniz Bermuda kılavuzunda **Distance sensors** altından açabilirsiniz."
+                }
+            }
         }
     },
     "config_subentries": {

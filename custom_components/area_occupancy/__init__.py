@@ -81,6 +81,7 @@ from .data.sensor_statistics import (
     STORE_KEY_PREFIX as SENSOR_STATISTICS_STORE_KEY_PREFIX,
     STORE_VERSION as SENSOR_STATISTICS_STORE_VERSION,
 )
+from .distance_repair import DISTANCE_ISSUE, async_watch_distances
 from .migrations import async_migrate_entry, async_rescue_stranded_areas
 from .old_database import delete_files, old_database_files, seed_copy_files
 from .panel import async_register_panel, async_unregister_panel
@@ -231,6 +232,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     # Add update listener
     entry.async_on_unload(entry.add_update_listener(_async_entry_updated))
+
+    async_watch_distances(hass, entry, coordinator)
 
     # The areas were read when the coordinator was created, several awaits
     # ago, and the listener only exists from here on. An area subentry added
@@ -387,6 +390,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     if not hass.config_entries.async_entries(DOMAIN):
         async_unregister_panel(hass)
     ir.async_delete_issue(hass, DOMAIN, WASP_IN_BOX_DEPRECATION_ISSUE)
+    ir.async_delete_issue(hass, DOMAIN, DISTANCE_ISSUE)
     _delete_entry_pipeline_repairs(hass, entry)
     _LOGGER.info(
         "Removing Area Occupancy config entry %s (cleaning up learned history)",

@@ -1133,7 +1133,7 @@
                 "name": "Sommeil"
             },
             "carried_devices": {
-              "name": "Appareils transportés"
+                "name": "Appareils transportés"
             }
         },
         "sensor": {
@@ -1430,6 +1430,25 @@
         "pipeline_health_prior_above_threshold": {
             "title": "{area} a appris qu'elle est occupée la plupart du temps",
             "description": "**{area}** a appris qu'elle est si souvent occupée à certains moments que sa valeur de référence atteint désormais le seuil d'occupation.\n\n{details}\n\nCette valeur de référence est maintenue juste sous le seuil : la pièce a donc toujours besoin d'un capteur pour apparaître occupée, mais il reste peu de marge de décision aux capteurs. Cela signifie généralement que le seuil est trop bas pour cette pièce, ou que quelque chose d'autre que des personnes, comme des animaux, déclenche ses détecteurs de mouvement. Si le seuil est en cause, modifiez-le dans **Reconfigurer → Comportement de détection** de la pièce. Cette réparation disparaîtra d'elle-même lorsque le seuil sera suffisamment élevé."
+        },
+        "bermuda_distance_sensors_off": {
+            "title": "Capteurs de distance désactivés pour {devices}",
+            "fix_flow": {
+                "step": {
+                    "init": {
+                        "title": "Activer les capteurs de distance ?",
+                        "description": "Bermuda laisse ses capteurs **Distance to** désactivés. Sans eux, Area Occupancy ne peut pas montrer sur le plan où se trouve approximativement **{devices}** dans une pièce. La pièce elle-même est reconnue dans tous les cas.\n\nCapteurs à activer : {count}. Ceux que vous avez désactivés vous-même le restent. Home Assistant recharge Bermuda environ 30 secondes plus tard.",
+                        "menu_options": {
+                            "turn_on": "Les activer",
+                            "ignore": "Les laisser désactivés et ignorer"
+                        }
+                    }
+                },
+                "abort": {
+                    "not_loaded": "Area Occupancy n'est pas chargé. Réessayez dans un instant.",
+                    "ignored": "Ils restent désactivés et cette réparation ne sera plus affichée. Vous pouvez toujours les activer dans le guide Bermuda, sous **Distance sensors**."
+                }
+            }
         }
     },
     "config_subentries": {

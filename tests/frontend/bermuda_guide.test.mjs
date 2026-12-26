@@ -196,6 +196,7 @@ test("it opens where there is work, and a step can be picked", async () => {
 test("ticks are saved by the existing command on the way on, and survive a refresh", async () => {
   const calls = [];
   const el = guide(calls);
+  el._withDistances = false;
   await el.open(el._hass);
   el._go(3);
   el._onChange({ target: { dataset: { carried: "t" }, checked: true } });
@@ -255,6 +256,7 @@ const body = (el) => el.shadowRoot.querySelector(".body");
 
 test("the step takes no ticks until what was saved is read back", async () => {
   const el = await ticked();
+  el._withDistances = false;
   const seen = [];
   el._hass.callWS = async () => {
     seen.push(body(el).inert);
@@ -300,4 +302,97 @@ test("the guide lies over the floor plan's bar and docked dialog", async () => {
   const guide = level(read("bermuda-guide.js"), ":host \\{");
   const tray = read("device-tray.js");
   for (const rule of ["\\.dock \\{", ":host\\(\\[below\\]\\) \\.place \\{"]) assert.ok(guide > level(tray, rule), rule);
+});
+
+const ALL_ON = { ...DATA, distances: { receivers: ["p1"], devices: [{ device_id: "w", found: 3, off: [] }] } };
+const HAND = { ...DATA, distances: { receivers: ["p1"], devices: [{ device_id: "w", found: 3, off: [{ entity_id: "sensor.h", name: "H", disabled_by: "user" }] }] } };
+const types = (calls) => calls.map((c) => c.type.replace("area_occupancy/", ""));
+const updated = (calls) => calls.filter((c) => c.type === "config/entity_registry/update");
+
+test("People offers the distance sensors only where a position is possible", () => {
+  assert.match(html("people", {}, { ...CTX, withDistances: true }), /data-with-distances[^>]* checked/);
+  assert.doesNotMatch(html("people", {}, { ...CTX, withDistances: false }), /data-with-distances[^>]* checked/);
+  assert.doesNotMatch(html("people", { distances: { receivers: [], devices: [] } }), /data-with-distances/);
+});
+
+test("saving new ticks turns their distance sensors on, and the next step says so", async () => {
+  const calls = [];
+  const el = guide(calls);
+  await el.open(el._hass);
+  el._go(3);
+  el._onChange({ target: { dataset: { carried: "t" }, checked: true } });
+  calls.length = 0;
+  await press(el, "[data-next]");
+  // Ticks first: what may be turned on is only known once they are saved.
+  assert.deepEqual(types(calls), ["house/save", "bermuda_setup", "config/entity_registry/update", "bermuda_setup"]);
+  assert.deepEqual(updated(calls), [{ type: "config/entity_registry/update", entity_id: "sensor.x", disabled_by: null }]);
+  assert.equal(el._current, 4);
+  assert.match(el.shadowRoot.querySelector(".body").innerHTML, /Turned on 1 sensor/);
+});
+
+test("a device ticked before has them turned on without saving the ticks again", async () => {
+  const calls = [];
+  const el = guide(calls);
+  await el.open(el._hass);
+  el._go(3);
+  assert.equal(el.shadowRoot.querySelector("[data-next]").textContent, "Save and next");
+  await press(el, "[data-next]");
+  assert.ok(!types(calls).includes("house/save"));
+  assert.equal(updated(calls).length, 1);
+});
+
+test("unticking the offer, all on, or off by hand changes no sensor", async () => {
+  for (const [data, wanted] of [[DATA, false], [ALL_ON, true], [HAND, true]]) {
+    const calls = [];
+    const el = guide(calls, data);
+    await el.open(el._hass);
+    el._go(3);
+    el._onChange({ target: { dataset: { withDistances: "" }, checked: wanted } });
+    assert.equal(el.shadowRoot.querySelector("[data-next]").textContent, "Next");
+    await press(el, "[data-next]");
+    assert.deepEqual(updated(calls), []);
+    assert.equal(el._current, 4);
+  }
+});
+
+test("other steps' saves leave the sensors alone", async () => {
+  const el = await ticked(6);
+  const calls = [];
+  el._hass.callWS = async (message) => (calls.push(message), structuredClone(DATA));
+  await press(el, "[data-next]");
+  assert.deepEqual(types(calls), ["house/save"]);
+});
+
+test("ticks stay saved when the sensors can't be read, and it says so", async () => {
+  const el = guide([]);
+  await el.open(el._hass);
+  el._go(3);
+  el._onChange({ target: { dataset: { carried: "t" }, checked: true } });
+  let reads = 0;
+  el._hass.callWS = async ({ type }) => {
+    if (type.endsWith("bermuda_setup") && !reads++) throw new Error("no");
+    return structuredClone(DATA);
+  };
+  await press(el, "[data-next]");
+  assert.equal(el._current, 4);
+  assert.match(el.shadowRoot.querySelector(".body").innerHTML, /Saved, but the distance sensors couldn/);
+});
+
+test("it opens on the step it was asked for, else the first unfinished", async () => {
+  for (const [step, at] of [["distances", 5], ["", 1], [undefined, 1], ["nonsense", 1]]) {
+    const el = guide([]);
+    await el.open(el._hass, step);
+    assert.equal(el._current, at);
+  }
+});
+
+test("what Devices said isn't told again after People", async () => {
+  const el = guide([], ALL_ON);
+  await el.open(el._hass);
+  el._go(3);
+  el._notice = "Saved. Bermuda is restarting";
+  el._onChange({ target: { dataset: { carried: "t" }, checked: true } });
+  await press(el, "[data-next]");
+  assert.equal(el._current, 4);
+  assert.doesNotMatch(el.shadowRoot.querySelector(".body").innerHTML, /restarting/);
 });
