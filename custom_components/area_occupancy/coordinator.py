@@ -6,7 +6,7 @@ from __future__ import annotations
 from collections import deque
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 import contextlib
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, datetime, timedelta
 import logging
 import math
 from typing import Any, cast
@@ -64,9 +64,6 @@ from .const import (
     DOMAIN,
     DOOR_HOLD_STORE_KEY_PREFIX,
     DOOR_HOLD_STORE_VERSION,
-    ENVIRONMENTAL_DAMPING,
-    FUSION_STORE_KEY_PREFIX,
-    FUSION_STORE_VERSION,
     GROUND_TRUTH_STORE_KEY_PREFIX,
     GROUND_TRUTH_STORE_VERSION,
     MAX_PRIOR,
@@ -85,10 +82,9 @@ from .const import (
     TRANSITION_SHADOW_STORE_VERSION,
 )
 from .data.config import IntegrationConfig
-from .data.entity import Entity, entity_signature
+from .data.entity import Entity
 from .data.entity_type import (
     BINARY_INPUT_TYPES,
-    ENVIRONMENTAL_INPUT_TYPES,
     GROUND_TRUTH_INPUT_TYPES,
     NUMERIC_INPUT_TYPES,
     PRESENCE_INPUT_TYPES,
@@ -100,12 +96,12 @@ from .data.sensor_kind import has_fixed_tail, sensor_kind, with_behaviour
 from .health.monitor import SensorHealthRepairs
 from .learning.adjacency import AdjacencySnapshot, Trajectory
 from .learning.analysis import run_full_analysis
+from .learning.area_fusion import AreaFusion
 from .learning.away import AwayPrior, AwayPriorState, Home, HouseholdAway, anyone_home
-from .learning.fusion import FusionLearner, FusionState, FusionTick
 from .learning.ground_truth import LabelerState, LiveLabeler, holds_like_presence
 from .learning.house_context import HOUSE_STATISTICS_KEY, HouseContext
 from .learning.learned_state import LearnedState, correlation_strength
-from .learning.likelihood_statistics import SensorHours, rekey
+from .learning.likelihood_statistics import SensorHours
 from .learning.metrics import AccuracyMetrics, AccuracyTally, TickSample
 from .learning.occupancy_statistics import HourlyTotals, HourTotals
 from .learning.old_database import delete_files, old_database_path, seed_copy_files
@@ -145,7 +141,7 @@ from .tracker.room_tracker import (
     is_night,
     run_adapt,
 )
-from .utils import evidence_value, format_area_names, fusion_logit, logit, sigmoid
+from .utils import format_area_names, logit, sigmoid
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -545,22 +541,11 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             AWAY_STORE_VERSION,
             f"{AWAY_STORE_KEY_PREFIX}.{self.entry_id}",
         )
-        # Learned fusion (#501): per-area training ticks (sparse per-entity
-        # features) and per-area learners. While an area's gate is open its
-        # sensors carry their learned weights (apply_learned_fusion).
-        self._fusion_ticks: dict[str, deque[FusionTick]] = {}
-        self._fusion_learners: dict[str, FusionLearner] = {}
-        # The local date the gates were last checked. A gate only changes
-        # with the scores (each analysis) or the date (its 14-day window),
-        # so a new day re-checks them before the next tick uses a weight.
-        self._fusion_gate_date: date | None = None
-        self._fusion_store: Store[dict[str, dict[str, Any]]] = Store(
-            hass,
-            FUSION_STORE_VERSION,
-            f"{FUSION_STORE_KEY_PREFIX}.{self.entry_id}",
-        )
+        # Learned fusion (#501): while an area's gate is open its sensors
+        # carry their learned weights.
+        self.fusion: AreaFusion = AreaFusion(self)
 
-    def _by_area_name(
+    def by_area_name(
         self, stored: Mapping[str, Any] | None, names_then: Mapping[str, str]
     ) -> dict[str, Any]:
         """A per-area Store's entries for the configured areas, by name.
@@ -586,7 +571,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return found
 
     @property
-    def _can_save(self) -> bool:
+    def can_save(self) -> bool:
         """Whether the Stores may be written from what is in memory.
 
         Not before they have all been read, nor after shutdown: Home
@@ -595,7 +580,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """
         return self._stores_loaded and bool(self.areas)
 
-    def _by_area_id(self, by_name: Mapping[str, Any]) -> dict[str, Any]:
+    def by_area_id(self, by_name: Mapping[str, Any]) -> dict[str, Any]:
         """A per-area Store's data as saved: keyed by area id, and marked.
 
         An entry whose area has no known id is left out, never written under
@@ -1049,7 +1034,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             await self.house_context.async_load(self._area_statistics_keys())
 
             # Restore the daily accuracy tallies (#499) for known areas
-            stored_accuracy = self._by_area_name(
+            stored_accuracy = self.by_area_name(
                 await self._accuracy_store.async_load(), names_then
             )
             for area_name in self.areas:
@@ -1071,7 +1056,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     self._accuracy_scored_until[area_name] = scored_until
 
             # Restore the live ground-truth labellers (#603) for known areas
-            stored_labels = self._by_area_name(
+            stored_labels = self.by_area_name(
                 await self._ground_truth_store.async_load(), names_then
             )
             for area_name in self.areas:
@@ -1084,7 +1069,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             await self._async_restore_transitions(names_then)
 
             # Restore the learned away priors (#584) for known areas
-            stored_away = self._by_area_name(
+            stored_away = self.by_area_name(
                 await self._away_store.async_load(), names_then
             )
             for area_name in self.areas:
@@ -1094,17 +1079,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     restored.last_tick = None
                     self._away_priors[area_name] = AwayPrior(restored)
 
-            # Restore learned fusion (#501) for known areas, and hand the
-            # sensors of any area whose gate is open their learned weights.
-            stored_fusion = self._by_area_name(
-                await self._fusion_store.async_load(), names_then
-            )
-            for area_name in self.areas:
-                if area_name in stored_fusion:
-                    self._fusion_learners[area_name] = FusionLearner(
-                        FusionState.from_dict(stored_fusion[area_name])
-                    )
-                _ = self.apply_learned_fusion(area_name)
+            await self.fusion.async_restore(names_then)
 
             _LOGGER.info(
                 "Initializing Area Occupancy for %d area(s): %s",
@@ -1166,7 +1141,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 await self.async_save_door_holds()
                 await self.async_save_away_priors()
                 await self.async_save_accuracy_history()
-                await self.async_save_fusion_state()
+                await self.fusion.async_save()
                 await self.learned_state.async_save()
             except (HomeAssistantError, OSError) as err:
                 _LOGGER.warning("Could not save the learned state: %s", err)
@@ -1213,7 +1188,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._published_shifts = self._context_shifts()
         # A fusion gate whose scores left its window at midnight shuts
         # before this tick's probabilities use a learned weight (#501).
-        _ = self.refresh_fusion_gates(now)
+        _ = self.fusion.refresh_gates(now)
         # Record departures before this tick's boosts are computed. An area
         # is left when its ground-truth sensors go quiet, which is the event
         # the transition learner records. Its probability dropping below the
@@ -1375,62 +1350,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._away_priors.setdefault(area_name, AwayPrior()).observe(
             now=now, away=self.anyone_home() == "away", present=moving, engaged=away
         )
-        # Learned-fusion training row (#501): each sensor's feature product
-        # and the rest of the uncapped live logit as a fixed offset, so a
-        # weight learns only what its sensor adds to everything else.
-        # evidence_value() is the helper sigmoid_probability uses, so the
-        # features cannot drift from the live math. MOTION/SLEEP are left
-        # out: the ground-truth label is made from them. Environmental
-        # sensors enter the live logit at ENVIRONMENTAL_DAMPING, so their
-        # features carry it too; a type in neither channel isn't counted.
-        correlations = self.get_cached_correlations(area_name)
-        features: dict[str, float] = {}
-        # Σ effective_weight · x, the part of the live logit being learned.
-        learnable = 0.0
-        counted = area.counted_entities()
-        for entity_id, entity in counted.items():
-            input_type = entity.type.input_type
-            if entity.weight <= 0 or input_type in (
-                InputType.MOTION,
-                InputType.SLEEP,
-            ):
-                continue
-            if input_type in ENVIRONMENTAL_INPUT_TYPES:
-                channel = ENVIRONMENTAL_DAMPING
-            elif input_type in PRESENCE_INPUT_TYPES:
-                channel = 1.0
-            else:
-                continue
-            evidence = evidence_value(entity)
-            if evidence <= 0.0:
-                continue
-            correlation = correlations.get(entity_id, 1.0)
-            strength_multiplier = getattr(entity.type, "strength_multiplier", 2.0)
-            features[entity_id] = (
-                channel
-                * evidence
-                * correlation
-                * entity.prob_given_true
-                * strength_multiplier
-            )
-            learnable += entity.effective_weight * features[entity_id]
-        live_logit = fusion_logit(
-            counted,
-            area.area_prior(),
-            correlations,
-            area.config.threshold,
-        )
-        self._fusion_ticks.setdefault(
-            area_name, deque(maxlen=ACCURACY_TICK_BUFFER_MAXLEN)
-        ).append(
-            FusionTick(
-                timestamp=now,
-                fixed_logit=live_logit - learnable,
-                features=features,
-                truth=truth,
-                probability=probability,
-            )
-        )
+        self.fusion.record(area_name, area, now, truth=truth, probability=probability)
 
     def _label_ground_truth(self, area_name: str, area: Area, now: datetime) -> bool:
         """This tick's ground-truth label for an area (learning.ground_truth).
@@ -1518,7 +1438,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     async def async_save_transition_shadow(self) -> None:
         """Persist the live transition counts via the HA storage helper."""
-        if not self._can_save:
+        if not self.can_save:
             return
         ids = self._area_ids()
         shadow = TransitionShadow(
@@ -1553,10 +1473,10 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     async def async_save_ground_truth(self) -> None:
         """Persist the live labellers via the HA storage helper."""
-        if not self._can_save:
+        if not self.can_save:
             return
         await self._ground_truth_store.async_save(
-            self._by_area_id(
+            self.by_area_id(
                 {n: labeler.state.to_dict() for n, labeler in self._labelers.items()}
             )
         )
@@ -1663,10 +1583,10 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self, names_then: Mapping[str, str] | None = None
     ) -> None:
         """Restore closed-door holds (#558) and the room trackers (#743)."""
-        stored_holds = self._by_area_name(
+        stored_holds = self.by_area_name(
             await self._door_hold_store.async_load(), names_then or {}
         )
-        stored_trackers = self._by_area_name(
+        stored_trackers = self.by_area_name(
             await self._room_tracker_store.async_load(), names_then or {}
         )
         for area_name, data in stored_trackers.items():
@@ -2270,7 +2190,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     async def async_save_room_trackers(self) -> None:
         """Persist the room trackers, at most hourly (and at shutdown)."""
-        if not self._can_save:
+        if not self.can_save:
             return
         now = dt_util.utcnow()
         if (
@@ -2281,7 +2201,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         ):
             return
         await self._room_tracker_store.async_save(
-            self._by_area_id(
+            self.by_area_id(
                 {
                     name: {
                         **t.state.to_dict(),
@@ -2295,10 +2215,10 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     async def async_save_door_holds(self) -> None:
         """Persist the closed-door holds via the HA storage helper."""
-        if not self._can_save:
+        if not self.can_save:
             return
         await self._door_hold_store.async_save(
-            self._by_area_id(
+            self.by_area_id(
                 {name: hold.state.to_dict() for name, hold in self._door_holds.items()}
             )
         )
@@ -2583,10 +2503,10 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     async def async_save_accuracy_history(self) -> None:
         """Persist the daily accuracy tallies via the HA storage helper."""
-        if not self._can_save:
+        if not self.can_save:
             return
         await self._accuracy_store.async_save(
-            self._by_area_id(
+            self.by_area_id(
                 {
                     area_name: {
                         "scored_until": (
@@ -2659,7 +2579,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     async def async_save_house_context(self) -> None:
         """Persist the house-wide context, keyed by each area's id (#690)."""
-        if not self._can_save:
+        if not self.can_save:
             return
         await self.house_context.async_save(self._area_statistics_keys())
 
@@ -2684,107 +2604,11 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     async def async_save_away_priors(self) -> None:
         """Persist the learned away priors via the HA storage helper."""
-        if not self._can_save:
+        if not self.can_save:
             return
         await self._away_store.async_save(
-            self._by_area_id(
+            self.by_area_id(
                 {n: learner.state.to_dict() for n, learner in self._away_priors.items()}
-            )
-        )
-
-    def fusion_learner_for(self, area_name: str) -> FusionLearner | None:
-        """Return the area's fusion learner, if any ticks/state exist."""
-        return self._fusion_learners.get(area_name)
-
-    def ensure_fusion_learner(self, area_name: str) -> FusionLearner:
-        """Return the area's fusion learner, creating it if absent."""
-        return self._fusion_learners.setdefault(area_name, FusionLearner())
-
-    def refresh_fusion_gates(self, now: datetime) -> bool:
-        """Re-check every area's fusion gate on a new local day.
-
-        Scores leave a gate's window at midnight, so a gate can shut
-        between analyses; this runs before each tick's probabilities, in
-        ``update()`` and on the decay timer's direct path.
-
-        Returns:
-            Whether any sensor's learned weight changed, so the caller can
-            publish the new probabilities.
-        """
-        today = to_local(now).date()
-        if today == self._fusion_gate_date:
-            return False
-        self._fusion_gate_date = today
-        before = {
-            (area_name, entity_id): entity.learned_fusion
-            for area_name, area in self.areas.items()
-            for entity_id, entity in area.entities.entities.items()
-        }
-        for area_name in self.areas:
-            _ = self.apply_learned_fusion(area_name, now)
-        return any(
-            entity.learned_fusion != before.get((area_name, entity_id))
-            for area_name, area in self.areas.items()
-            for entity_id, entity in area.entities.entities.items()
-        )
-
-    def apply_learned_fusion(self, area_name: str, now: datetime | None = None) -> bool:
-        """Hand the area's sensors their learned weights while its gate is open.
-
-        Each learnable sensor gets (learned weight, samples), which its
-        ``effective_weight`` blends with the configured weight; with the
-        gate closed, or for a sensor not learned yet, it gets None and the
-        configured weight applies. Motion and sleep are never learned.
-
-        First the learner forgets sensors that left the area or whose
-        active states changed, and records the fingerprints of the rest, so
-        a weight restored at startup or learned this hour never outlives a
-        change of meaning.
-
-        Returns:
-            Whether the gate is open.
-        """
-        area = self.areas.get(area_name)
-        if area is None:
-            return False
-        learner = self._fusion_learners.get(area_name)
-        if learner is not None:
-            dropped = learner.sync_entities(
-                {
-                    entity_id: entity_signature(entity)
-                    for entity_id, entity in area.entities.entities.items()
-                }
-            )
-            if dropped:
-                _LOGGER.debug("Fusion for area %s: forgot %s", area_name, dropped)
-        engaged = learner is not None and learner.gate(now or dt_util.utcnow())["open"]
-        for entity_id, entity in area.entities.entities.items():
-            learned = learner.state.weights.get(entity_id) if learner else None
-            if (
-                not engaged
-                or learner is None
-                or learned is None
-                or entity.type.input_type in (InputType.MOTION, InputType.SLEEP)
-            ):
-                entity.learned_fusion = None
-                continue
-            entity.learned_fusion = (
-                learned,
-                learner.state.entity_samples.get(entity_id, 0),
-            )
-        return engaged
-
-    def fusion_ticks_for(self, area_name: str) -> list[FusionTick]:
-        """Return a snapshot of the area's fusion training ticks."""
-        return list(self._fusion_ticks.get(area_name, ()))
-
-    async def async_save_fusion_state(self) -> None:
-        """Persist learned-fusion state via the HA storage helper."""
-        if not self._can_save:
-            return
-        await self._fusion_store.async_save(
-            self._by_area_id(
-                {n: f.state.to_dict() for n, f in self._fusion_learners.items()}
             )
         )
 
@@ -2874,7 +2698,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         saved nowhere else, were never kept at all). Each Store is saved on
         its own, so one failure doesn't stop the rest.
         """
-        if not self._can_save:
+        if not self.can_save:
             return
         saves: tuple[tuple[str, Callable[[], Awaitable[None]]], ...] = (
             ("learned state", self.async_save_learned_state),
@@ -2888,7 +2712,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             ("closed-door holds", self.async_save_door_holds),
             ("away priors", self.async_save_away_priors),
             ("accuracy history", self.async_save_accuracy_history),
-            ("learned-fusion state", self.async_save_fusion_state),
+            ("learned-fusion state", self.fusion.async_save),
         )
         for what, save in saves:
             try:
@@ -2903,7 +2727,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     async def async_save_learned_state(self) -> None:
         """Record every area's live learned state and save it (#721)."""
-        if not self._can_save:
+        if not self.can_save:
             return
         self._capture_learned_state()
         await self.learned_state.async_save()
@@ -3245,16 +3069,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             labeler = self._labelers.get(area_name)
             if labeler is not None:
                 labeler.rename(old, new)
-            # Its learned weight, and the ticks still to be learned from: an
-            # old id left in either reads as a sensor that left the room,
-            # which also clears the room's scores (#1083).
-            learner = self._fusion_learners.get(area_name)
-            if learner is not None:
-                rekey(learner.state.weights, old, new)
-                rekey(learner.state.entity_samples, old, new)
-                rekey(learner.state.signatures, old, new)
-            for tick in self._fusion_ticks.get(area_name, ()):
-                rekey(tick.features, old, new)
+            self.fusion.rename_entity(area_name, old, new)
             hold = self._door_holds.get(area_name)
             if hold is not None and hold.state.motion_active:
                 # Or a sensor that is on would read as having just come on.
@@ -3385,7 +3200,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             else:
                 # This path computes probabilities without update(), so a fusion
                 # gate that shut at midnight must be re-checked here too (#501).
-                gates_changed = self.refresh_fusion_gates(dt_util.utcnow())
+                gates_changed = self.fusion.refresh_gates(dt_util.utcnow())
                 button_expired = False
                 for area in self.areas.values():
                     area_occupied = area.probability() >= area.threshold()

@@ -689,7 +689,7 @@ def _learned(marker: float) -> dict[str, Any]:
 def _read(coordinator: AreaOccupancyCoordinator, name: str) -> tuple[Any, ...]:
     return (
         coordinator.accuracy_days_for(name)["2026-12-01"].samples,
-        coordinator.fusion_learner_for(name).state.samples,
+        coordinator.fusion.learner_for(name).state.samples,
         coordinator.away_prior_for(name).state.away_seconds,
         coordinator._labelers[name].state.durations["binary_sensor.a"][0],
         coordinator.door_hold_for(name).state.doors_open,
@@ -719,8 +719,8 @@ async def test_a_reused_name_does_not_take_the_old_areas_learning(
 
     coordinator = await _start(hass, entry)
 
-    assert coordinator.fusion_learner_for("Study").state.samples == 5
-    assert coordinator.fusion_learner_for("Office") is None
+    assert coordinator.fusion.learner_for("Study").state.samples == 5
+    assert coordinator.fusion.learner_for("Office") is None
     await coordinator.async_shutdown()
 
 

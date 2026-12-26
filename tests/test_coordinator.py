@@ -825,9 +825,9 @@ class TestAreaOccupancyCoordinator:
             "async_save_door_holds",
             "async_save_away_priors",
             "async_save_accuracy_history",
-            "async_save_fusion_state",
         ]
         mocks = {name: AsyncMock() for name in save_names}
+        save_fusion = AsyncMock()
         coordinator._stop_listener_remove = hass.bus.async_listen_once(
             EVENT_HOMEASSISTANT_STOP, coordinator._on_homeassistant_stop
         )
@@ -836,6 +836,7 @@ class TestAreaOccupancyCoordinator:
                 coordinator.hass, "async_add_executor_job", new=AsyncMock()
             ) as executor,
             patch.multiple(coordinator, **mocks),
+            patch.object(coordinator.fusion, "async_save", save_fusion),
         ):
             hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
             await hass.async_block_till_done()
@@ -843,6 +844,7 @@ class TestAreaOccupancyCoordinator:
         executor.assert_not_awaited()
         for name, mock in mocks.items():
             assert mock.await_count == 1, name
+        assert save_fusion.await_count == 1
 
     async def test_one_failed_store_save_does_not_stop_the_rest(
         self, coordinator: AreaOccupancyCoordinator

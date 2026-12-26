@@ -369,7 +369,7 @@ async def _run_shadow_metrics(coordinator: AreaOccupancyCoordinator) -> None:
         # with. The anchors and cold-start values are the configured
         # weights (configured weight x information gain).
         area = coordinator.areas[area_name]
-        learner = coordinator.fusion_learner_for(area_name)
+        learner = coordinator.fusion.learner_for(area_name)
         if learner is not None:
             dropped = learner.sync_entities(
                 {
@@ -381,7 +381,7 @@ async def _run_shadow_metrics(coordinator: AreaOccupancyCoordinator) -> None:
                 _LOGGER.debug("Fusion for area %s: forgot %s", area_name, dropped)
         fusion_ticks = [
             t
-            for t in coordinator.fusion_ticks_for(area_name)
+            for t in coordinator.fusion.ticks_for(area_name)
             if t.timestamp >= window_start
         ]
         if fusion_ticks:
@@ -389,7 +389,7 @@ async def _run_shadow_metrics(coordinator: AreaOccupancyCoordinator) -> None:
                 entity_id: entity.configured_weight
                 for entity_id, entity in area.entities.entities.items()
             }
-            learner = coordinator.ensure_fusion_learner(area_name)
+            learner = coordinator.fusion.ensure_learner(area_name)
             # Score first, so each tick is predicted by weights that have
             # not trained on it yet.
             learner.score(fusion_ticks, intervals, defaults, area.config.threshold)
@@ -401,7 +401,7 @@ async def _run_shadow_metrics(coordinator: AreaOccupancyCoordinator) -> None:
                 learner.state.samples,
                 len(learner.state.weights),
             )
-        engaged = coordinator.apply_learned_fusion(area_name)
+        engaged = coordinator.fusion.apply(area_name)
         _LOGGER.debug("Fusion for area %s: engaged=%s", area_name, engaged)
         _LOGGER.debug(
             "Accuracy (shadow) for area %s: samples=%d ece=%.4f agreement=%.3f "
@@ -426,7 +426,7 @@ async def _run_shadow_metrics(coordinator: AreaOccupancyCoordinator) -> None:
     await coordinator.async_save_ground_truth()
     await coordinator.async_save_door_holds()
     await coordinator.async_save_room_trackers()
-    await coordinator.async_save_fusion_state()
+    await coordinator.fusion.async_save()
 
 
 async def _run_pipeline_health_check(

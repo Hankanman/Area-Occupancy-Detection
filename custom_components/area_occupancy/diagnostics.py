@@ -345,7 +345,7 @@ def area_snapshot(
                 if entity_id in area.entities.entities
             },
         }
-        fusion = coordinator.fusion_learner_for(area_name)
+        fusion = coordinator.fusion.learner_for(area_name)
         if fusion is not None:
             fusion_defaults = {
                 entity_id: entity.configured_weight
