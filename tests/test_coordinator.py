@@ -1,5 +1,6 @@
 """Tests for coordinator module."""
 
+import asyncio
 from datetime import datetime, timedelta
 from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
@@ -713,6 +714,58 @@ class TestAreaOccupancyCoordinator:
 
             # Flag should still be True (the concurrent call didn't change it)
             assert coordinator._analysis_running is True
+
+    @pytest.mark.parametrize("overlapping", [False, True])
+    async def test_one_analysis_waits_however_often_it_is_run(
+        self, hass: HomeAssistant, mock_realistic_config_entry: Mock, overlapping: bool
+    ) -> None:
+        """Each run_analysis call used to leave its own repeating timer (#1178)."""
+        coordinator = AreaOccupancyCoordinator(hass, mock_realistic_config_entry)
+        waiting: list[int] = []
+
+        def _track(_hass: HomeAssistant, _action: Any, _when: Any) -> Any:
+            number = max(waiting, default=0) + 1
+            waiting.append(number)
+            return lambda: waiting.remove(number)
+
+        async def _analyse(*_args: Any) -> None:
+            if overlapping:
+                await coordinator.run_analysis()
+
+        with (
+            patch(
+                "custom_components.area_occupancy.coordinator.async_track_point_in_time",
+                side_effect=_track,
+            ),
+            patch(
+                "custom_components.area_occupancy.coordinator.run_full_analysis",
+                side_effect=_analyse,
+            ),
+        ):
+            for _ in range(3):
+                await coordinator.run_analysis()
+
+        assert len(waiting) == 1
+
+    async def test_a_cancelled_run_leaves_the_timer_waiting(
+        self, hass: HomeAssistant, mock_realistic_config_entry: Mock
+    ) -> None:
+        """An automation that is stopped cancels the action it is waiting for."""
+        coordinator = AreaOccupancyCoordinator(hass, mock_realistic_config_entry)
+        waiting = Mock()
+        coordinator._analysis_timer = waiting
+        with (
+            patch(
+                "custom_components.area_occupancy.coordinator.run_full_analysis",
+                side_effect=asyncio.CancelledError,
+            ),
+            pytest.raises(asyncio.CancelledError),
+        ):
+            await coordinator.run_analysis()
+
+        waiting.assert_not_called()
+        assert coordinator._analysis_timer is waiting
+        assert coordinator._analysis_running is False
 
     async def test_run_analysis_flag_reset_on_completion(
         self, hass: HomeAssistant, mock_realistic_config_entry: Mock
