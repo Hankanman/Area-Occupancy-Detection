@@ -44,7 +44,7 @@ _MIN_SEPARATION_IN_STD = 0.5
 class ActivityId(StrEnum):
     """The Detected activity sensor's states (#788).
 
-    One list with tags: every activity in ``data.tags.ACTIVITIES``, plus
+    One list with tags: every activity in ``activity.tags.ACTIVITIES``, plus
     ``idle`` (occupied, no activity recognised) and ``unoccupied``, the two
     states that aren't activities. Only activities with a rule in
     ``ACTIVITY_DEFINITIONS`` are detected today; the rest are states the
@@ -108,7 +108,7 @@ NON_ACTIVITY_STATES: frozenset[ActivityId] = frozenset(
 def activity_fits_purpose(activity_id: ActivityId, purpose: AreaPurpose) -> bool:
     """Whether ``activity_id`` may be detected in an area with ``purpose``.
 
-    The purposes come from the tag list (``data.tags.ACTIVITIES``), so tags
+    The purposes come from the tag list (``activity.tags.ACTIVITIES``), so tags
     and detection agree on where an activity can happen.
     """
     return purpose in ACTIVITIES.get(activity_id.value, frozenset())

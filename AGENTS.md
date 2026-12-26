@@ -139,7 +139,7 @@ Under `custom_components/area_occupancy/`, code is grouped by what it does:
 | `integrations/` | Code about one other integration, such as `bermuda/` |
 | `radio/` | What a radio tells AOD, whichever integration passes it on: `ble/`, and shared position maths |
 
-Home Assistant looks for some files by name (`config_flow.py`, `diagnostics.py`, `repairs.py`, the platforms), so they stay at the top. Keep each folder's `__init__.py` to its docstring: importing a package from it makes import loops.
+Home Assistant looks for some files by name (`config_flow.py`, `diagnostics.py`, `repairs.py`, the platforms), so they stay at the top. Keep a new folder's `__init__.py` to its docstring: importing a package from it makes import loops.
 
 ### Key Concepts
 

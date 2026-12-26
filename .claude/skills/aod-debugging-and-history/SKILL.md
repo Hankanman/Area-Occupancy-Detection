@@ -163,11 +163,11 @@ Verified: `custom_components/area_occupancy/sensor.py` (7 `set_enabled_default(F
 
 | First checks | Discriminating experiment |
 |---|---|
-| Which `errors[key]` fired? | Grep `config_flow.py` for the literal string, e.g. `invalid_decay_half_life`, `invalid_threshold`, `invalid_weight`, `purpose_required`, `area_already_configured`, `area_not_found`, `person_already_configured`, `motion_required`, `prob_true_must_exceed_false`, `door_state_required`/`window_state_required`/`cover_state_required`/`appliance_states_required`/`media_states_required` |
+| Which `errors[key]` fired? | Grep `flow/`, `config_helpers.py` and `config_flow.py` for the literal string, e.g. `invalid_decay_half_life`, `invalid_threshold`, `invalid_weight`, `purpose_required`, `area_already_configured`, `area_not_found`, `person_already_configured`, `motion_required`, `prob_true_must_exceed_false`, `door_state_required`/`window_state_required`/`cover_state_required`/`appliance_states_required`/`media_states_required` |
 | Does the error key have a translation in **both** `strings.json` and `translations/en.json`? | These two files can drift — as of 2026-07-06, `translations/en.json` has a `person_already_configured` string that **`strings.json` is missing entirely** (re-check: `grep -n person_already_configured custom_components/area_occupancy/strings.json custom_components/area_occupancy/translations/en.json`). If you add a new config-flow error key, add it to both files or users see the raw key instead of a message, and `hassfest` (in `validate.yml`) may flag the mismatch |
 | Is the failing field a numeric range check? | Weight fields use `WEIGHT_MIN`/`WEIGHT_MAX`; decay half-life uses the `0`-or-`[10,3600]` rule from Symptom 5 above |
 
-Fix pattern: reproduce the exact flow step, read the `errors["base"]` or `errors[<field>]` key from the failed `FlowResult`, then grep that literal string in `config_flow.py` to find the guard clause — the error keys are stable strings, not translated at the Python layer.
+Fix pattern: reproduce the exact flow step, read the `errors["base"]` or `errors[<field>]` key from the failed `FlowResult`, then grep that literal string in `flow/`, `config_helpers.py` and `config_flow.py` to find the guard clause — the error keys are stable strings, not translated at the Python layer.
 
 Verified: `grep -n 'errors\[.*\] = "' custom_components/area_occupancy/config_flow.py` (full list of ~20 distinct error keys); `translations/en.json` vs `strings.json` diff for `person_already_configured`.
 

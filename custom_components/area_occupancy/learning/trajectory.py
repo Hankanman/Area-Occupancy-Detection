@@ -16,7 +16,7 @@ other than the target, for the learners that read the household's moves
   trajectory window.
 
 The coordinator feeds it the same kind of event as the transition
-counts (:mod:`.transition_shadow`): the learner's area ends are the ends of ground-truth occupied
+counts (:mod:`.transitions`): the learner's area ends are the ends of ground-truth occupied
 intervals, i.e. the moment an area's motion, media and sleep sensors go
 quiet. An area's probability crossing below its threshold is not a
 departure; it happens minutes later, while the decay tail runs out.

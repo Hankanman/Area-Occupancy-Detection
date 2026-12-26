@@ -237,7 +237,7 @@ class WaspInBoxSensor(
 
     Once someone is inside with the doors closed, they can't have left until
     a door opens, like a wasp in a box. Since 2026.12.1 the closed-door hold
-    (:mod:`.data.door_hold`) is that logic; this sensor reports it under the
+    (:mod:`.tracker.door_hold`) is that logic; this sensor reports it under the
     entity Wasp in Box always had (same unique id), so automations using it
     keep working. It is not an input to the area's probability: the hold
     floors the probability directly.

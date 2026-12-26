@@ -417,27 +417,6 @@ def mock_purpose_manager() -> Purpose:
     return Purpose(AreaPurpose.SOCIAL)
 
 
-@pytest.fixture
-def mock_significant_states() -> Generator[Mock]:
-    """Mock significant states from recorder."""
-    with patch(
-        "custom_components.area_occupancy.learning.prior.get_significant_states"
-    ) as mock_states:
-        # Create mock states for testing
-        mock_state_on = Mock()
-        mock_state_on.state = STATE_ON
-        mock_state_on.last_changed = dt_util.utcnow() - timedelta(hours=2)
-
-        mock_state_off = Mock()
-        mock_state_off.state = STATE_OFF
-        mock_state_off.last_changed = dt_util.utcnow() - timedelta(hours=1)
-
-        mock_states.return_value = {
-            "binary_sensor.test_motion": [mock_state_on, mock_state_off]
-        }
-        yield mock_states
-
-
 class MockAsyncContextManager:
     """Mock async context manager."""
 

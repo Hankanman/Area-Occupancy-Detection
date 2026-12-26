@@ -416,14 +416,14 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._analysis_running: bool = False
         self._cached_correlations: dict[str, dict[str, float]] = {}
         # Most recent full-analysis duration in milliseconds, written by
-        # data.analysis.run_full_analysis at the end of each pipeline run.
+        # learning.analysis.run_full_analysis at the end of each pipeline run.
         # Read by HealthMonitor.check_pipeline_health to flag slow analysis.
         self._last_analysis_duration_ms: float | None = None
         # Set to True by the EVENT_HOMEASSISTANT_STOP listener so the
         # in-flight analysis pipeline (and the sync correlation work it
         # dispatches to the executor) can bail at the next loop boundary
         # instead of riding through HA's "final writes shutdown stage".
-        # Read by data.analysis.run_full_analysis and its loops.
+        # Read by learning.analysis.run_full_analysis and its loops.
         self._stop_requested: bool = False
         # Cancels the startup deferral of the first analysis (#881).
         self._at_started_remove: CALLBACK_TYPE | None = None
@@ -1433,7 +1433,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
 
     def _label_ground_truth(self, area_name: str, area: Area, now: datetime) -> bool:
-        """This tick's ground-truth label for an area (data.ground_truth).
+        """This tick's ground-truth label for an area (learning.ground_truth).
 
         Motion sensors are tracked one by one (for the PIR-or-presence
         call); media and sleep count as present while active. Sensors
@@ -1749,7 +1749,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Rebuild the area's tracker history from the recorder, then fit it.
 
         Replays the last ``days`` of the room's entities through a new
-        tracker (:mod:`.data.room_tracker_backfill`) and runs the daily fit
+        tracker (:mod:`.tracker.backfill`) and runs the daily fit
         on it straight away, so the room can engage now rather than after a
         week of live history. The result replaces the live tracker only if
         it holds more history than the live one already does.
@@ -2453,7 +2453,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """What the phones and the away entity say: home, away or unknown.
 
         From every ``person`` entity, with the away-mode entity overriding
-        them while it is on (``data.away.anyone_home``). Motion isn't
+        them while it is on (``learning.away.anyone_home``). Motion isn't
         considered: see :meth:`household_away`.
         """
         return anyone_home(
@@ -2497,7 +2497,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         Only the seed of history from before statistics reads these spans.
         Live prior learning leaves out the same thing, time the away-mode
         entity is on (:meth:`away_entity_on`); everyday outings the phones
-        report stay in the prior. The away prior (``data.away.AwayPrior``)
+        report stay in the prior. The away prior (``learning.away.AwayPrior``)
         learns from the phones. Any state other than ``on`` (including
         ``unavailable``) counts as home, as it does for health alerts. A
         recorder failure leaves the spans empty, which is today's behaviour.
@@ -2856,7 +2856,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         Hour-of-week is computed from ``now`` in the user's local
         timezone — matches the bucketing convention in
-        ``data.transition_shadow``.
+        ``learning.transitions``.
         """
         local = to_local(now)
         hour_of_week = local.weekday() * 24 + local.hour

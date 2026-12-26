@@ -100,7 +100,7 @@ reviews:
         behind survives forever since HA's storage layer has no automatic
         per-entry garbage collection.
 
-    - path: "custom_components/area_occupancy/{coordinator,data/prior}.py"
+    - path: "custom_components/area_occupancy/{coordinator,learning/prior}.py"
       instructions: |
         Cache prior-learning results (e.g. `Prior._cached_time_priors`)
         rather than recomputing or re-querying on every access; invalidate

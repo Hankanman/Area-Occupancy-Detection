@@ -1,6 +1,6 @@
 """Detected activity learned from an area's tags (#788).
 
-The rules in :mod:`.activity` are the starting point: every new install has
+The rules in :mod:`.detection` are the starting point: every new install has
 no tags, and an area keeps the rules until its tags say otherwise. Each
 tagged minute of an occupied period is a sample: what the household said
 was happening, and which of the area's sensors were active (read with the
