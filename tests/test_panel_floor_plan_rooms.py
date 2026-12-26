@@ -17,6 +17,8 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import area_registry as ar, floor_registry as fr
 from homeassistant.setup import async_setup_component
 
+from .loaded import load
+
 SQUARE = [[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [0.0, 4.0]]
 APART = [[x + 10, z] for x, z in SQUARE]
 # A re-sketch of rooms with nothing on them to lose.
@@ -32,7 +34,7 @@ async def test_any_area_can_be_put_on_the_plan_and_taken_off(
 ) -> None:
     hass.config.config_dir = str(tmp_path)
     assert await async_setup_component(hass, "websocket_api", {})
-    hass.data[DOMAIN] = coordinator
+    load(hass, coordinator)
     with (
         patch.object(hass.http, "register_view", Mock(), create=True),
         patch(
@@ -208,7 +210,7 @@ async def test_saving_an_areas_room_by_area_gives_its_room_id(
     hass_ws_client: Any,
 ) -> None:
     assert await async_setup_component(hass, "websocket_api", {})
-    hass.data[DOMAIN] = coordinator
+    load(hass, coordinator)
     with (
         patch.object(hass.http, "register_view", Mock(), create=True),
         patch(
@@ -243,7 +245,7 @@ async def test_the_reply_says_what_the_page_needs_and_names_rooms_as_ha_does(
     hass_read_only_access_token: str,
 ) -> None:
     assert await async_setup_component(hass, "websocket_api", {})
-    hass.data[DOMAIN] = coordinator
+    load(hass, coordinator)
     with (
         patch.object(hass.http, "register_view", Mock(), create=True),
         patch(

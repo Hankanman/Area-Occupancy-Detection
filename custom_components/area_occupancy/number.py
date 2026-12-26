@@ -7,7 +7,6 @@ from typing import TYPE_CHECKING
 
 from homeassistant.components.number import NumberEntity, NumberMode
 from homeassistant.components.sensor import SensorStateClass
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import PERCENTAGE, EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
@@ -22,7 +21,7 @@ from .config_helpers import (
     validate_threshold,
 )
 from .const import CONF_THRESHOLD
-from .coordinator import AreaOccupancyCoordinator
+from .coordinator import AreaOccupancyConfigEntry, AreaOccupancyCoordinator
 from .utils import generate_entity_unique_id
 
 if TYPE_CHECKING:
@@ -103,7 +102,7 @@ class Threshold(CoordinatorEntity["AreaOccupancyCoordinator"], NumberEntity):
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: ConfigEntry,
+    entry: AreaOccupancyConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up Area Occupancy threshold number based on a config entry."""

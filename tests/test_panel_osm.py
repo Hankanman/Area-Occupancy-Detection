@@ -37,6 +37,8 @@ from homeassistant.components.met.const import (
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 
+from .loaded import load
+
 LAT, LON = -42.123456, -123.654321
 SAVE = f"{DOMAIN}/floor_plan/osm_save"
 REMOVE = f"{DOMAIN}/floor_plan/osm_remove"
@@ -55,7 +57,7 @@ async def send(
 ) -> Any:
     """Send one websocket command to the registered page and get its reply."""
     assert await async_setup_component(hass, "websocket_api", {})
-    hass.data[DOMAIN] = coordinator
+    load(hass, coordinator)
     hass.config.latitude, hass.config.longitude = LAT, LON
     with (
         patch.object(hass.http, "register_view", Mock(), create=True),

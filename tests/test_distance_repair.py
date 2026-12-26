@@ -34,6 +34,7 @@ from homeassistant.helpers import (
 )
 from homeassistant.setup import async_setup_component
 
+from .loaded import load, unload
 from .test_data_bermuda import add_device
 from .test_panel_bermuda import _plan
 from .test_panel_external_plan import _write, set_up, storage  # noqa: F401 (pytest fixtures)
@@ -80,7 +81,7 @@ def home(
         place(4)
 
     place(3)
-    hass.data[DOMAIN] = coordinator
+    load(hass, coordinator)
     coordinator.config_entry.options = {"carried_devices": [watch.id]}
     return type(
         "Home",
@@ -230,7 +231,7 @@ async def test_the_flow_stops_while_area_occupancy_is_not_loaded(
     flow = await async_create_fix_flow(hass, DISTANCE_ISSUE, None)
     assert isinstance(flow, DistanceSensorsFlow)
     flow.hass = hass
-    del hass.data[DOMAIN]
+    unload(hass)
     assert (await flow.async_step_turn_on())["reason"] == "not_loaded"
     other = await async_create_fix_flow(hass, "something_else", None)
     assert isinstance(other, ConfirmRepairFlow)

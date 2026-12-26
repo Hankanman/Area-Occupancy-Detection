@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from datetime import timedelta
 import logging
 import math
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import voluptuous as vol
 
@@ -37,11 +37,9 @@ from ..integrations.bermuda.devices import (
     placed_receivers,
 )
 from ..radio.position import HOLD, Estimate, Reading, estimate
+from ..utils import loaded_coordinator
 from .devices import Registry, placements_view
 from .floor_plan import async_load_plans
-
-if TYPE_CHECKING:
-    from ..coordinator import AreaOccupancyCoordinator
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -249,7 +247,7 @@ _POSITIONS_SCHEMA: VolDictType = {
 
 def _ticked(hass: HomeAssistant) -> list[str]:
     """The carried devices ticked now; none while AOD is unloaded."""
-    coordinator: AreaOccupancyCoordinator | None = hass.data.get(DOMAIN)
+    coordinator = loaded_coordinator(hass)
     if coordinator is None:
         return []
     return coordinator.config_entry.options.get(CONF_CARRIED_DEVICES, [])
@@ -273,7 +271,7 @@ def ws_positions(
 
     async def _send(_now: object = None) -> None:
         nonlocal sent, busy
-        coordinator: AreaOccupancyCoordinator | None = hass.data.get(DOMAIN)
+        coordinator = loaded_coordinator(hass)
         if busy:
             return
         busy = True

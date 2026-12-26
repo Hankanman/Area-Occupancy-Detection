@@ -40,6 +40,7 @@ from ..const import (
 )
 from ..flow.schemas import create_global_settings_schema
 from ..integrations.bermuda.devices import CarriedDevice, carried_device_candidates
+from ..utils import loaded_coordinator
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
@@ -98,7 +99,7 @@ def carried_rows(
 
 def house_setup(hass: HomeAssistant) -> dict[str, Any] | None:
     """What the sheet shows, or None while the integration isn't loaded."""
-    if (coordinator := hass.data.get(DOMAIN)) is None:
+    if (coordinator := loaded_coordinator(hass)) is None:
         return None
     options = coordinator.config_entry.options
     carried = list(options.get(CONF_CARRIED_DEVICES, []))
@@ -156,7 +157,7 @@ def _people(
 
 def save_house_setup(hass: HomeAssistant, changes: dict[str, Any]) -> str | None:
     """Apply ``changes`` to the entry options; returns an error key, if any."""
-    if (coordinator := hass.data.get(DOMAIN)) is None:
+    if (coordinator := loaded_coordinator(hass)) is None:
         return "area_not_found"
     entry = coordinator.config_entry
     options = dict(entry.options)

@@ -28,6 +28,7 @@ from ..const import DOMAIN
 from ..integrations.external_plan import TOOLS
 from ..panel.devices import placements_view
 from ..panel.floor_plan import async_load_plans
+from ..utils import loaded_coordinator
 from .document import plan_document, select_floors
 
 
@@ -117,7 +118,7 @@ async def ws_floor_plan_get(
     msg: dict[str, Any],
 ) -> None:
     """The floor plan document (#939), for cards and other integrations."""
-    if hass.data.get(DOMAIN) is None:
+    if loaded_coordinator(hass) is None:
         connection.send_error(msg["id"], "not_loaded", "Area Occupancy is not loaded")
         return
     try:

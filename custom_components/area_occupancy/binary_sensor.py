@@ -56,7 +56,7 @@ from .utils import generate_entity_unique_id
 
 if TYPE_CHECKING:
     from .area import Area
-    from .coordinator import AreaOccupancyCoordinator
+    from .coordinator import AreaOccupancyConfigEntry, AreaOccupancyCoordinator
     from .data.config import PersonConfig
     from .tracker.door_hold import DoorHold
 
@@ -651,7 +651,7 @@ class SleepPresenceSensor(RestoreEntity, BinarySensorEntity):
 
 
 async def async_setup_entry(
-    hass: HomeAssistant, config_entry: ConfigEntry, async_add_entities: Any
+    hass: HomeAssistant, config_entry: AreaOccupancyConfigEntry, async_add_entities: Any
 ) -> None:
     """Set up the Area Occupancy Detection binary sensors."""
     coordinator: AreaOccupancyCoordinator = config_entry.runtime_data

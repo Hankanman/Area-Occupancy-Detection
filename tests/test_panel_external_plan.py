@@ -33,6 +33,8 @@ from homeassistant.helpers import area_registry as ar
 from homeassistant.setup import async_setup_component
 from tests.test_data_external_plan import neonplan_store, set_up
 
+from .loaded import load
+
 SQUARE = [[0, 0], [4, 0], [4, 4], [0, 4]]
 
 
@@ -128,7 +130,7 @@ async def send(
     storage: Path,
 ) -> Any:
     assert await async_setup_component(hass, "websocket_api", {})
-    hass.data[DOMAIN] = coordinator
+    load(hass, coordinator)
     with (
         patch.object(hass.http, "register_view", Mock(), create=True),
         patch(

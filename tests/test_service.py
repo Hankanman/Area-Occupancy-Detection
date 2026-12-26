@@ -44,6 +44,8 @@ from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.util import dt as dt_util
 
+from .loaded import load, unload
+
 
 # Helper functions to reduce code duplication
 def _setup_coordinator_test(
@@ -54,8 +56,7 @@ def _setup_coordinator_test(
 ) -> None:
     """Set up common coordinator test configuration."""
     mock_config_entry.runtime_data = coordinator
-    # Set coordinator in hass.data for service functions that use _get_coordinator()
-    hass.data[DOMAIN] = coordinator
+    load(hass, coordinator)
 
 
 def _create_service_call(**kwargs) -> Mock:
@@ -225,7 +226,7 @@ class TestRunAnalysis:
 
     async def test_run_analysis_missing_coordinator(self, hass: HomeAssistant) -> None:
         """Test analysis run with missing coordinator."""
-        hass.data[DOMAIN] = None
+        unload(hass)
         mock_service_call = Mock(spec=ServiceCall)
         mock_service_call.data = {}
 
@@ -565,7 +566,7 @@ class TestAsyncSetupServices:
         self, hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
     ) -> None:
         """Test that services are registered and can be called."""
-        hass.data[DOMAIN] = coordinator
+        load(hass, coordinator)
         await async_setup_services(hass)
 
         # Verify services are registered
@@ -607,7 +608,7 @@ class TestAsyncSetupServices:
         self, hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
     ) -> None:
         """Test that service is registered with SupportsResponse.ONLY."""
-        hass.data[DOMAIN] = coordinator
+        load(hass, coordinator)
         await async_setup_services(hass)
 
         services = hass.services.async_services().get(DOMAIN, {})
@@ -988,7 +989,7 @@ class TestAsyncUnloadServices:
         honest when a new one is added: registering without unregistering
         fails here instead of at the user's next service call.
         """
-        hass.data[DOMAIN] = coordinator
+        load(hass, coordinator)
         await async_setup_services(hass)
         registered = set(hass.services.async_services().get(DOMAIN, {}))
         assert registered
@@ -1103,7 +1104,7 @@ class TestGetTimePriors:
         self, hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
     ) -> None:
         """The service registers with SupportsResponse.ONLY."""
-        hass.data[DOMAIN] = coordinator
+        load(hass, coordinator)
         await async_setup_services(hass)
 
         services = hass.services.async_services().get(DOMAIN, {})

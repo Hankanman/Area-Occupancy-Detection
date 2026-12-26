@@ -55,7 +55,7 @@ from .const import (
     TRANSITION_SHADOW_STORE_VERSION,
     WASP_IN_BOX_DEPRECATION_ISSUE,
 )
-from .coordinator import AreaOccupancyCoordinator
+from .coordinator import AreaOccupancyConfigEntry, AreaOccupancyCoordinator
 from .health.monitor import SensorHealthRepairs, delete_pipeline_repairs
 from .integrations.bermuda.distance_repair import DISTANCE_ISSUE, async_watch_distances
 from .learning.analysis import recheck_thresholds
@@ -86,6 +86,7 @@ from .migrations import async_migrate_entry, async_rescue_stranded_areas
 from .panel.page import async_register_panel, async_unregister_panel
 from .service import async_setup_services, async_unload_services
 from .tracker.room_tracker import preload_defaults
+from .utils import loaded_coordinator
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -107,7 +108,9 @@ def _validate_migration_result(migration_result: bool, entry_id: str) -> None:
         raise ConfigEntryNotReady("Migration failed")
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+async def async_setup_entry(
+    hass: HomeAssistant, entry: AreaOccupancyConfigEntry
+) -> bool:
     """Set up Area Occupancy Detection from a config entry (fast startup mode).
 
     NOTE: The historical analysis is deferred to a background task to ensure HA startup completes quickly.
@@ -175,7 +178,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # Get or create global coordinator (single-instance architecture)
     # Check if coordinator already exists (shouldn't happen in normal operation,
     # but supports migration scenarios where multiple entries might temporarily exist)
-    if DOMAIN not in hass.data:
+    coordinator = loaded_coordinator(hass)
+    if coordinator is None:
         # Create and setup coordinator (fast path - no blocking operations)
         _LOGGER.info(
             "Creating global Area Occupancy coordinator for entry %s", entry.entry_id
@@ -195,15 +199,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         except Exception as err:
             _LOGGER.error("Failed to setup coordinator: %s", err)
             raise ConfigEntryNotReady(f"Failed to setup coordinator: {err}") from err
-
-        # Store global coordinator
-        hass.data[DOMAIN] = coordinator
     else:
         # Coordinator already exists - reuse it (migration scenario)
-        coordinator = hass.data[DOMAIN]
         _LOGGER.info("Reusing existing global coordinator for entry %s", entry.entry_id)
 
-    # Store reference in entry for platform entities to access
+    # Where everything else finds it (utils.loaded_coordinator)
     entry.runtime_data = coordinator
 
     # Setup platforms
@@ -335,7 +335,9 @@ def _delete_old_database(hass: HomeAssistant) -> None:
         _LOGGER.error("Failed to remove a database file: %s", err)
 
 
-def _delete_entry_pipeline_repairs(hass: HomeAssistant, entry: ConfigEntry) -> None:
+def _delete_entry_pipeline_repairs(
+    hass: HomeAssistant, entry: AreaOccupancyConfigEntry
+) -> None:
     """Delete the entry's pipeline repairs, which an unload keeps (#683)."""
     for _, data in iter_area_subentries(entry):
         if data.get(CONF_AREA_ID):
@@ -376,7 +378,9 @@ _ENTRY_STORES: tuple[tuple[str, int, str], ...] = (
 )
 
 
-async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+async def async_remove_entry(
+    hass: HomeAssistant, entry: AreaOccupancyConfigEntry
+) -> None:
     """Handle removal of a config entry and clean up learned history.
 
     Deletes the entry's Stores and long-term statistics. When this is the
@@ -442,12 +446,16 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
         )
 
 
-async def async_reload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+async def async_reload_entry(
+    hass: HomeAssistant, entry: AreaOccupancyConfigEntry
+) -> None:
     """Reload entry when configuration is changed."""
     await hass.config_entries.async_reload(entry.entry_id)
 
 
-async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+async def async_unload_entry(
+    hass: HomeAssistant, entry: AreaOccupancyConfigEntry
+) -> bool:
     """Unload a config entry."""
     _LOGGER.debug("Unloading Area Occupancy config entry %s", entry.entry_id)
 
@@ -455,22 +463,22 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
 
     if unload_ok:
-        # Clean up global coordinator if this is the last/only entry
-        # Check if any other entries exist for this domain
         other_entries = [
             e
             for e in hass.config_entries.async_entries(DOMAIN)
             if e.entry_id != entry.entry_id
         ]
+        coordinator: AreaOccupancyCoordinator | None = getattr(
+            entry, "runtime_data", None
+        )
+        # Entries that existed before the areas shared one can share it still.
+        if coordinator is not None and not any(
+            getattr(e, "runtime_data", None) is coordinator for e in other_entries
+        ):
+            _LOGGER.debug("Shutting down the coordinator")
+            await coordinator.async_shutdown()
 
         if not other_entries:
-            # This is the last entry - clean up global coordinator
-            coordinator = hass.data.get(DOMAIN)
-            if coordinator is not None:
-                _LOGGER.debug("Shutting down global coordinator (last entry)")
-                await coordinator.async_shutdown()
-                del hass.data[DOMAIN]
-
             # Remove services and clean up the setup flag
             async_unload_services(hass)
             # A reload unloads too: taking the page away then would throw
@@ -483,14 +491,11 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 and DOMAIN in hass.data["_services_setup"]
             ):
                 del hass.data["_services_setup"][DOMAIN]
-        else:
-            _LOGGER.debug(
-                "Keeping global coordinator active (other entries exist: %d)",
-                len(other_entries),
-            )
 
-        # Clear runtime data
-        entry.runtime_data = None
+        # Home Assistant clears this too, but only once every unload callback
+        # has run: until then the page would find a stopped coordinator.
+        if hasattr(entry, "runtime_data"):
+            del entry.runtime_data
 
     return unload_ok
 
@@ -520,7 +525,9 @@ def _configured_and_loaded_area_ids(
     return configured, loaded
 
 
-async def _async_entry_updated(hass: HomeAssistant, entry: ConfigEntry) -> None:
+async def _async_entry_updated(
+    hass: HomeAssistant, entry: AreaOccupancyConfigEntry
+) -> None:
     """Handle config entry update.
 
     Detects whether the area structure changed (add/remove) or just settings
@@ -528,7 +535,7 @@ async def _async_entry_updated(hass: HomeAssistant, entry: ConfigEntry) -> None:
     to create/destroy entity platform entries; setting changes are handled
     with a lightweight in-place update.
     """
-    coordinator = hass.data.get(DOMAIN) or entry.runtime_data
+    coordinator = getattr(entry, "runtime_data", None)
     if coordinator is None:
         _LOGGER.warning("Coordinator not found when updating entry %s", entry.entry_id)
         return

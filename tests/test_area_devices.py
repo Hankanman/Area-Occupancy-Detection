@@ -47,6 +47,8 @@ from homeassistant.helpers.target import (
     async_extract_referenced_entity_ids,
 )
 
+from .loaded import load
+
 
 @pytest.fixture
 def floor_id(hass: HomeAssistant, setup_area_registry: dict[str, str]) -> str:
@@ -123,7 +125,7 @@ async def _start(
     coordinator = AreaOccupancyCoordinator(hass, entry)
     await coordinator.setup()
     entry.runtime_data = coordinator
-    hass.data[DOMAIN] = coordinator
+    load(hass, coordinator)
     return coordinator
 
 

@@ -36,6 +36,7 @@ from ..integrations.bermuda.devices import (
 )
 from ..integrations.bermuda.setup_steps import bermuda_steps
 from ..radio.position import MIN_RECEIVERS
+from ..utils import loaded_coordinator
 from .devices import Registry, placements_view
 from .floor_plan import async_load_plans, receiver_problem
 from .house import carried_rows
@@ -301,7 +302,7 @@ async def ws_bermuda_setup(
     msg: dict[str, Any],
 ) -> None:
     """Send how far the Bermuda setup has got. Changes nothing."""
-    if (coordinator := hass.data.get(DOMAIN)) is None:
+    if (coordinator := loaded_coordinator(hass)) is None:
         connection.send_error(msg["id"], "not_loaded", "Area Occupancy is not loaded")
         return
     ticked = list(coordinator.config_entry.options.get(CONF_CARRIED_DEVICES, []))

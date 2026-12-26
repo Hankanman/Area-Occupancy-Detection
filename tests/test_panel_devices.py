@@ -38,6 +38,8 @@ from homeassistant.helpers import (
 )
 from homeassistant.setup import async_setup_component
 
+from .loaded import load
+
 MAC = "AA:BB:CC:11:22:33"
 
 
@@ -375,7 +377,7 @@ async def test_device_commands(
 ) -> None:
     hass.config.config_dir = str(tmp_path)
     assert await async_setup_component(hass, "websocket_api", {})
-    hass.data[DOMAIN] = coordinator
+    load(hass, coordinator)
     with (
         patch.object(hass.http, "register_view", Mock(), create=True),
         patch(
@@ -1040,7 +1042,7 @@ async def test_two_saves_at_once_keep_both(
 ) -> None:
     hass.config.config_dir = str(tmp_path)
     assert await async_setup_component(hass, "websocket_api", {})
-    hass.data[DOMAIN] = coordinator
+    load(hass, coordinator)
     with (
         patch.object(hass.http, "register_view", Mock(), create=True),
         patch(
@@ -1061,14 +1063,14 @@ async def test_two_saves_at_once_keep_both(
         }
     )
     assert (await client.receive_json())["success"]
-    load = panel_floor_plan._load_building  # noqa: SLF001
+    load_building = panel_floor_plan._load_building  # noqa: SLF001
 
     async def slow(hass: HomeAssistant) -> dict[str, Any]:
-        building = await load(hass)
+        building = await load_building(hass)
         await asyncio.sleep(0.05)
         return building
 
-    floor_id = (await load(hass))["floors"][0]["id"]
+    floor_id = (await load_building(hass))["floors"][0]["id"]
     with patch.object(panel_floor_plan, "_load_building", slow):
         for lamp in lamps:
             await client.send_json_auto_id(
@@ -1085,7 +1087,7 @@ async def test_two_saves_at_once_keep_both(
         for _ in lamps:
             assert (await client.receive_json())["success"]
 
-    placed = (await load(hass))["floors"][0]["placements"]
+    placed = (await load_building(hass))["floors"][0]["placements"]
     assert sorted(p["device_id"] for p in placed) == sorted(lamps)
 
 
@@ -1099,7 +1101,7 @@ async def test_placing_many_at_once_and_guessed_positions(
     """Auto-place's save, the guesses' mark and their removal (#936)."""
     hass.config.config_dir = str(tmp_path)
     assert await async_setup_component(hass, "websocket_api", {})
-    hass.data[DOMAIN] = coordinator
+    load(hass, coordinator)
     with (
         patch.object(hass.http, "register_view", Mock(), create=True),
         patch(
@@ -1180,7 +1182,7 @@ async def test_removing_guesses_keeps_what_anyone_has_touched(
     """Only a guess nobody has said anything about goes (#936)."""
     hass.config.config_dir = str(tmp_path)
     assert await async_setup_component(hass, "websocket_api", {})
-    hass.data[DOMAIN] = coordinator
+    load(hass, coordinator)
     with (
         patch.object(hass.http, "register_view", Mock(), create=True),
         patch(
@@ -1253,7 +1255,7 @@ async def test_bulk_commands_have_a_limit_a_lock_and_refuse_neonplan(
     """A thousand at most, one writer at a time, and only on AOD's own plan."""
     hass.config.config_dir = str(tmp_path)
     assert await async_setup_component(hass, "websocket_api", {})
-    hass.data[DOMAIN] = coordinator
+    load(hass, coordinator)
     with (
         patch.object(hass.http, "register_view", Mock(), create=True),
         patch(

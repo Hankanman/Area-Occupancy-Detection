@@ -60,6 +60,7 @@ from ..const import (
 from ..data.purpose import get_purpose_options
 from ..flow.base import async_write_area_rows
 from ..flow.choices import get_include_entities
+from ..utils import loaded_coordinator
 
 if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry
@@ -127,7 +128,7 @@ def _find_area(
 ) -> tuple[ConfigEntry, str, dict[str, Any]] | None:
     """The entry, subentry id and stored data of an area."""
     # The loaded coordinator's entry, as the page's other commands use.
-    if (coordinator := hass.data.get(DOMAIN)) is None:
+    if (coordinator := loaded_coordinator(hass)) is None:
         return None
     entry = coordinator.config_entry
     for subentry_id, data in iter_area_subentries(entry):
@@ -228,7 +229,7 @@ async def ws_area_setup(
     msg: dict[str, Any],
 ) -> None:
     """Send one area's sensors, purpose and neighbours."""
-    if hass.data.get(DOMAIN) is None:
+    if loaded_coordinator(hass) is None:
         connection.send_error(msg["id"], "not_loaded", "Area Occupancy is not loaded")
         return
     if (result := area_setup(hass, msg["area_id"])) is None:
@@ -257,7 +258,7 @@ async def ws_area_setup_save(
     msg: dict[str, Any],
 ) -> None:
     """Save the changed parts of one area."""
-    if hass.data.get(DOMAIN) is None:
+    if loaded_coordinator(hass) is None:
         connection.send_error(msg["id"], "not_loaded", "Area Occupancy is not loaded")
         return
     errors = save_area_setup(hass, msg["area_id"], msg)

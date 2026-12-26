@@ -17,6 +17,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.setup import async_setup_component
 
+from .loaded import load
 from .test_data_bermuda import add_device
 
 PERSON = {
@@ -29,7 +30,7 @@ PERSON = {
 
 
 def _save(hass: HomeAssistant, coordinator: AreaOccupancyCoordinator, options, changes):
-    hass.data[DOMAIN] = coordinator
+    load(hass, coordinator)
     coordinator.config_entry.options = options
     with (
         patch.object(hass.config_entries, "async_update_entry") as update,
@@ -100,7 +101,7 @@ def test_carried_devices_are_listed_saved_and_kept_while_missing(
     # Removed from Bermuda's list: kept in the registries, without a state.
     removed, sensor, _ = add_device(hass, "cc", "Old watch")
     hass.states.async_remove(sensor)
-    hass.data[DOMAIN] = coordinator
+    load(hass, coordinator)
     coordinator.config_entry.options = {"carried_devices": [spare.id, "gone"]}
     setup = house_setup(hass)
     assert setup is not None
@@ -155,7 +156,7 @@ async def test_carried_devices_command_is_strict_and_for_admins(
 ) -> None:
     assert await async_setup_component(hass, "websocket_api", {})
     websocket_api.async_register_command(hass, ws_house_save)
-    hass.data[DOMAIN] = coordinator
+    load(hass, coordinator)
     client = await hass_ws_client(hass)
     with patch.object(hass.config_entries, "async_update_entry") as update:
         refused = ("abc", [1], [""], ["a b"], [["a"]], ["a" * 65], ["a"] * 201)

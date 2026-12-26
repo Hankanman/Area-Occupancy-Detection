@@ -25,6 +25,7 @@ from homeassistant.helpers import (
 )
 from homeassistant.setup import async_setup_component
 
+from .loaded import load, unload
 from .test_data_bermuda import add_device
 from .test_panel_external_plan import _write, set_up, storage  # noqa: F401 (pytest fixtures)
 from .test_panel_receivers import _distance, _proxy
@@ -40,7 +41,7 @@ async def ask(
     storage: Path,  # noqa: F811
 ) -> Any:
     assert await async_setup_component(hass, "websocket_api", {})
-    hass.data[DOMAIN] = coordinator
+    load(hass, coordinator)
     coordinator.config_entry.options = {}
     with (
         patch.object(hass.http, "register_view", Mock(), create=True),
@@ -409,5 +410,5 @@ async def test_only_administrators_may_ask(ask: Any, hass_admin_user: Any) -> No
 
 
 async def test_not_while_unloaded(ask: Any, hass: HomeAssistant) -> None:
-    del hass.data[DOMAIN]
+    unload(hass)
     assert (await ask())["error"]["code"] == "not_loaded"

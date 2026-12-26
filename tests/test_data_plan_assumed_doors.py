@@ -32,6 +32,8 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import area_registry as ar
 from homeassistant.setup import async_setup_component
 
+from .loaded import load
+
 # Not anyone's home: a hall beside a lounge, a kitchen below the lounge, and
 # a bedroom upstairs.
 CONTEXT = PlanContext(
@@ -348,7 +350,7 @@ async def test_the_commands_carry_them_there_and_back(
 ) -> None:
     hass.config.config_dir = str(tmp_path)
     assert await async_setup_component(hass, "websocket_api", {})
-    hass.data[DOMAIN] = coordinator
+    load(hass, coordinator)
     with (
         patch.object(hass.http, "register_view", Mock(), create=True),
         patch(

@@ -11,7 +11,6 @@ from homeassistant.components.sensor import (
     SensorEntity,
     SensorStateClass,
 )
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import PERCENTAGE, EntityCategory
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.event import async_track_time_change
@@ -30,7 +29,7 @@ from .utils import format_float, format_percentage, generate_entity_unique_id
 
 if TYPE_CHECKING:
     from .area import Area
-    from .coordinator import AreaOccupancyCoordinator
+    from .coordinator import AreaOccupancyConfigEntry, AreaOccupancyCoordinator
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -796,7 +795,7 @@ class ForecastSensor(AreaOccupancySensorBase):
 
 
 async def async_setup_entry(
-    hass: HomeAssistant, entry: ConfigEntry, async_add_entities: Any
+    hass: HomeAssistant, entry: AreaOccupancyConfigEntry, async_add_entities: Any
 ) -> None:
     """Set up the Area Occupancy sensors based on a config entry."""
     coordinator: AreaOccupancyCoordinator = entry.runtime_data

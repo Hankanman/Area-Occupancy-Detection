@@ -3,11 +3,12 @@
 from unittest.mock import patch
 
 from custom_components.area_occupancy.config_helpers import iter_area_subentries
-from custom_components.area_occupancy.const import DOMAIN
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.panel.setup import area_setup, save_area_setup
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
+
+from .loaded import load
 
 
 def _stored(coordinator: AreaOccupancyCoordinator, area_id: str) -> dict:
@@ -18,7 +19,7 @@ def _stored(coordinator: AreaOccupancyCoordinator, area_id: str) -> dict:
 
 
 def _area_id(coordinator: AreaOccupancyCoordinator) -> str:
-    coordinator.hass.data[DOMAIN] = coordinator
+    load(coordinator.hass, coordinator)
     return coordinator.get_area(coordinator.get_area_names()[0]).config.area_id
 
 

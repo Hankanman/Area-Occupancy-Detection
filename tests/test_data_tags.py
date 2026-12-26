@@ -30,6 +30,8 @@ from homeassistant.exceptions import ServiceValidationError
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
+from .loaded import load
+
 AREA = "lounge"
 
 
@@ -610,7 +612,7 @@ async def _client(
     hass: HomeAssistant, coordinator: AreaOccupancyCoordinator, hass_ws_client: Any
 ) -> Any:
     assert await async_setup_component(hass, "websocket_api", {})
-    hass.data[DOMAIN] = coordinator
+    load(hass, coordinator)
     with (
         patch.object(hass.http, "register_view", Mock(), create=True),
         patch(
@@ -875,7 +877,7 @@ async def test_services_tag_and_end(
 ) -> None:
     from custom_components.area_occupancy.service import async_setup_services  # noqa: PLC0415
 
-    hass.data[DOMAIN] = coordinator
+    load(hass, coordinator)
     await async_setup_services(hass)
     area_id = coordinator.areas[coordinator.get_area_names()[0]].config.area_id
 
@@ -934,7 +936,7 @@ async def test_service_get_prompts_ranks_across_areas_with_a_message(
     """get_prompts (#788): the best few across areas, each with a line to send."""
     from custom_components.area_occupancy.service import async_setup_services  # noqa: PLC0415
 
-    hass.data[DOMAIN] = coordinator
+    load(hass, coordinator)
     await async_setup_services(hass)
     areas = [a for a in coordinator.areas.values() if a.config.area_id]
     first = areas[0]
