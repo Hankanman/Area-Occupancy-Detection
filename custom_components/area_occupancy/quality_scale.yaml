@@ -67,13 +67,9 @@ rules:
   discovery:
     status: exempt
     comment: Nothing on the network to discover.
-  docs-data-update:
-    status: todo
-    comment: Spread over the technical pages.
+  docs-data-update: done
   docs-examples: done
-  docs-known-limitations:
-    status: todo
-    comment: In the release notes, not the docs.
+  docs-known-limitations: done
   docs-supported-devices: done
   docs-supported-functions: done
   docs-troubleshooting: done
