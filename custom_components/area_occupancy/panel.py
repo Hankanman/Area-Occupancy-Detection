@@ -2,9 +2,10 @@
 
 Registers a custom panel ("Occupancy" in the sidebar) and the websocket
 commands the page reads. The page is plain ES modules in
-``frontend/panel/`` (no build step), reusing Home Assistant's own elements
-and theme variables. The page also reads AOD's entities live through ``hass``;
-the commands carry what entities don't.
+``frontend/panel/``, reusing Home Assistant's own elements and theme
+variables. A checkout serves them as they are; a release has them bundled into
+the entry module (``scripts/release-zip``, #947). The page also reads AOD's
+entities live through ``hass``; the commands carry what entities don't.
 
 The panel exists while at least one config entry is loaded: it is added
 with the first and removed with the last. The modules are served by a view,

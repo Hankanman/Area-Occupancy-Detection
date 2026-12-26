@@ -31,6 +31,24 @@ jobs:
       - name: Run frontend tests
         run: node --test tests/frontend/
 
+  # The zip as a release builds it, so a problem shows before the release.
+  release-zip:
+    name: "CI: Release zip"
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26"
+
+      - name: Build and check the release zip
+        run: scripts/release-zip area_occupancy.zip
+
   test:
     name: "CI: Test"
     runs-on: ubuntu-latest

@@ -202,10 +202,16 @@ Tests use `pytest-homeassistant`, Home Assistant's official test package (its ve
   `scripts/harness verify`, not pytest
 - The frontend has its own tests in `tests/frontend/`, run with
   `node --test tests/frontend/` (also in CI)
+- The panel's source runs in the browser as it is, so editing it needs no
+  build. Only the release zip carries it bundled: `scripts/release-zip` builds
+  and checks that zip, in CI for every PR and again for each release
 
 ## Dependency Rules
 
 - No runtime npm dependencies.
+- One npm dev dependency: esbuild, at an exact version, which bundles the
+  Occupancy page for a release. Install it with `npm ci --ignore-scripts`.
+  Don't add others: write our own minimal code instead.
 - Third-party code copied into the repo keeps its LICENSE, records the
   upstream commit SHA it came from and a short review note, and is updated only
   by a deliberate PR.

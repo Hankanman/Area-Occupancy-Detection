@@ -25,6 +25,16 @@ updates:
         patterns:
           - "*"
 
+  # esbuild, which bundles the page for a release. It runs in the release, so
+  # new versions wait longer than anything else.
+  - package-ecosystem: "npm"
+    directory: "/"
+    target-branch: "next"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 14
+
   - package-ecosystem: "pip"
     directory: "/"
     target-branch: "next"
