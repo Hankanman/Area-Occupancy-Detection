@@ -15,7 +15,7 @@ from custom_components.area_occupancy.integrations.external_plan import (
     NEXTFLOOR,
     parse_plan,
 )
-from custom_components.area_occupancy.panel_devices import placements_view
+from custom_components.area_occupancy.panel.devices import placements_view
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 

@@ -5,7 +5,7 @@ from unittest.mock import patch
 from custom_components.area_occupancy.config_helpers import iter_area_subentries
 from custom_components.area_occupancy.const import DOMAIN
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
-from custom_components.area_occupancy.panel_setup import area_setup, save_area_setup
+from custom_components.area_occupancy.panel.setup import area_setup, save_area_setup
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -56,7 +56,7 @@ def test_save_changes_sensors_and_drops_their_coverage(
     added = _motion(hass, "new_motion")
     old = _stored(coordinator, area_id)["motion_sensors"][0]
     with patch(
-        "custom_components.area_occupancy.panel_setup.async_write_area_rows"
+        "custom_components.area_occupancy.panel.setup.async_write_area_rows"
     ) as write:
         assert not save_area_setup(
             hass, area_id, {"sensors": {"motion_sensors": [old, added]}}

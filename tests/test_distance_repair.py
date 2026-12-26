@@ -19,7 +19,7 @@ from custom_components.area_occupancy.integrations.bermuda.distance_repair impor
     distance_problem,
 )
 from custom_components.area_occupancy.integrations.external_plan import NEXTFLOOR
-from custom_components.area_occupancy.panel import health
+from custom_components.area_occupancy.panel.page import health
 from custom_components.area_occupancy.repairs import (
     DistanceSensorsFlow,
     async_create_fix_flow,

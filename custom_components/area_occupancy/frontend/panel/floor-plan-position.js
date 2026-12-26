@@ -2,7 +2,7 @@
 // the uncertainty, clipped to the room. It surrounds the device's marker or is
 // joined to it by a dashed line. Where a room has two, each carries its name if
 // there is clear floor for it, else a line from its marker says whose it is.
-// Never a dot: the answer is often well out. The server works it out and pushes it (panel_position.py). It is drawn only for a marker that is
+// Never a dot: the answer is often well out. The server works it out and pushes it (panel/position.py). It is drawn only for a marker that is
 // on show, in the room that marker is in, and takes no taps.
 
 import { walled, within } from "./floor-plan-labels.js";

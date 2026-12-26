@@ -13,14 +13,13 @@ from unittest.mock import AsyncMock, Mock, patch
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
-from custom_components.area_occupancy import panel_floor_plan
 from custom_components.area_occupancy.const import DOMAIN
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.floor_plan.document import plan_document
 from custom_components.area_occupancy.floor_plan.placements import set_placement
 from custom_components.area_occupancy.integrations.external_plan import NEONPLAN
-from custom_components.area_occupancy.panel import async_register_panel
-from custom_components.area_occupancy.panel_devices import (
+from custom_components.area_occupancy.panel import floor_plan as panel_floor_plan
+from custom_components.area_occupancy.panel.devices import (
     TAP_DOMAINS,
     placements_view,
     public_name,
@@ -29,6 +28,7 @@ from custom_components.area_occupancy.panel_devices import (
     resolve_target,
     unplaced_devices,
 )
+from custom_components.area_occupancy.panel.page import async_register_panel
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import (
@@ -379,7 +379,7 @@ async def test_device_commands(
     with (
         patch.object(hass.http, "register_view", Mock(), create=True),
         patch(
-            "custom_components.area_occupancy.panel.panel_custom.async_register_panel",
+            "custom_components.area_occupancy.panel.page.panel_custom.async_register_panel",
             AsyncMock(),
         ),
     ):
@@ -1044,7 +1044,7 @@ async def test_two_saves_at_once_keep_both(
     with (
         patch.object(hass.http, "register_view", Mock(), create=True),
         patch(
-            "custom_components.area_occupancy.panel.panel_custom.async_register_panel",
+            "custom_components.area_occupancy.panel.page.panel_custom.async_register_panel",
             AsyncMock(),
         ),
     ):
@@ -1103,7 +1103,7 @@ async def test_placing_many_at_once_and_guessed_positions(
     with (
         patch.object(hass.http, "register_view", Mock(), create=True),
         patch(
-            "custom_components.area_occupancy.panel.panel_custom.async_register_panel",
+            "custom_components.area_occupancy.panel.page.panel_custom.async_register_panel",
             AsyncMock(),
         ),
     ):
@@ -1184,7 +1184,7 @@ async def test_removing_guesses_keeps_what_anyone_has_touched(
     with (
         patch.object(hass.http, "register_view", Mock(), create=True),
         patch(
-            "custom_components.area_occupancy.panel.panel_custom.async_register_panel",
+            "custom_components.area_occupancy.panel.page.panel_custom.async_register_panel",
             AsyncMock(),
         ),
     ):
@@ -1257,7 +1257,7 @@ async def test_bulk_commands_have_a_limit_a_lock_and_refuse_neonplan(
     with (
         patch.object(hass.http, "register_view", Mock(), create=True),
         patch(
-            "custom_components.area_occupancy.panel.panel_custom.async_register_panel",
+            "custom_components.area_occupancy.panel.page.panel_custom.async_register_panel",
             AsyncMock(),
         ),
     ):

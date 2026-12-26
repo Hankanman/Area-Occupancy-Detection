@@ -1,7 +1,7 @@
 /*!
  * Area Occupancy — the Occupancy page (#712)
  * ------------------------------------------
- * A sidebar panel registered by the integration (panel.py). Plain ES
+ * A sidebar panel registered by the integration (panel/page.py). Plain ES
  * modules: no build step, no dependencies. It reuses Home Assistant's own
  * elements (app bar, tabs, cards, labels, icons) and theme variables, and
  * styles only what HA has no element for (see STYLE_GUIDE.md).

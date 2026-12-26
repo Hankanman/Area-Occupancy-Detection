@@ -8,11 +8,11 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 
-from custom_components.area_occupancy import panel_floor_plan
 from custom_components.area_occupancy.const import DOMAIN
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.integrations.external_plan import NEONPLAN
-from custom_components.area_occupancy.panel import async_register_panel, overview
+from custom_components.area_occupancy.panel import floor_plan as panel_floor_plan
+from custom_components.area_occupancy.panel.page import async_register_panel, overview
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import area_registry as ar, floor_registry as fr
 from homeassistant.setup import async_setup_component
@@ -36,7 +36,7 @@ async def test_any_area_can_be_put_on_the_plan_and_taken_off(
     with (
         patch.object(hass.http, "register_view", Mock(), create=True),
         patch(
-            "custom_components.area_occupancy.panel.panel_custom.async_register_panel",
+            "custom_components.area_occupancy.panel.page.panel_custom.async_register_panel",
             AsyncMock(),
         ),
     ):
@@ -212,7 +212,7 @@ async def test_saving_an_areas_room_by_area_gives_its_room_id(
     with (
         patch.object(hass.http, "register_view", Mock(), create=True),
         patch(
-            "custom_components.area_occupancy.panel.panel_custom.async_register_panel",
+            "custom_components.area_occupancy.panel.page.panel_custom.async_register_panel",
             AsyncMock(),
         ),
     ):
@@ -247,7 +247,7 @@ async def test_the_reply_says_what_the_page_needs_and_names_rooms_as_ha_does(
     with (
         patch.object(hass.http, "register_view", Mock(), create=True),
         patch(
-            "custom_components.area_occupancy.panel.panel_custom.async_register_panel",
+            "custom_components.area_occupancy.panel.page.panel_custom.async_register_panel",
             AsyncMock(),
         ),
     ):

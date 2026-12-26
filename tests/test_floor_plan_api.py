@@ -23,7 +23,7 @@ from custom_components.area_occupancy.const import DOMAIN, FLOOR_PLAN_STORE_KEY
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.floor_plan.document import DOCUMENT_VERSION
 from custom_components.area_occupancy.integrations.external_plan import NEONPLAN
-from custom_components.area_occupancy.panel import async_register_panel
+from custom_components.area_occupancy.panel.page import async_register_panel
 from custom_components.area_occupancy.service import (
     async_setup_services,
     async_unload_services,
@@ -622,7 +622,7 @@ async def _client(
     with (
         patch.object(hass.http, "register_view", Mock(), create=True),
         patch(
-            "custom_components.area_occupancy.panel.panel_custom.async_register_panel",
+            "custom_components.area_occupancy.panel.page.panel_custom.async_register_panel",
             AsyncMock(),
         ),
     ):

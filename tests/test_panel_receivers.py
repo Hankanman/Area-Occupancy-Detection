@@ -14,8 +14,8 @@ from custom_components.area_occupancy.integrations.bermuda.devices import (
     bermuda_receivers,
 )
 from custom_components.area_occupancy.integrations.external_plan import NEXTFLOOR
-from custom_components.area_occupancy.panel_devices import Registry
-from custom_components.area_occupancy.panel_floor_plan import (
+from custom_components.area_occupancy.panel.devices import Registry
+from custom_components.area_occupancy.panel.floor_plan import (
     _add_receivers,
     ws_floor_plan,
 )

@@ -20,7 +20,7 @@ import probatio as vol
 
 from homeassistant.components import websocket_api
 
-# Typed upstream with probatio's ``All`` left generic (see panel.py).
+# Typed upstream with probatio's ``All`` left generic (see panel/page.py).
 from homeassistant.components.websocket_api import websocket_command  # pyright: ignore[reportUnknownVariableType]
 from homeassistant.core import CoreState, HomeAssistant
 from homeassistant.helpers import (
@@ -33,7 +33,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.storage import STORAGE_DIR, Store
 from homeassistant.helpers.typing import VolDictType
 
-from .const import (
+from ..const import (
     ALL_AREAS_IDENTIFIER,
     CONF_CARRIED_DEVICES,
     DOMAIN,
@@ -41,7 +41,7 @@ from .const import (
     FLOOR_PLAN_STORE_VERSION,
     SIGNAL_PLAN_SAVED,
 )
-from .floor_plan.building import (
+from ..floor_plan.building import (
     MAX_ROOM_POINTS,
     OSM_OUTLINE_KEY,
     PlanContext,
@@ -59,8 +59,8 @@ from .floor_plan.building import (
     resketch_floor,
     set_outline,
 )
-from .floor_plan.image import pictures_by_floor, with_pictures
-from .floor_plan.links import (
+from ..floor_plan.image import pictures_by_floor, with_pictures
+from ..floor_plan.links import (
     DISMISSED_KEY,
     SUGGESTION_KEY,
     DismissedFull,
@@ -68,7 +68,7 @@ from .floor_plan.links import (
     neighbour_suggestions,
     with_dismissed,
 )
-from .floor_plan.openings import (
+from ..floor_plan.openings import (
     MAX_OPENING,
     OPENING_STYLES,
     OPENING_TYPES,
@@ -77,20 +77,20 @@ from .floor_plan.openings import (
     remove_opening,
     set_opening,
 )
-from .floor_plan.placements import (
+from ..floor_plan.placements import (
     find_placement,
     remove_guesses,
     remove_placement,
     set_placement,
 )
-from .integrations.bermuda.devices import (
+from ..integrations.bermuda.devices import (
     bermuda_receivers,
     carried_device_candidates,
     distance_sensors,
     placed_receivers,
     wanted_receivers,
 )
-from .integrations.external_plan import (
+from ..integrations.external_plan import (
     TOOLS,
     ExternalPlan,
     PlanRead,
@@ -99,7 +99,7 @@ from .integrations.external_plan import (
     has_own_name,
     parse_plan,
 )
-from .panel_devices import (
+from .devices import (
     Registry,
     placements_view,
     refreshed,
@@ -111,7 +111,7 @@ from .panel_devices import (
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
 
-    from .coordinator import AreaOccupancyCoordinator
+    from ..coordinator import AreaOccupancyCoordinator
 
 _FLOOR_PLAN_DATA: Final = f"{DOMAIN}_floor_plan_store"
 _FLOOR_PLAN_REVISION: Final = f"{DOMAIN}_floor_plan_revision"
@@ -1305,7 +1305,7 @@ async def ws_floor_plan_dismiss(
     connection.send_result(msg["id"], {"dismissed": building[DISMISSED_KEY]})
 
 
-# Registered by panel.py with the rest of the page's commands.
+# Registered by panel/page.py with the rest of the page's commands.
 FLOOR_PLAN_COMMANDS: Final = (
     ws_floor_plan,
     ws_floor_plan_save,

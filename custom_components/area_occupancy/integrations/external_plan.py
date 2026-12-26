@@ -23,7 +23,7 @@ kept in a floor's ``furniture``, to entities (#1110): ``entity``,
 ``state_entity`` and ``state_entity2`` ("State from") and ``temp_entity``
 (its thermometer). Each link set by hand is read as a placement of that
 entity, with ``from_model`` numbering its model; which of them the page shows
-is for the registries to say (panel_devices).
+is for the registries to say (``panel/devices.py``).
 
 Both tools keep outdoor surfaces (lawns, terraces, drives) apart from
 rooms, in a floor's ``outdoor``. As they do themselves, those with a Home

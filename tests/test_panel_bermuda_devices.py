@@ -8,8 +8,8 @@ from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.area_occupancy.const import DOMAIN
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
-from custom_components.area_occupancy.panel import async_register_panel
-from custom_components.area_occupancy.panel_bermuda_devices import _vendors
+from custom_components.area_occupancy.panel.bermuda_devices import _vendors
+from custom_components.area_occupancy.panel.page import async_register_panel
 from homeassistant import components
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import (
@@ -71,7 +71,7 @@ async def ask(
     with (
         patch.object(hass.http, "register_view", Mock(), create=True),
         patch(
-            "custom_components.area_occupancy.panel.panel_custom.async_register_panel",
+            "custom_components.area_occupancy.panel.page.panel_custom.async_register_panel",
             AsyncMock(),
         ),
     ):

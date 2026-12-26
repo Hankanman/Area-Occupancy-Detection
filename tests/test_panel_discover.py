@@ -5,7 +5,7 @@ from unittest.mock import patch
 from custom_components.area_occupancy.config_helpers import iter_area_subentries
 from custom_components.area_occupancy.const import DOMAIN
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
-from custom_components.area_occupancy.panel_discover import (
+from custom_components.area_occupancy.panel.discover import (
     _slug,
     create_area,
     discover,
@@ -122,7 +122,7 @@ def test_a_name_two_rooms_share_matches_nothing(
     rows = iter_area_subentries(coordinator.config_entry)
     both = [*rows, ("twin", {**rows[0][1], "area_id": twin.id})]
     with patch(
-        "custom_components.area_occupancy.panel_discover.iter_area_subentries",
+        "custom_components.area_occupancy.panel.discover.iter_area_subentries",
         return_value=both,
     ):
         assert all(a["entity_id"] != sensor for a in discover(hass)["additions"])

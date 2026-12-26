@@ -84,7 +84,7 @@ from .data.sensor_statistics import (
 from .integrations.bermuda.distance_repair import DISTANCE_ISSUE, async_watch_distances
 from .migrations import async_migrate_entry, async_rescue_stranded_areas
 from .old_database import delete_files, old_database_files, seed_copy_files
-from .panel import async_register_panel, async_unregister_panel
+from .panel.page import async_register_panel, async_unregister_panel
 from .service import async_setup_services, async_unload_services
 
 _LOGGER = logging.getLogger(__name__)

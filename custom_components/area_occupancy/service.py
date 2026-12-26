@@ -53,7 +53,7 @@ from .data.purpose import get_default_decay_half_life
 from .data.tags import ACTIVITIES, MAX_ACTIVITIES, MAX_NOTE_LENGTH, TagError, tag_store
 from .data.training_export import Point, RawArea, RawSensor, build_export
 from .floor_plan.api import GET_FLOOR_PLAN_SCHEMA, UnknownFloor, async_floor_plan
-from .panel import async_area_prompts, tagged_areas
+from .panel.page import async_area_prompts, tagged_areas
 from .time_utils import to_local
 from .utils import get_coordinator
 

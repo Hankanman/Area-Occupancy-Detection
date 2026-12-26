@@ -32,8 +32,8 @@ from custom_components.area_occupancy.const import (
     SUBENTRY_TYPE_AREA,
 )
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
-from custom_components.area_occupancy.panel_discover import discover
-from custom_components.area_occupancy.panel_setup import field_candidates
+from custom_components.area_occupancy.panel.discover import discover
+from custom_components.area_occupancy.panel.setup import field_candidates
 from homeassistant.config_entries import ConfigSubentryData
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import (

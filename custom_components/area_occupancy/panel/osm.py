@@ -19,16 +19,16 @@ from homeassistant.components.websocket_api import websocket_command  # pyright:
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.typing import VolDictType
 
-from .const import DOMAIN
-from .floor_plan.building import OSM_OUTLINE_KEY, outline_for_page
-from .floor_plan.osm_outline import (
+from ..const import DOMAIN
+from ..floor_plan.building import OSM_OUTLINE_KEY, outline_for_page
+from ..floor_plan.osm_outline import (
     MoveError,
     move_outline_in,
     outline_from_corners,
     remove_outline_from,
     set_outline_from,
 )
-from .panel_floor_plan import external_refusal, plan_change, save_plan
+from .floor_plan import external_refusal, plan_change, save_plan
 
 
 def _known(
@@ -200,5 +200,5 @@ async def ws_osm_remove(
     connection.send_result(msg["id"], {})
 
 
-# Registered by panel.py with the rest of the page's commands.
+# Registered by panel/page.py with the rest of the page's commands.
 OSM_COMMANDS: Final = (ws_osm_save, ws_osm_move, ws_osm_remove)

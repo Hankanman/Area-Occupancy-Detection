@@ -7,7 +7,7 @@ from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.area_occupancy.const import DOMAIN
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
-from custom_components.area_occupancy.panel_house import (
+from custom_components.area_occupancy.panel.house import (
     house_setup,
     save_house_setup,
     ws_house_save,
