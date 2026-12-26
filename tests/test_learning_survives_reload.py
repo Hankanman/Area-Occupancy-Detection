@@ -148,7 +148,7 @@ async def _learn(entry: MockConfigEntry, ids: list[str]) -> None:
         c.ground_truth.labelers[name] = LiveLabeler(
             LabelerState(durations={"binary_sensor.a": [float(marker)]})
         )
-        c._door_holds[name] = DoorHold(
+        c.door_holds.holds[name] = DoorHold(
             DoorHoldState(held_from=held, held_since=held, doors_open=False)
         )
         c._room_trackers[name].state.stuck_days = marker
@@ -181,7 +181,7 @@ def _check(
         assert c.ground_truth.labelers[name].state.durations["binary_sensor.a"] == [
             marker
         ]
-        assert c.door_hold_for(name).state.held_since is not None
+        assert c.door_holds.hold_for(name).state.held_since is not None
         assert c.room_tracker_for(name).state.stuck_days == marker
         assert c.household.context._counts[name].cells[CELL] == pytest.approx(
             [1000.0 * marker, 5000.0 * marker], abs=60

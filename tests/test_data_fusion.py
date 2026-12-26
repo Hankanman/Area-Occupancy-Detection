@@ -433,7 +433,7 @@ class TestGateOnTheDecayTimer:
         assert entity.learned_fusion is not None
         for each in coordinator.areas.values():
             each.config.decay.enabled = False
-        coordinator._door_holds.clear()  # noqa: SLF001
+        coordinator.door_holds.holds.clear()
         later = dt_util.utcnow() + timedelta(days=15)
 
         with (

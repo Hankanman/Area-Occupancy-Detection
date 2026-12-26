@@ -288,7 +288,7 @@ def area_overview(hass: HomeAssistant, area: Area) -> dict[str, Any]:
             }
         )
     drivers.sort(key=lambda d: (-d["evidence"], -d["weight"]))
-    hold = area.coordinator.door_hold_for(area.area_name)
+    hold = area.coordinator.door_holds.hold_for(area.area_name)
     tracker = _tracker_status(area)
     detected = area.detected_activity()
     return {

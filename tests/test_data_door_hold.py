@@ -8,10 +8,7 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from sqlalchemy.exc import SQLAlchemyError
 
-from custom_components.area_occupancy.coordinator import (
-    AreaOccupancyCoordinator,
-    _doors_open,
-)
+from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.data.entity_type import EntityType, InputType
 from custom_components.area_occupancy.flow.schemas import closed_door_hold_default
 from custom_components.area_occupancy.tracker.door_hold import (
@@ -20,6 +17,7 @@ from custom_components.area_occupancy.tracker.door_hold import (
     clear_time,
     hold_logit,
 )
+from custom_components.area_occupancy.tracker.readings import read_doors
 from custom_components.area_occupancy.tracker.room_tracker import KIND_PRESENCE
 from custom_components.area_occupancy.utils import logit, sigmoid
 from homeassistant.const import STATE_OFF, STATE_ON, STATE_OPEN
@@ -814,7 +812,7 @@ class TestOutlastsClearTime:
 
 
 class TestDoorsOpen:
-    """How the coordinator reads door states (open wins, unreadable is None)."""
+    """How door states are read (open wins, unreadable is None)."""
 
     @pytest.mark.parametrize(
         ("states", "expected"),
@@ -831,7 +829,7 @@ class TestDoorsOpen:
         ],
     )
     def test_reading(self, states: list[str], expected: bool | None) -> None:
-        assert _doors_open(states) is expected
+        assert read_doors(states) is expected
 
 
 class TestAreaIntegration:
@@ -843,7 +841,7 @@ class TestAreaIntegration:
         area_name = coordinator.get_area_names()[0]
         area = coordinator.get_area(area_name)
         area.config.closed_door_hold = True
-        coordinator._door_holds[area_name] = DoorHold(  # noqa: SLF001
+        coordinator.door_holds.holds[area_name] = DoorHold(
             DoorHoldState(held_from=datetime.now(UTC), doors_open=False)
         )
         assert area.probability() >= 0.75
@@ -856,7 +854,7 @@ class TestAreaIntegration:
         area = coordinator.get_area(area_name)
         area.config.closed_door_hold = False
         before = area.probability()
-        coordinator._door_holds[area_name] = DoorHold(  # noqa: SLF001
+        coordinator.door_holds.holds[area_name] = DoorHold(
             DoorHoldState(held_from=datetime.now(UTC), doors_open=False)
         )
         assert area.probability() == before
@@ -870,8 +868,8 @@ class TestAreaIntegration:
         has_doors = any(
             e.type.input_type == InputType.DOOR for e in area.entities.entities.values()
         )
-        coordinator._observe_door_hold(area_name, area, datetime.now(UTC))  # noqa: SLF001
-        assert (coordinator.door_hold_for(area_name) is not None) == has_doors
+        coordinator.door_holds.observe(area_name, area, datetime.now(UTC))
+        assert (coordinator.door_holds.hold_for(area_name) is not None) == has_doors
 
     async def test_hold_is_not_ground_truth(
         self, coordinator: AreaOccupancyCoordinator
@@ -883,7 +881,7 @@ class TestAreaIntegration:
         area.config.closed_door_hold = False
         label_off = coordinator.ground_truth.label(area_name, area, now)
         area.config.closed_door_hold = True
-        coordinator._door_holds[area_name] = DoorHold(  # noqa: SLF001
+        coordinator.door_holds.holds[area_name] = DoorHold(
             DoorHoldState(held_from=now, doors_open=False)
         )
         label_on = coordinator.ground_truth.label(
@@ -978,14 +976,14 @@ class TestDoorDeviceMotion:
             self.DOOR_PRESENCE, presence, {"device_class": presence_class}
         )
         hass.states.async_set(self.ROOM_MOTION, motion)
-        coordinator._observe_door_hold(  # noqa: SLF001
+        coordinator.door_holds.observe(
             area_name,
             coordinator.get_area(area_name),
             T0 + timedelta(seconds=seconds),
         )
 
     def _held(self, coordinator: AreaOccupancyCoordinator, area_name: str) -> bool:
-        hold = coordinator.door_hold_for(area_name)
+        hold = coordinator.door_holds.hold_for(area_name)
         return hold is not None and hold.held
 
     async def test_leaving_and_shutting_the_door_does_not_hold(
@@ -1068,7 +1066,7 @@ class TestDoorDeviceMotion:
             self._tick(coordinator, area_name, 0, door=STATE_ON, motion=STATE_ON)
             self._tick(coordinator, area_name, 300, door=STATE_ON, motion=STATE_ON)
             self._tick(coordinator, area_name, 305, door=STATE_OFF, motion=STATE_ON)
-        hold = coordinator.door_hold_for(area_name)
+        hold = coordinator.door_holds.hold_for(area_name)
         assert hold is not None
         assert hold.held
         assert hold.state.confirmed
@@ -1086,7 +1084,7 @@ class TestDoorDeviceMotion:
 
 
 class TestClearTimeWiring:
-    """The coordinator learns clear times and times each PIR by ``last_changed``."""
+    """``DoorHolds`` learns clear times and times each PIR by ``last_changed``."""
 
     DOOR = "binary_sensor.wc_door"
     PIR = "binary_sensor.wc_motion"
@@ -1127,13 +1125,13 @@ class TestClearTimeWiring:
                 return_value=_rows([10.0] * 20),
             ),
         ):
-            await coordinator.async_learn_clear_times()
+            await coordinator.door_holds.async_learn_clear_times()
 
     async def test_learned_and_applied(
         self, coordinator: AreaOccupancyCoordinator, area_name: str
     ) -> None:
         await self._learn(coordinator)
-        assert coordinator.motion_clear_times == {self.PIR: 10.0}
+        assert coordinator.door_holds.clear_times == {self.PIR: 10.0}
         hass = coordinator.hass
         area = coordinator.get_area(area_name)
 
@@ -1141,8 +1139,8 @@ class TestClearTimeWiring:
             at = T0 + timedelta(seconds=seconds)
             hass.states.async_set(self.DOOR, door, timestamp=at.timestamp())
             hass.states.async_set(self.PIR, motion, timestamp=at.timestamp())
-            coordinator._observe_door_hold(area_name, area, at)  # noqa: SLF001
-            hold = coordinator.door_hold_for(area_name)
+            coordinator.door_holds.observe(area_name, area, at)
+            hold = coordinator.door_holds.hold_for(area_name)
             assert hold is not None
             return hold.held
 
@@ -1150,7 +1148,7 @@ class TestClearTimeWiring:
         tick(1, STATE_OFF, STATE_ON)
         tick(2, STATE_ON, STATE_ON)
         assert not tick(30, STATE_OFF, STATE_ON)
-        hold = coordinator.door_hold_for(area_name)
+        hold = coordinator.door_holds.hold_for(area_name)
         assert hold.waiting_on_trailing
         assert not tick(45, STATE_OFF, STATE_ON)
         assert tick(46, STATE_OFF, STATE_ON)
@@ -1160,10 +1158,10 @@ class TestClearTimeWiring:
         """The sensors whose history a learn would read."""
         coordinator.hass.config.components.add("recorder")
         with patch(
-            "custom_components.area_occupancy.coordinator.async_clear_times",
+            "custom_components.area_occupancy.tracker.door_holds.async_clear_times",
             return_value={},
         ) as read:
-            await coordinator.async_learn_clear_times()
+            await coordinator.door_holds.async_learn_clear_times()
         return sorted(read.call_args.args[1])
 
     async def test_only_areas_with_a_hold_and_a_door_are_read(
@@ -1247,7 +1245,7 @@ class TestClearTimeWiring:
             patch(
                 "custom_components.area_occupancy.coordinator.async_track_point_in_time"
             ),
-            patch.object(coordinator, "async_learn_clear_times") as learn,
+            patch.object(coordinator.door_holds, "async_learn_clear_times") as learn,
         ):
             await coordinator.run_analysis(T0)
         learn.assert_awaited_once()
@@ -1258,10 +1256,10 @@ class TestClearTimeWiring:
         """With no area decaying, only the timer would see the time pass."""
         for area in coordinator.areas.values():
             area.config.decay.enabled = False
-        coordinator._door_holds[area_name] = DoorHold(  # noqa: SLF001
+        coordinator.door_holds.holds[area_name] = DoorHold(
             DoorHoldState(awaiting="trailing", closed_at=T0, doors_open=False)
         )
-        coordinator.motion_clear_times = {self.PIR: 10.0}
+        coordinator.door_holds.clear_times = {self.PIR: 10.0}
         with (
             patch.object(coordinator, "async_refresh") as refresh,
             patch.object(coordinator, "_start_decay_timer"),
@@ -1274,11 +1272,11 @@ class TestClearTimeWiring:
     ) -> None:
         await self._learn(coordinator)
         with patch(
-            "custom_components.area_occupancy.coordinator.async_clear_times",
+            "custom_components.area_occupancy.tracker.door_holds.async_clear_times",
             side_effect=SQLAlchemyError,
         ):
-            await coordinator.async_learn_clear_times()
-        assert coordinator.motion_clear_times == {self.PIR: 10.0}
+            await coordinator.door_holds.async_learn_clear_times()
+        assert coordinator.door_holds.clear_times == {self.PIR: 10.0}
 
 
 class TestSettingDefaults:

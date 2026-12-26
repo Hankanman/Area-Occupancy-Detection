@@ -12,16 +12,14 @@ import pytest
 import voluptuous as vol
 
 from custom_components.area_occupancy.const import DOMAIN
-from custom_components.area_occupancy.coordinator import (
-    AreaOccupancyCoordinator,
-    _doors_open,
-)
+from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.service import (
     BACKFILL_ROOM_TRACKER_SCHEMA,
     _backfill_room_tracker,
 )
 from custom_components.area_occupancy.tracker import room_tracker as rt
 from custom_components.area_occupancy.tracker.backfill import RoomInputs, Series, replay
+from custom_components.area_occupancy.tracker.readings import read_doors
 from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant, ServiceCall, State
 from homeassistant.exceptions import ServiceValidationError
@@ -114,7 +112,7 @@ def _live(end: datetime) -> rt.RoomTracker:
         tracker.observe(
             now,
             channel_on={PIR: readable and PIR_ON(now), MEDIA: MEDIA_ON(now)},
-            doors_open=_doors_open(["on" if DOOR_OPEN(now) else "off"]),
+            doors_open=read_doors(["on" if DOOR_OPEN(now) else "off"]),
             neighbour_present={"Hall": HALL_ON(now)},
             night=False,
             observed=readable,
@@ -130,7 +128,7 @@ def test_replay_matches_live_ticks() -> None:
         _inputs(end),
         T0,
         end,
-        doors_open=_doors_open,
+        doors_open=read_doors,
         sleep_start=None,
         sleep_end=None,
     )
@@ -147,7 +145,7 @@ def test_replay_keeps_wall_clock_steps() -> None:
     """The history spans the window, one step per 10 s."""
     end = T0 + timedelta(hours=2)
     rebuilt = replay(
-        _inputs(end), T0, end, doors_open=_doors_open, sleep_start=None, sleep_end=None
+        _inputs(end), T0, end, doors_open=read_doors, sleep_start=None, sleep_end=None
     )
     # From the first clock point at or after T0 (#879) to the end, inclusive.
     first = rt.step_grid_from(T0)
@@ -166,7 +164,7 @@ def test_replay_with_no_recorded_motion_records_nothing() -> None:
         motion=[Series()],
     )
     rebuilt = replay(
-        inputs, T0, end, doors_open=_doors_open, sleep_start=None, sleep_end=None
+        inputs, T0, end, doors_open=read_doors, sleep_start=None, sleep_end=None
     )
     assert rebuilt.state.history.observed_steps == 0
 
@@ -189,7 +187,7 @@ def test_unreadable_zero_weight_motion_still_breaks_the_history() -> None:
         motion=[motion],
     )
     rebuilt = replay(
-        inputs, T0, end, doors_open=_doors_open, sleep_start=None, sleep_end=None
+        inputs, T0, end, doors_open=read_doors, sleep_start=None, sleep_end=None
     )
     history = rebuilt.state.history
     assert history.observed_steps == 20 * 6
@@ -222,7 +220,7 @@ def test_replayed_week_engages_on_fit() -> None:
         neighbours={"Hall": [Series.from_changes(hall, before=False)]},
     )
     tracker = replay(
-        inputs, T0, end, doors_open=_doors_open, sleep_start=None, sleep_end=None
+        inputs, T0, end, doors_open=read_doors, sleep_start=None, sleep_end=None
     )
     tracker.adapt(end, None, None)
 
@@ -626,7 +624,7 @@ def test_a_replayed_hallway_has_the_live_arrivals() -> None:
         ),
         T0,
         end,
-        doors_open=_doors_open,
+        doors_open=read_doors,
         sleep_start=None,
         sleep_end=None,
     )
