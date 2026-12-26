@@ -30,8 +30,8 @@ from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.event import async_track_state_change_event
 
-from .config_helpers import flatten_sectioned_input
-from .const import (
+from ..config_helpers import flatten_sectioned_input
+from ..const import (
     CONF_MOTION_PROB_GIVEN_FALSE,
     CONF_MOTION_PROB_GIVEN_TRUE,
     CONF_THRESHOLD,
@@ -49,16 +49,16 @@ from .const import (
     CONF_WEIGHT_WINDOW,
     DOMAIN,
 )
-from .data.entity_type import InputType
-from .learning.fusion import blend_weight
-from .utils import combined_probability, environmental_confidence, presence_probability
+from ..data.entity_type import InputType
+from ..learning.fusion import blend_weight
+from ..utils import combined_probability, environmental_confidence, presence_probability
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from .area.area import Area
-    from .coordinator import AreaOccupancyCoordinator
-    from .data.entity import Entity
+    from ..area.area import Area
+    from ..coordinator import AreaOccupancyCoordinator
+    from ..data.entity import Entity
 
 _LOGGER = logging.getLogger(__name__)
 

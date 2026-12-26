@@ -199,7 +199,7 @@ class FusionTick:
     timestamp: datetime
     fixed_logit: float
     features: dict[str, float]
-    # Live ground-truth label (data.ground_truth); None falls back to the
+    # Live ground-truth label (learning.ground_truth); None falls back to the
     # occupied intervals passed to ``update``.
     truth: bool | None = None
     # The area's live probability at this tick, for reference.

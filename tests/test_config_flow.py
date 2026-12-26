@@ -10,31 +10,7 @@ from unittest.mock import AsyncMock, Mock, patch
 import pytest
 import voluptuous as vol
 
-from custom_components.area_occupancy.config_flow import (
-    AREA_EDIT_SPOKES,
-    SENSOR_GROUPS,
-    AreaOccupancyConfigFlow,
-    AreaOccupancyOptionsFlow,
-    AreaSubentryFlowHandler,
-    BaseOccupancyFlow,
-    _build_area_description_placeholders,
-    _create_area_selector_schema,
-    _create_basics_step_schema,
-    _create_behavior_step_schema,
-    _create_motion_step_schema,
-    _create_sensors_step_schema,
-    _entity_contains_keyword,
-    _find_area_by_sanitized_id,
-    _format_seconds,
-    _get_area_summary_info,
-    _get_purpose_display_name,
-    _get_state_select_options,
-    _handle_step_error,
-    _is_weather_entity,
-    _nest_config_for_sections,
-    create_global_settings_schema,
-    get_include_entities,
-)
+from custom_components.area_occupancy.config_flow import AreaOccupancyConfigFlow
 from custom_components.area_occupancy.config_helpers import (
     apply_purpose_based_decay_default,
     apply_symmetric_adjacency,
@@ -90,7 +66,40 @@ from custom_components.area_occupancy.const import (
     DOMAIN,
     SUBENTRY_TYPE_AREA,
 )
-from custom_components.area_occupancy.preview import PREVIEW_COMPONENT, PREVIEW_DATA_KEY
+from custom_components.area_occupancy.flow.base import (
+    AREA_EDIT_SPOKES,
+    BaseOccupancyFlow,
+    handle_step_error,
+)
+from custom_components.area_occupancy.flow.choices import (
+    _entity_contains_keyword,
+    _is_weather_entity,
+    format_seconds,
+    get_include_entities,
+    get_state_select_options,
+)
+from custom_components.area_occupancy.flow.descriptions import (
+    _get_area_summary_info,
+    _get_purpose_display_name,
+    build_area_description_placeholders,
+    create_area_selector_schema,
+    find_area_by_sanitized_id,
+)
+from custom_components.area_occupancy.flow.options import AreaOccupancyOptionsFlow
+from custom_components.area_occupancy.flow.preview import (
+    PREVIEW_COMPONENT,
+    PREVIEW_DATA_KEY,
+)
+from custom_components.area_occupancy.flow.schemas import (
+    SENSOR_GROUPS,
+    create_basics_step_schema,
+    create_behavior_step_schema,
+    create_global_settings_schema,
+    create_motion_step_schema,
+    create_sensors_step_schema,
+    nest_config_for_sections,
+)
+from custom_components.area_occupancy.flow.subentry import AreaSubentryFlowHandler
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import AbortFlow, FlowResultType
@@ -256,8 +265,8 @@ class TestHelperFunctions:
         ["door", "lock", "window", "media", "appliance", "unknown"],
     )
     def test_get_state_select_options(self, platform):
-        """Test _get_state_select_options function for all platforms."""
-        options = _get_state_select_options(platform)
+        """Test get_state_select_options function for all platforms."""
+        options = get_state_select_options(platform)
         assert isinstance(options, list)
         assert len(options) > 0
         # Validate structure and content
@@ -307,8 +316,8 @@ class TestHelperFunctions:
         ],
     )
     def test_find_area_by_sanitized_id(self, areas, sanitized_id, expected_id):
-        """Test _find_area_by_sanitized_id function."""
-        result = _find_area_by_sanitized_id(areas, sanitized_id)
+        """Test find_area_by_sanitized_id function."""
+        result = find_area_by_sanitized_id(areas, sanitized_id)
         if expected_id is None:
             assert result is None
         else:
@@ -316,7 +325,7 @@ class TestHelperFunctions:
             assert result[CONF_AREA_ID] == expected_id
 
     def test_build_area_description_placeholders(self):
-        """Test _build_area_description_placeholders function."""
+        """Test build_area_description_placeholders function."""
         area_config = {
             CONF_AREA_ID: "living_room",
             CONF_PURPOSE: "social",
@@ -328,7 +337,7 @@ class TestHelperFunctions:
             CONF_THRESHOLD: 60.0,
         }
 
-        placeholders = _build_area_description_placeholders(
+        placeholders = build_area_description_placeholders(
             area_config, "living_room", hass=None
         )
 
@@ -378,8 +387,8 @@ class TestHelperFunctions:
         ],
     )
     def test_create_area_selector_schema(self, areas):
-        """Test _create_area_selector_schema function."""
-        schema = _create_area_selector_schema(areas)
+        """Test create_area_selector_schema function."""
+        schema = create_area_selector_schema(areas)
         assert isinstance(schema, vol.Schema)
 
         # Validate schema structure
@@ -997,11 +1006,11 @@ class TestHelperFunctions:
         def field_names(schema_dict):
             return {getattr(key, "schema", None) for key in schema_dict}
 
-        motion_fields = field_names(_create_motion_step_schema(hass))
+        motion_fields = field_names(create_motion_step_schema(hass))
         assert CONF_MOTION_PROB_GIVEN_TRUE in motion_fields
         assert CONF_MOTION_PROB_GIVEN_FALSE in motion_fields
 
-        behavior_fields = field_names(_create_behavior_step_schema())
+        behavior_fields = field_names(create_behavior_step_schema())
         assert CONF_DECAY_HALF_LIFE in behavior_fields
         assert CONF_MIN_PRIOR_OVERRIDE in behavior_fields
 
@@ -1536,7 +1545,7 @@ class TestConfigFlowIntegration:
     async def test_schema_generation_with_entities(self, hass):
         """Test schema generation with available entities."""
         with patch(
-            "custom_components.area_occupancy.config_flow.get_include_entities"
+            "custom_components.area_occupancy.flow.choices.get_include_entities"
         ) as mock_get_entities:
             mock_get_entities.return_value = {
                 "appliance": ["binary_sensor.motion1", "binary_sensor.door1"],
@@ -1551,7 +1560,7 @@ class TestConfigFlowIntegration:
                 "pm10": ["sensor.pm10_1"],
                 "motion": ["binary_sensor.motion1"],
             }
-            schema_dict = _create_motion_step_schema(hass)
+            schema_dict = create_motion_step_schema(hass)
             assert isinstance(schema_dict, dict)
             assert len(schema_dict) > 0
 
@@ -1927,8 +1936,8 @@ class TestHelperFunctionEdgeCases:
         ],
     )
     def test_create_area_selector_schema_edge_cases(self, areas):
-        """Test _create_area_selector_schema with various edge cases."""
-        schema = _create_area_selector_schema(areas)
+        """Test create_area_selector_schema with various edge cases."""
+        schema = create_area_selector_schema(areas)
         assert isinstance(schema, vol.Schema)
 
         # Schema should handle edge cases gracefully
@@ -1940,9 +1949,9 @@ class TestHelperFunctionEdgeCases:
         # (This is tested by the fact that schema creation doesn't raise)
 
     def test_find_area_by_sanitized_id_unknown_area(self):
-        """Test _find_area_by_sanitized_id when area ID is 'unknown'."""
+        """Test find_area_by_sanitized_id when area ID is 'unknown'."""
         areas = [{CONF_AREA_ID: "unknown", CONF_PURPOSE: "social"}]
-        result = _find_area_by_sanitized_id(areas, "unknown")
+        result = find_area_by_sanitized_id(areas, "unknown")
         assert result is not None  # Should find it
         assert result[CONF_AREA_ID] == "unknown"
 
@@ -2061,7 +2070,7 @@ class TestNewHelperFunctions:
             CONF_WIFI_CLIENTS_SENSORS: ["sensor.wifi_clients_guest"],
             CONF_WEIGHT_WIFI_CLIENTS: 0.42,
         }
-        nested = _nest_config_for_sections(flat_config)
+        nested = nest_config_for_sections(flat_config)
         assert nested["wifi_clients"] == {
             CONF_WIFI_CLIENTS_SENSORS: ["sensor.wifi_clients_guest"],
             CONF_WEIGHT_WIFI_CLIENTS: 0.42,
@@ -2069,7 +2078,7 @@ class TestNewHelperFunctions:
 
     def test_sensors_step_schema_includes_wifi_clients_section(self, hass):
         """Test that the sensors step schema exposes a wifi_clients section."""
-        schema_dict = _create_sensors_step_schema(hass)
+        schema_dict = create_sensors_step_schema(hass)
         section_names = {
             key.schema if hasattr(key, "schema") else key for key in schema_dict
         }
@@ -2096,7 +2105,7 @@ class TestNewHelperFunctions:
             CONF_CUSTOM_NUMERIC_SENSORS: ["sensor.custom_metric"],
             CONF_WEIGHT_CUSTOM_NUMERIC: 0.25,
         }
-        nested = _nest_config_for_sections(flat_config)
+        nested = nest_config_for_sections(flat_config)
         assert nested["custom"] == {
             CONF_CUSTOM_BINARY_SENSORS: ["binary_sensor.custom_flag"],
             CONF_CUSTOM_NUMERIC_SENSORS: ["sensor.custom_metric"],
@@ -2105,7 +2114,7 @@ class TestNewHelperFunctions:
 
     def test_sensors_step_schema_includes_custom_section(self, hass):
         """Test that the sensors step schema exposes a custom section."""
-        schema_dict = _create_sensors_step_schema(hass)
+        schema_dict = create_sensors_step_schema(hass)
         section_names = {
             key.schema if hasattr(key, "schema") else key for key in schema_dict
         }
@@ -2431,7 +2440,7 @@ class TestNewHelperFunctions:
     def test_handle_step_error(self, error_type, error_message, expected_result):
         """Test error handling for different exception types."""
         err = error_type(error_message)
-        result = _handle_step_error(err)
+        result = handle_step_error(err)
         assert result == expected_result
 
         # Validate error messages are user-friendly (not empty, not technical jargon)
@@ -2536,7 +2545,7 @@ class TestSectionEditing:
         silently reset an area's purpose and cleared its adjacency.
         """
         schema = vol.Schema(
-            _create_basics_step_schema(
+            create_basics_step_schema(
                 is_editing=True,
                 adjacent_options=[{"value": "kitchen", "label": "Kitchen"}],
                 current={CONF_PURPOSE: "sleeping", CONF_ADJACENT_AREAS: ["kitchen"]},
@@ -2549,7 +2558,7 @@ class TestSectionEditing:
         }
 
     def test_basics_defaults_stay_generic_when_adding(self) -> None:
-        schema = vol.Schema(_create_basics_step_schema(is_editing=True))
+        schema = vol.Schema(create_basics_step_schema(is_editing=True))
 
         assert schema({}) == {CONF_PURPOSE: DEFAULT_PURPOSE}
 
@@ -2719,9 +2728,9 @@ class TestSectionEditing:
         assert flow._area_edit_section is None
 
     def test_sensors_schema_group_filter(self, hass: HomeAssistant) -> None:
-        full = _create_sensors_step_schema(hass, include_entities=_empty_entities(hass))
+        full = create_sensors_step_schema(hass, include_entities=_empty_entities(hass))
         assert [m.schema for m in full] == list(SENSOR_GROUPS)
-        only_power = _create_sensors_step_schema(
+        only_power = create_sensors_step_schema(
             hass, include_entities=_empty_entities(hass), groups=("power",)
         )
         assert [m.schema for m in only_power] == ["power"]
@@ -2751,7 +2760,7 @@ class TestAreaDescriptionPlaceholders:
         ],
     )
     def test_format_seconds(self, seconds: int, expected: str) -> None:
-        assert _format_seconds(seconds) == expected
+        assert format_seconds(seconds) == expected
 
     def test_placeholders_summarise_every_page(
         self, hass: HomeAssistant, setup_area_registry: dict[str, str]
@@ -2771,7 +2780,7 @@ class TestAreaDescriptionPlaceholders:
             CONF_WASP_ENABLED: True,
         }
 
-        placeholders = _build_area_description_placeholders(config, living_room, hass)
+        placeholders = build_area_description_placeholders(config, living_room, hass)
 
         assert placeholders["area_name"] == "Living Room"
         assert placeholders["adjacent"] == "Kitchen"
@@ -2784,7 +2793,7 @@ class TestAreaDescriptionPlaceholders:
 
     def test_placeholders_decay_off(self) -> None:
         config = {CONF_AREA_ID: "x", CONF_DECAY_ENABLED: False}
-        assert _build_area_description_placeholders(config, "x")["decay"] == "off"
+        assert build_area_description_placeholders(config, "x")["decay"] == "off"
 
 
 class TestFlowPreview:
@@ -2932,7 +2941,7 @@ class TestCustomSensorsSpoke:
         }
 
     async def test_saved_entities_repopulate_the_form(self) -> None:
-        nested = _nest_config_for_sections(
+        nested = nest_config_for_sections(
             {
                 CONF_CUSTOM_BINARY_SENSORS: ["sensor.pc"],
                 CONF_CUSTOM_NUMERIC_SENSORS: ["sensor.counter"],

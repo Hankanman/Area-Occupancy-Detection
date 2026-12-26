@@ -1,4 +1,4 @@
-"""Tests for the interval and active-state helpers in data/intervals."""
+"""Tests for the interval and active-state helpers in learning/intervals."""
 
 from datetime import UTC, datetime, timedelta, timezone
 import itertools

@@ -88,7 +88,7 @@ def _zone_prior(areas: list[Area], empirical: ZonePriors | None) -> float:
     Returns:
         The zone prior.
     """
-    # Imported here: data.forecast and data.prior reach back into the area
+    # Imported here: learning.forecast and learning.prior reach back into the area
     # package at import time.
     from ..learning.forecast import forecast_prior  # noqa: PLC0415
     from ..learning.prior import PRIOR_FACTOR  # noqa: PLC0415

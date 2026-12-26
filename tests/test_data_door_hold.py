@@ -8,12 +8,12 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from sqlalchemy.exc import SQLAlchemyError
 
-from custom_components.area_occupancy.config_flow import _closed_door_hold_default
 from custom_components.area_occupancy.coordinator import (
     AreaOccupancyCoordinator,
     _doors_open,
 )
 from custom_components.area_occupancy.data.entity_type import EntityType, InputType
+from custom_components.area_occupancy.flow.schemas import closed_door_hold_default
 from custom_components.area_occupancy.tracker.door_hold import (
     DoorHold,
     DoorHoldState,
@@ -1296,7 +1296,7 @@ class TestSettingDefaults:
         ],
     )
     def test_form_default(self, area: dict, expected: bool) -> None:
-        assert _closed_door_hold_default(area) is expected
+        assert closed_door_hold_default(area) is expected
 
     async def test_loader_follows_wasp_when_unset(
         self, coordinator: AreaOccupancyCoordinator

@@ -302,7 +302,7 @@ def truth_intervals(
 
     Each tick's label holds until the next tick (the last one until
     ``end``). The live label follows the ground-truth rule
-    (``data.ground_truth``), so this is the occupied time the prior counts.
+    (``learning.ground_truth``), so this is the occupied time the prior counts.
     """
     spans: list[tuple[datetime, datetime]] = []
     if not samples:

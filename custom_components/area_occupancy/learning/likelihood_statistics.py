@@ -44,7 +44,7 @@ LIKELIHOOD_WINDOW_DAYS = 30
 
 # ``analysis_error`` strings that mark a failed analysis (as opposed to
 # designed exclusions like ``not_analyzed`` or ``motion_sensor_excluded``).
-# Single source of truth: the pipeline health check in ``data.analysis``
+# Single source of truth: the pipeline health check in ``learning.analysis``
 # counts them for the correlation_failures ratio. ``no_correlation`` is left out:
 # the analysis ran and found that the sensor doesn't follow occupancy, which
 # is a result, not a failure (#843).

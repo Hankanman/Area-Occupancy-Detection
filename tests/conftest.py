@@ -18,10 +18,7 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.area_occupancy.area.area import Area
-from custom_components.area_occupancy.config_flow import (
-    AreaOccupancyConfigFlow,
-    AreaOccupancyOptionsFlow,
-)
+from custom_components.area_occupancy.config_flow import AreaOccupancyConfigFlow
 from custom_components.area_occupancy.const import (
     CONF_APPLIANCE_ACTIVE_STATES,
     # Import all config constants for comprehensive config entry,
@@ -83,6 +80,7 @@ from custom_components.area_occupancy.data.decay import Decay as DecayClass
 from custom_components.area_occupancy.data.entity import Entity, EntityManager
 from custom_components.area_occupancy.data.entity_type import EntityType, InputType
 from custom_components.area_occupancy.data.purpose import AreaPurpose, Purpose
+from custom_components.area_occupancy.flow.options import AreaOccupancyOptionsFlow
 from custom_components.area_occupancy.learning.prior import Prior as PriorClass
 from homeassistant.config_entries import (
     ConfigEntry,
@@ -417,27 +415,6 @@ def mock_entity_type() -> EntityType:
 def mock_purpose_manager() -> Purpose:
     """Create a real Purpose for testing."""
     return Purpose(AreaPurpose.SOCIAL)
-
-
-@pytest.fixture
-def mock_significant_states() -> Generator[Mock]:
-    """Mock significant states from recorder."""
-    with patch(
-        "custom_components.area_occupancy.learning.prior.get_significant_states"
-    ) as mock_states:
-        # Create mock states for testing
-        mock_state_on = Mock()
-        mock_state_on.state = STATE_ON
-        mock_state_on.last_changed = dt_util.utcnow() - timedelta(hours=2)
-
-        mock_state_off = Mock()
-        mock_state_off.state = STATE_OFF
-        mock_state_off.last_changed = dt_util.utcnow() - timedelta(hours=1)
-
-        mock_states.return_value = {
-            "binary_sensor.test_motion": [mock_state_on, mock_state_off]
-        }
-        yield mock_states
 
 
 class MockAsyncContextManager:

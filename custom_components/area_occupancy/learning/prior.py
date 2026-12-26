@@ -94,7 +94,7 @@ class Prior:
         # skipped the update entirely because no ground-truth data exists
         # yet (#520 Bug A). Restored from the learned-state Store on
         # startup so staleness detection survives a restart; see
-        # ``data.health.HealthMonitor._check_insufficient_priors``.
+        # ``health.monitor.HealthMonitor._check_insufficient_priors``.
         self.last_calculation_at: datetime | None = None
         # Cache for all 168 time priors: (day_of_week, time_slot) -> prior_value
         self._cached_time_priors: dict[tuple[int, int], float] | None = None

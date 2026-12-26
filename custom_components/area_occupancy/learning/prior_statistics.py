@@ -6,7 +6,7 @@ every tick. Completed hours go to Home Assistant's long-term statistics
 window back to compute the prior (:func:`priors_from_hours`).
 
 Statistics start from a seed: the first analysis asks the caller's seed for
-the history so far (from the recorder, :mod:`..recorder_seed`), and live
+the history so far (from the recorder, :mod:`.recorder_seed`), and live
 accumulation carries on from there.
 
 Until an area's statistics are ready (the running sums read back from the

@@ -10,10 +10,10 @@ detection and go quiet while someone sits still, so without it a person
 reading in a chair looks like a string of separate visits with empty gaps.
 mmWave and other presence sensors hold "on" while someone is there, so
 extending them would count time after the person left. Which kind a sensor
-is comes from what the device is (:mod:`.sensor_kind`). Only where nothing
+is comes from what the device is (:mod:`..data.sensor_kind`). Only where nothing
 says, its own history decides (:func:`holds_like_presence`).
 
-The rule is shared by the recorder seed (:mod:`..recorder_seed`, applied
+The rule is shared by the recorder seed (:mod:`.recorder_seed`, applied
 after the fact) and :class:`LiveLabeler` (applied as each moment happens), so
 both always give the same answer.
 """

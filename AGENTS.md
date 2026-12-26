@@ -121,6 +121,26 @@ AreaOccupancyCoordinator (global singleton)
         └── Purpose (room type and decay settings)
 ```
 
+### Where Code Lives
+
+Under `custom_components/area_occupancy/`, code is grouped by what it does:
+
+| Folder | What's in it |
+|---|---|
+| `area/` | An area, and the all-areas and floor aggregates |
+| `data/` | The core model: sensors as evidence, decay, purposes, configuration |
+| `learning/` | Priors, likelihoods, fusion, forecasts, house context, and where they're stored |
+| `tracker/` | The room tracker and the closed-door hold |
+| `activity/` | Detected activities, tags and suggestions |
+| `health/` | Sensor and pipeline health |
+| `floor_plan/` | The plan's format, rooms, doors, devices, pictures, public API |
+| `panel/` | The Occupancy page's websocket commands; the page itself is `frontend/panel/` |
+| `flow/` | The settings forms, which Home Assistant finds through `config_flow.py` |
+| `integrations/` | Code about one other integration, such as `bermuda/` |
+| `radio/` | What a radio tells AOD, whichever integration passes it on: `ble/`, and shared position maths |
+
+Home Assistant looks for some files by name (`config_flow.py`, `diagnostics.py`, `repairs.py`, the platforms), so they stay at the top. Keep a new folder's `__init__.py` to its docstring: importing a package from it makes import loops.
+
 ### Key Concepts
 
 **Multi-Area Management**: A single coordinator manages all configured areas. Each area has its own device in Home Assistant with associated entities (sensors, binary sensors, numbers).
@@ -317,7 +337,7 @@ Pre-commit runs ruff formatting and linting automatically. If it fails:
 2. Add default probabilities to `const.py`
 3. Update `EntityFactory` in `data/entity.py` to handle new type
 4. Add configuration keys to `const.py` (e.g., `CONF_NEW_TYPE_SENSORS`)
-5. Update config flow in `config_flow.py` to allow sensor selection
+5. Update the settings forms in `flow/schemas.py` to allow sensor selection
 6. Add weight configuration (e.g., `CONF_WEIGHT_NEW_TYPE`)
 7. Write tests
 

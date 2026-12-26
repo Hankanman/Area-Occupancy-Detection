@@ -18,6 +18,7 @@ from custom_components.area_occupancy.data.entity_type import (
     PRESENCE_INPUT_TYPES,
     InputType,
 )
+from custom_components.area_occupancy.flow.preview import PreviewEntity
 from custom_components.area_occupancy.learning.fusion import (
     CalibrationTally,
     FusionLearner,
@@ -26,7 +27,6 @@ from custom_components.area_occupancy.learning.fusion import (
     blend_weight,
 )
 from custom_components.area_occupancy.panel.page import area_detail
-from custom_components.area_occupancy.preview import PreviewEntity
 from custom_components.area_occupancy.utils import (
     clamp_probability,
     evidence_logit,

@@ -8,7 +8,7 @@ Pure math over two inputs the coordinator already produces:
   Every metric below is time-weighted (see ``_tick_weights``) so that
   irregular cadence doesn't bias the result.
 * **Occupied intervals** — the motion-confirmed ground truth the prior
-  learning already uses (``data.analysis.truth_intervals``).
+  learning already uses (``learning.analysis.truth_intervals``).
 
 Two questions get answered per area:
 
@@ -51,7 +51,7 @@ class TickSample:
     timestamp: datetime
     probability: float
     occupied: bool
-    # The live ground-truth label at this tick (data.ground_truth). When
+    # The live ground-truth label at this tick (learning.ground_truth). When
     # set it is the truth this sample is scored against; ``None`` falls
     # back to the occupied intervals passed in.
     truth: bool | None = None
