@@ -21,7 +21,6 @@ from homeassistant.helpers import (
     area_registry as ar,
     device_registry as dr,
     entity_registry as er,
-    floor_registry as fr,
 )
 from homeassistant.helpers.event import async_track_point_in_time
 from homeassistant.helpers.start import async_at_started
@@ -49,6 +48,7 @@ from .data.entity_type import (
     PRESENCE_INPUT_TYPES,
     InputType,
 )
+from .floor_devices import floors_of
 from .health.monitor import SensorHealthRepairs
 from .learning.analysis import run_full_analysis
 from .learning.area_accuracy import AreaAccuracy
@@ -485,26 +485,12 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     def _build_floor_aggregators(self) -> None:
         """Discover floors from configured areas and create FloorAreas aggregators."""
-        area_reg = ar.async_get(self.hass)
-        floor_reg = fr.async_get(self.hass)
-
-        seen_floors: dict[str, str] = {}  # floor_id -> floor_name
-        for area in self.areas.values():
-            if not area.config.area_id:
-                continue
-            area_entry = area_reg.async_get_area(area.config.area_id)
-            if (
-                area_entry
-                and area_entry.floor_id
-                and area_entry.floor_id not in seen_floors
-            ):
-                floor_entry = floor_reg.async_get_floor(area_entry.floor_id)
-                if floor_entry:
-                    seen_floors[area_entry.floor_id] = floor_entry.name
-
+        floors = floors_of(
+            self.hass, [area.config.area_id for area in self.areas.values()]
+        )
         self._floor_aggregators = {
             floor_id: FloorAreas(self, floor_id, floor_name)
-            for floor_id, floor_name in seen_floors.items()
+            for floor_id, floor_name in floors.items()
         }
 
         if self._floor_aggregators:

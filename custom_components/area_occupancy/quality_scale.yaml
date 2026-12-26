@@ -83,9 +83,7 @@ rules:
   docs-supported-functions: done
   docs-troubleshooting: done
   docs-use-cases: done
-  dynamic-devices:
-    status: todo
-    comment: A floor added while AOD runs gets its device at the next reload.
+  dynamic-devices: done
   entity-category: done
   entity-device-class: done
   entity-disabled-by-default: done
@@ -97,8 +95,10 @@ rules:
   reconfiguration-flow: done
   repair-issues: done
   stale-devices:
-    status: todo
-    comment: A floor's device stays after its floor is deleted or has no areas left.
+    status: done
+    comment: >-
+      An area deleted in Home Assistant goes at the next restart or reload, with
+      what it learned, so that one deleted by mistake can be made again.
 
   # Platinum
   async-dependency:

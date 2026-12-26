@@ -178,8 +178,9 @@ class TestAsyncSetupEntry:
         # Verify platforms were set up
         mock_forward_setups.assert_awaited_once_with(mock_config_entry, PLATFORMS)
 
-        # The update listener, and the watch on Bermuda's sensors (#1146).
-        assert mock_add_listener.call_count == 4
+        # The update listener, and the watches on Bermuda's sensors (#1146)
+        # and on Home Assistant's floors (#1177).
+        assert mock_add_listener.call_count == 7
         mock_add_listener.call_args[0][0]()
 
         # The entry carries the coordinator

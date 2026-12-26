@@ -56,6 +56,7 @@ from .const import (
     WASP_IN_BOX_DEPRECATION_ISSUE,
 )
 from .coordinator import AreaOccupancyConfigEntry, AreaOccupancyCoordinator
+from .floor_devices import async_remove_old_floors, async_watch_floors
 from .health.monitor import SensorHealthRepairs, delete_pipeline_repairs
 from .integrations.bermuda.distance_repair import DISTANCE_ISSUE, async_watch_distances
 from .learning.analysis import recheck_thresholds
@@ -227,6 +228,8 @@ async def async_setup_entry(
     entry.async_on_unload(entry.add_update_listener(_async_entry_updated))
 
     async_watch_distances(hass, entry, coordinator)
+    async_remove_old_floors(hass, entry, coordinator)
+    async_watch_floors(hass, entry, coordinator)
 
     # The areas were read when the coordinator was created, several awaits
     # ago, and the listener only exists from here on. An area subentry added
