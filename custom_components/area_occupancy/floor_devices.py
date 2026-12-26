@@ -78,7 +78,12 @@ def async_watch_floors(
     entry: AreaOccupancyConfigEntry,
     coordinator: AreaOccupancyCoordinator,
 ) -> None:
-    """Reload the entry once the floors of its areas have changed."""
+    """Reload the entry once the floors of its areas have changed.
+
+    Not while one of its areas is missing from Home Assistant: loading then
+    deletes what that area learned, which waits for a restart so that an area
+    deleted by mistake can be made again.
+    """
     pending: CALLBACK_TYPE | None = None
 
     def _changed() -> bool:
@@ -87,6 +92,9 @@ def async_watch_floors(
             for floor_id, floor in coordinator.get_floor_aggregators().items()
         }
         area_ids = [area.config.area_id for area in coordinator.areas.values()]
+        known = ar.async_get(hass).areas
+        if coordinator.stop_requested or any(i and i not in known for i in area_ids):
+            return False
         return floors_of(hass, area_ids) != built
 
     @callback
@@ -105,7 +113,7 @@ def async_watch_floors(
             hass.config_entries.async_schedule_reload(entry.entry_id)
 
     @callback
-    def _updated(_event: Event[Any]) -> None:
+    def _updated(_event: Event[Any] | None = None) -> None:
         nonlocal pending
         _cancel()
         if _changed():
@@ -115,3 +123,5 @@ def async_watch_floors(
     listen = hass.bus.async_listen
     entry.async_on_unload(listen(ar.EVENT_AREA_REGISTRY_UPDATED, _updated))
     entry.async_on_unload(listen(fr.EVENT_FLOOR_REGISTRY_UPDATED, _updated))
+    # The floors were read several awaits ago.
+    _updated()

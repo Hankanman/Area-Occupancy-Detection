@@ -281,7 +281,7 @@ If your areas are assigned to [floors](https://www.home-assistant.io/docs/organi
 
 ### How It Works
 
-The integration creates a device for each floor that your configured areas are on. When you add, rename or delete a floor, or move an area to another one, it reloads by itself a few seconds later to match. A floor with no configured areas left loses its device; if it gets one again, the device comes back with the same entity IDs.
+The integration creates a device for each floor that your configured areas are on. When you add, rename or delete a floor, or move an area to another one, it reloads by itself a few seconds later to match. A floor with no configured areas left loses its device; if it gets one again, the device comes back with the same entity IDs. An area you delete in Home Assistant is removed, with everything it learned, the next time Home Assistant restarts or the integration reloads.
 
 ### Device Information
 

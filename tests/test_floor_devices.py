@@ -2,6 +2,7 @@
 
 from collections.abc import Iterator
 from datetime import timedelta
+from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -16,6 +17,7 @@ from custom_components.area_occupancy.const import (
 )
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from homeassistant.components.recorder import Recorder
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import (
     area_registry as ar,
@@ -191,12 +193,48 @@ async def test_it_reloads_once_and_only_for_its_own_floors(
         reload.assert_called_once_with(entry.entry_id)
 
 
-async def test_nothing_waits_after_an_unload(
+async def test_a_floor_changed_during_set_up_is_seen(
     hass: HomeAssistant, entry: MockConfigEntry
+) -> None:
+    """The coordinator reads the floors well before the watch starts."""
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    forward = hass.config_entries.async_forward_entry_setups
+
+    async def rename_meanwhile(*args: Any) -> None:
+        await forward(*args)
+        fr.async_get(hass).async_update("ground", name="Downstairs")
+
+    with patch.object(
+        hass.config_entries, "async_forward_entry_setups", rename_meanwhile
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+    assert _devices(hass, entry)["floor_ground"] == "Ground"
+    await _settle(hass)
+    assert _devices(hass, entry)["floor_ground"] == "Downstairs"
+
+
+async def test_a_deleted_area_keeps_what_it_learned_until_a_restart(
+    hass: HomeAssistant, entry: MockConfigEntry
+) -> None:
+    """Its floor is gone from the list too, but a reload would forget it."""
+    with patch.object(hass.config_entries, "async_schedule_reload") as reload:
+        ar.async_get(hass).async_delete("floor_den")
+        await _settle(hass)
+    reload.assert_not_called()
+    assert "floor_den" in _devices(hass, entry)
+
+
+@pytest.mark.parametrize("how", ["unload", "stop"])
+async def test_nothing_reloads_after_the_end(
+    hass: HomeAssistant, entry: MockConfigEntry, how: str
 ) -> None:
     ar.async_get(hass).async_update("floor_den", floor_id="ground")
     await hass.async_block_till_done()
-    assert await hass.config_entries.async_unload(entry.entry_id)
+    if how == "unload":
+        assert await hass.config_entries.async_unload(entry.entry_id)
+    else:
+        hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
     with patch.object(hass.config_entries, "async_schedule_reload") as reload:
         await _settle(hass)
     reload.assert_not_called()

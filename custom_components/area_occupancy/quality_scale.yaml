@@ -94,7 +94,11 @@ rules:
   icon-translations: done
   reconfiguration-flow: done
   repair-issues: done
-  stale-devices: done
+  stale-devices:
+    status: done
+    comment: >-
+      An area deleted in Home Assistant goes at the next restart or reload, with
+      what it learned, so that one deleted by mistake can be made again.
 
   # Platinum
   async-dependency:

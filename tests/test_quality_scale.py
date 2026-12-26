@@ -98,7 +98,7 @@ def test_every_rule_has_a_status() -> None:
     assert set(rules) == _claimed("platinum")
     for name, rule in rules.items():
         if rule != "done":
-            assert rule["status"] in ("todo", "exempt"), name
+            assert rule["status"] in ("done", "todo", "exempt"), name
             assert rule["comment"], name
 
 
