@@ -115,7 +115,7 @@ async def run_full_analysis(
             )
 
     async def _recalculate_priors() -> None:
-        await coordinator.async_refresh_away_spans()
+        await coordinator.household.async_refresh_away_spans()
         await coordinator.async_prepare_prior_statistics()
         for area in coordinator.areas.values():
             await area.run_prior_analysis()
@@ -422,7 +422,7 @@ async def _run_shadow_metrics(coordinator: AreaOccupancyCoordinator) -> None:
 
     await coordinator.transitions.async_save()
     await coordinator.accuracy.async_save()
-    await coordinator.async_save_away_priors()
+    await coordinator.household.async_save_away_priors()
     await coordinator.async_save_ground_truth()
     await coordinator.async_save_door_holds()
     await coordinator.async_save_room_trackers()

@@ -822,12 +822,15 @@ class TestAreaOccupancyCoordinator:
             "async_save_ground_truth",
             "async_save_room_trackers",
             "async_save_door_holds",
-            "async_save_away_priors",
         ]
         mocks = {name: AsyncMock() for name in save_names}
         save_fusion = AsyncMock()
         save_accuracy = AsyncMock()
         save_transitions = AsyncMock()
+        save_household = {
+            "async_save_away_priors": AsyncMock(),
+            "async_save_context": AsyncMock(),
+        }
         coordinator._stop_listener_remove = hass.bus.async_listen_once(
             EVENT_HOMEASSISTANT_STOP, coordinator._on_homeassistant_stop
         )
@@ -839,6 +842,7 @@ class TestAreaOccupancyCoordinator:
             patch.object(coordinator.fusion, "async_save", save_fusion),
             patch.object(coordinator.accuracy, "async_save", save_accuracy),
             patch.object(coordinator.transitions, "async_save", save_transitions),
+            patch.multiple(coordinator.household, **save_household),
         ):
             hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
             await hass.async_block_till_done()
@@ -849,6 +853,8 @@ class TestAreaOccupancyCoordinator:
         assert save_fusion.await_count == 1
         assert save_accuracy.await_count == 1
         assert save_transitions.await_count == 1
+        for name, mock in save_household.items():
+            assert mock.await_count == 1, name
 
     async def test_one_failed_store_save_does_not_stop_the_rest(
         self, coordinator: AreaOccupancyCoordinator
@@ -1978,7 +1984,7 @@ class TestPriorStatisticsTicks:
                 coordinator, "_motion_reporting", return_value=reporting
             ) as motion_reporting,
             # The away-mode entity (a holiday) is what learning leaves out.
-            patch.object(coordinator, "away_entity_on", return_value=away),
+            patch.object(coordinator.household, "away_entity_on", return_value=away),
             patch.object(coordinator.prior_statistics, "observe") as observe,
         ):
             coordinator._record_shadow_tick(

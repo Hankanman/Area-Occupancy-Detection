@@ -861,22 +861,22 @@ class TestAwaySpans:
                 return_value=_h(48),
             ),
         ):
-            await coordinator.async_refresh_away_spans()
+            await coordinator.household.async_refresh_away_spans()
 
-        assert coordinator.away_spans == [(_h(10), _h(20)), (_h(30), _h(48))]
+        assert coordinator.household.away_spans == [(_h(10), _h(20)), (_h(30), _h(48))]
 
     async def test_no_away_entity_means_no_spans(
         self, coordinator: AreaOccupancyCoordinator
     ) -> None:
-        coordinator.away_spans = [(_h(0), _h(1))]
+        coordinator.household.away_spans = [(_h(0), _h(1))]
         with patch.object(
             type(coordinator.integration_config),
             "away_mode_entity",
             new_callable=PropertyMock,
             return_value=None,
         ):
-            await coordinator.async_refresh_away_spans()
-        assert coordinator.away_spans == []
+            await coordinator.household.async_refresh_away_spans()
+        assert coordinator.household.away_spans == []
 
 
 class TestTruthIntervals:

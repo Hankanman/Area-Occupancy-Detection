@@ -110,7 +110,7 @@ def _house(
     bedroom.entities.add_entity(
         bedroom.factory.create_from_config_spec(SLEEPER, InputType.SLEEP.value)
     )
-    house.away_spans = [
+    house.household.away_spans = [
         (now - timedelta(days=d, hours=rng.uniform(0, 5)), now - timedelta(days=d - 1))
         for d in (7, 3)
     ]

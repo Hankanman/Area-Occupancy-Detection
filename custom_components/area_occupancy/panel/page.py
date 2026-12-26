@@ -572,11 +572,11 @@ def _context_detail(area: Area) -> dict[str, Any]:
     threshold, as ``prior_in_force`` applies them.
     """
     coordinator = area.coordinator
-    counts = coordinator.house_context.counts_for(area.area_name)
+    counts = coordinator.household.context.counts_for(area.area_name)
     cell = counts.last_cell if counts is not None else None
     parsed = parse_cell(cell) if cell else None
     odds = 1.0
-    if not coordinator.household_away():
+    if not coordinator.household.away():
         home = clamp_probability(area.prior.value)
         applied = clamp_probability(area.area_prior())
         odds = math.exp(logit(applied) - logit(home))

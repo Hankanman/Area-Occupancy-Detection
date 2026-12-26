@@ -182,7 +182,7 @@ async def test_prior_hours_from_an_afternoon(hass: HomeAssistant) -> None:
 async def test_away_time_is_left_out(hass: HomeAssistant) -> None:
     house = make_house(hass, {"Lounge": {"motion_sensors": [MOTION]}})
     await record(hass, {MOTION: [(ago(hours=2.5), "on")]})
-    house.away_spans = [(ago(hours=2), ago(hours=1))]
+    house.household.away_spans = [(ago(hours=2), ago(hours=1))]
 
     hours, current = await RecorderSeed(house).async_prior("Lounge", NOW)
 
@@ -403,7 +403,7 @@ async def test_a_zone_is_watched_while_every_room_is(hass: HomeAssistant) -> Non
 async def test_away_time_is_left_out_of_a_zone(hass: HomeAssistant) -> None:
     house = make_house(hass, {"Lounge": {"motion_sensors": [MOTION]}})
     await record(hass, {MOTION: [(ago(hours=2.5), "on")]})
-    house.away_spans = [(ago(hours=2.5), ago(hours=0.5))]
+    house.household.away_spans = [(ago(hours=2.5), ago(hours=0.5))]
     hours, current = await RecorderSeed(house).async_zone(["Lounge"], NOW)
     assert sum(h.occupied for h in hours.values()) == 0
     assert current == HourTotals(1800.0, 1800.0, 1800.0, 1800.0)

@@ -112,7 +112,7 @@ async def test_no_attribute_row_per_tick(
     # A busy house nudging both priors (#690), each on its own rhythm.
     tick = 0
     monkeypatch.setattr(
-        entry.runtime_data.house_context,
+        entry.runtime_data.household.context,
         "factor_for",
         lambda name: 0.1 * (tick // 2 % 5 if name == "Hall" else tick // 3 % 4),
     )

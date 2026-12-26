@@ -517,7 +517,7 @@ CONTEXT_MIN_OBSERVED_SECONDS: Final = 86400.0
 # Largest logit offset context can give a prior (about a 2.7× change in
 # the odds), however lopsided a cell's history. Harness: ±2 let a bedroom's
 # night context hold it occupied. A raise is also stopped short of the
-# area's threshold (coordinator.prior_in_force).
+# area's threshold (coordinator.household.prior_in_force).
 CONTEXT_MAX_LOGIT: Final = 1.0
 
 # --- Learned sensor fusion (#501) ---

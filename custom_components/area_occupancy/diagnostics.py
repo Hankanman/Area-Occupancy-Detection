@@ -290,7 +290,7 @@ def area_snapshot(
         }
         # House-wide context (#690): the area's cells, and the logit offset
         # its current one gives the prior.
-        house_counts = coordinator.house_context.counts_for(area_name)
+        house_counts = coordinator.household.context.counts_for(area_name)
         if house_counts is not None:
             current["house_context"] = house_counts.snapshot()
         accuracy = coordinator.accuracy.metrics_for(area_name)
@@ -312,10 +312,10 @@ def area_snapshot(
                 if entity.likelihood_source == "statistics"
             ),
         }
-        away_prior = coordinator.away_prior_for(area_name)
+        away_prior = coordinator.household.away_prior_for(area_name)
         if away_prior is not None:
             current["away"] = away_prior.snapshot(
-                area.prior.value, engaged=coordinator.household_away()
+                area.prior.value, engaged=coordinator.household.away()
             )
         tracker = coordinator.room_tracker_for(area_name)
         if tracker is not None:
@@ -489,8 +489,8 @@ async def async_get_config_entry_diagnostics(
         },
         # Away mode (#584): what the phones say, and whether motion has
         # overridden them.
-        "household": coordinator.household_snapshot(),
+        "household": coordinator.household.snapshot(),
         # House-wide context (#690): the current context and the hourly
         # series' state.
-        "house_context": coordinator.house_context.snapshot(),
+        "house_context": coordinator.household.context.snapshot(),
     }

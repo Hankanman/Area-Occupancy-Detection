@@ -89,7 +89,7 @@ class TestPresence:
                 "integration_config",
                 Mock(sleep_start=window[0], sleep_end=window[1]),
             ),
-            patch.object(coordinator, "household_away", return_value=away),
+            patch.object(coordinator.household, "away", return_value=away),
             patch.object(dt_util, "utcnow", return_value=dt_util.as_utc(now)),
         ):
             return area.presence_probability(prior=0.3)
@@ -384,7 +384,7 @@ class TestFeeding:
                 "custom_components.area_occupancy.coordinator._channel_on",
                 return_value=True,
             ),
-            patch.object(coordinator, "household_away", return_value=away),
+            patch.object(coordinator.household, "away", return_value=away),
             patch.object(rt.RoomTracker, "observe", _observe),
         ):
             coordinator._observe_room_tracker(area_name, area, T0)
