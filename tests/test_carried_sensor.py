@@ -339,10 +339,28 @@ async def test_losing_every_device_is_logged_once(
             )
             await hass.async_block_till_done()
     assert caplog.text.count("None of the carried devices can be read now") == 1
+    # Their return is logged even when AOD reloaded in between.
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
     with caplog.at_level("INFO", "custom_components.area_occupancy.carried_sensor"):
         bermuda._async_set_state(hass, ConfigEntryState.LOADED, None)  # noqa: SLF001
         await hass.async_block_till_done()
     assert caplog.text.count("The carried devices can be read again") == 1
+    await unload(hass, entry)
+
+
+async def test_home_assistant_stopping_is_not_a_loss(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, caplog: Any
+) -> None:
+    phone, sensor, _ = add_device(hass, "aa", "Phone", area="office")
+    entry = make_entry(hass, [phone.id])
+    await setup(hass, entry)
+    await wait(hass, freezer, 11)
+    with caplog.at_level("INFO", "custom_components.area_occupancy.carried_sensor"):
+        hass.set_state(CoreState.stopping)
+        await move(hass, sensor, "den")
+        hass.set_state(CoreState.running)
+    assert "None of the carried devices" not in caplog.text
     await unload(hass, entry)
 
 

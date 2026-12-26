@@ -262,8 +262,7 @@ async def test_only_a_device_nothing_needs_can_be_deleted(
         ar.async_get(hass).async_delete("floor_den")
         await _settle(hass)
         # Its floor has no area left either.
-        assert {"attic", "floor_den"} <= await deletable()
-    assert not {"office", "all_areas", "floor_ground"} & await deletable()
+        assert await deletable() == {"attic", "floor_den", "floor_first"}
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     assert not await async_remove_config_entry_device(hass, entry, old)

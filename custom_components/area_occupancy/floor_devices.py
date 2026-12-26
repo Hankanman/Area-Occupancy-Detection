@@ -80,9 +80,10 @@ def device_in_use(
 
     An area deleted in Home Assistant keeps its device until a restart.
     """
-    known = ar.async_get(hass).areas
-    wanted = {a.config.area_id for a in coordinator.areas.values()} & set(known)
-    wanted |= {f"{FLOOR_DEVICE_PREFIX}{f}" for f in coordinator.get_floor_aggregators()}
+    area_ids = {a.config.area_id for a in coordinator.areas.values()}
+    wanted = area_ids & set(ar.async_get(hass).areas)
+    # As the floors are now: the coordinator's are from when it was set up.
+    wanted |= {f"{FLOOR_DEVICE_PREFIX}{f}" for f in floors_of(hass, area_ids)}
     wanted.add(ALL_AREAS_IDENTIFIER)
     return any(domain == DOMAIN and key in wanted for domain, key in device.identifiers)
 

@@ -543,9 +543,11 @@ async def _backfill_room_tracker(
                 problems[name] = None
         results[name] = result
     if problems and len(problems) == len(names):
-        errors = [f"{name}: {why}" for name, why in problems.items() if why]
-        if errors:
-            raise failed("backfill_failed", areas=", ".join(errors))
+        if any(problems.values()):
+            areas = [
+                f"{name}: {why}" if why else name for name, why in problems.items()
+            ]
+            raise failed("backfill_failed", areas=", ".join(areas))
         if coordinator.stop_requested:
             raise failed("backfill_stopped")
         raise failed("backfill_area_changed", areas=", ".join(problems))
