@@ -658,8 +658,23 @@ def format_area_names(coordinator: AreaOccupancyCoordinator) -> str:
         return "no areas"
 
 
+def loaded_coordinator(hass: HomeAssistant) -> AreaOccupancyCoordinator | None:
+    """The running coordinator, or None while AOD isn't loaded.
+
+    It is there from its first refresh, while the platforms are still being
+    set up, until its entry has unloaded.
+    """
+    for entry in hass.config_entries.async_entries(DOMAIN):
+        coordinator: AreaOccupancyCoordinator | None = getattr(
+            entry, "runtime_data", None
+        )
+        if coordinator is not None:
+            return coordinator
+    return None
+
+
 def get_coordinator(hass: HomeAssistant) -> AreaOccupancyCoordinator:
-    """Get global coordinator from hass.data with error handling.
+    """The running coordinator, with an error when there is none.
 
     Args:
         hass: Home Assistant instance
@@ -670,7 +685,7 @@ def get_coordinator(hass: HomeAssistant) -> AreaOccupancyCoordinator:
     Raises:
         HomeAssistantError: If coordinator not found
     """
-    coordinator = hass.data.get(DOMAIN)
+    coordinator = loaded_coordinator(hass)
     if coordinator is None:
         raise HomeAssistantError(
             "Area Occupancy coordinator not found. Ensure integration is configured."

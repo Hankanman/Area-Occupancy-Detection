@@ -28,6 +28,7 @@ from ..floor_plan.osm_outline import (
     remove_outline_from,
     set_outline_from,
 )
+from ..utils import loaded_coordinator
 from .floor_plan import external_refusal, plan_change, save_plan
 
 
@@ -51,7 +52,7 @@ def _loaded(
     connection: websocket_api.ActiveConnection,
     msg: dict[str, Any],
 ) -> bool:
-    if hass.data.get(DOMAIN) is None:
+    if loaded_coordinator(hass) is None:
         connection.send_error(msg["id"], "not_loaded", "Area Occupancy is not loaded")
         return False
     return True

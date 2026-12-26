@@ -36,9 +36,7 @@ rules:
   entity-event-setup: done
   entity-unique-id: done
   has-entity-name: done
-  runtime-data:
-    status: todo
-    comment: The coordinator is also kept in hass.data.
+  runtime-data: done
   test-before-configure:
     status: exempt
     comment: No device or service to connect to.

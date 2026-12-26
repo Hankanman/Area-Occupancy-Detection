@@ -34,6 +34,8 @@ from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.setup import async_setup_component
 from tests.test_data_external_plan import set_up
 
+from .loaded import load, unload
+
 MAC = "AA:BB:CC:11:22:33"
 SERIAL = "SN99887766"
 GEO = {"lat": 51.5, "lon": -0.12}
@@ -188,7 +190,7 @@ async def services(
     hass: HomeAssistant, coordinator: AreaOccupancyCoordinator, neon_file: Path
 ):
     """Register the actions against the test coordinator."""
-    hass.data[DOMAIN] = coordinator
+    load(hass, coordinator)
     await async_setup_services(hass)
     yield
     async_unload_services(hass)
@@ -618,7 +620,7 @@ async def _client(
     hass: HomeAssistant, coordinator: AreaOccupancyCoordinator, hass_ws_client: Any
 ) -> Any:
     assert await async_setup_component(hass, "websocket_api", {})
-    hass.data[DOMAIN] = coordinator
+    load(hass, coordinator)
     with (
         patch.object(hass.http, "register_view", Mock(), create=True),
         patch(
@@ -657,7 +659,7 @@ async def test_the_command_gives_the_same_document(
     assert (result["geo"], result["geo_status"]) == (None, "not_admin")
     assert result["rooms"] == _expected(home)["rooms"]
 
-    del hass.data[DOMAIN]
+    unload(hass)
     await client.send_json_auto_id(command)
     assert (await client.receive_json())["error"]["code"] == "not_loaded"
 
@@ -965,7 +967,7 @@ async def test_openings_at_the_limits(
 async def test_unloading_takes_the_action_away(
     hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
 ) -> None:
-    hass.data[DOMAIN] = coordinator
+    load(hass, coordinator)
     await async_setup_services(hass)
     assert hass.services.has_service(DOMAIN, "get_floor_plan")
     async_unload_services(hass)

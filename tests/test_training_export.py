@@ -11,7 +11,6 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from custom_components.area_occupancy.const import DOMAIN
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.learning.metrics import AccuracyTally
 from custom_components.area_occupancy.learning.occupancy_statistics import HourTotals
@@ -29,6 +28,8 @@ from custom_components.area_occupancy.service import (
 )
 from homeassistant.core import HomeAssistant, ServiceCall, State
 from homeassistant.util import dt as dt_util
+
+from .loaded import load
 
 # A Wednesday, so the week's Monday is two days earlier.
 LONDON = ZoneInfo("Europe/London")  # UTC in December
@@ -151,7 +152,7 @@ async def test_service_file_has_no_names_or_dates(
     hass: HomeAssistant, coordinator: AreaOccupancyCoordinator, tmp_path
 ) -> None:
     """The written file carries no entity id, area name or calendar date."""
-    hass.data[DOMAIN] = coordinator
+    load(hass, coordinator)
     hass.config.components.add("recorder")
     now = dt_util.utcnow()
     hour = now.replace(minute=0, second=0, microsecond=0) - timedelta(hours=1)

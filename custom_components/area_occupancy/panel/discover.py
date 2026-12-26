@@ -42,6 +42,7 @@ from ..const import (
 )
 from ..data.purpose import AreaPurpose, get_purpose_options
 from ..health.feedback import own_source
+from ..utils import loaded_coordinator
 from .setup import SENSOR_KEYS, field_candidates, field_labels
 
 if TYPE_CHECKING:
@@ -126,7 +127,7 @@ def _best_field(entity_id: str, candidates: dict[str, set[str]]) -> str | None:
 
 def discover(hass: HomeAssistant) -> dict[str, Any] | None:
     """Proposals, or None while the integration isn't loaded."""
-    if (coordinator := hass.data.get(DOMAIN)) is None:
+    if (coordinator := loaded_coordinator(hass)) is None:
         return None
     entry = coordinator.config_entry
     configured: dict[str, dict[str, Any]] = {
@@ -214,7 +215,7 @@ def create_area(
     hass: HomeAssistant, area_id: str, purpose: str, sensors: dict[str, list[str]]
 ) -> dict[str, str]:
     """Add one area as the setup flow would; returns its errors, if any."""
-    if (coordinator := hass.data.get(DOMAIN)) is None:
+    if (coordinator := loaded_coordinator(hass)) is None:
         return {CONF_AREA_ID: "area_not_found"}
     entry = coordinator.config_entry
     area = ar.async_get(hass).async_get_area(area_id)
@@ -285,7 +286,7 @@ async def ws_area_create(
     msg: dict[str, Any],
 ) -> None:
     """Add one area."""
-    if hass.data.get(DOMAIN) is None:
+    if loaded_coordinator(hass) is None:
         # Mid-reload, as after the previous area was added: the page retries.
         connection.send_error(msg["id"], "not_loaded", "Area Occupancy is not loaded")
         return

@@ -16,6 +16,7 @@ from .integrations.bermuda.distance_repair import (
     DISTANCE_ISSUE,
     async_turn_on_distances,
 )
+from .utils import loaded_coordinator
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
@@ -44,7 +45,7 @@ class DistanceSensorsFlow(RepairsFlow):
         user_input: dict[str, str] | None = None,  # pyright: ignore[reportUnusedParameter]
     ) -> RepairsFlowResult:
         """Turn on whichever are still off by default."""
-        if (coordinator := self.hass.data.get(DOMAIN)) is None:
+        if (coordinator := loaded_coordinator(self.hass)) is None:
             return self.async_abort(reason="not_loaded")
         _ = await async_turn_on_distances(self.hass, coordinator)
         return self.async_create_entry(data={})

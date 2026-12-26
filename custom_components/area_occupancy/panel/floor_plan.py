@@ -99,6 +99,7 @@ from ..integrations.external_plan import (
     has_own_name,
     parse_plan,
 )
+from ..utils import loaded_coordinator
 from .devices import (
     Registry,
     placements_view,
@@ -610,7 +611,7 @@ async def ws_floor_plan(
     ``other_areas``, for admins while AOD's plan is the source, are the HA
     areas that could be added to it (#932).
     """
-    coordinator: AreaOccupancyCoordinator | None = hass.data.get(DOMAIN)
+    coordinator = loaded_coordinator(hass)
     if coordinator is None:
         connection.send_error(msg["id"], "not_loaded", "Area Occupancy is not loaded")
         return
@@ -732,7 +733,7 @@ async def ws_floor_plan_save(
     msg: dict[str, Any],
 ) -> None:
     """Keep where the user put the rooms (admins: it is everyone's plan)."""
-    coordinator: AreaOccupancyCoordinator | None = hass.data.get(DOMAIN)
+    coordinator = loaded_coordinator(hass)
     if coordinator is None:
         # Mid-reload: without the areas, a save can't tell its rooms from
         # an import's, so it fails rather than reporting a save it skipped.
@@ -778,7 +779,7 @@ async def _own_plan(
 
     None after sending the error: AOD isn't loaded, or another tool draws the plan.
     """
-    coordinator: AreaOccupancyCoordinator | None = hass.data.get(DOMAIN)
+    coordinator = loaded_coordinator(hass)
     if coordinator is None:
         connection.send_error(msg["id"], "not_loaded", "Area Occupancy is not loaded")
         return None
@@ -1285,7 +1286,7 @@ async def ws_floor_plan_dismiss(
     Kept in AOD's own plan Store, so it holds while another tool's plan is the
     one drawn; that tool's file is never written.
     """
-    coordinator: AreaOccupancyCoordinator | None = hass.data.get(DOMAIN)
+    coordinator = loaded_coordinator(hass)
     # Dismissals of areas AOD no longer has are let go; mid-reload, with no
     # areas to tell, none is.
     known = (

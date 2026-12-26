@@ -31,6 +31,8 @@ from homeassistant.setup import async_setup_component
 from homeassistant.util.file import WriteError
 from tests.test_data_external_plan import set_up
 
+from .loaded import load, unload
+
 PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 64
 JPEG = b"\xff\xd8\xff\xe0" + b"0" * 64
 SQUARE = [[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [0.0, 4.0]]
@@ -51,7 +53,7 @@ async def plan(
     hass.config.media_dirs = {"local": str(media)}
     assert await async_setup_component(hass, "websocket_api", {})
     assert await async_setup_component(hass, "http", {})
-    hass.data[DOMAIN] = coordinator
+    load(hass, coordinator)
     with (
         patch.object(hass.http, "register_view", Mock()),
         patch(
@@ -453,7 +455,7 @@ async def test_nothing_is_taken_while_not_loaded(
     hass: HomeAssistant, plan: Any
 ) -> None:
     _, http, floor, media = plan
-    hass.data.pop(DOMAIN)
+    unload(hass)
     assert (await _upload(http, floor, PNG))[0] == 503
     assert _files(media) == []
 

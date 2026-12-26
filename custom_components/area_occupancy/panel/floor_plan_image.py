@@ -44,6 +44,7 @@ from ..floor_plan.image import (
     owned_file,
     pictures_in,
 )
+from ..utils import loaded_coordinator
 from .floor_plan import (
     NUMBER,
     external_refusal,
@@ -138,7 +139,7 @@ class FloorPlanImageView(HomeAssistantView):
     async def post(self, request: web.Request) -> web.Response:
         """Handle an upload."""
         hass = request.app[KEY_HASS]
-        if hass.data.get(DOMAIN) is None:
+        if loaded_coordinator(hass) is None:
             return self.json_message(
                 "Area Occupancy is not loaded", HTTPStatus.SERVICE_UNAVAILABLE
             )

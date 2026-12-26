@@ -12,7 +12,7 @@ from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import async_fire_time_changed
 
-from custom_components.area_occupancy.const import CONF_CARRIED_DEVICES, DOMAIN
+from custom_components.area_occupancy.const import CONF_CARRIED_DEVICES
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.integrations.bermuda.devices import (
     carried_device_candidates,
@@ -28,9 +28,11 @@ from custom_components.area_occupancy.panel.position import (
     ws_positions,
 )
 from custom_components.area_occupancy.radio.position import HOLD, estimate
+from custom_components.area_occupancy.utils import loaded_coordinator
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
+from .loaded import load, unload
 from .test_data_bermuda import add_device
 from .test_panel_external_plan import _write, nextfloor_store, send, set_up, storage  # noqa: F401 (pytest fixtures)
 from .test_panel_receivers import _proxy
@@ -378,10 +380,10 @@ async def test_no_circle_is_left_once_unloaded(
 ) -> None:
     await home.build()
     connection = await _subscribe(hass, may_read=True)
-    coordinator = hass.data.pop(DOMAIN)
+    coordinator = unload(hass)
     await _later(hass, freezer)
     assert _pushed(connection)[-1] == []
-    hass.data[DOMAIN] = coordinator
+    load(hass, coordinator)
     connection.subscriptions[7]()
 
 
@@ -471,7 +473,7 @@ async def test_what_goes_during_the_wait_is_not_sent(
 ) -> None:
     await home.build()
     connection = await _subscribe(hass, may_read=True)
-    coordinator = hass.data[DOMAIN]
+    coordinator = loaded_coordinator(hass)
     real = panel_position._async_shared  # noqa: SLF001
 
     async def withdrawn(*args: Any) -> Any:
@@ -481,7 +483,7 @@ async def test_what_goes_during_the_wait_is_not_sent(
         elif gone == "tick":
             coordinator.config_entry.options = {CONF_CARRIED_DEVICES: []}
         else:
-            del hass.data[DOMAIN]
+            unload(hass)
         return rows
 
     monkeypatch.setattr(panel_position, "_async_shared", withdrawn)
@@ -489,7 +491,7 @@ async def test_what_goes_during_the_wait_is_not_sent(
     await _later(hass, freezer)
     assert [len(p) for p in _pushed(connection)] == [1, 0]
     connection.subscriptions[7]()
-    hass.data[DOMAIN] = coordinator
+    load(hass, coordinator)
 
 
 async def test_a_circle_that_runs_out_during_the_maths_is_dropped(

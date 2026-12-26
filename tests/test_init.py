@@ -31,21 +31,17 @@ from custom_components.area_occupancy.const import (
 )
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.service import async_setup_services
+from custom_components.area_occupancy.utils import loaded_coordinator
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.storage import Store
 from tests.conftest import make_area_subentries
+from tests.loaded import load
 
 
 class TestAsyncSetupEntry:
     """Test async_setup_entry function."""
-
-    @staticmethod
-    def _ensure_domain_not_in_hass_data(hass: HomeAssistant) -> None:
-        """Ensure DOMAIN is not in hass.data."""
-        if DOMAIN_CONST in hass.data:
-            del hass.data[DOMAIN_CONST]
 
     @pytest.mark.parametrize(
         ("failure_type", "exception_message"),
@@ -63,8 +59,6 @@ class TestAsyncSetupEntry:
         exception_message: str,
     ) -> None:
         """Test various setup failure scenarios."""
-        self._ensure_domain_not_in_hass_data(hass)
-
         if failure_type == "coordinator_init":
             with (
                 patch(
@@ -105,7 +99,6 @@ class TestAsyncSetupEntry:
         self, hass: HomeAssistant, mock_config_entry: Mock
     ) -> None:
         """The defaults file is read in the executor, before the first refresh."""
-        self._ensure_domain_not_in_hass_data(hass)
         order: list[str] = []
         thread_names: list[str] = []
 
@@ -136,7 +129,6 @@ class TestAsyncSetupEntry:
         self, hass: HomeAssistant, mock_config_entry: Mock
     ) -> None:
         """Test successful setup flow; no database is created (#721)."""
-        self._ensure_domain_not_in_hass_data(hass)
         # A repair left by 2026.11.1's Wasp in Box deprecation (#705).
         ir.async_create_issue(
             hass,
@@ -197,14 +189,13 @@ class TestAsyncSetupEntry:
         assert mock_add_listener.call_count == 4
         mock_add_listener.call_args[0][0]()
 
-        # Verify coordinator is stored in hass.data[DOMAIN]
-        assert hass.data[DOMAIN_CONST] == coordinator
+        # The entry carries the coordinator
+        assert mock_config_entry.runtime_data is coordinator
 
     async def _setup_with_forward(
         self, hass: HomeAssistant, entry: Mock, forward_side_effect: Any = None
     ) -> Mock:
         """Run async_setup_entry and return the patched schedule_reload."""
-        self._ensure_domain_not_in_hass_data(hass)
         coordinator = AreaOccupancyCoordinator(hass, entry)
         with (
             patch.object(
@@ -287,8 +278,6 @@ class TestAsyncSetupEntry:
         self, hass: HomeAssistant, mock_config_entry: Mock
     ) -> None:
         """Test that entry version is updated after successful migration."""
-        self._ensure_domain_not_in_hass_data(hass)
-
         # Set entry to an old version to trigger migration
         old_version = CONF_VERSION - 1
         object.__setattr__(mock_config_entry, "version", old_version)
@@ -335,8 +324,6 @@ class TestAsyncSetupEntry:
         self, hass: HomeAssistant, mock_config_entry: Mock
     ) -> None:
         """Test early return when entry is marked for deletion."""
-        self._ensure_domain_not_in_hass_data(hass)
-
         # Mark entry as deleted
         object.__setattr__(mock_config_entry, "data", {"deleted": True})
 
@@ -344,14 +331,12 @@ class TestAsyncSetupEntry:
 
         assert result is False
         # Verify coordinator was not created
-        assert DOMAIN_CONST not in hass.data
+        assert loaded_coordinator(hass) is None
 
     async def test_async_setup_entry_migration_consolidation(
         self, hass: HomeAssistant, mock_config_entry: Mock
     ) -> None:
         """Test migration that consolidates entries (returns False)."""
-        self._ensure_domain_not_in_hass_data(hass)
-
         # Set entry to an old version to trigger migration
         old_version = CONF_VERSION - 1
         object.__setattr__(mock_config_entry, "version", old_version)
@@ -371,7 +356,7 @@ class TestAsyncSetupEntry:
 
         assert result is False
         # Verify coordinator was not created
-        assert DOMAIN_CONST not in hass.data
+        assert loaded_coordinator(hass) is None
 
     async def test_async_setup_entry_coordinator_reuse(
         self, hass: HomeAssistant, mock_config_entry: Mock
@@ -380,7 +365,7 @@ class TestAsyncSetupEntry:
         # Set up existing coordinator
         existing_coordinator = AreaOccupancyCoordinator(hass, mock_config_entry)
         existing_coordinator.get_area_names = Mock(return_value=["Test Area"])
-        hass.data[DOMAIN_CONST] = existing_coordinator
+        load(hass, existing_coordinator)
 
         # Create a new entry that should reuse the existing coordinator
         new_entry = Mock()
@@ -405,7 +390,6 @@ class TestAsyncSetupEntry:
 
         assert result is True
         # Verify existing coordinator was reused
-        assert hass.data[DOMAIN_CONST] == existing_coordinator
         # Verify services setup was called (idempotent check)
         mock_services.assert_awaited_once()
         # Verify platforms were set up
@@ -417,8 +401,6 @@ class TestAsyncSetupEntry:
         self, hass: HomeAssistant, mock_config_entry: Mock
     ) -> None:
         """Test that services setup only happens once (idempotent)."""
-        self._ensure_domain_not_in_hass_data(hass)
-
         # Set up services flag to simulate services already set up
         if "_services_setup" not in hass.data:
             hass.data["_services_setup"] = {}
@@ -454,12 +436,6 @@ class TestAsyncSetupEntry:
 class TestAsyncUnloadEntry:
     """Test async_unload_entry function."""
 
-    @staticmethod
-    def _ensure_domain_not_in_hass_data(hass: HomeAssistant) -> None:
-        """Ensure DOMAIN is not in hass.data."""
-        if DOMAIN_CONST in hass.data:
-            del hass.data[DOMAIN_CONST]
-
     def _setup_coordinator_mock(
         self, hass: HomeAssistant, mock_config_entry: Mock
     ) -> Mock:
@@ -470,12 +446,14 @@ class TestAsyncUnloadEntry:
         return mock_coordinator
 
     @pytest.mark.parametrize(
-        ("other_entries", "expect_shutdown", "has_services_flag"),
+        ("other_entries", "other_shares", "expect_shutdown", "has_services_flag"),
         [
             # Last entry scenario - coordinator should be shut down
-            ([], True, True),
-            # Multiple entries scenario - coordinator should NOT be shut down
-            (["other_entry_id"], False, False),
+            ([], False, True, True),
+            # Another entry uses the same coordinator: it should NOT be
+            (["other_entry_id"], True, False, False),
+            # Another entry that never loaded doesn't keep it running
+            (["other_entry_id"], False, True, False),
         ],
     )
     async def test_async_unload_entry_success(
@@ -483,12 +461,12 @@ class TestAsyncUnloadEntry:
         hass: HomeAssistant,
         mock_config_entry: Mock,
         other_entries: list[str],
+        other_shares: bool,
         expect_shutdown: bool,
         has_services_flag: bool,
     ) -> None:
         """Test successful unload with different entry scenarios."""
         mock_coordinator = self._setup_coordinator_mock(hass, mock_config_entry)
-        hass.data[DOMAIN_CONST] = mock_coordinator
         hass.config_entries.async_unload_platforms = AsyncMock(return_value=True)
 
         # Set up async_entries mock
@@ -498,6 +476,7 @@ class TestAsyncUnloadEntry:
             for entry_id in other_entries:
                 other_entry = Mock()
                 other_entry.entry_id = entry_id
+                other_entry.runtime_data = mock_coordinator if other_shares else None
                 mock_other_entries.append(other_entry)
             # Include current entry in the list (realistic behavior)
             hass.config_entries.async_entries = Mock(
@@ -521,17 +500,15 @@ class TestAsyncUnloadEntry:
         if expect_shutdown:
             # Coordinator should be shut down when it's the last entry
             mock_coordinator.async_shutdown.assert_called_once()
-            assert DOMAIN_CONST not in hass.data
             if has_services_flag:
                 assert DOMAIN_CONST not in hass.data.get("_services_setup", {})
                 assert "_services_setup" in hass.data
         else:
             # Coordinator should NOT be shut down when other entries exist
             mock_coordinator.async_shutdown.assert_not_called()
-            assert hass.data[DOMAIN_CONST] == mock_coordinator
 
-        # Verify runtime_data was cleared in both cases
-        assert mock_config_entry.runtime_data is None
+        # A stopped coordinator can't be found through its entry
+        assert not hasattr(mock_config_entry, "runtime_data")
 
     async def test_async_unload_entry_removes_services_on_last_entry(
         self, hass: HomeAssistant, mock_config_entry: Mock
@@ -540,8 +517,7 @@ class TestAsyncUnloadEntry:
         await async_setup_services(hass)
         assert hass.services.has_service(DOMAIN_CONST, "run_analysis")
 
-        mock_coordinator = self._setup_coordinator_mock(hass, mock_config_entry)
-        hass.data[DOMAIN_CONST] = mock_coordinator
+        self._setup_coordinator_mock(hass, mock_config_entry)
         hass.config_entries.async_unload_platforms = AsyncMock(return_value=True)
         hass.config_entries.async_entries = Mock(return_value=[])
 
@@ -555,9 +531,7 @@ class TestAsyncUnloadEntry:
         self, hass: HomeAssistant, mock_config_entry: Mock
     ) -> None:
         """Test unload when platform unload fails."""
-        mock_coordinator = self._setup_coordinator_mock(hass, mock_config_entry)
-        # Coordinator is now stored directly in hass.data[DOMAIN], not as a dict
-        hass.data[DOMAIN_CONST] = mock_coordinator
+        self._setup_coordinator_mock(hass, mock_config_entry)
         hass.config_entries.async_unload_platforms = AsyncMock(return_value=False)
         # Mock async_entries for consistency
         hass.config_entries.async_entries = Mock(return_value=[])
@@ -571,7 +545,6 @@ class TestAsyncUnloadEntry:
         self, hass: HomeAssistant, mock_config_entry: Mock
     ) -> None:
         """Test unload when coordinator doesn't exist."""
-        self._ensure_domain_not_in_hass_data(hass)
         # Mock async_unload_platforms since hass is now a real instance
         hass.config_entries.async_unload_platforms = AsyncMock(return_value=True)
         # Mock async_entries to return empty list (no other entries)
@@ -585,12 +558,6 @@ class TestAsyncUnloadEntry:
 
 class TestEntryUpdated:
     """Test _async_entry_updated function."""
-
-    @staticmethod
-    def _ensure_domain_not_in_hass_data(hass: HomeAssistant) -> None:
-        """Ensure DOMAIN is not in hass.data."""
-        if DOMAIN_CONST in hass.data:
-            del hass.data[DOMAIN_CONST]
 
     def _setup_coordinator_mock(
         self, hass: HomeAssistant, mock_config_entry: Mock, area_ids: list[str]
@@ -639,7 +606,6 @@ class TestEntryUpdated:
         self, hass: HomeAssistant, mock_config_entry: Mock
     ) -> None:
         """Test early return when coordinator doesn't exist."""
-        self._ensure_domain_not_in_hass_data(hass)
         mock_config_entry.runtime_data = None
 
         # Should return without error
@@ -672,7 +638,6 @@ class TestEntryUpdated:
         mock_coordinator.wasp_sensor_areas = (
             {"Area test_area"} if sensor_exists else set()
         )
-        hass.data[DOMAIN_CONST] = mock_coordinator
 
         with patch.object(
             hass.config_entries, "async_reload", new=AsyncMock()
@@ -696,7 +661,6 @@ class TestEntryUpdated:
         mock_coordinator = self._setup_coordinator_mock(
             hass, mock_config_entry, area_ids=["test_area"]
         )
-        hass.data[DOMAIN_CONST] = mock_coordinator
 
         with patch.object(
             hass.config_entries, "async_reload", new=AsyncMock()
@@ -733,10 +697,7 @@ class TestEntryUpdated:
             make_area_subentries([area_data_1, area_data_2]),
         )
 
-        mock_coordinator = self._setup_coordinator_mock(
-            hass, mock_config_entry, area_ids=["area_1"]
-        )
-        hass.data[DOMAIN_CONST] = mock_coordinator
+        self._setup_coordinator_mock(hass, mock_config_entry, area_ids=["area_1"])
 
         with patch.object(
             hass.config_entries, "async_reload", new=AsyncMock()
@@ -758,10 +719,9 @@ class TestEntryUpdated:
         )
         object.__setattr__(mock_config_entry, "options", {})
 
-        mock_coordinator = self._setup_coordinator_mock(
+        self._setup_coordinator_mock(
             hass, mock_config_entry, area_ids=["area_1", "area_2"]
         )
-        hass.data[DOMAIN_CONST] = mock_coordinator
 
         with patch.object(
             hass.config_entries, "async_reload", new=AsyncMock()
@@ -781,7 +741,7 @@ class TestEntryUpdated:
             make_area_subentries([{CONF_AREA_ID: "area_1"}]),
         )
         object.__setattr__(mock_config_entry, "options", {})
-        hass.data[DOMAIN_CONST] = self._setup_coordinator_mock(
+        self._setup_coordinator_mock(
             hass, mock_config_entry, area_ids=["area_1", "area_2"]
         )
         for area_id in ("area_1", "area_2"):

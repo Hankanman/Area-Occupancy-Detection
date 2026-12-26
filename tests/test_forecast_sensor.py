@@ -28,6 +28,8 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.util import dt as dt_util
 
+from .loaded import load
+
 HOUR = timedelta(hours=1)
 
 
@@ -62,7 +64,7 @@ async def _call(hass: HomeAssistant, service: str, data: dict[str, Any]) -> Any:
 @pytest.fixture
 async def services(hass: HomeAssistant, coordinator: AreaOccupancyCoordinator):
     """Register the actions against the test coordinator."""
-    hass.data[DOMAIN] = coordinator
+    load(hass, coordinator)
     await async_setup_services(hass)
     yield
     async_unload_services(hass)

@@ -19,6 +19,7 @@ from homeassistant.helpers import (
 )
 from homeassistant.setup import async_setup_component
 
+from .loaded import load
 from .test_data_bermuda_devices import BEACON, UUID, ibeacon
 from .test_panel_receivers import _proxy
 
@@ -67,7 +68,7 @@ async def ask(
     hass_ws_client: Any,
 ) -> Any:
     assert await async_setup_component(hass, "websocket_api", {})
-    hass.data[DOMAIN] = coordinator
+    load(hass, coordinator)
     with (
         patch.object(hass.http, "register_view", Mock(), create=True),
         patch(

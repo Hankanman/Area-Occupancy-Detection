@@ -3,7 +3,6 @@
 from unittest.mock import patch
 
 from custom_components.area_occupancy.config_helpers import iter_area_subentries
-from custom_components.area_occupancy.const import DOMAIN
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.panel.discover import (
     _slug,
@@ -17,6 +16,8 @@ from homeassistant.helpers import (
     device_registry as dr,
     entity_registry as er,
 )
+
+from .loaded import load
 
 
 def _entity(
@@ -52,7 +53,7 @@ def test_purpose_comes_from_the_name() -> None:
 def test_a_room_with_motion_is_proposed_with_its_sensors(
     hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
 ) -> None:
-    hass.data[DOMAIN] = coordinator
+    load(hass, coordinator)
     study = ar.async_get(hass).async_create("Study")
     other = ar.async_get(hass).async_create("Cellar")
     motion = _entity(
@@ -76,7 +77,7 @@ def test_a_room_with_motion_is_proposed_with_its_sensors(
 def test_a_device_in_the_room_counts(
     hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
 ) -> None:
-    hass.data[DOMAIN] = coordinator
+    load(hass, coordinator)
     area = ar.async_get(hass).async_create("Pantry")
     from pytest_homeassistant.common import MockConfigEntry  # noqa: PLC0415
 
@@ -96,7 +97,7 @@ def test_a_device_in_the_room_counts(
 def test_unassigned_sensors_are_matched_to_a_room_by_name(
     hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
 ) -> None:
-    hass.data[DOMAIN] = coordinator
+    load(hass, coordinator)
     area_id = coordinator.get_area(coordinator.get_area_names()[0]).config.area_id
     name = ar.async_get(hass).async_get_area(area_id).name  # the fixture's room
     loose = _entity(
@@ -111,7 +112,7 @@ def test_unassigned_sensors_are_matched_to_a_room_by_name(
 def test_a_name_two_rooms_share_matches_nothing(
     hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
 ) -> None:
-    hass.data[DOMAIN] = coordinator
+    load(hass, coordinator)
     area_id = coordinator.get_area(coordinator.get_area_names()[0]).config.area_id
     name = ar.async_get(hass).async_get_area(area_id).name
     sensor = _entity(
@@ -131,7 +132,7 @@ def test_a_name_two_rooms_share_matches_nothing(
 def test_a_room_name_only_matches_whole_words(
     hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
 ) -> None:
-    hass.data[DOMAIN] = coordinator
+    load(hass, coordinator)
     area_id = coordinator.get_area(coordinator.get_area_names()[0]).config.area_id
     ar.async_get(hass).async_update(area_id, name="Den")
     garden = _entity(hass, "binary_sensor", "garden_pir", device_class="motion")
@@ -143,7 +144,7 @@ def test_a_room_name_only_matches_whole_words(
 def test_a_name_with_no_letters_matches_nothing(
     hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
 ) -> None:
-    hass.data[DOMAIN] = coordinator
+    load(hass, coordinator)
     area_id = coordinator.get_area(coordinator.get_area_names()[0]).config.area_id
     ar.async_get(hass).async_update(area_id, name="書斎")
     sensor = _entity(hass, "binary_sensor", "garage_pir", device_class="motion")
@@ -153,7 +154,7 @@ def test_a_name_with_no_letters_matches_nothing(
 def test_every_room_without_a_motion_sensor_is_listed_as_skipped(
     hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
 ) -> None:
-    hass.data[DOMAIN] = coordinator
+    load(hass, coordinator)
     ar.async_get(hass).async_create("Empty Loft")
     power = ar.async_get(hass).async_create("Plant Room")
     _entity(hass, "sensor", "plant_power", area=power.id, device_class="power")
@@ -163,7 +164,7 @@ def test_every_room_without_a_motion_sensor_is_listed_as_skipped(
 def test_create_area_validates_like_the_flow(
     hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
 ) -> None:
-    hass.data[DOMAIN] = coordinator
+    load(hass, coordinator)
     study = ar.async_get(hass).async_create("Study")
     motion = _entity(
         hass, "binary_sensor", "study_pir", area=study.id, device_class="motion"

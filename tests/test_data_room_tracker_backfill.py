@@ -12,7 +12,6 @@ import pytest
 import voluptuous as vol
 
 from custom_components.area_occupancy.area import Area
-from custom_components.area_occupancy.const import DOMAIN
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.service import (
     BACKFILL_ROOM_TRACKER_SCHEMA,
@@ -29,6 +28,8 @@ from homeassistant.core import HomeAssistant, ServiceCall, State
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.json import json_bytes
 from homeassistant.util import dt as dt_util
+
+from .loaded import load
 
 T0 = datetime(2026, 11, 20, 12, 0, 3, tzinfo=UTC)
 STEP = timedelta(seconds=rt.STEP_SECONDS)
@@ -575,7 +576,7 @@ class TestBackfillService:
     async def test_unknown_area_is_rejected(
         self, hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
     ) -> None:
-        hass.data[DOMAIN] = coordinator
+        load(hass, coordinator)
         hass.config.components.add("recorder")
         call = Mock(spec=ServiceCall)
         call.data = {"area_id": "nowhere", "days": 10.0}
@@ -585,7 +586,7 @@ class TestBackfillService:
     async def test_without_an_area_every_area_is_backfilled(
         self, hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
     ) -> None:
-        hass.data[DOMAIN] = coordinator
+        load(hass, coordinator)
         hass.config.components.add("recorder")
         backfill = AsyncMock(
             side_effect=[{"backfilled": True}, RuntimeError("boom")]
@@ -610,7 +611,7 @@ class TestBackfillService:
     async def test_needs_the_recorder(
         self, hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
     ) -> None:
-        hass.data[DOMAIN] = coordinator
+        load(hass, coordinator)
         if "recorder" in hass.config.components:
             hass.config.components.remove("recorder")
         call = Mock(spec=ServiceCall)

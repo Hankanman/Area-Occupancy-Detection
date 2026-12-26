@@ -58,6 +58,8 @@ from homeassistant.loader import async_get_integration
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
+from .loaded import load, unload
+
 OVERVIEW_KEYS = {
     "area_name",
     "carried_entity_id",
@@ -210,7 +212,7 @@ async def test_overview_subscription_sends_now_and_on_refresh(
     hass_ws_client: Any,
 ) -> None:
     assert await async_setup_component(hass, "websocket_api", {})
-    hass.data[DOMAIN] = coordinator
+    load(hass, coordinator)
     with (
         patch.object(hass.http, "register_view", Mock(), create=True),
         patch(
@@ -244,7 +246,7 @@ async def test_overview_without_the_integration_is_an_error(
     hass: HomeAssistant, hass_ws_client: Any
 ) -> None:
     assert await async_setup_component(hass, "websocket_api", {})
-    hass.data.pop(DOMAIN, None)
+    unload(hass)
     with (
         patch.object(hass.http, "register_view", Mock(), create=True),
         patch(
@@ -337,13 +339,13 @@ async def test_overview_follows_the_coordinator_through_a_reload(
     coordinator: AreaOccupancyCoordinator,
 ) -> None:
     """A reload makes a new coordinator; an open page keeps getting updates."""
-    hass.data[DOMAIN] = coordinator
+    load(hass, coordinator)
     connection = Mock(subscriptions={})
     old_remove, new_remove = Mock(), Mock()
     with patch.object(coordinator, "async_add_listener", return_value=old_remove):
         ws_overview(hass, connection, {"id": 1})
     reloaded = Mock(async_add_listener=Mock(return_value=new_remove))
-    hass.data[DOMAIN] = reloaded
+    load(hass, reloaded)
     with patch(
         "custom_components.area_occupancy.panel.page.overview",
         return_value={"areas": []},
@@ -464,7 +466,7 @@ async def test_home_command(
     hass_ws_client: Any,
 ) -> None:
     assert await async_setup_component(hass, "websocket_api", {})
-    hass.data[DOMAIN] = coordinator
+    load(hass, coordinator)
     with (
         patch.object(hass.http, "register_view", Mock(), create=True),
         patch(
@@ -488,7 +490,7 @@ async def test_area_command(
     hass_ws_client: Any,
 ) -> None:
     assert await async_setup_component(hass, "websocket_api", {})
-    hass.data[DOMAIN] = coordinator
+    load(hass, coordinator)
     with (
         patch.object(hass.http, "register_view", Mock(), create=True),
         patch(
@@ -525,7 +527,7 @@ async def test_area_command_keeps_the_details_to_admins(
 ) -> None:
     """The diagnostics snapshot is admin-only in HA, so it is here too."""
     assert await async_setup_component(hass, "websocket_api", {})
-    hass.data[DOMAIN] = coordinator
+    load(hass, coordinator)
     with (
         patch.object(hass.http, "register_view", Mock(), create=True),
         patch(
@@ -811,7 +813,7 @@ async def test_accuracy_and_health_commands(
     hass_ws_client: Any,
 ) -> None:
     assert await async_setup_component(hass, "websocket_api", {})
-    hass.data[DOMAIN] = coordinator
+    load(hass, coordinator)
     with (
         patch.object(hass.http, "register_view", Mock(), create=True),
         patch(
@@ -835,7 +837,7 @@ async def test_accuracy_and_health_commands(
     assert reply["result"]["enabled"] is coordinator.integration_config.health_enabled
     assert [a["area_name"] for a in reply["result"]["areas"]] == names
 
-    hass.data.pop(DOMAIN)
+    unload(hass)
     await client.send_json({"id": 3, "type": f"{DOMAIN}/health"})
     reply = await client.receive_json()
     assert reply["error"]["code"] == "not_loaded"
@@ -904,7 +906,7 @@ async def test_floor_plan_save_round_trip(
     hass_admin_user: Any,
 ) -> None:
     assert await async_setup_component(hass, "websocket_api", {})
-    hass.data[DOMAIN] = coordinator
+    load(hass, coordinator)
     with (
         patch.object(hass.http, "register_view", Mock(), create=True),
         patch(
@@ -958,11 +960,11 @@ async def test_floor_plan_save_round_trip(
     assert "geo" not in building
 
     # Mid-reload a save fails rather than reporting one it couldn't make.
-    loaded = hass.data.pop(DOMAIN)
+    loaded = unload(hass)
     await client.send_json({"id": 10, "type": f"{DOMAIN}/floor_plan/save", "rooms": {}})
     reply = await client.receive_json()
     assert reply["error"]["code"] == "not_loaded"
-    hass.data[DOMAIN] = loaded
+    load(hass, loaded)
 
     # Only admins move rooms: it is everyone's plan.
     hass_admin_user.groups = []
@@ -980,7 +982,7 @@ async def test_floor_plan_save_outline(
 ) -> None:
     """#931: a room of any outline, checked by the server before it's kept."""
     assert await async_setup_component(hass, "websocket_api", {})
-    hass.data[DOMAIN] = coordinator
+    load(hass, coordinator)
     with (
         patch.object(hass.http, "register_view", Mock(), create=True),
         patch(
@@ -1055,7 +1057,7 @@ async def test_floor_plan_openings_are_saved_and_deleted(
 ) -> None:
     """#933: a door on a room's wall, checked by the server before it's kept."""
     assert await async_setup_component(hass, "websocket_api", {})
-    hass.data[DOMAIN] = coordinator
+    load(hass, coordinator)
     with (
         patch.object(hass.http, "register_view", Mock(), create=True),
         patch(
@@ -1142,7 +1144,7 @@ async def test_a_version_1_plan_on_disk_loads_as_a_building(
     }
     hass.config.location_name = "Our House"
     assert await async_setup_component(hass, "websocket_api", {})
-    hass.data[DOMAIN] = coordinator
+    load(hass, coordinator)
     with (
         patch.object(hass.http, "register_view", Mock(), create=True),
         patch(
@@ -1202,7 +1204,7 @@ async def test_neonplans_plan_is_the_source_live_and_read_only(
     storage.mkdir(exist_ok=True)
     neon_file = storage / NEONPLAN.store_key
     assert await async_setup_component(hass, "websocket_api", {})
-    hass.data[DOMAIN] = coordinator
+    load(hass, coordinator)
     with (
         patch.object(hass.http, "register_view", Mock(), create=True),
         patch(
@@ -1305,7 +1307,7 @@ async def test_neighbour_suggestions_from_neonplans_doors(
     storage.mkdir(exist_ok=True)
     neon_file = storage / NEONPLAN.store_key
     assert await async_setup_component(hass, "websocket_api", {})
-    hass.data[DOMAIN] = coordinator
+    load(hass, coordinator)
     with (
         patch.object(hass.http, "register_view", Mock(), create=True),
         patch(

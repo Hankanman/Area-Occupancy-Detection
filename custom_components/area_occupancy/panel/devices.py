@@ -32,6 +32,7 @@ from ..floor_plan.device_kind import (
 from ..floor_plan.links import dicts
 from ..floor_plan.placements import number, room_at, text
 from ..tracker.room_tracker import KIND_PRESENCE
+from ..utils import loaded_coordinator
 
 # The binary sensors data.sensor_kind tells a PIR from a presence sensor by.
 _SENSING: Final = frozenset({"motion", "occupancy", "presence"})
@@ -88,7 +89,7 @@ def _sensing(
 ) -> str | None:
     """What (entity id, domain, class) sensors say: presence, motion or None."""
     # The coordinator's answer also weighs behaviour (#1055).
-    coordinator = hass.data.get(DOMAIN)
+    coordinator = loaded_coordinator(hass)
     read = (
         coordinator.ground_truth.sensor_kind
         if coordinator

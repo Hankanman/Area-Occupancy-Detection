@@ -110,7 +110,7 @@ from ..learning.metrics import (
 )
 from ..learning.prior import DEFAULT_SLOT_MINUTES
 from ..tracker.room_tracker import ENGAGE_DAYS, STEP_SECONDS, STUCK_SHARE
-from ..utils import clamp_probability, evidence_value, logit
+from ..utils import clamp_probability, evidence_value, loaded_coordinator, logit
 from .bermuda import ws_bermuda_setup
 from .bermuda_devices import ws_bermuda_devices
 from .discover import ws_area_create, ws_discover
@@ -762,7 +762,7 @@ def ws_overview(
     msg: dict[str, Any],
 ) -> None:
     """Subscribe to the overview: one now, then one on every refresh or plan save."""
-    coordinator: AreaOccupancyCoordinator | None = hass.data.get(DOMAIN)
+    coordinator = loaded_coordinator(hass)
     if coordinator is None:
         connection.send_error(msg["id"], "not_loaded", "Area Occupancy is not loaded")
         return
@@ -787,7 +787,7 @@ def ws_overview(
     def _follow_reload() -> None:
         """A reload made a new coordinator: listen to that one."""
         nonlocal current, detach
-        if (new := hass.data.get(DOMAIN)) is None or new is current:
+        if (new := loaded_coordinator(hass)) is None or new is current:
             return
         detach()
         current = new
@@ -822,7 +822,7 @@ async def ws_area(
     msg: dict[str, Any],
 ) -> None:
     """One area in detail, for the area tab."""
-    coordinator: AreaOccupancyCoordinator | None = hass.data.get(DOMAIN)
+    coordinator = loaded_coordinator(hass)
     if coordinator is None:
         connection.send_error(msg["id"], "not_loaded", "Area Occupancy is not loaded")
         return
@@ -859,7 +859,7 @@ def ws_home(
     msg: dict[str, Any],
 ) -> None:
     """The whole home's entities and its areas', for the overview's timeline."""
-    coordinator: AreaOccupancyCoordinator | None = hass.data.get(DOMAIN)
+    coordinator = loaded_coordinator(hass)
     if coordinator is None:
         connection.send_error(msg["id"], "not_loaded", "Area Occupancy is not loaded")
         return
@@ -877,7 +877,7 @@ async def ws_accuracy(
     msg: dict[str, Any],
 ) -> None:
     """Every area's accuracy, for the accuracy tab."""
-    coordinator: AreaOccupancyCoordinator | None = hass.data.get(DOMAIN)
+    coordinator = loaded_coordinator(hass)
     if coordinator is None:
         connection.send_error(msg["id"], "not_loaded", "Area Occupancy is not loaded")
         return
@@ -945,7 +945,7 @@ def ws_health(
     msg: dict[str, Any],
 ) -> None:
     """Every area's health, for the health tab."""
-    coordinator: AreaOccupancyCoordinator | None = hass.data.get(DOMAIN)
+    coordinator = loaded_coordinator(hass)
     if coordinator is None:
         connection.send_error(msg["id"], "not_loaded", "Area Occupancy is not loaded")
         return
@@ -961,7 +961,7 @@ def _tag_area(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
 ) -> Area | None:
     """The AOD area the message names, or None after sending the error."""
-    coordinator: AreaOccupancyCoordinator | None = hass.data.get(DOMAIN)
+    coordinator = loaded_coordinator(hass)
     if coordinator is None:
         connection.send_error(msg["id"], "not_loaded", "Area Occupancy is not loaded")
         return None
@@ -1141,7 +1141,7 @@ async def async_area_prompts(
 
 def tagged_areas(hass: HomeAssistant) -> list[Area]:
     """Every configured area that can be tagged (not the All Areas aggregate)."""
-    coordinator: AreaOccupancyCoordinator | None = hass.data.get(DOMAIN)
+    coordinator = loaded_coordinator(hass)
     if coordinator is None:
         return []
     return [
@@ -1159,7 +1159,7 @@ async def ws_prompts_summary(
     msg: dict[str, Any],
 ) -> None:
     """How many moments each area has to check, for the overview (#788)."""
-    if hass.data.get(DOMAIN) is None:
+    if loaded_coordinator(hass) is None:
         connection.send_error(msg["id"], "not_loaded", "Area Occupancy is not loaded")
         return
     areas = tagged_areas(hass)

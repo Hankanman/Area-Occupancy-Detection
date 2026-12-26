@@ -85,6 +85,9 @@ from .utils import format_area_names
 
 _LOGGER = logging.getLogger(__name__)
 
+#: AOD's config entry: its ``runtime_data`` is the running coordinator.
+type AreaOccupancyConfigEntry = ConfigEntry[AreaOccupancyCoordinator]
+
 
 def _ground_truth_present(area: Area, *, include_stuck: bool = False) -> bool:
     """Return whether any of the area's ground-truth sensors is active.
@@ -143,7 +146,9 @@ def _area_is_fading(area: Area) -> bool:
 class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     """Manage fetching and combining data for area occupancy."""
 
-    def __init__(self, hass: HomeAssistant, config_entry: ConfigEntry) -> None:
+    def __init__(
+        self, hass: HomeAssistant, config_entry: AreaOccupancyConfigEntry
+    ) -> None:
         """Initialize the coordinator."""
         super().__init__(
             hass,

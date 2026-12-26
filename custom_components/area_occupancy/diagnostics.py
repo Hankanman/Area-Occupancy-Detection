@@ -37,10 +37,8 @@ from .learning.metrics import (
 )
 
 if TYPE_CHECKING:
-    from homeassistant.config_entries import ConfigEntry
-
     from .area.area import Area
-    from .coordinator import AreaOccupancyCoordinator
+    from .coordinator import AreaOccupancyConfigEntry, AreaOccupancyCoordinator
     from .data.entity import Entity
 
 _LOGGER = logging.getLogger(__name__)
@@ -436,7 +434,7 @@ def _storage_section(coordinator: AreaOccupancyCoordinator) -> dict[str, Any]:
 
 
 async def async_get_config_entry_diagnostics(
-    hass: HomeAssistant, entry: ConfigEntry
+    hass: HomeAssistant, entry: AreaOccupancyConfigEntry
 ) -> dict[str, Any]:
     """Return a diagnostic snapshot of integration runtime state."""
     del hass  # The platform's signature; everything comes from the entry.
