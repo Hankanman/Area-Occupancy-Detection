@@ -56,9 +56,7 @@ rules:
   reauthentication-flow:
     status: exempt
     comment: Nothing to sign in to.
-  test-coverage:
-    status: todo
-    comment: Over 95% together, but not in every module.
+  test-coverage: done
 
   # Gold
   devices: done

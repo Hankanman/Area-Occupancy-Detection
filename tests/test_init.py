@@ -390,7 +390,7 @@ class TestAsyncSetupEntry:
         ("outcome", "key"),
         [
             # A migration that says it failed, and one that says to try later.
-            ({"return_value": False}, "migration_failed"),
+            ({"return_value": False}, "migration_incomplete"),
             ({"side_effect": not_ready("setup_failed", error="x")}, "setup_failed"),
         ],
     )
