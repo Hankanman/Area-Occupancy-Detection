@@ -14,21 +14,20 @@ from homeassistant.components.sensor import (
 from homeassistant.const import PERCENTAGE, EntityCategory
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.event import async_track_time_change
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
 from .activity.detection import ActivityId
 from .area import AllAreas, AreaDeviceHandle, FloorAreas
 from .area_devices import suggest_matching_ids
 from .config_helpers import areas_to_set_up
-from .const import ALL_AREAS_IDENTIFIER, DEFAULT_SENSOR_PRECISION
+from .const import DEFAULT_SENSOR_PRECISION
 from .data.entity_type import InputType
+from .entity import AreaOccupancyCoordinatorEntity
 from .learning.forecast_hours import ForecastEntry, hourly_forecast, next_hour
 from .learning.metrics import AccuracyMetrics, suggest_threshold
-from .utils import format_float, format_percentage, generate_entity_unique_id
+from .utils import format_float, format_percentage
 
 if TYPE_CHECKING:
-    from .area import Area
     from .coordinator import AreaOccupancyConfigEntry, AreaOccupancyCoordinator
 
 _LOGGER = logging.getLogger(__name__)
@@ -51,10 +50,10 @@ NAME_FORECAST_SENSOR = "Occupancy Forecast"
 FORECAST_SENSOR_HOURS = 24
 
 
-class AreaOccupancySensorBase(
-    CoordinatorEntity["AreaOccupancyCoordinator"], SensorEntity
-):
+class AreaOccupancySensorBase(AreaOccupancyCoordinatorEntity, SensorEntity):
     """Base class for area occupancy sensors."""
+
+    _attr_suggested_display_precision: int | None = 1
 
     def __init__(
         self,
@@ -62,34 +61,12 @@ class AreaOccupancySensorBase(
         all_areas: AllAreas | FloorAreas | None = None,
     ) -> None:
         """Initialize the sensor."""
-        source = area_handle or all_areas
-        if source is None:
-            raise ValueError("area_handle or all_areas must be provided")
-        super().__init__(source.coordinator)
-        self._area_handle = area_handle
-        self._all_areas = all_areas
-        if area_handle:
-            self._area_name = area_handle.area_name
-        elif isinstance(all_areas, FloorAreas):
-            self._area_name = f"floor_{all_areas.floor_id}"
-        else:
-            self._area_name = ALL_AREAS_IDENTIFIER
-        self._attr_has_entity_name = True
-        self._attr_should_poll = False
-        self._attr_device_info = source.device_info()
-        self._entry_id = source.coordinator.entry_id
-        self._attr_suggested_display_precision = 1
+        super().__init__(area_handle, all_areas)
         self._sensor_option_display_precision = 1
 
     def set_enabled_default(self, enabled: bool) -> None:
         """Set whether the entity should be enabled by default."""
         self._attr_entity_registry_enabled_default = enabled
-
-    def _get_area(self) -> Area | None:
-        """Resolve the current Area instance for this entity."""
-        if self._area_handle is None:
-            return None
-        return self._area_handle.resolve()
 
     def _get_sensor_precision(self) -> int:
         """Return configured sensor precision with safe fallback."""
@@ -108,6 +85,8 @@ class PriorsSensor(AreaOccupancySensorBase):
     attribute changes, unrecorded ones too (#894). The Occupancy page has it.
     """
 
+    _id_name: str = NAME_PRIORS_SENSOR
+
     # Only the All Areas and floor sensors have "areas": every area's priors,
     # so any one area moving gave the recorder the whole list again (#894).
     # Each area's own prior sensor keeps its history.
@@ -121,12 +100,6 @@ class PriorsSensor(AreaOccupancySensorBase):
         """Initialize the priors sensor."""
         super().__init__(area_handle, all_areas)
         self._attr_translation_key = "prior_probability"
-        # Unique ID: use entry_id, device_id, and entity_name
-        self._attr_unique_id = generate_entity_unique_id(
-            self._entry_id,
-            self.device_info,
-            NAME_PRIORS_SENSOR,
-        )
         self._attr_suggested_display_precision: int | None = 0
         self._attr_native_unit_of_measurement = PERCENTAGE
         self._attr_state_class = SensorStateClass.MEASUREMENT
@@ -185,6 +158,8 @@ class PriorsSensor(AreaOccupancySensorBase):
 class ProbabilitySensor(AreaOccupancySensorBase):
     """Probability sensor for current area occupancy."""
 
+    _id_name: str = NAME_PROBABILITY_SENSOR
+
     # Each decay factor moves on every 10-second refresh, so recording it
     # gave the recorder a new attribute row for nearly every state (~70,000
     # a week for one room). Still on the entity; not kept in history.
@@ -198,12 +173,6 @@ class ProbabilitySensor(AreaOccupancySensorBase):
         """Initialize the probability sensor."""
         super().__init__(area_handle, all_areas)
         self._attr_translation_key = "occupancy_probability"
-        # Unique ID: use entry_id, device_id, and entity_name
-        self._attr_unique_id = generate_entity_unique_id(
-            self._entry_id,
-            self.device_info,
-            NAME_PROBABILITY_SENSOR,
-        )
         self._attr_native_unit_of_measurement = PERCENTAGE
         self._attr_state_class = SensorStateClass.MEASUREMENT
 
@@ -252,6 +221,8 @@ class ProbabilitySensor(AreaOccupancySensorBase):
 class EvidenceSensor(AreaOccupancySensorBase):
     """Sensor for all evidence."""
 
+    _id_name: str = NAME_EVIDENCE_SENSOR
+
     _unrecorded_attributes = frozenset({"evidence", "no_evidence", "total", "details"})
 
     def __init__(
@@ -262,12 +233,6 @@ class EvidenceSensor(AreaOccupancySensorBase):
         """Initialize the entities sensor."""
         super().__init__(area_handle, all_areas)
         self._attr_translation_key = "evidence"
-        # Unique ID: use entry_id, device_id, and entity_name
-        self._attr_unique_id = generate_entity_unique_id(
-            self._entry_id,
-            self.device_info,
-            NAME_EVIDENCE_SENSOR,
-        )
         self._attr_entity_category = EntityCategory.DIAGNOSTIC
         self.set_enabled_default(False)
 
@@ -346,6 +311,8 @@ class EvidenceSensor(AreaOccupancySensorBase):
 class DecaySensor(AreaOccupancySensorBase):
     """Decay status sensor for area occupancy."""
 
+    _id_name: str = NAME_DECAY_SENSOR
+
     # Each entry's decay moves on every refresh (#894). The average is the
     # state, so its history is kept.
     _unrecorded_attributes: frozenset[str] = frozenset({"decaying"})
@@ -358,12 +325,6 @@ class DecaySensor(AreaOccupancySensorBase):
         """Initialize the decay sensor."""
         super().__init__(area_handle, all_areas)
         self._attr_translation_key = "decay_status"
-        # Unique ID: use entry_id, device_id, and entity_name
-        self._attr_unique_id = generate_entity_unique_id(
-            self._entry_id,
-            self.device_info,
-            NAME_DECAY_SENSOR,
-        )
         self._attr_native_unit_of_measurement = PERCENTAGE
         self._attr_state_class = SensorStateClass.MEASUREMENT
         self._attr_entity_category = EntityCategory.DIAGNOSTIC
@@ -423,6 +384,8 @@ class DecaySensor(AreaOccupancySensorBase):
 class PresenceProbabilitySensor(AreaOccupancySensorBase):
     """Presence probability sensor showing probability from strong binary indicators."""
 
+    _id_name: str = NAME_PRESENCE_PROBABILITY_SENSOR
+
     def __init__(
         self,
         area_handle: AreaDeviceHandle | None = None,
@@ -431,11 +394,6 @@ class PresenceProbabilitySensor(AreaOccupancySensorBase):
         """Initialize the presence probability sensor."""
         super().__init__(area_handle, all_areas)
         self._attr_translation_key = "presence_confidence"
-        self._attr_unique_id = generate_entity_unique_id(
-            self._entry_id,
-            self.device_info,
-            NAME_PRESENCE_PROBABILITY_SENSOR,
-        )
         self._attr_native_unit_of_measurement = PERCENTAGE
         self._attr_state_class = SensorStateClass.MEASUREMENT
         self._attr_entity_category = EntityCategory.DIAGNOSTIC
@@ -457,6 +415,8 @@ class PresenceProbabilitySensor(AreaOccupancySensorBase):
 class EnvironmentalConfidenceSensor(AreaOccupancySensorBase):
     """Environmental confidence sensor showing support from environmental sensors."""
 
+    _id_name: str = NAME_ENVIRONMENTAL_CONFIDENCE_SENSOR
+
     def __init__(
         self,
         area_handle: AreaDeviceHandle | None = None,
@@ -465,11 +425,6 @@ class EnvironmentalConfidenceSensor(AreaOccupancySensorBase):
         """Initialize the environmental confidence sensor."""
         super().__init__(area_handle, all_areas)
         self._attr_translation_key = "environmental_confidence"
-        self._attr_unique_id = generate_entity_unique_id(
-            self._entry_id,
-            self.device_info,
-            NAME_ENVIRONMENTAL_CONFIDENCE_SENSOR,
-        )
         self._attr_native_unit_of_measurement = PERCENTAGE
         self._attr_state_class = SensorStateClass.MEASUREMENT
         self._attr_entity_category = EntityCategory.DIAGNOSTIC
@@ -498,6 +453,8 @@ class EnvironmentalConfidenceSensor(AreaOccupancySensorBase):
 class DetectedActivitySensor(AreaOccupancySensorBase):
     """Enum sensor reporting the detected activity in an area."""
 
+    _id_name: str = NAME_DETECTED_ACTIVITY_SENSOR
+
     # "confidence" steps on every refresh while an activity holds, giving
     # the recorder a new attribute row each time. Still on the entity; its
     # history is the Activity Confidence sensor's state (a diagnostic,
@@ -511,11 +468,6 @@ class DetectedActivitySensor(AreaOccupancySensorBase):
     ) -> None:
         """Initialize the detected activity sensor."""
         super().__init__(area_handle=area_handle)
-        self._attr_unique_id = generate_entity_unique_id(
-            self._entry_id,
-            self.device_info,
-            NAME_DETECTED_ACTIVITY_SENSOR,
-        )
         self._attr_device_class = SensorDeviceClass.ENUM
         self._attr_options = [a.value for a in ActivityId]
         self._attr_translation_key = "detected_activity"
@@ -547,17 +499,14 @@ class DetectedActivitySensor(AreaOccupancySensorBase):
 class ActivityConfidenceSensor(AreaOccupancySensorBase):
     """Percentage sensor reporting confidence in the detected activity."""
 
+    _id_name: str = NAME_ACTIVITY_CONFIDENCE_SENSOR
+
     def __init__(
         self,
         area_handle: AreaDeviceHandle,
     ) -> None:
         """Initialize the activity confidence sensor."""
         super().__init__(area_handle=area_handle)
-        self._attr_unique_id = generate_entity_unique_id(
-            self._entry_id,
-            self.device_info,
-            NAME_ACTIVITY_CONFIDENCE_SENSOR,
-        )
         self._attr_native_unit_of_measurement = PERCENTAGE
         self._attr_state_class = SensorStateClass.MEASUREMENT
         self._attr_entity_category = EntityCategory.DIAGNOSTIC
@@ -578,6 +527,8 @@ class ActivityConfidenceSensor(AreaOccupancySensorBase):
 class SensorHealthSensor(AreaOccupancySensorBase):
     """Diagnostic sensor reporting sensor health issues for an area."""
 
+    _id_name: str = NAME_SENSOR_HEALTH_SENSOR
+
     _unrecorded_attributes = frozenset({"issues"})
 
     def __init__(
@@ -587,11 +538,6 @@ class SensorHealthSensor(AreaOccupancySensorBase):
         """Initialize the sensor health sensor."""
         super().__init__(area_handle=area_handle)
         self._attr_translation_key = "sensor_health"
-        self._attr_unique_id = generate_entity_unique_id(
-            self._entry_id,
-            self.device_info,
-            NAME_SENSOR_HEALTH_SENSOR,
-        )
         self._attr_entity_category = EntityCategory.DIAGNOSTIC
         self._attr_state_class = SensorStateClass.MEASUREMENT
         self.set_enabled_default(False)
@@ -655,6 +601,8 @@ class AccuracySensor(AreaOccupancySensorBase):
     observation window, which restarts with the process).
     """
 
+    _id_name: str = NAME_ACCURACY_SENSOR
+
     _unrecorded_attributes = frozenset({"calibration_bins"})
 
     def __init__(
@@ -664,11 +612,6 @@ class AccuracySensor(AreaOccupancySensorBase):
         """Initialize the accuracy sensor."""
         super().__init__(area_handle=area_handle)
         self._attr_translation_key = "accuracy"
-        self._attr_unique_id = generate_entity_unique_id(
-            self._entry_id,
-            self.device_info,
-            NAME_ACCURACY_SENSOR,
-        )
         self._attr_native_unit_of_measurement = PERCENTAGE
         self._attr_state_class = SensorStateClass.MEASUREMENT
         self._attr_entity_category = EntityCategory.DIAGNOSTIC
@@ -739,6 +682,8 @@ class ForecastSensor(AreaOccupancySensorBase):
     rows and describe nothing that happened.
     """
 
+    _id_name: str = NAME_FORECAST_SENSOR
+
     # 24 entries that shift every hour; the state keeps the history (#894).
     _unrecorded_attributes: frozenset[str] = frozenset({"forecast"})
 
@@ -746,11 +691,6 @@ class ForecastSensor(AreaOccupancySensorBase):
         """Initialize the forecast sensor."""
         super().__init__(area_handle=area_handle)
         self._attr_translation_key = "occupancy_forecast"
-        self._attr_unique_id = generate_entity_unique_id(
-            self._entry_id,
-            self.device_info,
-            NAME_FORECAST_SENSOR,
-        )
         self._attr_native_unit_of_measurement = PERCENTAGE
 
     @override

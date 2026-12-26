@@ -8,7 +8,6 @@ import pytest
 from custom_components.area_occupancy.const import ALL_AREAS_IDENTIFIER
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.sensor import (
-    AreaOccupancySensorBase,
     DecaySensor,
     EvidenceSensor,
     PriorsSensor,
@@ -42,7 +41,7 @@ class TestAreaOccupancySensorBase:
         """Test base sensor initialization."""
         area_name = coordinator.get_area_names()[0]
         handle = coordinator.get_area_handle(area_name)
-        sensor = AreaOccupancySensorBase(area_handle=handle)
+        sensor = PriorsSensor(area_handle=handle)
         assert sensor.coordinator == coordinator
 
     def test_initialization_both_none(self) -> None:
@@ -50,7 +49,7 @@ class TestAreaOccupancySensorBase:
         with pytest.raises(
             ValueError, match="area_handle or all_areas must be provided"
         ):
-            AreaOccupancySensorBase(area_handle=None, all_areas=None)
+            PriorsSensor(area_handle=None, all_areas=None)
 
     def test_initialization_both_provided(
         self, coordinator: AreaOccupancyCoordinator
@@ -60,7 +59,7 @@ class TestAreaOccupancySensorBase:
         handle = coordinator.get_area_handle(area_name)
         all_areas = coordinator.get_all_areas()
 
-        sensor = AreaOccupancySensorBase(area_handle=handle, all_areas=all_areas)
+        sensor = PriorsSensor(area_handle=handle, all_areas=all_areas)
 
         # Should use area_handle (area_handle or all_areas evaluates to area_handle)
         assert sensor._area_handle == handle
@@ -70,7 +69,7 @@ class TestAreaOccupancySensorBase:
         """Test available property."""
         area_name = coordinator.get_area_names()[0]
         handle = coordinator.get_area_handle(area_name)
-        sensor = AreaOccupancySensorBase(area_handle=handle)
+        sensor = PriorsSensor(area_handle=handle)
 
         coordinator.last_update_success = True
         assert sensor.available is True
@@ -82,7 +81,7 @@ class TestAreaOccupancySensorBase:
         """Test device_info property."""
         area_name = coordinator.get_area_names()[0]
         handle = coordinator.get_area_handle(area_name)
-        sensor = AreaOccupancySensorBase(area_handle=handle)
+        sensor = PriorsSensor(area_handle=handle)
         # Device info should match the parent area's device info
         area = coordinator.get_area(area_name)
         assert sensor.device_info == area.device_info()

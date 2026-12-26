@@ -11,9 +11,7 @@ rules:
     status: exempt
     comment: Calculated from other entities' states, so nothing is polled.
   brands: done
-  common-modules:
-    status: todo
-    comment: Each platform has a base of its own; what they share belongs in entity.py.
+  common-modules: done
   config-flow-test-coverage:
     status: todo
     comment: config_flow.py isn't fully covered.
