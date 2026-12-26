@@ -25,7 +25,7 @@ from custom_components.area_occupancy.data.fusion import (
     FusionTick,
     blend_weight,
 )
-from custom_components.area_occupancy.panel import area_detail
+from custom_components.area_occupancy.panel.page import area_detail
 from custom_components.area_occupancy.preview import PreviewEntity
 from custom_components.area_occupancy.utils import (
     clamp_probability,

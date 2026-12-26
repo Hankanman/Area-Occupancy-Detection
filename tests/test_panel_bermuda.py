@@ -10,7 +10,7 @@ from pytest_homeassistant.common import MockConfigEntry
 from custom_components.area_occupancy.const import CARRIED_SETTLE_SECONDS, DOMAIN
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.integrations.external_plan import NEXTFLOOR
-from custom_components.area_occupancy.panel import async_register_panel
+from custom_components.area_occupancy.panel.page import async_register_panel
 from homeassistant import components
 from homeassistant.config_entries import (
     SOURCE_IGNORE,
@@ -29,7 +29,7 @@ from .test_data_bermuda import add_device
 from .test_panel_external_plan import _write, set_up, storage  # noqa: F401 (pytest fixtures)
 from .test_panel_receivers import _distance, _proxy
 
-INSTALLED = "custom_components.area_occupancy.panel_bermuda.async_get_custom_components"
+INSTALLED = "custom_components.area_occupancy.panel.bermuda.async_get_custom_components"
 
 
 @pytest.fixture
@@ -45,7 +45,7 @@ async def ask(
     with (
         patch.object(hass.http, "register_view", Mock(), create=True),
         patch(
-            "custom_components.area_occupancy.panel.panel_custom.async_register_panel",
+            "custom_components.area_occupancy.panel.page.panel_custom.async_register_panel",
             AsyncMock(),
         ),
     ):
@@ -393,7 +393,7 @@ async def test_a_floor_with_no_receiver_on_aods_own_plan(
     area_id = ar.async_get(hass).async_create("Snug").id
     client_plan = _plan([area_id], [])["data"]["building"]
     with patch(
-        "custom_components.area_occupancy.panel_floor_plan._load_building",
+        "custom_components.area_occupancy.panel.floor_plan._load_building",
         AsyncMock(return_value=client_plan),
     ):
         result = (await ask())["result"]

@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from custom_components.area_occupancy.data.floor_plan import (
+from custom_components.area_occupancy.floor_plan.building import (
     clean_building,
     more_to_lose,
     resketch_floor,

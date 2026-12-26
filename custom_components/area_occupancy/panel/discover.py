@@ -26,12 +26,12 @@ from homeassistant.helpers import (
     entity_registry as er,
 )
 
-from .config_helpers import (
+from ..config_helpers import (
     apply_purpose_based_decay_default,
     iter_area_subentries,
     validate_area_config,
 )
-from .const import (
+from ..const import (
     CONF_AREA_ID,
     CONF_CLOSED_DOOR_HOLD,
     CONF_MOTION_SENSORS,
@@ -40,9 +40,9 @@ from .const import (
     DOMAIN,
     SUBENTRY_TYPE_AREA,
 )
-from .data.feedback import own_source
-from .data.purpose import AreaPurpose, get_purpose_options
-from .panel_setup import SENSOR_KEYS, field_candidates, field_labels
+from ..data.feedback import own_source
+from ..data.purpose import AreaPurpose, get_purpose_options
+from .setup import SENSOR_KEYS, field_candidates, field_labels
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant

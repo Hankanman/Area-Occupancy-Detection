@@ -27,8 +27,8 @@ from homeassistant.helpers.typing import VolDictType
 from homeassistant.util import dt as dt_util
 from homeassistant.util.hass_dict import HassKey
 
-from .const import CONF_CARRIED_DEVICES, DOMAIN
-from .integrations.bermuda.devices import (
+from ..const import CONF_CARRIED_DEVICES, DOMAIN
+from ..integrations.bermuda.devices import (
     CarriedDevice,
     bermuda_receivers,
     carried_device_candidates,
@@ -36,12 +36,12 @@ from .integrations.bermuda.devices import (
     distance_sensors,
     placed_receivers,
 )
-from .panel_devices import Registry, placements_view
-from .panel_floor_plan import async_load_plans
-from .radio.position import HOLD, Estimate, Reading, estimate
+from ..radio.position import HOLD, Estimate, Reading, estimate
+from .devices import Registry, placements_view
+from .floor_plan import async_load_plans
 
 if TYPE_CHECKING:
-    from .coordinator import AreaOccupancyCoordinator
+    from ..coordinator import AreaOccupancyCoordinator
 
 _LOGGER = logging.getLogger(__name__)
 

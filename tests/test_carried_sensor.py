@@ -35,7 +35,7 @@ from custom_components.area_occupancy.data.fusion import FusionLearner, FusionSt
 from custom_components.area_occupancy.diagnostics import (
     async_get_config_entry_diagnostics,
 )
-from custom_components.area_occupancy.panel import overview
+from custom_components.area_occupancy.panel.page import overview
 from homeassistant.components.recorder import Recorder, get_instance
 from homeassistant.components.recorder.history import get_significant_states
 from homeassistant.config_entries import ConfigEntryState

@@ -17,9 +17,9 @@ import pytest
 
 from custom_components.area_occupancy.const import DOMAIN
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
-from custom_components.area_occupancy.data.floor_plan import clean_building
-from custom_components.area_occupancy.data.osm_geometry import Frame, turn
-from custom_components.area_occupancy.data.osm_outline import (
+from custom_components.area_occupancy.floor_plan.building import clean_building
+from custom_components.area_occupancy.floor_plan.osm_geometry import Frame, turn
+from custom_components.area_occupancy.floor_plan.osm_outline import (
     move_outline_in,
     outline_from_corners,
     remove_outline_from,
@@ -29,7 +29,7 @@ from custom_components.area_occupancy.integrations.external_plan import (
     NEONPLAN,
     ExternalPlan,
 )
-from custom_components.area_occupancy.panel import async_register_panel
+from custom_components.area_occupancy.panel.page import async_register_panel
 from homeassistant.components.met.const import (
     DEFAULT_HOME_LATITUDE,
     DEFAULT_HOME_LONGITUDE,
@@ -60,7 +60,7 @@ async def send(
     with (
         patch.object(hass.http, "register_view", Mock(), create=True),
         patch(
-            "custom_components.area_occupancy.panel.panel_custom.async_register_panel",
+            "custom_components.area_occupancy.panel.page.panel_custom.async_register_panel",
             AsyncMock(),
         ),
     ):
@@ -153,7 +153,7 @@ async def test_an_unknown_key_is_named_but_its_value_never_logged(
 
 def _neonplan() -> Any:
     return patch(
-        "custom_components.area_occupancy.panel_floor_plan.external_plan",
+        "custom_components.area_occupancy.panel.floor_plan.external_plan",
         AsyncMock(return_value=ExternalPlan(NEONPLAN, {"floors": []})),
     )
 

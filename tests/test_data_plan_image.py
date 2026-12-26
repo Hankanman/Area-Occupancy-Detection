@@ -6,12 +6,12 @@ from typing import Any
 
 import pytest
 
-from custom_components.area_occupancy.data.floor_plan import (
+from custom_components.area_occupancy.floor_plan.building import (
     clean_building,
     for_page,
     remove_room,
 )
-from custom_components.area_occupancy.data.plan_image import (
+from custom_components.area_occupancy.floor_plan.image import (
     clean_image,
     image_extension,
     media_id,

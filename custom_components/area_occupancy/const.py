@@ -451,7 +451,7 @@ TRANSITION_SHADOW_STORE_VERSION: Final = 1
 TRANSITION_SHADOW_STORE_KEY_PREFIX: Final = f"{DOMAIN}.transition_shadow"
 
 # --- The Occupancy page's floor plan ---
-# The home's plan in NeonPlan 3D's building format (#929, data/floor_plan.py):
+# The home's plan in NeonPlan 3D's building format (#929, floor_plan/building.py):
 # the page's own layout, not area config (no options flow reads it).
 # Version 1 kept a rectangle in centimetres per area.
 FLOOR_PLAN_STORE_VERSION: Final = 2

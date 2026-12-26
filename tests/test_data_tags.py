@@ -24,7 +24,7 @@ from custom_components.area_occupancy.data.tags import (
     activities_for,
     score_tags_by_source,
 )
-from custom_components.area_occupancy.panel import async_register_panel
+from custom_components.area_occupancy.panel.page import async_register_panel
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.setup import async_setup_component
@@ -614,7 +614,7 @@ async def _client(
     with (
         patch.object(hass.http, "register_view", Mock(), create=True),
         patch(
-            "custom_components.area_occupancy.panel.panel_custom.async_register_panel",
+            "custom_components.area_occupancy.panel.page.panel_custom.async_register_panel",
             AsyncMock(),
         ),
     ):
@@ -755,11 +755,11 @@ async def test_websocket_tags_suggest_from_history(
     recorder.async_add_executor_job = hass.async_add_executor_job
     with (
         patch(
-            "custom_components.area_occupancy.panel.get_instance",
+            "custom_components.area_occupancy.panel.page.get_instance",
             return_value=recorder,
         ),
         patch(
-            "custom_components.area_occupancy.panel.history.get_significant_states",
+            "custom_components.area_occupancy.panel.page.history.get_significant_states",
             return_value=history_by_id,
         ),
     ):
@@ -820,11 +820,11 @@ async def test_websocket_prompts_pick_unsure_moments_from_the_last_day(
     recorder.async_add_executor_job = hass.async_add_executor_job
     with (
         patch(
-            "custom_components.area_occupancy.panel.get_instance",
+            "custom_components.area_occupancy.panel.page.get_instance",
             return_value=recorder,
         ),
         patch(
-            "custom_components.area_occupancy.panel.history.get_significant_states",
+            "custom_components.area_occupancy.panel.page.history.get_significant_states",
             return_value=history_by_id,
         ),
     ):
@@ -1015,7 +1015,7 @@ async def test_websocket_prompt_summary_counts_each_area(
         moments = [_prompt(h, 10, 0.6) for h in range(1, 8)] if area is first else []
         return moments[:limit]
 
-    with patch("custom_components.area_occupancy.panel.async_area_prompts", fake):
+    with patch("custom_components.area_occupancy.panel.page.async_area_prompts", fake):
         await client.send_json({"id": 1, "type": f"{DOMAIN}/prompts/summary"})
         reply = await client.receive_json()
     assert reply["success"] is True, reply
@@ -1402,9 +1402,9 @@ async def test_one_failing_area_leaves_the_prompt_summary_working(
 
     broken = Mock(area_name="Broken", config=Mock(area_id="broken"))
     with (
-        patch("custom_components.area_occupancy.panel.async_area_prompts", fake),
+        patch("custom_components.area_occupancy.panel.page.async_area_prompts", fake),
         patch(
-            "custom_components.area_occupancy.panel.tagged_areas",
+            "custom_components.area_occupancy.panel.page.tagged_areas",
             return_value=[broken, first],
         ),
     ):
@@ -1427,7 +1427,7 @@ async def test_one_failing_area_leaves_accuracy_working(
     async def fake(_hass: HomeAssistant, _area: Any) -> dict[str, Any] | None:
         raise RuntimeError("recorder down")
 
-    with patch("custom_components.area_occupancy.panel.checked_by_you", fake):
+    with patch("custom_components.area_occupancy.panel.page.checked_by_you", fake):
         await client.send_json({"id": 1, "type": f"{DOMAIN}/accuracy"})
         reply = await client.receive_json()
     assert reply["success"] is True, reply

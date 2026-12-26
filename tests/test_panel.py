@@ -24,7 +24,14 @@ from custom_components.area_occupancy.data.entity_type import AnalysisStatus
 from custom_components.area_occupancy.data.health import HealthIssue, HealthIssueType
 from custom_components.area_occupancy.data.metrics import AccuracyTally
 from custom_components.area_occupancy.integrations.external_plan import NEONPLAN
-from custom_components.area_occupancy.panel import (
+from custom_components.area_occupancy.panel.floor_plan import (
+    _floor_plan_store,
+    _saved_measured,
+    _saved_rooms,
+    floor_plan,
+)
+from custom_components.area_occupancy.panel.floor_plan_image import FloorPlanImageView
+from custom_components.area_occupancy.panel.page import (
     PANEL_COMPONENT,
     PANEL_TITLE,
     PANEL_URL_PATH,
@@ -40,13 +47,6 @@ from custom_components.area_occupancy.panel import (
     overview,
     ws_overview,
 )
-from custom_components.area_occupancy.panel_floor_plan import (
-    _floor_plan_store,
-    _saved_measured,
-    _saved_rooms,
-    floor_plan,
-)
-from custom_components.area_occupancy.panel_floor_plan_image import FloorPlanImageView
 from homeassistant.components import frontend
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -118,7 +118,7 @@ def test_area_overview_lists_what_drives_the_area(
     on, fading = entities[0], entities[1]
     with (
         patch(
-            "custom_components.area_occupancy.panel.evidence_value",
+            "custom_components.area_occupancy.panel.page.evidence_value",
             side_effect=lambda e: 1.0 if e is on else (0.4 if e is fading else 0.0),
         ),
     ):
@@ -169,7 +169,7 @@ async def test_page_modules_are_revalidated_on_each_load(
     """An upgrade can't pair the new entry module with a stale sibling."""
     assert await async_setup_component(hass, "http", {})
     with patch(
-        "custom_components.area_occupancy.panel.panel_custom.async_register_panel",
+        "custom_components.area_occupancy.panel.page.panel_custom.async_register_panel",
         AsyncMock(),
     ):
         await async_register_panel(hass)
@@ -211,7 +211,7 @@ async def test_overview_subscription_sends_now_and_on_refresh(
     with (
         patch.object(hass.http, "register_view", Mock(), create=True),
         patch(
-            "custom_components.area_occupancy.panel.panel_custom.async_register_panel",
+            "custom_components.area_occupancy.panel.page.panel_custom.async_register_panel",
             AsyncMock(),
         ),
     ):
@@ -245,7 +245,7 @@ async def test_overview_without_the_integration_is_an_error(
     with (
         patch.object(hass.http, "register_view", Mock(), create=True),
         patch(
-            "custom_components.area_occupancy.panel.panel_custom.async_register_panel",
+            "custom_components.area_occupancy.panel.page.panel_custom.async_register_panel",
             AsyncMock(),
         ),
     ):
@@ -263,7 +263,7 @@ async def test_register_adds_the_sidebar_page(hass: HomeAssistant) -> None:
     with (
         patch.object(hass, "http", Mock(register_view=view)),
         patch(
-            "custom_components.area_occupancy.panel.panel_custom.async_register_panel",
+            "custom_components.area_occupancy.panel.page.panel_custom.async_register_panel",
             register,
         ),
     ):
@@ -292,11 +292,11 @@ async def test_the_page_is_told_whether_bermuda_is_installed(
     with (
         patch.object(hass, "http", Mock()),
         patch(
-            "custom_components.area_occupancy.panel.async_get_custom_components",
+            "custom_components.area_occupancy.panel.page.async_get_custom_components",
             AsyncMock(return_value=installed),
         ),
         patch(
-            "custom_components.area_occupancy.panel.panel_custom.async_register_panel",
+            "custom_components.area_occupancy.panel.page.panel_custom.async_register_panel",
             register,
         ),
     ):
@@ -308,10 +308,11 @@ async def test_a_missing_page_is_skipped(hass: HomeAssistant) -> None:
     register = AsyncMock()
     with (
         patch(
-            "custom_components.area_occupancy.panel.Path.is_file", return_value=False
+            "custom_components.area_occupancy.panel.page.Path.is_file",
+            return_value=False,
         ),
         patch(
-            "custom_components.area_occupancy.panel.panel_custom.async_register_panel",
+            "custom_components.area_occupancy.panel.page.panel_custom.async_register_panel",
             register,
         ),
     ):
@@ -341,7 +342,8 @@ async def test_overview_follows_the_coordinator_through_a_reload(
     reloaded = Mock(async_add_listener=Mock(return_value=new_remove))
     hass.data[DOMAIN] = reloaded
     with patch(
-        "custom_components.area_occupancy.panel.overview", return_value={"areas": []}
+        "custom_components.area_occupancy.panel.page.overview",
+        return_value={"areas": []},
     ):
         async_dispatcher_send(hass, SIGNAL_LOADED)
         await hass.async_block_till_done()
@@ -463,7 +465,7 @@ async def test_home_command(
     with (
         patch.object(hass.http, "register_view", Mock(), create=True),
         patch(
-            "custom_components.area_occupancy.panel.panel_custom.async_register_panel",
+            "custom_components.area_occupancy.panel.page.panel_custom.async_register_panel",
             AsyncMock(),
         ),
     ):
@@ -487,7 +489,7 @@ async def test_area_command(
     with (
         patch.object(hass.http, "register_view", Mock(), create=True),
         patch(
-            "custom_components.area_occupancy.panel.panel_custom.async_register_panel",
+            "custom_components.area_occupancy.panel.page.panel_custom.async_register_panel",
             AsyncMock(),
         ),
     ):
@@ -524,7 +526,7 @@ async def test_area_command_keeps_the_details_to_admins(
     with (
         patch.object(hass.http, "register_view", Mock(), create=True),
         patch(
-            "custom_components.area_occupancy.panel.panel_custom.async_register_panel",
+            "custom_components.area_occupancy.panel.page.panel_custom.async_register_panel",
             AsyncMock(),
         ),
     ):
@@ -619,7 +621,7 @@ def test_area_accuracy_offers_a_threshold_that_is_strictly_better(
 
     # Not one the Health tab would warn about (#1117)...
     with patch(
-        "custom_components.area_occupancy.panel.warnable_peak_prior",
+        "custom_components.area_occupancy.panel.page.warnable_peak_prior",
         return_value=(0.1, "Monday"),
     ):
         assert area_accuracy(area)["last_month"]["suggestion_improves"] is False
@@ -810,7 +812,7 @@ async def test_accuracy_and_health_commands(
     with (
         patch.object(hass.http, "register_view", Mock(), create=True),
         patch(
-            "custom_components.area_occupancy.panel.panel_custom.async_register_panel",
+            "custom_components.area_occupancy.panel.page.panel_custom.async_register_panel",
             AsyncMock(),
         ),
     ):
@@ -903,7 +905,7 @@ async def test_floor_plan_save_round_trip(
     with (
         patch.object(hass.http, "register_view", Mock(), create=True),
         patch(
-            "custom_components.area_occupancy.panel.panel_custom.async_register_panel",
+            "custom_components.area_occupancy.panel.page.panel_custom.async_register_panel",
             AsyncMock(),
         ),
     ):
@@ -979,7 +981,7 @@ async def test_floor_plan_save_outline(
     with (
         patch.object(hass.http, "register_view", Mock(), create=True),
         patch(
-            "custom_components.area_occupancy.panel.panel_custom.async_register_panel",
+            "custom_components.area_occupancy.panel.page.panel_custom.async_register_panel",
             AsyncMock(),
         ),
     ):
@@ -1054,7 +1056,7 @@ async def test_floor_plan_openings_are_saved_and_deleted(
     with (
         patch.object(hass.http, "register_view", Mock(), create=True),
         patch(
-            "custom_components.area_occupancy.panel.panel_custom.async_register_panel",
+            "custom_components.area_occupancy.panel.page.panel_custom.async_register_panel",
             AsyncMock(),
         ),
     ):
@@ -1141,7 +1143,7 @@ async def test_a_version_1_plan_on_disk_loads_as_a_building(
     with (
         patch.object(hass.http, "register_view", Mock(), create=True),
         patch(
-            "custom_components.area_occupancy.panel.panel_custom.async_register_panel",
+            "custom_components.area_occupancy.panel.page.panel_custom.async_register_panel",
             AsyncMock(),
         ),
     ):
@@ -1201,7 +1203,7 @@ async def test_neonplans_plan_is_the_source_live_and_read_only(
     with (
         patch.object(hass.http, "register_view", Mock(), create=True),
         patch(
-            "custom_components.area_occupancy.panel.panel_custom.async_register_panel",
+            "custom_components.area_occupancy.panel.page.panel_custom.async_register_panel",
             AsyncMock(),
         ),
     ):
@@ -1304,7 +1306,7 @@ async def test_neighbour_suggestions_from_neonplans_doors(
     with (
         patch.object(hass.http, "register_view", Mock(), create=True),
         patch(
-            "custom_components.area_occupancy.panel.panel_custom.async_register_panel",
+            "custom_components.area_occupancy.panel.page.panel_custom.async_register_panel",
             AsyncMock(),
         ),
     ):

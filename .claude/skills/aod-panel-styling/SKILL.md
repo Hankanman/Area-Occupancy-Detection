@@ -36,7 +36,7 @@ behind it.
 
 ## How it fits together
 
-- `panel.py` registers the panel with the first loaded config entry and
+- `panel/page.py` registers the panel with the first loaded config entry and
   removes it with the last (`panel_custom.async_register_panel`,
   `handle_safe_area=True`; `frontend.async_remove_panel`). It serves the whole
   `frontend/panel/` directory as a static path (no cache headers: sibling

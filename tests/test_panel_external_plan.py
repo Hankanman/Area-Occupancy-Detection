@@ -15,14 +15,14 @@ import pytest
 
 from custom_components.area_occupancy.const import DOMAIN
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
-from custom_components.area_occupancy.floor_plan_api import async_floor_plan
+from custom_components.area_occupancy.floor_plan.api import async_floor_plan
 from custom_components.area_occupancy.integrations.external_plan import (
     NEONPLAN,
     NEXTFLOOR,
     Tool,
     parse_plan,
 )
-from custom_components.area_occupancy.panel import async_register_panel
+from custom_components.area_occupancy.panel.page import async_register_panel
 from homeassistant.config_entries import (
     SOURCE_IGNORE,
     ConfigEntryDisabler,
@@ -132,7 +132,7 @@ async def send(
     with (
         patch.object(hass.http, "register_view", Mock(), create=True),
         patch(
-            "custom_components.area_occupancy.panel.panel_custom.async_register_panel",
+            "custom_components.area_occupancy.panel.page.panel_custom.async_register_panel",
             AsyncMock(),
         ),
     ):

@@ -32,16 +32,11 @@ import math
 import re
 from typing import Any, Final, cast
 
-from .plan_image import IMAGE_KEY, clean_image
-from .plan_links import dicts
-from .plan_openings import (
-    DECIDED_KEY,
-    carry_openings,
-    decided_doors,
-    drop_stray_guesses,
-)
-from .plan_placements import carry_placements, refit_placements
-from .plan_shapes import outline_problem
+from .image import IMAGE_KEY, clean_image
+from .links import dicts
+from .openings import DECIDED_KEY, carry_openings, decided_doors, drop_stray_guesses
+from .placements import carry_placements, refit_placements
+from .shapes import outline_problem
 
 PLAN_VERSION: Final = 1
 

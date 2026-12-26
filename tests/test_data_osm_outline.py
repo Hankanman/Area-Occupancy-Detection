@@ -13,20 +13,20 @@ from typing import Any
 
 import pytest
 
-from custom_components.area_occupancy.data.floor_plan import (
+from custom_components.area_occupancy.floor_plan.building import (
     MAX_ROOM_POINTS,
     OSM_ATTRIBUTION,
     clean_building,
     empty_building,
     for_page,
 )
-from custom_components.area_occupancy.data.osm_geometry import (
+from custom_components.area_occupancy.floor_plan.osm_geometry import (
     Frame,
     simplify,
     square_north,
     turn,
 )
-from custom_components.area_occupancy.data.osm_outline import (
+from custom_components.area_occupancy.floor_plan.osm_outline import (
     MAX_SENT_CORNERS,
     Outline,
     outline_from_corners,

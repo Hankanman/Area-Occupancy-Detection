@@ -23,14 +23,14 @@ import probatio as vol
 from homeassistant.components import websocket_api
 from homeassistant.components.http import KEY_HASS, HomeAssistantView, require_admin
 
-# Typed upstream with probatio's ``All`` left generic (see panel.py).
+# Typed upstream with probatio's ``All`` left generic (see panel/page.py).
 from homeassistant.components.websocket_api import websocket_command  # pyright: ignore[reportUnknownVariableType]
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.typing import VolDictType
 
-from .const import DOMAIN
-from .data.floor_plan import drop_if_empty
-from .data.plan_image import (
+from ..const import DOMAIN
+from ..floor_plan.building import drop_if_empty
+from ..floor_plan.image import (
     IMAGE_FOLDER,
     IMAGE_KEY,
     MAX_IMAGE_BYTES,
@@ -44,7 +44,7 @@ from .data.plan_image import (
     owned_file,
     pictures_in,
 )
-from .panel_floor_plan import (
+from .floor_plan import (
     NUMBER,
     external_refusal,
     picture_floor,
@@ -340,5 +340,5 @@ async def ws_floor_plan_remove_image(
     connection.send_result(msg["id"], {"deleted": deleted})
 
 
-# Registered by panel.py with the rest of the page's commands.
+# Registered by panel/page.py with the rest of the page's commands.
 IMAGE_COMMANDS: Final = (ws_floor_plan_set_image, ws_floor_plan_remove_image)

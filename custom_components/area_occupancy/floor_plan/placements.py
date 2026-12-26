@@ -29,7 +29,7 @@ import re
 from typing import Any, Final, cast
 from uuid import uuid4
 
-from .plan_links import dicts, finite
+from .links import dicts, finite
 
 type Points = Sequence[Sequence[float]]
 type Outlines = Mapping[str, Points]

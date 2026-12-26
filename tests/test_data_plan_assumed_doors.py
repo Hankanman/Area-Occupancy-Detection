@@ -10,7 +10,7 @@ import pytest
 
 from custom_components.area_occupancy.const import DOMAIN
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
-from custom_components.area_occupancy.data.floor_plan import (
+from custom_components.area_occupancy.floor_plan.building import (
     PlanContext,
     apply_rects,
     empty_building,
@@ -19,15 +19,15 @@ from custom_components.area_occupancy.data.floor_plan import (
     resketch_floor,
     set_outline,
 )
-from custom_components.area_occupancy.data.plan_document import plan_document
-from custom_components.area_occupancy.data.plan_links import neighbour_suggestions
-from custom_components.area_occupancy.data.plan_openings import (
+from custom_components.area_occupancy.floor_plan.document import plan_document
+from custom_components.area_occupancy.floor_plan.links import neighbour_suggestions
+from custom_components.area_occupancy.floor_plan.openings import (
     assume_doors,
     decided_doors,
     remove_opening,
     set_opening,
 )
-from custom_components.area_occupancy.panel import async_register_panel
+from custom_components.area_occupancy.panel.page import async_register_panel
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import area_registry as ar
 from homeassistant.setup import async_setup_component
@@ -352,7 +352,7 @@ async def test_the_commands_carry_them_there_and_back(
     with (
         patch.object(hass.http, "register_view", Mock(), create=True),
         patch(
-            "custom_components.area_occupancy.panel.panel_custom.async_register_panel",
+            "custom_components.area_occupancy.panel.page.panel_custom.async_register_panel",
             AsyncMock(),
         ),
     ):

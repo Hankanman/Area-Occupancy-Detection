@@ -23,7 +23,7 @@ from custom_components.area_occupancy.const import (
     ICONS_FILENAME,
     TIME_PRIORS_CARD_FILENAME,
 )
-from custom_components.area_occupancy.panel import PANEL_ICON
+from custom_components.area_occupancy.panel.page import PANEL_ICON
 from homeassistant.core import HomeAssistant
 
 COMPONENT_DIR = Path(aod_init.__file__).parent

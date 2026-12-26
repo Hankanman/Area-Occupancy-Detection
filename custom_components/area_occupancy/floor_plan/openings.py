@@ -29,7 +29,7 @@ from dataclasses import dataclass
 import math
 from typing import Any, Final, cast
 
-from .plan_links import dicts, finite, room_beyond, signed_area, wall_reach
+from .links import dicts, finite, room_beyond, signed_area, wall_reach
 
 type Points = Sequence[Sequence[float]]
 

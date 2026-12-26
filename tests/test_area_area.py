@@ -683,7 +683,7 @@ class TestTickReads:
     ) -> None:
         from custom_components.area_occupancy.area.all_areas import AllAreas  # noqa: PLC0415
         from custom_components.area_occupancy.binary_sensor import Occupancy  # noqa: PLC0415
-        from custom_components.area_occupancy.panel import area_overview  # noqa: PLC0415
+        from custom_components.area_occupancy.panel.page import area_overview  # noqa: PLC0415
         from custom_components.area_occupancy.sensor import ProbabilitySensor  # noqa: PLC0415
 
         names = coordinator.get_area_names()

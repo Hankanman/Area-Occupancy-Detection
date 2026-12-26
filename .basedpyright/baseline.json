@@ -3520,7 +3520,7 @@
                 }
             }
         ],
-        "./custom_components/area_occupancy/panel_house.py": [
+        "./custom_components/area_occupancy/panel/house.py": [
             {
                 "code": "reportUnknownMemberType",
                 "range": {

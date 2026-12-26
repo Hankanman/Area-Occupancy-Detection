@@ -16,13 +16,13 @@ import pytest
 from custom_components.area_occupancy.const import DOMAIN
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.integrations.external_plan import NEONPLAN
-from custom_components.area_occupancy.panel import async_register_panel
-from custom_components.area_occupancy.panel_floor_plan import plan_change
-from custom_components.area_occupancy.panel_floor_plan_image import (
+from custom_components.area_occupancy.panel.floor_plan import plan_change
+from custom_components.area_occupancy.panel.floor_plan_image import (
     FloorPlanImageView,
     _unlink,
     _write,
 )
+from custom_components.area_occupancy.panel.page import async_register_panel
 from homeassistant.const import EVENT_HOMEASSISTANT_FINAL_WRITE
 from homeassistant.core import CoreState, HomeAssistant
 from homeassistant.helpers import area_registry as ar, floor_registry as fr
@@ -55,7 +55,7 @@ async def plan(
     with (
         patch.object(hass.http, "register_view", Mock()),
         patch(
-            "custom_components.area_occupancy.panel.panel_custom.async_register_panel",
+            "custom_components.area_occupancy.panel.page.panel_custom.async_register_panel",
             AsyncMock(),
         ),
     ):
@@ -158,7 +158,7 @@ async def test_a_refused_upload_writes_nothing(
 async def test_an_upload_over_the_cap_is_refused(plan: Any) -> None:
     _, http, floor, media = plan
     with patch(
-        "custom_components.area_occupancy.panel_floor_plan_image.MAX_IMAGE_BYTES", 32
+        "custom_components.area_occupancy.panel.floor_plan_image.MAX_IMAGE_BYTES", 32
     ):
         assert (await _upload(http, floor, PNG))[0] == 413
     assert _files(media) == []
@@ -263,7 +263,7 @@ async def test_neonplans_plan_takes_no_pictures(
     assert _files(media) == []
 
 
-MODULE = "custom_components.area_occupancy.panel_floor_plan_image"
+MODULE = "custom_components.area_occupancy.panel.floor_plan_image"
 
 
 async def _fail_write(self: Any, data: Any) -> None:
@@ -475,7 +475,7 @@ async def test_the_view_is_registered_once(hass: HomeAssistant, plan: Any) -> No
     with (
         patch.object(hass.http, "register_view", Mock()) as register,
         patch(
-            "custom_components.area_occupancy.panel.panel_custom.async_register_panel",
+            "custom_components.area_occupancy.panel.page.panel_custom.async_register_panel",
             AsyncMock(),
         ),
     ):

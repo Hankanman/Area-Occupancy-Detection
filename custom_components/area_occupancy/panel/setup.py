@@ -18,15 +18,15 @@ from homeassistant.components.websocket_api import (
 )
 from homeassistant.helpers.translation import async_get_translations
 
-from .config_flow import async_write_area_rows, get_include_entities
-from .config_helpers import (
+from ..config_flow import async_write_area_rows, get_include_entities
+from ..config_helpers import (
     apply_purpose_based_decay_default,
     iter_area_subentries,
     normalize_adjacent_areas,
     update_area_in_list,
     validate_area_config,
 )
-from .const import (
+from ..const import (
     CONF_ADJACENT_AREAS,
     CONF_AIR_QUALITY_SENSORS,
     CONF_APPLIANCES,
@@ -58,7 +58,7 @@ from .const import (
     DEFAULT_PURPOSE,
     DOMAIN,
 )
-from .data.purpose import get_purpose_options
+from ..data.purpose import get_purpose_options
 
 if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry

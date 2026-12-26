@@ -18,17 +18,17 @@ import probatio as vol
 from homeassistant.auth.models import User
 from homeassistant.components import websocket_api
 
-# Typed upstream with probatio's ``All`` left generic (see panel.py).
+# Typed upstream with probatio's ``All`` left generic (see panel/page.py).
 from homeassistant.components.websocket_api import websocket_command  # pyright: ignore[reportUnknownVariableType]
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.typing import VolDictType
 
-from .const import DOMAIN
-from .data.plan_document import plan_document, select_floors
-from .integrations.external_plan import TOOLS
-from .panel_devices import placements_view
-from .panel_floor_plan import async_load_plans
+from ..const import DOMAIN
+from ..integrations.external_plan import TOOLS
+from ..panel.devices import placements_view
+from ..panel.floor_plan import async_load_plans
+from .document import plan_document, select_floors
 
 
 class UnknownFloor(Exception):

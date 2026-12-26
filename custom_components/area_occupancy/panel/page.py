@@ -49,13 +49,13 @@ from homeassistant.helpers.typing import VolDictType
 from homeassistant.loader import async_get_custom_components, async_get_integration
 from homeassistant.util import dt as dt_util
 
-from .config_helpers import (
+from ..config_helpers import (
     DECAY_HALF_LIFE_MAX,
     DECAY_HALF_LIFE_MIN,
     THRESHOLD_MAX,
     THRESHOLD_MIN,
 )
-from .const import (
+from ..const import (
     ACCURACY_SUMMARY_DAYS,
     ALL_AREAS_IDENTIFIER,
     CONF_CLOSED_DOOR_HOLD,
@@ -76,24 +76,24 @@ from .const import (
     SIGNAL_LOADED,
     SIGNAL_PLAN_SAVED,
 )
-from .data.activity import ActivityId
-from .data.analysis import warnable_peak_prior
-from .data.entity_type import AnalysisStatus
-from .data.forecast import build_area_time_priors
-from .data.house_context import NEIGHBOUR_BIN_LABELS, parse_cell
-from .data.metrics import (
+from ..data.activity import ActivityId
+from ..data.analysis import warnable_peak_prior
+from ..data.entity_type import AnalysisStatus
+from ..data.forecast import build_area_time_priors
+from ..data.house_context import NEIGHBOUR_BIN_LABELS, parse_cell
+from ..data.metrics import (
     ACCURACY_MIN_CLASS_SECONDS,
     accuracy_summary,
     metrics_from_tally,
     pool_days,
     threshold_cost,
 )
-from .data.prior import DEFAULT_SLOT_MINUTES
-from .data.prompts import MAX_PROMPTS, pick_prompts
-from .data.purpose import get_default_decay_half_life
-from .data.room_tracker import ENGAGE_DAYS, STEP_SECONDS, STUCK_SHARE
-from .data.suggestions import MAX_SUGGEST_WINDOW, suggest_tags
-from .data.tags import (
+from ..data.prior import DEFAULT_SLOT_MINUTES
+from ..data.prompts import MAX_PROMPTS, pick_prompts
+from ..data.purpose import get_default_decay_half_life
+from ..data.room_tracker import ENGAGE_DAYS, STEP_SECONDS, STUCK_SHARE
+from ..data.suggestions import MAX_SUGGEST_WINDOW, suggest_tags
+from ..data.tags import (
     ACTIVITIES,
     MAX_ACTIVITIES,
     MAX_NOTE_LENGTH,
@@ -106,24 +106,24 @@ from .data.tags import (
     score_tags_by_source,
     tag_store,
 )
-from .diagnostics import area_snapshot
-from .floor_plan_api import ws_floor_plan_get
-from .integrations.bermuda.devices import BERMUDA_PLATFORM
-from .integrations.bermuda.distance_repair import distance_problem
-from .panel_bermuda import ws_bermuda_setup
-from .panel_bermuda_devices import ws_bermuda_devices
-from .panel_discover import ws_area_create, ws_discover
-from .panel_floor_plan import FLOOR_PLAN_COMMANDS, plan_revision
-from .panel_floor_plan_image import IMAGE_COMMANDS, FloorPlanImageView
-from .panel_house import ws_house, ws_house_save
-from .panel_osm import OSM_COMMANDS
-from .panel_position import ws_positions
-from .panel_setup import ws_area_setup, ws_area_setup_save
-from .utils import clamp_probability, evidence_value, logit
+from ..diagnostics import area_snapshot
+from ..floor_plan.api import ws_floor_plan_get
+from ..integrations.bermuda.devices import BERMUDA_PLATFORM
+from ..integrations.bermuda.distance_repair import distance_problem
+from ..utils import clamp_probability, evidence_value, logit
+from .bermuda import ws_bermuda_setup
+from .bermuda_devices import ws_bermuda_devices
+from .discover import ws_area_create, ws_discover
+from .floor_plan import FLOOR_PLAN_COMMANDS, plan_revision
+from .floor_plan_image import IMAGE_COMMANDS, FloorPlanImageView
+from .house import ws_house, ws_house_save
+from .osm import OSM_COMMANDS
+from .position import ws_positions
+from .setup import ws_area_setup, ws_area_setup_save
 
 if TYPE_CHECKING:
-    from .area import Area
-    from .coordinator import AreaOccupancyCoordinator
+    from ..area import Area
+    from ..coordinator import AreaOccupancyCoordinator
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -177,7 +177,7 @@ async def async_register_panel(hass: HomeAssistant) -> None:
     if _panel_registered(hass):
         return
 
-    panel_dir = Path(__file__).parent / FRONTEND_DIR / PANEL_DIR
+    panel_dir = Path(__file__).parent.parent / FRONTEND_DIR / PANEL_DIR
     if not await hass.async_add_executor_job((panel_dir / PANEL_ENTRY).is_file):
         _LOGGER.warning(
             "Occupancy page not found in %s; the sidebar page is unavailable",

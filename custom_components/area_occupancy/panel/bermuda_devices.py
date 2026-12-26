@@ -21,17 +21,17 @@ from homeassistant.components.websocket_api import (
 )
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
-from .const import DOMAIN
-from .integrations.bermuda.devices import (
+from ..const import DOMAIN
+from ..integrations.bermuda.devices import (
     BERMUDA_PLATFORM,
     people_by_tracker,
     receiver_area,
     receiver_at,
 )
-from .panel_devices import Registry
-from .radio.ble.adverts import Advert, Heard, address_type, app_beacon_address, combine
-from .radio.ble.likely import Device, Likely
-from .radio.ble.makers import from_broadcast, from_prefix, short_name
+from ..radio.ble.adverts import Advert, Heard, address_type, app_beacon_address, combine
+from ..radio.ble.likely import Device, Likely
+from ..radio.ble.makers import from_broadcast, from_prefix, short_name
+from .devices import Registry
 
 if TYPE_CHECKING:
     from collections.abc import Callable

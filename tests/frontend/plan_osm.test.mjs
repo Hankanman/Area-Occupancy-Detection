@@ -87,7 +87,7 @@ const { DRAWN_LAYERS, renderDrawn } = await import(`${panelDir}/floor-plan-drawn
 await import(`${panelDir}/area-occupancy-panel.js`);
 const { isDrawn } = await import(`${panelDir}/plan-geometry.js`);
 const source = (name) => readFileSync(new URL(`../../custom_components/area_occupancy/${name}`, import.meta.url), "utf8");
-const python = source("panel_osm.py");
+const python = source("panel/osm.py");
 
 const HOME = [-42.1234567, -123.5];
 const box = (w, d) => [[0, 0], [w, 0], [w, d], [0, d]];

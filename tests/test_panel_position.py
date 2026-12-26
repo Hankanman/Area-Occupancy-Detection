@@ -12,15 +12,15 @@ from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import async_fire_time_changed
 
-from custom_components.area_occupancy import panel_position
 from custom_components.area_occupancy.const import CONF_CARRIED_DEVICES, DOMAIN
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.integrations.bermuda.devices import (
     carried_device_candidates,
 )
 from custom_components.area_occupancy.integrations.external_plan import NEXTFLOOR
-from custom_components.area_occupancy.panel_floor_plan import ws_floor_plan
-from custom_components.area_occupancy.panel_position import (
+from custom_components.area_occupancy.panel import position as panel_position
+from custom_components.area_occupancy.panel.floor_plan import ws_floor_plan
+from custom_components.area_occupancy.panel.position import (
     UPDATE_EVERY,
     Memory,
     _only_room,
