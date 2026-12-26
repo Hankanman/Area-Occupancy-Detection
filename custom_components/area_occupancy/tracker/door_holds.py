@@ -179,6 +179,7 @@ class DoorHolds:
             )
         except SQLAlchemyError as err:
             _LOGGER.warning("Could not read motion sensor history: %s", err)
+            self._coordinator.analysis_problems.append("the motion history")
 
     def rename_entity(self, area_name: str, old: str, new: str) -> None:
         """Follow a sensor's new entity id."""

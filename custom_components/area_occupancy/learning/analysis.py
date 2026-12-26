@@ -154,6 +154,8 @@ async def run_full_analysis(
             await coordinator.transitions.async_load_snapshot()
         finally:
             await coordinator.async_refresh()
+        if not coordinator.last_update_success:  # logged, never raised
+            coordinator.analysis_problems.append("the refreshed readings")
 
     async def _save_learned_state() -> None:
         await coordinator.async_save_learned_state()
@@ -524,6 +526,7 @@ async def start_prior_analysis(
             area_name,
             err,
         )
+        coordinator.analysis_problems.append(f"the prior statistics for {area_name}")
         return
     if result is None:
         return
@@ -734,6 +737,7 @@ async def _recalculate_zone_priors(
             )
         except (HomeAssistantError, SQLAlchemyError, OSError, RuntimeError) as err:
             _LOGGER.warning("Zone prior calculation failed for %s: %s", names, err)
+            coordinator.analysis_problems.append(f"the statistics for {zone.name}")
             continue
         if result is None:
             continue

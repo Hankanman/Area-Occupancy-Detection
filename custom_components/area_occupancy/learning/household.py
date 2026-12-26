@@ -295,6 +295,7 @@ class Household:
             )
         except (HomeAssistantError, OSError, RuntimeError) as err:
             _LOGGER.debug("Could not read away-mode history: %s", err)
+            self._coordinator.analysis_problems.append("the away-mode history")
             self.away_spans = []
             return
         # ``minimal_response=False`` returns full State objects.

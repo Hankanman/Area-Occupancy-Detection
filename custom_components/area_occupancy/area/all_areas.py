@@ -119,6 +119,9 @@ class AllAreas:
     Areas with ``config.exclude_from_all_areas`` set to ``True`` are excluded.
     """
 
+    #: What people call this zone.
+    name: str = "All Areas"
+
     def __init__(self, coordinator: AreaOccupancyCoordinator) -> None:
         """Initialize the AllAreas aggregator.
 
@@ -224,6 +227,7 @@ class FloorAreas:
         self.coordinator = coordinator
         self.floor_id = floor_id
         self.floor_name = floor_name
+        self.name: str = floor_name
         # Set by the analysis (step 7) from the union of the floor's rooms'
         # occupied history (#557); None until the first run.
         self.empirical: ZonePriors | None = None
