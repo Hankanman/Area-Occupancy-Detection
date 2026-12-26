@@ -583,6 +583,7 @@ class TestHelperFunctions:
         hass.states.async_set("binary_sensor.patio", "on", {"device_class": "door"})
         hass.states.async_set("sensor.warmth", "20", {"device_class": "temperature"})
         hass.states.async_set("sensor.weather_wind", "3")
+        hass.states.async_set("cover.yaml_blind", "open", {"device_class": "blind"})
 
         result = get_include_entities(hass)
 
@@ -593,6 +594,7 @@ class TestHelperFunctions:
         assert "binary_sensor.radar" in result["motion"]
         assert "binary_sensor.patio" in result["door"]
         assert "sensor.warmth" in result["temperature"]
+        assert "cover.yaml_blind" in result["cover"]
         offered = {entity for found in result.values() for entity in found}
         assert "sensor.weather_wind" not in offered
 
@@ -2758,17 +2760,65 @@ class TestSectionEditing:
                 {"custom": {CONF_CUSTOM_NUMERIC_SENSORS: ["sensor.never_chosen"]}}
             )
 
-    async def test_a_chosen_motion_sensor_that_is_missing_does_not_block_saving(
-        self, config_flow_options_flow
+    @pytest.mark.parametrize(
+        ("page", "key"),
+        [
+            ("motion", "motion_sensors"),
+            ("motion", "partial_coverage_sensors"),
+            ("motion", "whole_room_sensors"),
+            ("windows_and_doors", "door_sensors"),
+            ("windows_and_doors", "window_sensors"),
+            ("windows_and_doors", "cover_sensors"),
+            ("windows_and_doors", "lock_sensors"),
+            ("appliances", "appliances"),
+            ("appliances", "button_sensors"),
+            ("environmental", "temperature_sensors"),
+            ("environmental", "humidity_sensors"),
+            ("environmental", "pressure_sensors"),
+            ("environmental", "air_quality_sensors"),
+            ("environmental", "pm25_sensors"),
+            ("environmental", "pm10_sensors"),
+            ("wifi_clients", "wifi_clients_sensors"),
+            ("custom", "custom_binary_sensors"),
+            ("custom", "custom_numeric_sensors"),
+        ],
+    )
+    async def test_every_field_keeps_a_chosen_sensor_that_is_missing(
+        self, hass, config_flow_options_flow, page, key
     ) -> None:
-        """The motion page too, whose saved sensor has no state here."""
+        """Any other entity that isn't there is still refused."""
         flow = config_flow_options_flow
-        flow._area_being_edited = self._area_id(flow)
+        # An empty list of entities to pick from would let anything through.
+        for domain, classes in {
+            "binary_sensor": ("motion", "door", "window", "running"),
+            "sensor": tuple(
+                "temperature humidity pressure aqi pm25 pm10".split()  # noqa: SIM905
+            ),
+            "cover": ("blind",),
+            "lock": (None,),
+            "button": (None,),
+        }.items():
+            for device_class in classes:
+                hass.states.async_set(
+                    f"{domain}.there_{device_class}",
+                    "on",
+                    {"device_class": device_class},
+                )
+        flow._area_config_draft = {key: ["sensor.gone"]}
 
-        form = await flow.async_step_edit_motion()
+        if page == "motion":
+            form = await flow.async_step_area_motion()
+        else:
+            flow._sensor_group_being_edited = page
+            form = await flow.async_step_area_sensors()
 
-        checked = form["data_schema"]({CONF_MOTION_SENSORS: ["binary_sensor.motion1"]})
-        assert checked[CONF_MOTION_SENSORS] == ["binary_sensor.motion1"]
+        def submit(entity_id):
+            value = {key: [entity_id]}
+            return form["data_schema"](value if page == "motion" else {page: value})
+
+        submit("sensor.gone")
+        with pytest.raises(vol.Invalid):
+            submit("sensor.never_chosen")
 
     async def test_cancel_sensors_menu_returns_to_area_action(
         self, config_flow_options_flow

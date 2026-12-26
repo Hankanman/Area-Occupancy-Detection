@@ -607,6 +607,9 @@ def get_include_entities(hass: HomeAssistant) -> dict[str, list[str]]:
         for entry in registry.entities.values()
         if entry.entity_id.startswith("cover.") and not entry.disabled
     ]
+    include_cover_entities.extend(
+        cover.entity_id for cover in _unregistered(hass, registry, (Platform.COVER,))
+    )
 
     # Collect all lock entities (smart locks, e.g. door locks). Locks don't
     # have meaningfully distinct device_class variants the way binary_sensor
