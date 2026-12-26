@@ -140,7 +140,7 @@ async def _learn(entry: MockConfigEntry, ids: list[str]) -> None:
     for marker, area_id in enumerate(ids, 1):
         name = names[area_id]
         c.areas[name].prior.set_global_prior(marker / 10)
-        c._accuracy_days[name] = {"2026-12-01": AccuracyTally(samples=marker)}
+        c.accuracy._days[name] = {"2026-12-01": AccuracyTally(samples=marker)}
         c.fusion._learners[name] = FusionLearner(FusionState(samples=marker))
         c._away_priors[name] = AwayPrior(AwayPriorState(away_seconds=float(marker)))
         c._labelers[name] = LiveLabeler(
@@ -173,7 +173,7 @@ def _check(
     for marker, area_id in enumerate(ids, 1):
         name = names[area_id]
         assert c.areas[name].prior.global_prior == pytest.approx(marker / 10)
-        assert c.accuracy_days_for(name)["2026-12-01"].samples == marker
+        assert c.accuracy.days_for(name)["2026-12-01"].samples == marker
         assert c.fusion.learner_for(name).state.samples == marker
         assert c.away_prior_for(name).state.away_seconds == marker
         assert c._labelers[name].state.durations["binary_sensor.a"] == [marker]
@@ -351,7 +351,7 @@ async def test_a_crash_while_carrying_over_loses_nothing(
     coordinator = await start()
 
     for marker, name in enumerate(("Temporary", "Other"), 1):
-        assert coordinator.accuracy_days_for(name)["2026-12-01"].samples == marker
+        assert coordinator.accuracy.days_for(name)["2026-12-01"].samples == marker
         assert coordinator.fusion.learner_for(name).state.samples == marker
     coordinator._cancel_timers_and_listeners()
 

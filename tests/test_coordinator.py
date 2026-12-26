@@ -520,7 +520,7 @@ class TestAreaOccupancyCoordinator:
             await coordinator._handle_decay_timer(dt_util.utcnow())
 
         mock_refresh.assert_not_called()
-        assert len(coordinator.accuracy_samples_for(area_name)) == 1
+        assert len(coordinator.accuracy.samples_for(area_name)) == 1
 
     async def test_decay_timer_refreshes_while_a_hold_runs_without_decay(
         self,
@@ -824,10 +824,10 @@ class TestAreaOccupancyCoordinator:
             "async_save_room_trackers",
             "async_save_door_holds",
             "async_save_away_priors",
-            "async_save_accuracy_history",
         ]
         mocks = {name: AsyncMock() for name in save_names}
         save_fusion = AsyncMock()
+        save_accuracy = AsyncMock()
         coordinator._stop_listener_remove = hass.bus.async_listen_once(
             EVENT_HOMEASSISTANT_STOP, coordinator._on_homeassistant_stop
         )
@@ -837,6 +837,7 @@ class TestAreaOccupancyCoordinator:
             ) as executor,
             patch.multiple(coordinator, **mocks),
             patch.object(coordinator.fusion, "async_save", save_fusion),
+            patch.object(coordinator.accuracy, "async_save", save_accuracy),
         ):
             hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
             await hass.async_block_till_done()
@@ -845,6 +846,7 @@ class TestAreaOccupancyCoordinator:
         for name, mock in mocks.items():
             assert mock.await_count == 1, name
         assert save_fusion.await_count == 1
+        assert save_accuracy.await_count == 1
 
     async def test_one_failed_store_save_does_not_stop_the_rest(
         self, coordinator: AreaOccupancyCoordinator

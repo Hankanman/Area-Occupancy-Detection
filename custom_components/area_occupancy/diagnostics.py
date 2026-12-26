@@ -225,7 +225,7 @@ def _accuracy_days(
     they survive restarts. The month figure pools the seconds, not the
     daily rates.
     """
-    days = coordinator.accuracy_days_for(area_name)
+    days = coordinator.accuracy.days_for(area_name)
     history = [
         {
             "date": day,
@@ -293,7 +293,7 @@ def area_snapshot(
         house_counts = coordinator.house_context.counts_for(area_name)
         if house_counts is not None:
             current["house_context"] = house_counts.snapshot()
-        accuracy = coordinator.accuracy_metrics_for(area_name)
+        accuracy = coordinator.accuracy.metrics_for(area_name)
         if accuracy is not None:
             current["accuracy"] = metrics_to_diagnostics(accuracy)
             current["accuracy"].update(_accuracy_days(coordinator, area_name))

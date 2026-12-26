@@ -320,7 +320,7 @@ async def _run_shadow_metrics(coordinator: AreaOccupancyCoordinator) -> None:
     """Score each area's probability stream against ground truth (#499).
 
     Shadow mode: computes calibration + decision-stability metrics from
-    the coordinator's rolling tick buffer and the motion-confirmed
+    the rolling ticks in ``coordinator.accuracy`` and the motion-confirmed
     occupied intervals, caches them for diagnostics, and logs a summary.
     The metrics feed nothing back. The same pass trains learned fusion
     (#501), whose weights do reach the probability while an area's gate
@@ -336,13 +336,13 @@ async def _run_shadow_metrics(coordinator: AreaOccupancyCoordinator) -> None:
     now = dt_util.utcnow()
     window_start = now - timedelta(hours=ACCURACY_WINDOW_HOURS)
     for area_name in coordinator.areas:
-        buffered = coordinator.accuracy_samples_for(area_name)
+        buffered = coordinator.accuracy.samples_for(area_name)
         samples = [s for s in buffered if s.timestamp >= window_start]
         if not samples:
             continue
         # Ticks not yet in the daily tallies: those since the last batch
         # ended (it ends on a tick it doesn't score, which starts this one).
-        scored_until = coordinator.accuracy_scored_until(area_name)
+        scored_until = coordinator.accuracy.scored_until(area_name)
         unscored = [
             s for s in buffered if scored_until is None or s.timestamp >= scored_until
         ]
@@ -350,9 +350,9 @@ async def _run_shadow_metrics(coordinator: AreaOccupancyCoordinator) -> None:
         metrics = compute_accuracy_metrics(
             samples, intervals, min_class_seconds=ACCURACY_MIN_CLASS_SECONDS
         )
-        coordinator.set_accuracy_metrics(area_name, metrics)
+        coordinator.accuracy.set_metrics(area_name, metrics)
         if len(unscored) >= 2:
-            coordinator.add_accuracy_tallies(
+            coordinator.accuracy.add_tallies(
                 area_name,
                 tally_by_day(
                     unscored,
@@ -421,7 +421,7 @@ async def _run_shadow_metrics(coordinator: AreaOccupancyCoordinator) -> None:
         )
 
     await coordinator.async_save_transition_shadow()
-    await coordinator.async_save_accuracy_history()
+    await coordinator.accuracy.async_save()
     await coordinator.async_save_away_priors()
     await coordinator.async_save_ground_truth()
     await coordinator.async_save_door_holds()

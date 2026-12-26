@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 # Standard library imports
-from collections import deque
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 import contextlib
 from datetime import UTC, datetime, timedelta
@@ -52,10 +51,6 @@ from .area import AllAreas, Area, AreaDeviceHandle, FloorAreas
 from .carried_sensor import register_known_sensors
 from .config_helpers import iter_area_subentries
 from .const import (
-    ACCURACY_HISTORY_DAYS,
-    ACCURACY_STORE_KEY_PREFIX,
-    ACCURACY_STORE_VERSION,
-    ACCURACY_TICK_BUFFER_MAXLEN,
     AWAY_STORE_KEY_PREFIX,
     AWAY_STORE_VERSION,
     CONF_AREA_ID,
@@ -96,13 +91,14 @@ from .data.sensor_kind import has_fixed_tail, sensor_kind, with_behaviour
 from .health.monitor import SensorHealthRepairs
 from .learning.adjacency import AdjacencySnapshot, Trajectory
 from .learning.analysis import run_full_analysis
+from .learning.area_accuracy import AreaAccuracy
 from .learning.area_fusion import AreaFusion
 from .learning.away import AwayPrior, AwayPriorState, Home, HouseholdAway, anyone_home
 from .learning.ground_truth import LabelerState, LiveLabeler, holds_like_presence
 from .learning.house_context import HOUSE_STATISTICS_KEY, HouseContext
 from .learning.learned_state import LearnedState, correlation_strength
 from .learning.likelihood_statistics import SensorHours
-from .learning.metrics import AccuracyMetrics, AccuracyTally, TickSample
+from .learning.metrics import TickSample
 from .learning.occupancy_statistics import HourlyTotals, HourTotals
 from .learning.old_database import delete_files, old_database_path, seed_copy_files
 from .learning.prior_statistics import (
@@ -348,23 +344,6 @@ def _area_is_fading(area: Area) -> bool:
     )
 
 
-class AccuracyStore(Store[dict[str, dict[str, Any]]]):
-    """Store for the daily accuracy tallies.
-
-    v1 kept one rates snapshot a day. Rates can't be pooled into a longer
-    figure, so the upgrade drops them and starts the tallies afresh; the
-    hook must exist, or ``Store.async_load`` raises on the version change.
-    """
-
-    async def _async_migrate_func(
-        self,
-        old_major_version: int,
-        old_minor_version: int,
-        old_data: dict[str, Any],
-    ) -> dict[str, dict[str, Any]]:
-        return {}
-
-
 class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     """Manage fetching and combining data for area occupancy."""
 
@@ -437,26 +416,12 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # ``async_load_adjacency_snapshot`` rebuilds it whenever it can
         # change (setup, options update, area purge, hourly analysis).
         self._adjacency_snapshot = AdjacencySnapshot()
-        # Trust-score epic (#499), shadow mode: rolling per-area tick
-        # observations scored hourly against motion-confirmed ground
-        # truth. maxlen bounds memory to ~24h at the 10s decay cadence.
-        # Nothing here feeds back into probability or thresholds.
-        self._accuracy_ticks: dict[str, deque[TickSample]] = {}
-        self._accuracy_metrics: dict[str, AccuracyMetrics] = {}
+        # Accuracy (#499): each area's ticks, score and daily tallies.
+        self.accuracy: AreaAccuracy = AreaAccuracy(self)
         # Spans the away-mode entity was on over the learning window,
         # refreshed before each prior recalculation; prior learning leaves
         # them out (#574/#584). Empty without an away-mode entity.
         self.away_spans: list[tuple[datetime, datetime]] = []
-        # The seconds behind the above, one tally per local day, persisted
-        # so a month's accuracy survives restarts (the tick window is
-        # memory-only), and how far each area's ticks have been tallied.
-        self._accuracy_days: dict[str, dict[str, AccuracyTally]] = {}
-        self._accuracy_scored_until: dict[str, datetime] = {}
-        self._accuracy_store: Store[dict[str, dict[str, Any]]] = AccuracyStore(
-            hass,
-            ACCURACY_STORE_VERSION,
-            f"{ACCURACY_STORE_KEY_PREFIX}.{self.entry_id}",
-        )
         # The prior's hourly statistics (#500): occupied and observed time,
         # accumulated each tick and kept in the recorder's long-term
         # statistics; the hourly analysis computes the prior from them.
@@ -1033,27 +998,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # The house-wide context counts and hour in progress (#690)
             await self.house_context.async_load(self._area_statistics_keys())
 
-            # Restore the daily accuracy tallies (#499) for known areas
-            stored_accuracy = self.by_area_name(
-                await self._accuracy_store.async_load(), names_then
-            )
-            for area_name in self.areas:
-                stored = cast("object", stored_accuracy.get(area_name))
-                if not isinstance(stored, dict):
-                    continue
-                stored = cast("dict[str, Any]", stored)
-                days = stored.get("days")
-                if isinstance(days, dict):
-                    self._accuracy_days[area_name] = {
-                        day: AccuracyTally.from_dict(tally)
-                        for day, tally in days.items()
-                        if isinstance(tally, dict)
-                    }
-                scored_until = dt_util.parse_datetime(
-                    str(stored.get("scored_until") or "")
-                )
-                if scored_until is not None:
-                    self._accuracy_scored_until[area_name] = scored_until
+            await self.accuracy.async_restore(names_then)
 
             # Restore the live ground-truth labellers (#603) for known areas
             stored_labels = self.by_area_name(
@@ -1140,7 +1085,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 await self.async_save_room_trackers()
                 await self.async_save_door_holds()
                 await self.async_save_away_priors()
-                await self.async_save_accuracy_history()
+                await self.accuracy.async_save()
                 await self.fusion.async_save()
                 await self.learned_state.async_save()
             except (HomeAssistantError, OSError) as err:
@@ -1308,16 +1253,15 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             labels=self._latest_labels,
             adjacency=self._adjacency_snapshot.adjacency_index,
         )
-        self._accuracy_ticks.setdefault(
-            area_name, deque(maxlen=ACCURACY_TICK_BUFFER_MAXLEN)
-        ).append(
+        self.accuracy.record(
+            area_name,
             TickSample(
                 timestamp=now,
                 probability=probability,
                 occupied=is_occupied,
                 truth=truth,
                 fading=_area_is_fading(area),
-            )
+            ),
         )
         away = self.household_away(now)
         # Every tick, so the last-reported time stays fresh while occupied.
@@ -2455,72 +2399,6 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             spans.append((current.last_changed, span_end))
         self.away_spans = spans
 
-    # --- Trust score (#499, shadow mode) accessors ---
-    def accuracy_samples_for(self, area_name: str) -> list[TickSample]:
-        """Return the rolling tick observations for an area, oldest first."""
-        return list(self._accuracy_ticks.get(area_name, ()))
-
-    def accuracy_metrics_for(self, area_name: str) -> AccuracyMetrics | None:
-        """Return the most recent shadow accuracy snapshot for an area.
-
-        ``None`` until the hourly analysis pipeline has scored the area
-        at least once (or when the area has no tick history yet).
-        """
-        return self._accuracy_metrics.get(area_name)
-
-    def set_accuracy_metrics(self, area_name: str, metrics: AccuracyMetrics) -> None:
-        """Cache an area's shadow accuracy snapshot (analysis pipeline)."""
-        self._accuracy_metrics[area_name] = metrics
-
-    def accuracy_scored_until(self, area_name: str) -> datetime | None:
-        """The last tick an area's daily tallies already cover, if any."""
-        return self._accuracy_scored_until.get(area_name)
-
-    def add_accuracy_tallies(
-        self,
-        area_name: str,
-        tallies: dict[str, AccuracyTally],
-        scored_until: datetime,
-    ) -> None:
-        """Fold newly scored ticks into an area's daily tallies.
-
-        Args:
-            area_name: The area.
-            tallies: The new ticks' tallies, keyed by local date.
-            scored_until: The tick they run up to, where the next batch
-                starts.
-        """
-        days = self._accuracy_days.setdefault(area_name, {})
-        for day, tally in tallies.items():
-            days.setdefault(day, AccuracyTally()).add(tally)
-        for day in sorted(days)[:-ACCURACY_HISTORY_DAYS]:
-            del days[day]
-        self._accuracy_scored_until[area_name] = scored_until
-
-    def accuracy_days_for(self, area_name: str) -> dict[str, AccuracyTally]:
-        """Return an area's daily accuracy tallies, keyed by local date."""
-        return dict(sorted(self._accuracy_days.get(area_name, {}).items()))
-
-    async def async_save_accuracy_history(self) -> None:
-        """Persist the daily accuracy tallies via the HA storage helper."""
-        if not self.can_save:
-            return
-        await self._accuracy_store.async_save(
-            self.by_area_id(
-                {
-                    area_name: {
-                        "scored_until": (
-                            scored.isoformat()
-                            if (scored := self._accuracy_scored_until.get(area_name))
-                            else None
-                        ),
-                        "days": {day: tally.to_dict() for day, tally in days.items()},
-                    }
-                    for area_name, days in self._accuracy_days.items()
-                }
-            )
-        )
-
     async def _async_remove_retired_stores(self) -> None:
         """Delete the Stores of learning removed in 2026.12.1 (#745).
 
@@ -2711,7 +2589,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             ("room trackers", self.async_save_room_trackers),
             ("closed-door holds", self.async_save_door_holds),
             ("away priors", self.async_save_away_priors),
-            ("accuracy history", self.async_save_accuracy_history),
+            ("accuracy history", self.accuracy.async_save),
             ("learned-fusion state", self.fusion.async_save),
         )
         for what, save in saves:

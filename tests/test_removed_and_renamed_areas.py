@@ -688,7 +688,7 @@ def _learned(marker: float) -> dict[str, Any]:
 
 def _read(coordinator: AreaOccupancyCoordinator, name: str) -> tuple[Any, ...]:
     return (
-        coordinator.accuracy_days_for(name)["2026-12-01"].samples,
+        coordinator.accuracy.days_for(name)["2026-12-01"].samples,
         coordinator.fusion.learner_for(name).state.samples,
         coordinator.away_prior_for(name).state.away_seconds,
         coordinator._labelers[name].state.durations["binary_sensor.a"][0],

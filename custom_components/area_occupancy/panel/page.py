@@ -601,7 +601,7 @@ def area_accuracy(area: Area) -> dict[str, Any]:
     From the persisted daily tallies (#499, shadow), scored against the
     live ground truth. Nothing acts on these figures yet.
     """
-    days = area.coordinator.accuracy_days_for(area.area_name)
+    days = area.coordinator.accuracy.days_for(area.area_name)
     first_day = (
         dt_util.now().date() - timedelta(days=ACCURACY_SUMMARY_DAYS - 1)
     ).isoformat()
