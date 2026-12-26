@@ -1863,14 +1863,23 @@
         "area_gone": {
             "message": "{area} is no longer set up in Area Occupancy Detection."
         },
+        "backfill_area_changed": {
+            "message": "The backfill was interrupted because the area was reset or changed: {areas}. Run it again."
+        },
         "backfill_failed": {
             "message": "Backfill failed for {areas}"
+        },
+        "backfill_stopped": {
+            "message": "The backfill was interrupted because Area Occupancy Detection stopped or reloaded. Run it again."
         },
         "end_before_start": {
             "message": "The end must be later than the start."
         },
-        "invalid_options": {
-            "message": "These settings can't be used for {area}: {errors}"
+        "invalid_decay_half_life": {
+            "message": "The decay half-life for {area} must be 0 (use purpose default) or between 10 seconds and 1 hour."
+        },
+        "invalid_threshold": {
+            "message": "The threshold for {area} must be between 1 and 100."
         },
         "migration_failed": {
             "message": "The settings couldn't be updated to this version: {error}"
@@ -1898,6 +1907,9 @@
         },
         "setup_failed": {
             "message": "Setting up failed: {error}"
+        },
+        "stored_options_invalid": {
+            "message": "The saved settings of {area} need correcting first. Open the area under Configure."
         },
         "tag_combined_too_many": {
             "message": "Combined, a stretch would have more than {max} activities."

@@ -24,6 +24,7 @@ If you already had it installed through HACS, there's nothing to do: the Marketp
    - Select the sensors that will be used to detect occupancy.
    - You will need to select at least one motion/presence sensor for the integration to work.
    - You can then add sensors of many different types to the area to improve the accuracy of the occupancy detection.
+6. **Finish:** once the area is saved you're back at a menu. Add more areas there, or choose **Finish Setup**. Nothing is created until you do.
 
 ## Configuration
 

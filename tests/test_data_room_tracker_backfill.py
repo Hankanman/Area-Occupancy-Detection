@@ -643,7 +643,26 @@ class TestBackfillService:
                 "custom_components.area_occupancy.service.async_backfill_room_tracker",
                 AsyncMock(return_value=answer),
             ),
-            pytest.raises(HomeAssistantError, match="it was reset"),
+            pytest.raises(HomeAssistantError, match="was reset or changed"),
+        ):
+            await _backfill_room_tracker(hass, call)
+
+    async def test_failed_and_interrupted_areas_are_all_named(
+        self, hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        load(hass, coordinator)
+        hass.config.components.add("recorder")
+        first = next(iter(coordinator.areas))
+        coordinator.areas = dict.fromkeys((first, "Den"), coordinator.areas[first])
+        call = Mock(spec=ServiceCall)
+        call.data = {"days": 7.0}
+        answers = [RuntimeError("boom"), {"backfilled": False, "interrupted": True}]
+        with (
+            patch(
+                "custom_components.area_occupancy.service.async_backfill_room_tracker",
+                AsyncMock(side_effect=answers),
+            ),
+            pytest.raises(HomeAssistantError, match=f"{first}: boom, Den"),
         ):
             await _backfill_room_tracker(hass, call)
 

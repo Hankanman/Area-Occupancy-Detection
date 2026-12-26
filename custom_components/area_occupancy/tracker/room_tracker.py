@@ -1433,7 +1433,7 @@ def _valid_belief(value: Any) -> list[float] | None:
     """A stored belief, normalised, or None if it isn't four sensible numbers."""
     if not isinstance(value, list):
         return None
-    items = cast("list[Any]", value)
+    items = cast("list[float]", value)
     if len(items) != STATES:
         return None
     try:

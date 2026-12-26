@@ -11,7 +11,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
-from homeassistant.helpers.entity import DeviceInfo
+from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 
 from ..const import (
     ALL_AREAS_IDENTIFIER,
@@ -157,6 +157,7 @@ class AllAreas:
             manufacturer=DEVICE_MANUFACTURER,
             model=DEVICE_MODEL,
             sw_version=DEVICE_SW_VERSION,
+            entry_type=DeviceEntryType.SERVICE,
         )
 
     def probability(self) -> float:
@@ -257,6 +258,7 @@ class FloorAreas:
             manufacturer=DEVICE_MANUFACTURER,
             model=DEVICE_MODEL,
             sw_version=DEVICE_SW_VERSION,
+            entry_type=DeviceEntryType.SERVICE,
         )
 
     def probability(self) -> float:

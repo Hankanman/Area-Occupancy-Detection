@@ -523,11 +523,12 @@ async def _backfill_room_tracker(
         names = list(coordinator.areas)
 
     results: dict[str, Any] = {}
-    problems: list[str] = []
+    # Each area that failed, with its error; None where it was interrupted.
+    problems: dict[str, str | None] = {}
     for name in names:
         if coordinator.stop_requested:
             result = {"backfilled": False, "reason": "the integration stopped"}
-            problems.append(f"{name}: {result['reason']}")
+            problems[name] = None
             results[name] = result
             continue
         _LOGGER.info("Backfilling the room tracker for '%s' from %s days", name, days)
@@ -536,13 +537,20 @@ async def _backfill_room_tracker(
         except Exception as err:
             _LOGGER.warning("Room tracker backfill failed for %s", name, exc_info=True)
             result = {"backfilled": False, "reason": f"failed: {err}"}
-            problems.append(f"{name}: {err}")
+            problems[name] = reason(err)
         else:
             if result.get("interrupted"):
-                problems.append(f"{name}: {result['reason']}")
+                problems[name] = None
         results[name] = result
     if problems and len(problems) == len(names):
-        raise failed("backfill_failed", areas=", ".join(problems))
+        if any(problems.values()):
+            areas = [
+                f"{name}: {why}" if why else name for name, why in problems.items()
+            ]
+            raise failed("backfill_failed", areas=", ".join(areas))
+        if coordinator.stop_requested:
+            raise failed("backfill_stopped")
+        raise failed("backfill_area_changed", areas=", ".join(problems))
     # Once the integration has stopped, a refresh would update after the
     # final save (#881).
     if not coordinator.stop_requested:
@@ -864,13 +872,13 @@ async def _set_area_option(hass: HomeAssistant, call: ServiceCall) -> dict[str, 
     )
 
     if errors := validate_area_config(candidate):
-        raise invalid(
-            "invalid_options",
-            area=area_name,
-            errors=", ".join(
-                f"{field}: {why}" for field, why in sorted(errors.items())
-            ),
-        )
+        if CONF_THRESHOLD in errors and CONF_THRESHOLD in requested:
+            raise invalid("invalid_threshold", area=area_name)
+        if CONF_DECAY_HALF_LIFE in errors and CONF_DECAY_HALF_LIFE in requested:
+            raise invalid("invalid_decay_half_life", area=area_name)
+        # Something stored earlier, which this call can't put right.
+        _LOGGER.warning("Stored settings of %s are not valid: %s", area_name, errors)
+        raise invalid("stored_options_invalid", area=area_name)
 
     # Persist only the keys this call touched, plus the normalised half-life
     # when it was one of them, so nothing else in the area is rewritten.

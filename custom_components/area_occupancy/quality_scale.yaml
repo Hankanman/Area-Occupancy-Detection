@@ -47,9 +47,7 @@ rules:
   docs-installation-parameters: done
   entity-unavailable: done
   integration-owner: done
-  log-when-unavailable:
-    status: exempt
-    comment: No device or service to lose.
+  log-when-unavailable: done
   parallel-updates: done
   reauthentication-flow:
     status: exempt
@@ -79,13 +77,16 @@ rules:
   entity-translations: done
   exception-translations: done
   icon-translations: done
-  reconfiguration-flow: done
+  reconfiguration-flow:
+    status: done
+    comment: Each area is reconfigured on its own; the entry itself has no data.
   repair-issues: done
   stale-devices:
     status: done
     comment: >-
       An area deleted in Home Assistant goes at the next restart or reload, with
-      what it learned, so that one deleted by mistake can be made again.
+      what it learned, so that one deleted by mistake can be made again. Until
+      then its device can be deleted by hand.
 
   # Platinum
   async-dependency:

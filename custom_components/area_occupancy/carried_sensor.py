@@ -14,6 +14,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import datetime
+import logging
 from typing import TYPE_CHECKING, Any, final, override
 
 from homeassistant.components.binary_sensor import (
@@ -71,6 +72,8 @@ if TYPE_CHECKING:
     from .area import Area, AreaDeviceHandle
     from .coordinator import AreaOccupancyConfigEntry, AreaOccupancyCoordinator
 
+_LOGGER = logging.getLogger(__name__)
+
 _UNIQUE_ID_SUFFIX = "_" + NAME_CARRIED_DEVICES.lower().replace(" ", "_")
 
 
@@ -85,6 +88,8 @@ class _Stay:
 
 # By device id. Kept when AOD reloads, as saving its settings does.
 _STAYS: HassKey[dict[str, _Stay]] = HassKey(f"{DOMAIN}_carried_stays")
+# Set while no device can be read, and kept likewise: their return is logged.
+_LOST: HassKey[bool] = HassKey(f"{DOMAIN}_carried_lost")
 
 
 @dataclass
@@ -215,6 +220,14 @@ class CarriedDevicesMonitor:
             for device_id, device in found.items()
             if device.status == "present" and device.area_sensor
         }
+        # Once for the home, not for each area's sensor. While Home Assistant
+        # stops, no device counts as readable, which says nothing about them.
+        if self.readings and not usable and not self.hass.is_stopping:
+            self.hass.data[_LOST] = True
+            _LOGGER.info("None of the carried devices can be read now")
+        elif usable and _LOST in self.hass.data:
+            del self.hass.data[_LOST]
+            _LOGGER.info("The carried devices can be read again")
         for device_id in self.readings.keys() - usable.keys():
             self._leave(device_id)
         now = dt_util.utcnow()

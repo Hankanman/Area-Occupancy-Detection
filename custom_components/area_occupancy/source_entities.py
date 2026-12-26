@@ -50,13 +50,16 @@ def _replace_strings(value: Any, old: str, new: str) -> Any:
     if isinstance(value, Mapping):
         return {
             key: _replace_strings(item, old, new)
-            for key, item in cast("Mapping[Any, Any]", value).items()
+            for key, item in cast("Mapping[object, object]", value).items()
         }
     if isinstance(value, list):
-        return [_replace_strings(item, old, new) for item in cast("list[Any]", value)]
+        return [
+            _replace_strings(item, old, new) for item in cast("list[object]", value)
+        ]
     if isinstance(value, tuple):
         return tuple(
-            _replace_strings(item, old, new) for item in cast("tuple[Any, ...]", value)
+            _replace_strings(item, old, new)
+            for item in cast("tuple[object, ...]", value)
         )
     return value
 
