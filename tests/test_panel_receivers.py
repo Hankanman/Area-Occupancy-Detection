@@ -9,8 +9,11 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
-from custom_components.area_occupancy.data.bermuda import Receiver, bermuda_receivers
-from custom_components.area_occupancy.data.external_plan import NEXTFLOOR
+from custom_components.area_occupancy.integrations.bermuda.devices import (
+    Receiver,
+    bermuda_receivers,
+)
+from custom_components.area_occupancy.integrations.external_plan import NEXTFLOOR
 from custom_components.area_occupancy.panel_devices import Registry
 from custom_components.area_occupancy.panel_floor_plan import (
     _add_receivers,

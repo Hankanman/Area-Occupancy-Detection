@@ -58,12 +58,12 @@ from .const import (
     DOMAIN,
     NAME_CARRIED_DEVICES,
 )
-from .data.bermuda import (
+from .data.entity_type import InputType
+from .integrations.bermuda.devices import (
     BERMUDA_PLATFORM,
     area_id_from_state,
     carried_device_candidates,
 )
-from .data.entity_type import InputType
 from .utils import generate_entity_unique_id
 
 if TYPE_CHECKING:

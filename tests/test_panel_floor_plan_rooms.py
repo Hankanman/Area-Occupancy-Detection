@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock, Mock, patch
 from custom_components.area_occupancy import panel_floor_plan
 from custom_components.area_occupancy.const import DOMAIN
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
-from custom_components.area_occupancy.data.external_plan import NEONPLAN
+from custom_components.area_occupancy.integrations.external_plan import NEONPLAN
 from custom_components.area_occupancy.panel import async_register_panel, overview
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import area_registry as ar, floor_registry as fr

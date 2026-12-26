@@ -21,9 +21,9 @@ from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinato
 from custom_components.area_occupancy.data import room_tracker as rt
 from custom_components.area_occupancy.data.activity import ActivityId, DetectedActivity
 from custom_components.area_occupancy.data.entity_type import AnalysisStatus
-from custom_components.area_occupancy.data.external_plan import NEONPLAN
 from custom_components.area_occupancy.data.health import HealthIssue, HealthIssueType
 from custom_components.area_occupancy.data.metrics import AccuracyTally
+from custom_components.area_occupancy.integrations.external_plan import NEONPLAN
 from custom_components.area_occupancy.panel import (
     PANEL_COMPONENT,
     PANEL_TITLE,

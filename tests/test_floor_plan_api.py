@@ -21,8 +21,8 @@ import yaml
 
 from custom_components.area_occupancy.const import DOMAIN, FLOOR_PLAN_STORE_KEY
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
-from custom_components.area_occupancy.data.external_plan import NEONPLAN
 from custom_components.area_occupancy.data.plan_document import DOCUMENT_VERSION
+from custom_components.area_occupancy.integrations.external_plan import NEONPLAN
 from custom_components.area_occupancy.panel import async_register_panel
 from custom_components.area_occupancy.service import (
     async_setup_services,

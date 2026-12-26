@@ -253,7 +253,7 @@ A `config/.storage/area_occupancy.db` is what 2026.11 and earlier learned in. No
 | 7 | `pipeline_health_check` | Area-scope anomalies (no global prior after the grace period, slow analysis, high correlation-failure rate) → repair issues |
 | 8 | `refresh_coordinator` | Recompute `probability()` for every area |
 | 9 | `save_learned_state` | Save the results to the learned-state Store |
-| 10 | `distance_sensors_check` | A repair when Bermuda's distance sensors are off and would be used (`distance_repair.py`); never fails the run |
+| 10 | `distance_sensors_check` | A repair when Bermuda's distance sensors are off and would be used (`integrations/bermuda/distance_repair.py`); never fails the run |
 
 Each step logs one of:
 

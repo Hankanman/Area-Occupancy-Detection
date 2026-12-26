@@ -22,22 +22,16 @@ from homeassistant.components.websocket_api import (
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from .const import DOMAIN
-from .data.bermuda import (
+from .integrations.bermuda.devices import (
     BERMUDA_PLATFORM,
     people_by_tracker,
     receiver_area,
     receiver_at,
 )
-from .data.bermuda_devices import (
-    Advert,
-    Heard,
-    address_type,
-    app_beacon_address,
-    combine,
-)
-from .data.bermuda_likely import Device, Likely
-from .data.bermuda_makers import from_broadcast, from_prefix, short_name
 from .panel_devices import Registry
+from .radio.ble.adverts import Advert, Heard, address_type, app_beacon_address, combine
+from .radio.ble.likely import Device, Likely
+from .radio.ble.makers import from_broadcast, from_prefix, short_name
 
 if TYPE_CHECKING:
     from collections.abc import Callable

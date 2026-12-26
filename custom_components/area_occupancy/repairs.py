@@ -12,7 +12,10 @@ from homeassistant.components.repairs import (
 from homeassistant.helpers import issue_registry as ir
 
 from .const import DOMAIN
-from .distance_repair import DISTANCE_ISSUE, async_turn_on_distances
+from .integrations.bermuda.distance_repair import (
+    DISTANCE_ISSUE,
+    async_turn_on_distances,
+)
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant

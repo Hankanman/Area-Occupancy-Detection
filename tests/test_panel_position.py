@@ -15,9 +15,10 @@ from pytest_homeassistant.common import async_fire_time_changed
 from custom_components.area_occupancy import panel_position
 from custom_components.area_occupancy.const import CONF_CARRIED_DEVICES, DOMAIN
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
-from custom_components.area_occupancy.data.bermuda import carried_device_candidates
-from custom_components.area_occupancy.data.external_plan import NEXTFLOOR
-from custom_components.area_occupancy.data.plan_position import HOLD, estimate
+from custom_components.area_occupancy.integrations.bermuda.devices import (
+    carried_device_candidates,
+)
+from custom_components.area_occupancy.integrations.external_plan import NEXTFLOOR
 from custom_components.area_occupancy.panel_floor_plan import ws_floor_plan
 from custom_components.area_occupancy.panel_position import (
     UPDATE_EVERY,
@@ -26,6 +27,7 @@ from custom_components.area_occupancy.panel_position import (
     async_positions,
     ws_positions,
 )
+from custom_components.area_occupancy.radio.position import HOLD, estimate
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 

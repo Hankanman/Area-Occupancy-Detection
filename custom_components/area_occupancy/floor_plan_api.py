@@ -25,8 +25,8 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.typing import VolDictType
 
 from .const import DOMAIN
-from .data.external_plan import TOOLS
 from .data.plan_document import plan_document, select_floors
+from .integrations.external_plan import TOOLS
 from .panel_devices import placements_view
 from .panel_floor_plan import async_load_plans
 

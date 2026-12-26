@@ -6,7 +6,7 @@ from unittest.mock import patch
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
-from custom_components.area_occupancy.data.bermuda import (
+from custom_components.area_occupancy.integrations.bermuda.devices import (
     CarriedDevice,
     area_id_from_state,
     carried_device_candidates,

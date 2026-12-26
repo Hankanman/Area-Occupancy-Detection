@@ -22,7 +22,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
-from .bermuda_makers import is_chip
+from .makers import is_chip
 
 Reason = Literal["address", "name", "maker"]
 

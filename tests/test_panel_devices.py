@@ -16,9 +16,9 @@ from pytest_homeassistant.common import MockConfigEntry
 from custom_components.area_occupancy import panel_floor_plan
 from custom_components.area_occupancy.const import DOMAIN
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
-from custom_components.area_occupancy.data.external_plan import NEONPLAN
 from custom_components.area_occupancy.data.plan_document import plan_document
 from custom_components.area_occupancy.data.plan_placements import set_placement
+from custom_components.area_occupancy.integrations.external_plan import NEONPLAN
 from custom_components.area_occupancy.panel import async_register_panel
 from custom_components.area_occupancy.panel_devices import (
     TAP_DOMAINS,

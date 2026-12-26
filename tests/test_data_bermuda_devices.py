@@ -2,7 +2,7 @@
 
 import pytest
 
-from custom_components.area_occupancy.data.bermuda_devices import (
+from custom_components.area_occupancy.radio.ble.adverts import (
     Advert,
     address_changes,
     address_type,

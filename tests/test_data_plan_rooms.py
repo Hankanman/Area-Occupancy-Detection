@@ -7,7 +7,6 @@ from typing import Any
 
 import pytest
 
-from custom_components.area_occupancy.data.external_plan import NEONPLAN, parse_plan
 from custom_components.area_occupancy.data.floor_plan import (
     HOME_FLOOR_ID,
     PlanContext,
@@ -21,6 +20,10 @@ from custom_components.area_occupancy.data.floor_plan import (
 from custom_components.area_occupancy.data.plan_links import (
     door_links,
     neighbour_suggestions,
+)
+from custom_components.area_occupancy.integrations.external_plan import (
+    NEONPLAN,
+    parse_plan,
 )
 
 CONTEXT = PlanContext(

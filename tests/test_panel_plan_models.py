@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
-from custom_components.area_occupancy.data.external_plan import (
+from custom_components.area_occupancy.integrations.external_plan import (
     NEONPLAN,
     NEXTFLOOR,
     parse_plan,

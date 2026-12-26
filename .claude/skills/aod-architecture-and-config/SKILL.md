@@ -95,7 +95,7 @@ Analysis timer retry-on-failure backoff is **15 minutes**, not the normal hourly
 | 7 | `pipeline_health_check` | Area-scope anomalies (no global prior after the grace period, slow analysis, high correlation-failure rate) → repair issues |
 | 8 | `refresh_coordinator` | Recompute `probability()` for every area |
 | 9 | `save_learned_state` | Save the results to the learned-state Store |
-| 10 | `distance_sensors_check` | A repair when Bermuda's distance sensors are off and would be used (`distance_repair.py`); never fails the run |
+| 10 | `distance_sensors_check` | A repair when Bermuda's distance sensors are off and would be used (`integrations/bermuda/distance_repair.py`); never fails the run |
 
 Each step is wrapped by an internal `_run_step()` helper that times it independently and catches all exceptions into a `failed_steps` list — **a failing step does not abort the run; all 10 steps always attempt to execute.** Only after all steps run does a non-empty `failed_steps` raise `HomeAssistantError` (triggering the 15-minute retry backoff above). If `EVENT_HOMEASSISTANT_STOP` fires mid-run, remaining steps are skipped, the run is marked cancelled, and `_last_analysis_duration_ms` is deliberately **not** written — so a fast, aborted partial run can never mask a genuinely slow prior run in the `SLOW_ANALYSIS` health check.
 

@@ -9,7 +9,7 @@ from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.area_occupancy.const import CARRIED_SETTLE_SECONDS, DOMAIN
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
-from custom_components.area_occupancy.data.external_plan import NEXTFLOOR
+from custom_components.area_occupancy.integrations.external_plan import NEXTFLOOR
 from custom_components.area_occupancy.panel import async_register_panel
 from homeassistant import components
 from homeassistant.config_entries import (

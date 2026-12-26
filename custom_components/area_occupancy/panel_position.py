@@ -2,7 +2,7 @@
 
 For display only: nothing here is stored, recorded or read by occupancy. The
 page subscribes while its plan shows carried devices, and gets the circles again
-when they change. The maths is ``data/plan_position.py``; open pages share one
+when they change. The maths is ``radio/position.py``; open pages share one
 run of it, and what it said last is remembered in memory alone.
 """
 
@@ -28,7 +28,7 @@ from homeassistant.util import dt as dt_util
 from homeassistant.util.hass_dict import HassKey
 
 from .const import CONF_CARRIED_DEVICES, DOMAIN
-from .data.bermuda import (
+from .integrations.bermuda.devices import (
     CarriedDevice,
     bermuda_receivers,
     carried_device_candidates,
@@ -36,9 +36,9 @@ from .data.bermuda import (
     distance_sensors,
     placed_receivers,
 )
-from .data.plan_position import HOLD, Estimate, Reading, estimate
 from .panel_devices import Registry, placements_view
 from .panel_floor_plan import async_load_plans
+from .radio.position import HOLD, Estimate, Reading, estimate
 
 if TYPE_CHECKING:
     from .coordinator import AreaOccupancyCoordinator

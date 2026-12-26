@@ -78,7 +78,6 @@ from .const import (
 )
 from .data.activity import ActivityId
 from .data.analysis import warnable_peak_prior
-from .data.bermuda import BERMUDA_PLATFORM
 from .data.entity_type import AnalysisStatus
 from .data.forecast import build_area_time_priors
 from .data.house_context import NEIGHBOUR_BIN_LABELS, parse_cell
@@ -108,8 +107,9 @@ from .data.tags import (
     tag_store,
 )
 from .diagnostics import area_snapshot
-from .distance_repair import distance_problem
 from .floor_plan_api import ws_floor_plan_get
+from .integrations.bermuda.devices import BERMUDA_PLATFORM
+from .integrations.bermuda.distance_repair import distance_problem
 from .panel_bermuda import ws_bermuda_setup
 from .panel_bermuda_devices import ws_bermuda_devices
 from .panel_discover import ws_area_create, ws_discover

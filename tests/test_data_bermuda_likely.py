@@ -4,9 +4,9 @@ import sys
 
 import pytest
 
-from custom_components.area_occupancy.data import bermuda_makers
-from custom_components.area_occupancy.data.bermuda_likely import Device, Likely
-from custom_components.area_occupancy.data.bermuda_makers import (
+from custom_components.area_occupancy.radio.ble import makers as bermuda_makers
+from custom_components.area_occupancy.radio.ble.likely import Device, Likely
+from custom_components.area_occupancy.radio.ble.makers import (
     from_broadcast,
     from_prefix,
     is_chip,
