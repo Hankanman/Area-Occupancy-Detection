@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 
-from custom_components.area_occupancy.config_flow import (
+from custom_components.area_occupancy.flow.schemas import (
     SENSOR_GROUPS,
     create_global_settings_schema,
 )

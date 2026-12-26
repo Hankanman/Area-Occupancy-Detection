@@ -18,10 +18,7 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.area_occupancy.area.area import Area
-from custom_components.area_occupancy.config_flow import (
-    AreaOccupancyConfigFlow,
-    AreaOccupancyOptionsFlow,
-)
+from custom_components.area_occupancy.config_flow import AreaOccupancyConfigFlow
 from custom_components.area_occupancy.const import (
     CONF_APPLIANCE_ACTIVE_STATES,
     # Import all config constants for comprehensive config entry,
@@ -83,6 +80,7 @@ from custom_components.area_occupancy.data.decay import Decay as DecayClass
 from custom_components.area_occupancy.data.entity import Entity, EntityManager
 from custom_components.area_occupancy.data.entity_type import EntityType, InputType
 from custom_components.area_occupancy.data.purpose import AreaPurpose, Purpose
+from custom_components.area_occupancy.flow.options import AreaOccupancyOptionsFlow
 from custom_components.area_occupancy.learning.prior import Prior as PriorClass
 from homeassistant.config_entries import (
     ConfigEntry,

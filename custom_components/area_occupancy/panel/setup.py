@@ -18,7 +18,6 @@ from homeassistant.components.websocket_api import (
 )
 from homeassistant.helpers.translation import async_get_translations
 
-from ..config_flow import async_write_area_rows, get_include_entities
 from ..config_helpers import (
     apply_purpose_based_decay_default,
     iter_area_subentries,
@@ -59,6 +58,8 @@ from ..const import (
     DOMAIN,
 )
 from ..data.purpose import get_purpose_options
+from ..flow.base import async_write_area_rows
+from ..flow.choices import get_include_entities
 
 if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry

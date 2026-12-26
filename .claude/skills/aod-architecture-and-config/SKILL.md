@@ -235,7 +235,7 @@ Motion is the **only** InputType with a user-configurable `prob_given_true`/`pro
 
 | CONF_* key | Default (`DEFAULT_WEIGHT_*`) | Config-flow range | Stability |
 |---|---|---|---|
-| `CONF_WEIGHT_MOTION` | 1.0 | 0-1 (`WEIGHT_MIN`/`WEIGHT_MAX` in config_flow.py) | production |
+| `CONF_WEIGHT_MOTION` | 1.0 | 0-1 (`WEIGHT_MIN`/`WEIGHT_MAX` in flow/schemas.py) | production |
 | `CONF_WEIGHT_MEDIA` | 0.7 | 0-1 | production |
 | `CONF_WEIGHT_APPLIANCE` | 0.4 | 0-1 | production |
 | `CONF_WEIGHT_DOOR` | 0.3 | 0-1 | production |
@@ -406,7 +406,7 @@ No step touches what has been learned, or an old `area_occupancy.db` (entries be
 Verified end-to-end against how PR #486 added `CONF_SENSOR_PRECISION` (a global setting) — for a per-area/per-sensor-type option, steps 2-4 target `AreaConfig`/`Sensors`/`Weights` instead of `IntegrationConfig`.
 
 1. **`const.py`**: add `CONF_<NAME>: Final = "<snake_case_key>"` and `DEFAULT_<NAME>: Final = <value>`. Group it near its section (weights, decay, global settings, etc.) — don't scatter.
-2. **Schema section in `config_flow.py`**: add a `vol.Required`/`vol.Optional` entry with an appropriate selector (`NumberSelector`, `BooleanSelector`, `TimeSelector`, `DurationSelector`, …) and range/step matching the intended domain. For a global setting this goes in `_create_global_settings_schema` (`config_flow.py:1919-1950`); for a per-area setting, into the relevant `_create_*_section_schema` **and** wired into `_nest_config_for_sections()` — skip that second step and "suggested values" won't repopulate on edit.
+2. **Schema section in `flow/schemas.py`**: add a `vol.Required`/`vol.Optional` entry with an appropriate selector (`NumberSelector`, `BooleanSelector`, `TimeSelector`, `DurationSelector`, …) and range/step matching the intended domain. For a global setting this goes in `_create_global_settings_schema` (`config_flow.py:1919-1950`); for a per-area setting, into the relevant `_create_*_section_schema` **and** wired into `_nest_config_for_sections()` — skip that second step and "suggested values" won't repopulate on edit.
 3. **`strings.json` AND `translations/en.json` — BOTH files, every time.** PR #486 added the `sensor_precision` label+description to both in the same commit (`git show 7e3a856 -- custom_components/area_occupancy/strings.json custom_components/area_occupancy/translations/en.json`). The project has an existing, unfixed drift where `strings.json` is missing 10 keys that `en.json` has (the whole `services.*` block plus `person_already_configured` under both `config.error` and `options.error`) — confirmed via a JSON key-diff (`python3` flatten-and-diff, 0 keys unique to `strings.json`, 10 unique to `en.json`). Do not repeat that mistake; `strings.json` is HA's canonical source that hassfest (`validate.yml`) checks and other locales derive from.
 4. **Parsing with clamp**: add the property/field read via `.get(CONF_X, DEFAULT_X)`. If the value has a valid range, clamp defensively at the read site (see `IntegrationConfig.sensor_precision`'s `max(0, min(2, precision))` inside a `try/except (ValueError, TypeError, OverflowError)`) — never trust that the selector's client-side bounds were actually respected (hand-edited YAML/JSON, old snapshots, API calls all bypass the selector).
 5. **Server-side validation** in `_validate_config` if the config-flow UI doesn't already fully constrain it (compare: `CONF_SENSOR_PRECISION` relies solely on the `NumberSelector` + read-site clamp and has no `_validate_config` entry — acceptable because the read-site clamp is the true backstop; `CONF_THRESHOLD` and `CONF_DECAY_HALF_LIFE` do have explicit `_validate_config` checks because they gate deeper pipeline behavior).
@@ -463,7 +463,7 @@ grep -n 'config_entry.version ==\|config_entry.version <\|config_entry.version >
 
 # Confirm the #440 rule and decay-half-life validation bounds are unchanged
 sed -n '124,155p' custom_components/area_occupancy/data/purpose.py
-grep -n 'invalid_decay_half_life' -A3 -B3 custom_components/area_occupancy/config_flow.py
+grep -n 'invalid_decay_half_life' -A3 -B3 custom_components/area_occupancy/flow/*.py
 
 # entity_registry_enabled_default call sites (expect 7)
 grep -n 'set_enabled_default(False)' custom_components/area_occupancy/sensor.py | wc -l

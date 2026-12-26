@@ -13,7 +13,6 @@ from pytest_homeassistant.common import MockConfigEntry, MockEntityPlatform
 
 from custom_components.area_occupancy import binary_sensor, number, sensor
 from custom_components.area_occupancy.area_devices import async_place_area_devices
-from custom_components.area_occupancy.config_flow import get_include_entities
 from custom_components.area_occupancy.const import (
     ALL_AREAS_IDENTIFIER,
     CONF_AREA_ID,
@@ -32,6 +31,7 @@ from custom_components.area_occupancy.const import (
     SUBENTRY_TYPE_AREA,
 )
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
+from custom_components.area_occupancy.flow.choices import get_include_entities
 from custom_components.area_occupancy.panel.discover import discover
 from custom_components.area_occupancy.panel.setup import field_candidates
 from homeassistant.config_entries import ConfigSubentryData

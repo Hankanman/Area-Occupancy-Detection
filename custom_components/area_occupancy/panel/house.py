@@ -19,7 +19,6 @@ from homeassistant.components.websocket_api import (
 from homeassistant.helpers import area_registry as ar, device_registry as dr
 from homeassistant.helpers.translation import async_get_translations
 
-from ..config_flow import create_global_settings_schema
 from ..config_helpers import validate_person_input
 from ..const import (
     AWAY_MODE_ENTITY_DOMAINS,
@@ -39,6 +38,7 @@ from ..const import (
     DEFAULT_SLEEP_START,
     DOMAIN,
 )
+from ..flow.schemas import create_global_settings_schema
 from ..integrations.bermuda.devices import CarriedDevice, carried_device_candidates
 
 if TYPE_CHECKING:

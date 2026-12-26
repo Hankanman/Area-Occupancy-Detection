@@ -1,4 +1,4 @@
-"""Tests for the options-flow live preview (custom_components/area_occupancy/preview.py)."""
+"""Tests for the options-flow live preview (custom_components/area_occupancy/flow/preview.py)."""
 
 from __future__ import annotations
 
@@ -7,10 +7,6 @@ from unittest.mock import Mock, patch
 
 import pytest
 
-from custom_components.area_occupancy.config_flow import (
-    AreaOccupancyOptionsFlow,
-    AreaSubentryFlowHandler,
-)
 from custom_components.area_occupancy.const import (
     CONF_MOTION_PROB_GIVEN_FALSE,
     CONF_MOTION_PROB_GIVEN_TRUE,
@@ -23,7 +19,8 @@ from custom_components.area_occupancy.const import (
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.data.entity import EntityFactory
 from custom_components.area_occupancy.data.entity_type import InputType
-from custom_components.area_occupancy.preview import (
+from custom_components.area_occupancy.flow.options import AreaOccupancyOptionsFlow
+from custom_components.area_occupancy.flow.preview import (
     PREVIEW_COMPONENT,
     PREVIEW_DATA_KEY,
     PREVIEW_FLOW_TYPES,
@@ -34,6 +31,7 @@ from custom_components.area_occupancy.preview import (
     unregister_preview_context,
     ws_start_preview,
 )
+from custom_components.area_occupancy.flow.subentry import AreaSubentryFlowHandler
 from homeassistant.core import HomeAssistant
 
 
@@ -207,7 +205,7 @@ class TestPreviewIsReachableFromEveryFlow:
         self, hass: HomeAssistant, handler
     ) -> None:
         with patch(
-            "custom_components.area_occupancy.preview.websocket_api.async_register_command"
+            "custom_components.area_occupancy.flow.preview.websocket_api.async_register_command"
         ) as register:
             await handler.async_setup_preview(hass)
 
