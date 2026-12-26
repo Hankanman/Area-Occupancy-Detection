@@ -819,7 +819,6 @@ class TestAreaOccupancyCoordinator:
         hass = coordinator.hass
         save_names = [
             "async_save_learned_state",
-            "async_save_ground_truth",
             "async_save_room_trackers",
             "async_save_door_holds",
         ]
@@ -827,6 +826,7 @@ class TestAreaOccupancyCoordinator:
         save_fusion = AsyncMock()
         save_accuracy = AsyncMock()
         save_transitions = AsyncMock()
+        save_ground_truth = AsyncMock()
         save_household = {
             "async_save_away_priors": AsyncMock(),
             "async_save_context": AsyncMock(),
@@ -842,6 +842,7 @@ class TestAreaOccupancyCoordinator:
             patch.object(coordinator.fusion, "async_save", save_fusion),
             patch.object(coordinator.accuracy, "async_save", save_accuracy),
             patch.object(coordinator.transitions, "async_save", save_transitions),
+            patch.object(coordinator.ground_truth, "async_save", save_ground_truth),
             patch.multiple(coordinator.household, **save_household),
         ):
             hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
@@ -853,6 +854,7 @@ class TestAreaOccupancyCoordinator:
         assert save_fusion.await_count == 1
         assert save_accuracy.await_count == 1
         assert save_transitions.await_count == 1
+        assert save_ground_truth.await_count == 1
         for name, mock in save_household.items():
             assert mock.await_count == 1, name
 
@@ -866,7 +868,7 @@ class TestAreaOccupancyCoordinator:
                 new=AsyncMock(side_effect=OSError("disk full")),
             ),
             patch.object(
-                coordinator, "async_save_ground_truth", new=AsyncMock()
+                coordinator.ground_truth, "async_save", new=AsyncMock()
             ) as labellers,
         ):
             await coordinator.async_save_stores()
@@ -1947,15 +1949,15 @@ class TestPriorStatisticsTicks:
         area = Mock()
         area.entities.entities = {"binary_sensor.m": self._motion(True)}
         t0 = dt_util.utcnow()
-        assert coordinator._motion_reporting(area_name, area, t0) is True
+        assert coordinator.ground_truth.motion_reporting(area_name, area, t0) is True
 
         # Unavailable: bridged for up to ten minutes, as the database does.
         area.entities.entities = {"binary_sensor.m": self._motion(False)}
-        assert coordinator._motion_reporting(area_name, area, t0) is True
+        assert coordinator.ground_truth.motion_reporting(area_name, area, t0) is True
         later = t0 + timedelta(seconds=600)
-        assert coordinator._motion_reporting(area_name, area, later) is True
+        assert coordinator.ground_truth.motion_reporting(area_name, area, later) is True
         gone = t0 + timedelta(seconds=601)
-        assert coordinator._motion_reporting(area_name, area, gone) is False
+        assert coordinator.ground_truth.motion_reporting(area_name, area, gone) is False
 
     @pytest.mark.parametrize(
         ("truth", "reporting", "away", "expected"),
@@ -1979,9 +1981,9 @@ class TestPriorStatisticsTicks:
         area = coordinator.get_area(area_name)
         now = dt_util.utcnow()
         with (
-            patch.object(coordinator, "_label_ground_truth", return_value=truth),
+            patch.object(coordinator.ground_truth, "label", return_value=truth),
             patch.object(
-                coordinator, "_motion_reporting", return_value=reporting
+                coordinator.ground_truth, "motion_reporting", return_value=reporting
             ) as motion_reporting,
             # The away-mode entity (a holiday) is what learning leaves out.
             patch.object(coordinator.household, "away_entity_on", return_value=away),

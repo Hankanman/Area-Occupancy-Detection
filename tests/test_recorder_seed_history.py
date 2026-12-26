@@ -363,7 +363,7 @@ async def test_the_seed_equals_the_old_databases(
             if known.get(entity_id, len(lengths) < 10 or median(lengths) < 120)
         }
 
-    with patch.object(house, "learn_activations", side_effect=pirs):
+    with patch.object(house.ground_truth, "learn_activations", side_effect=pirs):
         found = await measure(house, RecorderSeed(house), now)
 
     expected = json.loads(EXPECTED.read_text())[str(seed)]

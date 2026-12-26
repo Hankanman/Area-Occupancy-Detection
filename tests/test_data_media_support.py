@@ -399,7 +399,7 @@ def area_name(hass: HomeAssistant, coordinator: AreaOccupancyCoordinator) -> str
             hass=hass,
         )
     area.entities._entities = entities
-    coordinator._sensor_kinds[PIR] = (rt.KIND_PIR, "test")
+    coordinator.ground_truth.sensor_kinds[PIR] = (rt.KIND_PIR, "test")
     for entity_id in (PIR, TV, DOOR):
         _set(hass, entity_id, "off", T0)
     return name

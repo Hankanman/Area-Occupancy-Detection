@@ -327,7 +327,10 @@ class TestFeeding:
         )
         # The kind comes from the device (data.sensor_kind), not behaviour.
         for entity_id in motion:
-            coordinator._sensor_kinds[entity_id] = (rt.KIND_PRESENCE, "test")
+            coordinator.ground_truth.sensor_kinds[entity_id] = (
+                rt.KIND_PRESENCE,
+                "test",
+            )
         channels, kinds, _ = coordinator._room_tracker_inputs(area_name, area)
         assert all(
             k == rt.KIND_PRESENCE
@@ -729,7 +732,7 @@ class TestReviewFixes:
             # tracker, which clears the fit.
             old = tracker.state.kinds[0]
             new = rt.KIND_PRESENCE if old == rt.KIND_PIR else rt.KIND_PIR
-            coordinator.sensor_kind = Mock(return_value=(new, "test"))
+            coordinator.ground_truth.sensor_kind = Mock(return_value=(new, "test"))
             coordinator._observe_room_tracker(
                 area_name,
                 coordinator.get_area(area_name),

@@ -691,7 +691,7 @@ def _read(coordinator: AreaOccupancyCoordinator, name: str) -> tuple[Any, ...]:
         coordinator.accuracy.days_for(name)["2026-12-01"].samples,
         coordinator.fusion.learner_for(name).state.samples,
         coordinator.household.away_prior_for(name).state.away_seconds,
-        coordinator._labelers[name].state.durations["binary_sensor.a"][0],
+        coordinator.ground_truth.labelers[name].state.durations["binary_sensor.a"][0],
         coordinator.door_hold_for(name).state.doors_open,
         coordinator.room_tracker_for(name).state.reason,
     )

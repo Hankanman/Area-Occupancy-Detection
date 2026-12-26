@@ -881,12 +881,12 @@ class TestAreaIntegration:
         area = coordinator.get_area(area_name)
         now = datetime.now(UTC)
         area.config.closed_door_hold = False
-        label_off = coordinator._label_ground_truth(area_name, area, now)  # noqa: SLF001
+        label_off = coordinator.ground_truth.label(area_name, area, now)
         area.config.closed_door_hold = True
         coordinator._door_holds[area_name] = DoorHold(  # noqa: SLF001
             DoorHoldState(held_from=now, doors_open=False)
         )
-        label_on = coordinator._label_ground_truth(  # noqa: SLF001
+        label_on = coordinator.ground_truth.label(
             area_name, area, now + timedelta(seconds=1)
         )
         assert label_on == label_off
@@ -1056,14 +1056,14 @@ class TestDoorDeviceMotion:
         self, coordinator: AreaOccupancyCoordinator, area_name: str
     ) -> None:
         """Classified presence by its device, though it reports no presence class."""
-        real = coordinator.sensor_kind
+        real = coordinator.ground_truth.sensor_kind
 
         def _kind(entity_id: str) -> tuple[str, str]:
             if entity_id == self.ROOM_MOTION:
                 return KIND_PRESENCE, "radar on the same device (test)"
             return real(entity_id)
 
-        with patch.object(coordinator, "sensor_kind", side_effect=_kind):
+        with patch.object(coordinator.ground_truth, "sensor_kind", side_effect=_kind):
             self._tick(coordinator, area_name, -60, door=STATE_ON)
             self._tick(coordinator, area_name, 0, door=STATE_ON, motion=STATE_ON)
             self._tick(coordinator, area_name, 300, door=STATE_ON, motion=STATE_ON)
