@@ -464,7 +464,8 @@ def error_messages() -> Generator[None]:
     def message(domain: str, key: str, values: dict[str, str] | None = None) -> str:
         if domain != DOMAIN:
             return original(domain, key, values)
-        return messages[key]["message"].format(**(values or {}))
+        # Home Assistant drops the final full stop too.
+        return messages[key]["message"].rstrip(".").format(**(values or {}))
 
     with patch.dict(_function_cache, {"async_get_exception_message": message}):
         yield

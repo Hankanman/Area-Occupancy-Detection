@@ -278,7 +278,7 @@ class TestRunAnalysis:
         assert str(raised.value) == (
             f"The analysis finished without some of its data: the prior statistics for {name}, "
             "the statistics for All Areas, the house statistics, the sensor "
-            f"statistics for {name}, the moves between rooms. The log says why."
+            f"statistics for {name}, the moves between rooms. The log says why"
         )
 
         # And a later run that works says nothing of it.

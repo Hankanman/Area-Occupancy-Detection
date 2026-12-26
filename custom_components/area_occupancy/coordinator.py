@@ -48,7 +48,7 @@ from .data.entity_type import (
     PRESENCE_INPUT_TYPES,
     InputType,
 )
-from .errors import failed, not_ready, reason
+from .errors import failed, not_ready_after, reason
 from .floor_devices import floors_of
 from .health.monitor import SensorHealthRepairs
 from .learning.analysis import run_full_analysis
@@ -763,11 +763,11 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         except HomeAssistantError as err:
             self._cancel_timers_and_listeners()
             _LOGGER.error("Failed to set up coordinator: %s", err)
-            raise not_ready("setup_failed", error=reason(err)) from err
+            raise not_ready_after(err) from err
         except (OSError, RuntimeError) as err:
             self._cancel_timers_and_listeners()
             _LOGGER.exception("Unexpected error during coordinator setup")
-            raise not_ready("setup_failed", error=reason(err)) from err
+            raise not_ready_after(err) from err
         except Exception:
             # Anything else still fails setup, but leaves nothing running.
             self._cancel_timers_and_listeners()
@@ -1560,7 +1560,12 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     await async_sweep_removed(self)
         except (HomeAssistantError, OSError, RuntimeError) as err:
             _LOGGER.error("Failed to run historical analysis: %s", err)
-            failure = failed("analysis_failed", error=reason(err))
+            failure = (
+                err  # it says which steps failed
+                if isinstance(err, HomeAssistantError)
+                and err.translation_domain == DOMAIN
+                else failed("analysis_failed", error=reason(err))
+            )
         except Exception as err:
             # Last-resort safety net — keeps the analysis timer alive
             _LOGGER.exception("Unexpected analysis error")

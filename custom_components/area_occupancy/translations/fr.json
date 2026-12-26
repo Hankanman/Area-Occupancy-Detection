@@ -1852,7 +1852,7 @@
             "message": "Une analyse est déjà en cours."
         },
         "analysis_steps": {
-            "message": "ces étapes ont échoué : {steps}"
+            "message": "Certaines étapes de l'analyse ont échoué : {steps}"
         },
         "analysis_stopping": {
             "message": "Area Occupancy Detection est en cours d'arrêt : l'analyse n'a pas été lancée ou terminée."
@@ -1871,6 +1871,9 @@
         },
         "migration_failed": {
             "message": "Les réglages n'ont pas pu être mis à jour vers cette version : {error}"
+        },
+        "migration_incomplete": {
+            "message": "Les réglages n'ont pas pu être mis à jour vers cette version. Le journal en donne la raison."
         },
         "no_areas": {
             "message": "Aucune pièce n'est configurée."
@@ -1900,31 +1903,31 @@
             "message": "La fin est antérieure au début."
         },
         "tag_in_future": {
-            "message": "Une étiquette ne peut pas être dans le futur."
+            "message": "Un marqueur ne peut pas être dans le futur."
         },
         "tag_moment_and_period": {
             "message": "Un instant ne peut pas être combiné avec une période. Remplacez-le plutôt."
         },
         "tag_not_found": {
-            "message": "Il n'y a pas d'étiquette {tag_id} dans cette pièce."
+            "message": "Il n'y a pas de marqueur {tag_id} dans cette pièce."
         },
         "tag_note_too_long": {
             "message": "Une note peut contenir au maximum {max} caractères."
         },
         "tag_overlaps": {
-            "message": "Chevauche l'étiquette du {start}."
+            "message": "Chevauche le marqueur du {start}."
         },
         "tag_states_differ": {
-            "message": "Seules les étiquettes de même état (occupé ou libre) peuvent être combinées. Remplacez-la plutôt."
+            "message": "Seuls les marqueurs de même état (occupé ou libre) peuvent être combinés. Remplacez-le plutôt."
         },
         "tag_too_long": {
-            "message": "Une étiquette peut durer au maximum {days} jours."
+            "message": "Un marqueur peut durer au maximum {days} jours."
         },
         "tag_too_many_activities": {
-            "message": "Une étiquette peut avoir au maximum {max} activités."
+            "message": "Un marqueur peut avoir au maximum {max} activités."
         },
         "tag_too_old": {
-            "message": "Cette pièce garde ses {max} étiquettes les plus récentes, et celle-ci est plus ancienne que toutes."
+            "message": "Cette pièce garde ses {max} marqueurs les plus récents, et celui-ci est plus ancien que tous."
         },
         "tag_unknown_activity": {
             "message": "Activité inconnue : {activity}"

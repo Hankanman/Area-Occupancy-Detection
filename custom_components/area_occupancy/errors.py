@@ -42,6 +42,15 @@ def not_ready(key: str, **placeholders: object) -> ConfigEntryNotReady:
     )
 
 
+def not_ready_after(err: BaseException) -> ConfigEntryNotReady:
+    """Setting up failed on this error: its own message when it is one of ours."""
+    if isinstance(err, HomeAssistantError) and err.translation_domain == DOMAIN:
+        return not_ready(
+            str(err.translation_key), **(err.translation_placeholders or {})
+        )
+    return not_ready("setup_failed", error=reason(err))
+
+
 def reason(err: BaseException) -> str:
     """What an error says, or its type when it says nothing."""
     return str(err) or type(err).__name__

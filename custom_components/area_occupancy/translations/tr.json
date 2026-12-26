@@ -1852,7 +1852,7 @@
             "message": "Zaten çalışan bir analiz var."
         },
         "analysis_steps": {
-            "message": "şu adımlar başarısız oldu: {steps}"
+            "message": "Analizin bazı adımları başarısız oldu: {steps}"
         },
         "analysis_stopping": {
             "message": "Area Occupancy Detection durduruluyor, bu yüzden analiz çalışmadı veya tamamlanmadı."
@@ -1871,6 +1871,9 @@
         },
         "migration_failed": {
             "message": "Ayarlar bu sürüme güncellenemedi: {error}"
+        },
+        "migration_incomplete": {
+            "message": "Ayarlar bu sürüme güncellenemedi. Nedeni günlükte yazıyor."
         },
         "no_areas": {
             "message": "Hiçbir alan yapılandırılmamış."

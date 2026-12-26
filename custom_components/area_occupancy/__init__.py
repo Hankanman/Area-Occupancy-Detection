@@ -56,7 +56,7 @@ from .const import (
     WASP_IN_BOX_DEPRECATION_ISSUE,
 )
 from .coordinator import AreaOccupancyConfigEntry, AreaOccupancyCoordinator
-from .errors import not_ready, reason
+from .errors import not_ready, not_ready_after, reason
 from .floor_devices import async_remove_old_floors, async_watch_floors
 from .health.monitor import SensorHealthRepairs, delete_pipeline_repairs
 from .integrations.bermuda.distance_repair import DISTANCE_ISSUE, async_watch_distances
@@ -107,7 +107,7 @@ def _validate_migration_result(migration_result: bool, entry_id: str) -> None:
     """
     if not migration_result:
         _LOGGER.error("Migration failed for entry %s", entry_id)
-        raise not_ready("migration_failed", error="-")
+        raise not_ready("migration_incomplete")
 
 
 async def async_setup_entry(
@@ -188,7 +188,7 @@ async def async_setup_entry(
             coordinator = AreaOccupancyCoordinator(hass, entry)
         except Exception as err:
             _LOGGER.error("Failed to create coordinator: %s", err)
-            raise not_ready("setup_failed", error=reason(err)) from err
+            raise not_ready_after(err) from err
 
         # The room tracker's shipped defaults are a file; read it off the loop.
         await hass.async_add_executor_job(preload_defaults)
@@ -201,7 +201,7 @@ async def async_setup_entry(
             raise
         except Exception as err:
             _LOGGER.error("Failed to setup coordinator: %s", err)
-            raise not_ready("setup_failed", error=reason(err)) from err
+            raise not_ready_after(err) from err
     else:
         # Coordinator already exists - reuse it (migration scenario)
         _LOGGER.info("Reusing existing global coordinator for entry %s", entry.entry_id)

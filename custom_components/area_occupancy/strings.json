@@ -1852,7 +1852,7 @@
             "message": "An analysis is already running."
         },
         "analysis_steps": {
-            "message": "these steps failed: {steps}"
+            "message": "Some steps of the analysis failed: {steps}"
         },
         "analysis_stopping": {
             "message": "Area Occupancy Detection is stopping, so the analysis didn't run or finish."
@@ -1871,6 +1871,9 @@
         },
         "migration_failed": {
             "message": "The settings couldn't be updated to this version: {error}"
+        },
+        "migration_incomplete": {
+            "message": "The settings couldn't be updated to this version. The log says why."
         },
         "no_areas": {
             "message": "No areas are configured."

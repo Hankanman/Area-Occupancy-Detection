@@ -1852,7 +1852,7 @@
             "message": "Es läuft bereits eine Analyse."
         },
         "analysis_steps": {
-            "message": "diese Schritte sind fehlgeschlagen: {steps}"
+            "message": "Einige Schritte der Analyse sind fehlgeschlagen: {steps}"
         },
         "analysis_stopping": {
             "message": "Area Occupancy Detection wird beendet, daher wurde die Analyse nicht ausgeführt oder abgeschlossen."
@@ -1871,6 +1871,9 @@
         },
         "migration_failed": {
             "message": "Die Einstellungen konnten nicht auf diese Version aktualisiert werden: {error}"
+        },
+        "migration_incomplete": {
+            "message": "Die Einstellungen konnten nicht auf diese Version aktualisiert werden. Der Grund steht im Protokoll."
         },
         "no_areas": {
             "message": "Es sind keine Bereiche konfiguriert."

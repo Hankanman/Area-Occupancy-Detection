@@ -1852,7 +1852,7 @@
             "message": "Er loopt al een analyse."
         },
         "analysis_steps": {
-            "message": "deze stappen zijn mislukt: {steps}"
+            "message": "Sommige stappen van de analyse zijn mislukt: {steps}"
         },
         "analysis_stopping": {
             "message": "Area Occupancy Detection wordt gestopt, dus de analyse is niet uitgevoerd of voltooid."
@@ -1871,6 +1871,9 @@
         },
         "migration_failed": {
             "message": "De instellingen konden niet naar deze versie worden bijgewerkt: {error}"
+        },
+        "migration_incomplete": {
+            "message": "De instellingen konden niet naar deze versie worden bijgewerkt. De reden staat in het logboek."
         },
         "no_areas": {
             "message": "Er zijn geen ruimtes geconfigureerd."
@@ -1900,31 +1903,31 @@
             "message": "Het einde ligt voor het begin."
         },
         "tag_in_future": {
-            "message": "Een label kan niet in de toekomst liggen."
+            "message": "Een markering kan niet in de toekomst liggen."
         },
         "tag_moment_and_period": {
             "message": "Een moment kan niet met een periode worden gecombineerd. Vervang het in plaats daarvan."
         },
         "tag_not_found": {
-            "message": "Er is geen label {tag_id} in deze ruimte."
+            "message": "Er is geen markering {tag_id} in deze ruimte."
         },
         "tag_note_too_long": {
             "message": "Een notitie kan maximaal {max} tekens hebben."
         },
         "tag_overlaps": {
-            "message": "Overlapt met het label van {start}."
+            "message": "Overlapt met de markering van {start}."
         },
         "tag_states_differ": {
-            "message": "Alleen labels met dezelfde status (bezet of vrij) kunnen worden gecombineerd. Vervang het in plaats daarvan."
+            "message": "Alleen markeringen met dezelfde status (bezet of vrij) kunnen worden gecombineerd. Vervang de markering in plaats daarvan."
         },
         "tag_too_long": {
-            "message": "Een label kan maximaal {days} dagen duren."
+            "message": "Een markering kan maximaal {days} dagen duren."
         },
         "tag_too_many_activities": {
-            "message": "Een label kan maximaal {max} activiteiten hebben."
+            "message": "Een markering kan maximaal {max} activiteiten hebben."
         },
         "tag_too_old": {
-            "message": "Deze ruimte bewaart de nieuwste {max} labels, en dit label is ouder dan al die labels."
+            "message": "Deze ruimte bewaart de nieuwste {max} markeringen, en deze is ouder dan al die markeringen."
         },
         "tag_unknown_activity": {
             "message": "Onbekende activiteit: {activity}"
