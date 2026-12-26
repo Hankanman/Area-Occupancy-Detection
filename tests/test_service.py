@@ -923,12 +923,38 @@ class TestSetAreaOption:
         _, area = self._area(coordinator)
         area.config.update_config = AsyncMock()
 
-        with pytest.raises(ServiceValidationError, match="invalid_threshold"):
+        with pytest.raises(ServiceValidationError, match="between 1 and 100"):
             await _set_area_option(
                 hass,
                 _create_service_call(area_id=area.config.area_id, threshold=150.0),
             )
 
+        area.config.update_config.assert_not_awaited()
+
+    async def test_a_setting_stored_earlier_is_not_blamed_on_the_call(
+        self,
+        hass: HomeAssistant,
+        mock_config_entry: Mock,
+        coordinator: AreaOccupancyCoordinator,
+    ) -> None:
+        _setup_coordinator_test(hass, mock_config_entry, coordinator)
+        _, area = self._area(coordinator)
+        area.config.update_config = AsyncMock()
+
+        with (
+            patch(
+                "custom_components.area_occupancy.service.validate_area_config",
+                return_value={"base": "motion_required"},
+            ),
+            pytest.raises(ServiceValidationError) as err,
+        ):
+            await _set_area_option(
+                hass,
+                _create_service_call(area_id=area.config.area_id, threshold=50.0),
+            )
+
+        assert err.value.translation_key == "stored_options_invalid"
+        assert "motion_required" not in str(err.value)
         area.config.update_config.assert_not_awaited()
 
     async def test_half_life_matching_the_purpose_default_is_normalised(
@@ -983,7 +1009,9 @@ class TestSetAreaOption:
         _, area = self._area(coordinator)
         area.config.update_config = AsyncMock()
 
-        with pytest.raises(ServiceValidationError, match="invalid_decay_half_life"):
+        with pytest.raises(
+            ServiceValidationError, match="between 10 seconds and 1 hour"
+        ):
             await _set_area_option(
                 hass,
                 _create_service_call(area_id=area.config.area_id, decay_half_life=9),

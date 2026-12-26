@@ -406,12 +406,12 @@ class TagStore:
             raw = data.get("areas") if isinstance(data, dict) else None
             areas: dict[str, list[Tag]] = {}
             if isinstance(raw, dict):
-                for area_id, items in cast("dict[Any, Any]", raw).items():
+                for area_id, items in cast("dict[object, object]", raw).items():
                     if not isinstance(area_id, str) or not isinstance(items, list):
                         continue
                     tags = [
                         t
-                        for t in map(Tag.from_dict, cast("list[Any]", items))
+                        for t in map(Tag.from_dict, cast("list[object]", items))
                         if t is not None
                     ]
                     areas[area_id] = sorted(tags, key=lambda t: t.start)

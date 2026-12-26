@@ -14,6 +14,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import datetime
+import logging
 from typing import TYPE_CHECKING, Any, final, override
 
 from homeassistant.components.binary_sensor import (
@@ -70,6 +71,8 @@ from .utils import generate_entity_unique_id
 if TYPE_CHECKING:
     from .area import Area, AreaDeviceHandle
     from .coordinator import AreaOccupancyConfigEntry, AreaOccupancyCoordinator
+
+_LOGGER = logging.getLogger(__name__)
 
 _UNIQUE_ID_SUFFIX = "_" + NAME_CARRIED_DEVICES.lower().replace(" ", "_")
 
@@ -146,6 +149,7 @@ class CarriedDevicesMonitor:
         self._unsubscribe_states: CALLBACK_TYPE | None = None
         self._sensors: frozenset[str] = frozenset()
         self._entity_ids: set[str] = set()
+        self._lost = False
 
     @callback
     def start(self) -> None:
@@ -215,6 +219,13 @@ class CarriedDevicesMonitor:
             for device_id, device in found.items()
             if device.status == "present" and device.area_sensor
         }
+        # Once for the home, not for each area's sensor.
+        if self.readings and not usable:
+            self._lost = True
+            _LOGGER.info("None of the carried devices can be read now")
+        elif self._lost and usable:
+            self._lost = False
+            _LOGGER.info("The carried devices can be read again")
         for device_id in self.readings.keys() - usable.keys():
             self._leave(device_id)
         now = dt_util.utcnow()

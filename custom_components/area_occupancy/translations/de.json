@@ -1863,14 +1863,23 @@
         "area_gone": {
             "message": "{area} ist in Area Occupancy Detection nicht mehr eingerichtet."
         },
+        "backfill_area_changed": {
+            "message": "Das Nachlernen wurde unterbrochen, weil der Bereich zurückgesetzt oder geändert wurde: {areas}. Starte es erneut."
+        },
         "backfill_failed": {
             "message": "Das Nachlernen ist fehlgeschlagen für {areas}"
+        },
+        "backfill_stopped": {
+            "message": "Das Nachlernen wurde unterbrochen, weil Area Occupancy Detection beendet oder neu geladen wurde. Starte es erneut."
         },
         "end_before_start": {
             "message": "Das Ende muss nach dem Beginn liegen."
         },
-        "invalid_options": {
-            "message": "Diese Einstellungen können für {area} nicht verwendet werden: {errors}"
+        "invalid_decay_half_life": {
+            "message": "Die Halbwertszeit für {area} muss 0 (Standard des Zwecks) sein oder zwischen 10 Sekunden und 1 Stunde liegen."
+        },
+        "invalid_threshold": {
+            "message": "Der Schwellenwert für {area} muss zwischen 1 und 100 liegen."
         },
         "migration_failed": {
             "message": "Die Einstellungen konnten nicht auf diese Version aktualisiert werden: {error}"
@@ -1898,6 +1907,9 @@
         },
         "setup_failed": {
             "message": "Die Einrichtung ist fehlgeschlagen: {error}"
+        },
+        "stored_options_invalid": {
+            "message": "Die gespeicherten Einstellungen von {area} müssen zuerst korrigiert werden. Öffne den Bereich unter Konfigurieren."
         },
         "tag_combined_too_many": {
             "message": "Kombiniert hätte ein Abschnitt mehr als {max} Aktivitäten."

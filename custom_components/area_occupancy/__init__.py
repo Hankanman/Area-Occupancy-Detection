@@ -56,7 +56,7 @@ from .const import (
 )
 from .coordinator import AreaOccupancyConfigEntry, AreaOccupancyCoordinator
 from .errors import not_ready, not_ready_after, reason
-from .floor_devices import async_remove_old_floors, async_watch_floors
+from .floor_devices import async_remove_old_floors, async_watch_floors, device_in_use
 from .health.monitor import SensorHealthRepairs, delete_pipeline_repairs
 from .integrations.bermuda.distance_repair import DISTANCE_ISSUE, async_watch_distances
 from .learning.analysis import recheck_thresholds
@@ -444,11 +444,12 @@ async def async_remove_entry(
         )
 
 
-async def async_reload_entry(
-    hass: HomeAssistant, entry: AreaOccupancyConfigEntry
-) -> None:
-    """Reload entry when configuration is changed."""
-    await hass.config_entries.async_reload(entry.entry_id)
+async def async_remove_config_entry_device(
+    hass: HomeAssistant, _entry: AreaOccupancyConfigEntry, device: dr.DeviceEntry
+) -> bool:
+    """Allow deleting the device of an area or floor that is no longer there."""
+    coordinator = loaded_coordinator(hass)
+    return coordinator is not None and not device_in_use(hass, coordinator, device)
 
 
 async def async_unload_entry(

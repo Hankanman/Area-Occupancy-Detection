@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
+from custom_components.area_occupancy import async_remove_config_entry_device
 from custom_components.area_occupancy.const import (
     CONF_AREA_ID,
     CONF_MOTION_SENSORS,
@@ -238,3 +239,38 @@ async def test_nothing_reloads_after_the_end(
     with patch.object(hass.config_entries, "async_schedule_reload") as reload:
         await _settle(hass)
     reload.assert_not_called()
+
+
+async def test_only_a_device_nothing_needs_can_be_deleted(
+    hass: HomeAssistant, entry: MockConfigEntry
+) -> None:
+    """An area deleted in Home Assistant leaves its device until a restart."""
+    devices = dr.async_get(hass)
+    old = devices.async_get_or_create(
+        config_entry_id=entry.entry_id, identifiers={(DOMAIN, "attic")}
+    )
+
+    async def deletable() -> set[str]:
+        return {
+            next(iter(device.identifiers))[1]
+            for device in dr.async_entries_for_config_entry(devices, entry.entry_id)
+            if await async_remove_config_entry_device(hass, entry, device)
+        }
+
+    assert await deletable() == {"attic"}
+    with patch.object(hass.config_entries, "async_schedule_reload"):
+        ar.async_get(hass).async_delete("floor_den")
+        await _settle(hass)
+        # Its floor has no area left either.
+        assert {"attic", "floor_den"} <= await deletable()
+    assert not {"office", "all_areas", "floor_ground"} & await deletable()
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    assert not await async_remove_config_entry_device(hass, entry, old)
+
+
+async def test_its_devices_are_services(
+    hass: HomeAssistant, entry: MockConfigEntry
+) -> None:
+    devices = dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)
+    assert {device.entry_type for device in devices} == {dr.DeviceEntryType.SERVICE}

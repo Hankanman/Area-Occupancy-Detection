@@ -322,6 +322,30 @@ async def test_unavailable_and_back(
     await unload(hass, entry)
 
 
+async def test_losing_every_device_is_logged_once(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, caplog: Any
+) -> None:
+    """Not at the start, and not for each room's sensor (#1157)."""
+    phone, _, _ = add_device(hass, "aa", "Phone", area="office")
+    entry = make_entry(hass, [phone.id])
+    (bermuda,) = hass.config_entries.async_entries("bermuda")
+    with caplog.at_level("INFO", "custom_components.area_occupancy.carried_sensor"):
+        await setup(hass, entry)
+        await wait(hass, freezer, 11)
+        assert "carried devices can" not in caplog.text
+        for _ in range(2):
+            bermuda._async_set_state(  # noqa: SLF001
+                hass, ConfigEntryState.NOT_LOADED, None
+            )
+            await hass.async_block_till_done()
+    assert caplog.text.count("None of the carried devices can be read now") == 1
+    with caplog.at_level("INFO", "custom_components.area_occupancy.carried_sensor"):
+        bermuda._async_set_state(hass, ConfigEntryState.LOADED, None)  # noqa: SLF001
+        await hass.async_block_till_done()
+    assert caplog.text.count("The carried devices can be read again") == 1
+    await unload(hass, entry)
+
+
 async def test_no_flash_after_a_restart(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:

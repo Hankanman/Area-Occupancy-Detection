@@ -222,7 +222,7 @@ class AccuracyTally:
             raw = data.get(name)
             if not isinstance(raw, list):
                 return cls()
-            values = cast("list[Any]", raw)
+            values = cast("list[float]", raw)
             if len(values) != DEFAULT_CALIBRATION_BINS:
                 return cls()
             kind = int if isinstance(getattr(tally, name)[0], int) else float

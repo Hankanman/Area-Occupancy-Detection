@@ -1863,14 +1863,23 @@
         "area_gone": {
             "message": "{area} is niet meer ingesteld in Area Occupancy Detection."
         },
+        "backfill_area_changed": {
+            "message": "Het opnieuw opbouwen van de geschiedenis is onderbroken, omdat de ruimte is gereset of gewijzigd: {areas}. Start het opnieuw."
+        },
         "backfill_failed": {
             "message": "Het opnieuw opbouwen van de geschiedenis is mislukt voor {areas}"
+        },
+        "backfill_stopped": {
+            "message": "Het opnieuw opbouwen van de geschiedenis is onderbroken, omdat Area Occupancy Detection is gestopt of herladen. Start het opnieuw."
         },
         "end_before_start": {
             "message": "Het einde moet na het begin liggen."
         },
-        "invalid_options": {
-            "message": "Deze instellingen kunnen niet worden gebruikt voor {area}: {errors}"
+        "invalid_decay_half_life": {
+            "message": "De halfwaardetijd van het verval voor {area} moet 0 zijn (standaard van de functie) of tussen 10 seconden en 1 uur liggen."
+        },
+        "invalid_threshold": {
+            "message": "De drempel voor {area} moet tussen 1 en 100 liggen."
         },
         "migration_failed": {
             "message": "De instellingen konden niet naar deze versie worden bijgewerkt: {error}"
@@ -1898,6 +1907,9 @@
         },
         "setup_failed": {
             "message": "Het instellen is mislukt: {error}"
+        },
+        "stored_options_invalid": {
+            "message": "De opgeslagen instellingen van {area} moeten eerst worden verbeterd. Open de ruimte onder Configureren."
         },
         "tag_combined_too_many": {
             "message": "Gecombineerd zou een deel meer dan {max} activiteiten hebben."

@@ -10,7 +10,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any, cast
 
-from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.util import dt as dt_util
 
 from ..activity.detection import (
@@ -266,6 +266,7 @@ class Area:
             manufacturer=DEVICE_MANUFACTURER,
             model=DEVICE_MODEL,
             sw_version=DEVICE_SW_VERSION,
+            entry_type=DeviceEntryType.SERVICE,
         )
 
     def _base_probability(self, prior: float | None = None) -> float:

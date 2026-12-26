@@ -1863,14 +1863,23 @@
         "area_gone": {
             "message": "{area} n'est plus configuré dans Area Occupancy Detection."
         },
+        "backfill_area_changed": {
+            "message": "La reconstruction de l'historique a été interrompue, car la pièce a été réinitialisée ou modifiée : {areas}. Relancez-la."
+        },
         "backfill_failed": {
             "message": "La reconstruction de l'historique a échoué pour {areas}"
+        },
+        "backfill_stopped": {
+            "message": "La reconstruction de l'historique a été interrompue, car Area Occupancy Detection s'est arrêté ou a été rechargé. Relancez-la."
         },
         "end_before_start": {
             "message": "La fin doit être postérieure au début."
         },
-        "invalid_options": {
-            "message": "Ces réglages ne peuvent pas être utilisés pour {area} : {errors}"
+        "invalid_decay_half_life": {
+            "message": "La demi-vie de décroissance de {area} doit valoir 0 (valeur par défaut de l'usage) ou être comprise entre 10 secondes et 1 heure."
+        },
+        "invalid_threshold": {
+            "message": "Le seuil de {area} doit être compris entre 1 et 100."
         },
         "migration_failed": {
             "message": "Les réglages n'ont pas pu être mis à jour vers cette version : {error}"
@@ -1898,6 +1907,9 @@
         },
         "setup_failed": {
             "message": "La configuration a échoué : {error}"
+        },
+        "stored_options_invalid": {
+            "message": "Les réglages enregistrés de {area} doivent d'abord être corrigés. Ouvrez la pièce sous Configurer."
         },
         "tag_combined_too_many": {
             "message": "Une fois combinée, une partie aurait plus de {max} activités."

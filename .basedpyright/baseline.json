@@ -84,14 +84,6 @@
             {
                 "code": "reportUnusedCallResult",
                 "range": {
-                    "startColumn": 4,
-                    "endColumn": 58,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportUnusedCallResult",
-                "range": {
                     "startColumn": 8,
                     "endColumn": 62,
                     "lineCount": 1
@@ -109,14 +101,6 @@
             }
         ],
         "./custom_components/area_occupancy/area/all_areas.py": [
-            {
-                "code": "reportPrivateImportUsage",
-                "range": {
-                    "startColumn": 41,
-                    "endColumn": 51,
-                    "lineCount": 1
-                }
-            },
             {
                 "code": "reportUnannotatedClassAttribute",
                 "range": {

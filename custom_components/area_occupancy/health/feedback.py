@@ -64,10 +64,10 @@ def _strings(value: Any) -> Iterator[str]:
     if isinstance(value, str):
         yield value
     elif isinstance(value, Mapping):
-        for item in cast("Mapping[Any, Any]", value).values():
+        for item in cast("Mapping[object, object]", value).values():
             yield from _strings(item)
     elif isinstance(value, list | tuple):
-        for item in cast("list[Any]", value):
+        for item in cast("list[object]", value):
             yield from _strings(item)
 
 

@@ -643,7 +643,7 @@ class TestBackfillService:
                 "custom_components.area_occupancy.service.async_backfill_room_tracker",
                 AsyncMock(return_value=answer),
             ),
-            pytest.raises(HomeAssistantError, match="it was reset"),
+            pytest.raises(HomeAssistantError, match="was reset or changed"),
         ):
             await _backfill_room_tracker(hass, call)
 

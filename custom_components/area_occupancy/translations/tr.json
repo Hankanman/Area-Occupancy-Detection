@@ -1863,14 +1863,23 @@
         "area_gone": {
             "message": "{area} artık Area Occupancy Detection içinde ayarlı değil."
         },
+        "backfill_area_changed": {
+            "message": "Alan sıfırlandığı veya değiştirildiği için geçmişin yeniden oluşturulması yarıda kesildi: {areas}. Yeniden başlatın."
+        },
         "backfill_failed": {
             "message": "Geçmişin yeniden oluşturulması şunlar için başarısız oldu: {areas}"
+        },
+        "backfill_stopped": {
+            "message": "Area Occupancy Detection durduğu veya yeniden yüklendiği için geçmişin yeniden oluşturulması yarıda kesildi. Yeniden başlatın."
         },
         "end_before_start": {
             "message": "Bitiş, başlangıçtan sonra olmalıdır."
         },
-        "invalid_options": {
-            "message": "Bu ayarlar {area} için kullanılamaz: {errors}"
+        "invalid_decay_half_life": {
+            "message": "{area} için azalma yarı ömrü 0 (amaç varsayılanını kullan) veya 10 saniye ile 1 saat arasında olmalıdır."
+        },
+        "invalid_threshold": {
+            "message": "{area} için eşik 1 ile 100 arasında olmalıdır."
         },
         "migration_failed": {
             "message": "Ayarlar bu sürüme güncellenemedi: {error}"
@@ -1898,6 +1907,9 @@
         },
         "setup_failed": {
             "message": "Kurulum başarısız oldu: {error}"
+        },
+        "stored_options_invalid": {
+            "message": "Önce {area} için kayıtlı ayarların düzeltilmesi gerekiyor. Alanı Yapılandır altında açın."
         },
         "tag_combined_too_many": {
             "message": "Birleştirildiğinde bir bölümde {max} etkinlikten fazlası olurdu."

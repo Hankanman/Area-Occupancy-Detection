@@ -19,7 +19,7 @@ from homeassistant.helpers import (
 )
 from homeassistant.helpers.event import async_call_later
 
-from .const import DOMAIN
+from .const import ALL_AREAS_IDENTIFIER, DOMAIN
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -70,6 +70,21 @@ def async_remove_old_floors(
         ):
             _LOGGER.info("Removing the device of a floor no longer used: %s", device.id)
             devices.async_remove_device(device.id)
+
+
+@callback
+def device_in_use(
+    hass: HomeAssistant, coordinator: AreaOccupancyCoordinator, device: dr.DeviceEntry
+) -> bool:
+    """Whether an area or a floor still needs this device.
+
+    An area deleted in Home Assistant keeps its device until a restart.
+    """
+    known = ar.async_get(hass).areas
+    wanted = {a.config.area_id for a in coordinator.areas.values()} & set(known)
+    wanted |= {f"{FLOOR_DEVICE_PREFIX}{f}" for f in coordinator.get_floor_aggregators()}
+    wanted.add(ALL_AREAS_IDENTIFIER)
+    return any(domain == DOMAIN and key in wanted for domain, key in device.identifiers)
 
 
 @callback
