@@ -212,6 +212,7 @@ class Tag:
 
 
 def _parse(value: Any) -> datetime:
+    parsed: datetime | None
     if isinstance(value, datetime):
         parsed = value
     else:

@@ -393,7 +393,8 @@ class Entity:
         if self.state_provider:
             state_obj = self.state_provider(self.entity_id)
             if state_obj and hasattr(state_obj, "name"):
-                return state_obj.name
+                name: str | None = state_obj.name
+                return name
             return None
         if self.hass is None:
             return None
@@ -422,7 +423,8 @@ class Entity:
         if self.state_provider:
             state_obj = self.state_provider(self.entity_id)
             if state_obj and hasattr(state_obj, "attributes"):
-                return state_obj.attributes.get("device_class")
+                device_class: str | None = state_obj.attributes.get("device_class")
+                return device_class
             return None
         if self.hass is None:
             return None
@@ -526,7 +528,7 @@ class Entity:
     @property
     def state(self) -> str | float | bool | None:
         """Get the entity state from Home Assistant or state provider."""
-        state_value = self._raw_state()
+        state_value: str | float | bool | None = self._raw_state()
 
         # Check if state is valid
         if state_value in [
@@ -1030,7 +1032,7 @@ class EntityFactory:
         )
 
         # Sleep sensors use a very long half-life (persistent presence)
-        half_life = self.config.decay.half_life
+        half_life: float = self.config.decay.half_life
         # If half_life is 0, resolve from purpose
         if half_life == 0:
             half_life = get_default_decay_half_life(self.config.purpose)

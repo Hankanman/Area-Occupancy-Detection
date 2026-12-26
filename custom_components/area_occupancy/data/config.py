@@ -197,12 +197,16 @@ class IntegrationConfig:
     @property
     def sleep_start(self) -> str:
         """Get sleep start time from config entry options."""
-        return self.config_entry.options.get(CONF_SLEEP_START, DEFAULT_SLEEP_START)
+        start: str = self.config_entry.options.get(
+            CONF_SLEEP_START, DEFAULT_SLEEP_START
+        )
+        return start
 
     @property
     def sleep_end(self) -> str:
         """Get sleep end time from config entry options."""
-        return self.config_entry.options.get(CONF_SLEEP_END, DEFAULT_SLEEP_END)
+        end: str = self.config_entry.options.get(CONF_SLEEP_END, DEFAULT_SLEEP_END)
+        return end
 
     @property
     def health_enabled(self) -> bool:
@@ -456,9 +460,6 @@ class AreaConfig:
         if area_data is not None:
             self._load_config(area_data)
         else:
-            if coordinator.config_entry is None:
-                raise ValueError("Coordinator config_entry cannot be None")
-
             if area_name is None:
                 raise ValueError(
                     "area_name is required when using multi-area configuration format"

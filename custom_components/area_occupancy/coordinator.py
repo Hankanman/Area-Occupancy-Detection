@@ -147,6 +147,9 @@ def _area_is_fading(area: Area) -> bool:
 class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     """Manage fetching and combining data for area occupancy."""
 
+    # Home Assistant allows none; this one always has its own.
+    config_entry: AreaOccupancyConfigEntry
+
     def __init__(
         self, hass: HomeAssistant, config_entry: AreaOccupancyConfigEntry
     ) -> None:
@@ -254,6 +257,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         keyed = stored.get(KEYED_MARKER) == KEYED_BY_STATISTICS_KEY
         taken = set(names_then.values())
         found: dict[str, Any] = {}
+        lookup: str | None
         for name, key in self.area_statistics_keys().items():
             if keyed:
                 lookup = key
@@ -1532,13 +1536,6 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if self._analysis_running:
             _LOGGER.debug("Analysis already running, skipping this trigger")
             self._disarm_analysis()
-            # Don't re-arm if shutdown has been signalled while another
-            # analysis is in flight — the EVENT_HOMEASSISTANT_STOP listener
-            # already cancelled the timer slot, and a callback we know
-            # will hit the stop_requested guard is just a registry leak
-            # until ``async_shutdown`` cleans it up.
-            if self._stop_requested:
-                return failed("analysis_stopping")
             # Reschedule to try again later
             next_update = _now + timedelta(minutes=5)
             self._arm_analysis(next_update)
@@ -1581,7 +1578,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # no-ops in the guard at the top of this method — and
         # would only be cleaned up later by ``async_shutdown``.
         # Skip the re-arm entirely.
-        if self._stop_requested:
+        if self.stop_requested:
             return failed("analysis_stopping")
         # Always reschedule — retry sooner on failure
         if failure is not None:

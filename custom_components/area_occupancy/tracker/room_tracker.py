@@ -337,9 +337,10 @@ class TrackerParams:
 def _load_defaults() -> dict[str, Any]:
     """The shipped defaults (``room_tracker_defaults.json``), or empty."""
     try:
-        return json.loads(_DEFAULTS_FILE.read_text())
+        defaults: dict[str, Any] = json.loads(_DEFAULTS_FILE.read_text())
     except OSError, ValueError:
         return {}
+    return defaults
 
 
 def preload_defaults() -> None:
@@ -688,7 +689,8 @@ def _emission_matrix(
 
 
 def _keys(signal: np.ndarray, steps: Steps) -> np.ndarray:
-    return signal.astype(int) * 2 + steps.night.astype(int)
+    keys: np.ndarray = signal.astype(int) * 2 + steps.night.astype(int)
+    return keys
 
 
 def forward(
@@ -1004,7 +1006,8 @@ def learn_partial(
 
 def occupied_probability(belief: np.ndarray) -> np.ndarray:
     """P(occupied) from beliefs: ``ACTIVE + STILL``."""
-    return belief[..., ACTIVE] + belief[..., STILL]
+    occupied: np.ndarray = belief[..., ACTIVE] + belief[..., STILL]
+    return occupied
 
 
 # --- History ------------------------------------------------------------------
@@ -1247,9 +1250,9 @@ class History:
             readability = np.empty(total, dtype=np.int64)
             position = 0
             all_readable = (1 << (channels + 1)) - 1
-            for record, count in self.readability_runs:
+            for mask, count in self.readability_runs:
                 readability[position : position + count] = (
-                    all_readable if record is None else record
+                    all_readable if mask is None else mask
                 )
                 position += count
             if position != total:
@@ -1596,7 +1599,8 @@ def hysteresis(p_occ: np.ndarray, on: float, clear: float | np.ndarray) -> np.nd
     index = np.where(events != 0, steps, -1)
     last = np.maximum.accumulate(index)
     filled = np.where(last >= 0, events[np.maximum(last, 0)], -1)
-    return filled == 1
+    decisions: np.ndarray = filled == 1
+    return decisions
 
 
 def decision_cost(

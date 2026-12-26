@@ -305,21 +305,21 @@ def _meeting(
             if isinstance(area, str) and area not in known and not room.get("outdoor"):
                 key = (str(floor["id"]), str(room["id"]))
                 join(key, first.setdefault(area, key))
-    for floor, one, two in doors:
+    for floor_id, one, two in doors:
         if one.get("area_id") not in known and two.get("area_id") not in known:
-            join((floor, one["id"]), (floor, two["id"]))
+            join((floor_id, one["id"]), (floor_id, two["id"]))
 
     inside: set[tuple[str, str]] = set()
     around: dict[tuple[str, str], set[str]] = {}
-    for floor, one, two in doors:
-        for room, other in ((one, two), (two, one)):
-            area: object = room.get("area_id")
-            beyond: object = other.get("area_id")
-            if not isinstance(area, str) or area not in known or beyond == area:
+    for floor_id, one, two in doors:
+        for here, there in ((one, two), (two, one)):
+            inner: object = here.get("area_id")
+            beyond: object = there.get("area_id")
+            if not isinstance(inner, str) or inner not in known or beyond == inner:
                 continue
-            inside.add((area, floor))
+            inside.add((inner, floor_id))
             if beyond not in known:
-                around.setdefault(root((floor, other["id"])), set()).add(area)
+                around.setdefault(root((floor_id, there["id"])), set()).add(inner)
     return inside, list(around.values())
 
 
@@ -398,8 +398,8 @@ def neighbour_suggestions(
         if {(a, floor), (b, floor)} & (indoor - inside)
     }
     for a, b in together:
-        floor = floor_of[a]
-        if (a, b) in linked or floor not in joined or floor in unfinished:
+        floor_id = floor_of[a]
+        if (a, b) in linked or floor_id not in joined or floor_id in unfinished:
             continue
         if any({a, b} <= areas for areas in spaces):
             continue
@@ -409,7 +409,7 @@ def neighbour_suggestions(
                 {
                     "kind": "no_door",
                     "areas": [a, b],
-                    "floor": floor,
+                    "floor": floor_id,
                     "openings": [],
                     "key": key,
                 }

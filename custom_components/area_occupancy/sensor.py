@@ -128,17 +128,18 @@ class PriorsSensor(AreaOccupancySensorBase):
         def rounded(value: float | None) -> float | None:
             return None if value is None else round(float(value), digits)
 
+        attrs: dict[str, Any]
         try:
             # For aggregate entities (All Areas / Floor), return aggregated priors.
             if self._all_areas is not None:
-                area_attrs = {}
-                for area in self._all_areas.areas():
-                    area_attrs[area.area_name] = {
-                        "global_prior": rounded(area.prior.global_prior),
-                        "combined_prior": rounded(area.prior.value),
-                        "time_prior": rounded(area.prior.time_prior),
-                        "day_of_week": area.prior.day_of_week,
-                        "time_slot": area.prior.time_slot,
+                area_attrs: dict[str, dict[str, float | None]] = {}
+                for each in self._all_areas.areas():
+                    area_attrs[each.area_name] = {
+                        "global_prior": rounded(each.prior.global_prior),
+                        "combined_prior": rounded(each.prior.value),
+                        "time_prior": rounded(each.prior.time_prior),
+                        "day_of_week": each.prior.day_of_week,
+                        "time_slot": each.prior.time_slot,
                     }
                 attrs = {"areas": area_attrs}
             else:
@@ -351,16 +352,16 @@ class DecaySensor(AreaOccupancySensorBase):
             # For aggregate entities (All Areas / Floor), aggregate decaying entities.
             if self._all_areas is not None:
                 all_decaying = []
-                for area in self._all_areas.areas():
+                for each in self._all_areas.areas():
                     all_decaying.extend(
                         [
                             {
-                                "area": area.area_name,
+                                "area": each.area_name,
                                 "id": entity.entity_id,
                                 "decay": format_percentage(entity.decay.decay_factor),
                                 "half_life": entity.decay.half_life,
                             }
-                            for entity in area.entities.decaying_entities
+                            for entity in each.entities.decaying_entities
                         ]
                     )
                 return {"decaying": all_decaying}

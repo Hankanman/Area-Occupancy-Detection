@@ -138,7 +138,7 @@ class _FloorPlanStore(Store[dict[str, Any]]):
     """The plan's Store, which moves a version 1 plan to the building format."""
 
     @override
-    async def _async_migrate_func(  # type: ignore[override]
+    async def _async_migrate_func(
         self, old_major_version: int, old_minor_version: int, old_data: Any
     ) -> dict[str, Any]:
         if old_major_version == 1:
@@ -154,7 +154,8 @@ class _FloorPlanStore(Store[dict[str, Any]]):
 
 def plan_revision(hass: HomeAssistant) -> int:
     """How often the plan has been saved since Home Assistant started."""
-    return hass.data.get(_FLOOR_PLAN_REVISION, 0)
+    revision: int = hass.data.get(_FLOOR_PLAN_REVISION, 0)
+    return revision
 
 
 def _floor_plan_store(hass: HomeAssistant) -> Store[dict[str, Any]]:

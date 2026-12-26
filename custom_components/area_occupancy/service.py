@@ -10,6 +10,7 @@ from datetime import datetime, timedelta
 from functools import partial
 import json
 import logging
+import math
 import time
 from typing import TYPE_CHECKING, Any, cast
 
@@ -175,14 +176,15 @@ def _require_at_least_one_option(data: dict[str, Any]) -> dict[str, Any]:
     return data
 
 
+_AREA_OPTION_FIELDS: dict[vol.Marker, Any] = {
+    vol.Optional(option): coerce for option, coerce in SETTABLE_AREA_OPTIONS.items()
+}
+
 SET_AREA_OPTION_SCHEMA = vol.Schema(
     vol.All(
         {
             vol.Required(CONF_AREA_ID): vol.All(str, vol.Length(min=1)),
-            **{
-                vol.Optional(option): coerce
-                for option, coerce in SETTABLE_AREA_OPTIONS.items()
-            },
+            **_AREA_OPTION_FIELDS,
         },
         _require_at_least_one_option,
     )
@@ -225,29 +227,12 @@ def _collect_likelihood_data(area: Area) -> dict[str, dict[str, Any]]:
 
         # Prepare active_range for JSON serialization (only for numeric sensors)
         # Binary sensors shouldn't show active_range
-        active_range_val = None
+        active_range_val: list[float | None] | None = None
         if entity.active_range and not entity.active_states:
-            # Only include active_range for numeric sensors (those without active_states)
-            try:
-                active_range_val = []
-                # Ensure active_range is iterable (tuple or list)
-                # Mock objects might report having active_range but fail iteration if not configured
-                range_iter = entity.active_range
-                if not isinstance(range_iter, (tuple, list)) and not hasattr(
-                    range_iter, "__iter__"
-                ):
-                    # Fallback for unconfigured mocks
-                    active_range_val = None
-                else:
-                    for val in range_iter:
-                        # JSON doesn't support infinity, use None for open bounds
-                        if val == float("inf") or val == float("-inf"):
-                            active_range_val.append(None)
-                        else:
-                            active_range_val.append(val)
-            except TypeError:
-                # Handle case where iteration fails (e.g. non-iterable Mock)
-                active_range_val = None
+            # JSON has no infinity: an open bound is None.
+            active_range_val = [
+                None if math.isinf(bound) else bound for bound in entity.active_range
+            ]
 
         raw_data: dict[str, Any] = {
             "type": entity.type.input_type.value,
@@ -298,7 +283,7 @@ def _build_analysis_data(
     likelihood_data = _collect_likelihood_data(area)
 
     # Resolve half_life: use configured value, or derive from purpose if set to auto (0)
-    half_life = area.config.decay.half_life
+    half_life: float = area.config.decay.half_life
     if half_life == 0:
         half_life = get_default_decay_half_life(area.config.purpose)
 
@@ -583,6 +568,8 @@ def _state_points(rows: list[Any], parse: Callable[[str], bool | None]) -> list[
     call it inactive whenever the sensor has active states.
     """
     points: list[Point] = []
+    when: datetime | None
+    value: Any
     for row in rows:
         if isinstance(row, State):
             when, value = row.last_changed, row.state

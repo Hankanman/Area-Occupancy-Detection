@@ -248,17 +248,6 @@ class TestAreaConfigInitialization:
         config = AreaConfig(coordinator, area_name=area_name)
         assert config.adjacent_areas == []
 
-    def test_initialization_with_none_config_entry_raises_error(
-        self, hass: HomeAssistant
-    ) -> None:
-        """Test AreaConfig raises ValueError when config_entry is None."""
-        mock_coordinator = Mock(spec=AreaOccupancyCoordinator)
-        mock_coordinator.hass = hass
-        mock_coordinator.config_entry = None
-
-        with pytest.raises(ValueError, match="Coordinator config_entry cannot be None"):
-            AreaConfig(mock_coordinator, area_name="Test Area")
-
     def test_initialization_with_multi_area_requires_area_name(
         self, coordinator: AreaOccupancyCoordinator
     ) -> None:

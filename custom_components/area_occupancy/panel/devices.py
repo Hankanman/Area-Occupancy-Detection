@@ -465,7 +465,8 @@ def _tap_of(
     uid = text(item.get("tap_uid"))
     entry = registry.entities.async_get(uid or tap)
     if entry is None:
-        usable = not uid and tap == entity_id and registry.hass.states.get(tap)
+        exists = registry.hass.states.get(tap) is not None
+        usable = not uid and tap == entity_id and exists
         return (tap, False) if usable else (_TAP_INFO, True)
     usable = (
         not entry.disabled_by
@@ -567,7 +568,9 @@ def placements_view(
             device = registry.devices.async_get(device_id) if device_id else None
             state = hass.states.get(entity_id) if entity_id else None
             orphaned = entry is None and state is None if of_entity else device is None
-            kind, radios, name = None, [], None
+            kind: str | None = None
+            radios: list[str] = []
+            name: str | None = None
             if device is not None:
                 kind, radios, name = registry.describe(device, entity_id)
             if orphaned:

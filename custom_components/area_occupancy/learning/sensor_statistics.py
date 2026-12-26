@@ -315,9 +315,9 @@ def _values(hours: SensorHours) -> dict[Key, float]:
         values.update(
             {(entity_id, k): v for k, v in zip(BINARY_KINDS, row, strict=True)}
         )
-    for entity_id, row in hours.numeric.items():
+    for entity_id, sums in hours.numeric.items():
         values.update(
-            {(entity_id, k): v for k, v in zip(NUMERIC_KINDS, row, strict=True)}
+            {(entity_id, k): v for k, v in zip(NUMERIC_KINDS, sums, strict=True)}
         )
     return values
 

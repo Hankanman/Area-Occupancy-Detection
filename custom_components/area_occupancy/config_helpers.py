@@ -16,6 +16,8 @@ from typing import Any
 
 import probatio as vol
 
+from homeassistant.config_entries import ConfigEntry
+
 from .const import (
     CONF_ADJACENT_AREAS,
     CONF_APPLIANCE_ACTIVE_STATES,
@@ -512,7 +514,7 @@ def areas_to_set_up(coordinator: Any) -> list[tuple[str, str | None]]:
     return found
 
 
-def find_area_subentry_id(entry: Any, area_id: str) -> str | None:
+def find_area_subentry_id(entry: ConfigEntry, area_id: str) -> str | None:
     """Return the subentry id configured for ``area_id``, if any."""
     for subentry_id, subentry in entry.subentries.items():
         if subentry.subentry_type == SUBENTRY_TYPE_AREA and (

@@ -673,17 +673,17 @@ def _update_entry(
 ) -> None:
     """Update an entry's version, and its data and options when given."""
     entries = hass.config_entries
-    if data is None and options is None:
-        _ = entries.async_update_entry(config_entry, version=version)  # pyright: ignore[reportUnknownMemberType]
-    elif options is None:
-        _ = entries.async_update_entry(config_entry, data=data, version=version)  # pyright: ignore[reportUnknownMemberType]
-    else:
+    if options is not None:
         _ = entries.async_update_entry(  # pyright: ignore[reportUnknownMemberType]
             config_entry,
             data=data or dict(config_entry.data),
             options=options,
             version=version,
         )
+    elif data is not None:
+        _ = entries.async_update_entry(config_entry, data=data, version=version)  # pyright: ignore[reportUnknownMemberType]
+    else:
+        _ = entries.async_update_entry(config_entry, version=version)  # pyright: ignore[reportUnknownMemberType]
 
 
 def _step_up_to_current(hass: HomeAssistant, config_entry: ConfigEntry) -> None:

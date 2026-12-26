@@ -241,7 +241,7 @@ async def async_positions(
 
 
 _POSITIONS_SCHEMA: VolDictType = {
-    vol.Required("type"): f"{DOMAIN}/floor_plan/positions"  # pyright: ignore[reportAssignmentType]
+    vol.Required("type"): f"{DOMAIN}/floor_plan/positions"  # type: ignore[dict-item]  # pyright: ignore[reportAssignmentType]
 }
 
 
@@ -250,7 +250,8 @@ def _ticked(hass: HomeAssistant) -> list[str]:
     coordinator = loaded_coordinator(hass)
     if coordinator is None:
         return []
-    return coordinator.config_entry.options.get(CONF_CARRIED_DEVICES, [])
+    ticked: list[str] = coordinator.config_entry.options.get(CONF_CARRIED_DEVICES, [])
+    return ticked
 
 
 @websocket_command(_POSITIONS_SCHEMA)

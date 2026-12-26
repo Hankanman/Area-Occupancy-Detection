@@ -456,6 +456,5 @@ class DoorHold:
         elapsed = max((ensure_utc_datetime(now) - state.fade_from).total_seconds(), 0)
         if target <= bias:
             return None
-        return bias + (target - bias) * 0.5 ** (
-            elapsed / _safe_half_life(fade_half_life)
-        )
+        left: float = 0.5 ** (elapsed / _safe_half_life(fade_half_life))
+        return bias + (target - bias) * left

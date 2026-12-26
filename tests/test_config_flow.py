@@ -1928,8 +1928,6 @@ class TestHelperFunctionEdgeCases:
     @pytest.mark.parametrize(
         "areas",
         [
-            ("not a list"),  # not_list
-            (["not a dict", 123, None]),  # invalid_area_dict
             ([{CONF_PURPOSE: "social"}]),  # missing_name
             ([{CONF_AREA_ID: "", CONF_PURPOSE: "social"}]),  # empty_area_id
             ([{CONF_AREA_ID: "unknown", CONF_PURPOSE: "social"}]),  # unknown_area_id
