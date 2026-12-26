@@ -564,7 +564,7 @@ def test_area_accuracy_pools_the_month_and_lists_each_day(
     tally.bin_prob[9] = 0.95 * 5400
     tally.bin_hit[9] = 3600.0
     tally.bin_count[9] = 200
-    coordinator.add_accuracy_tallies(
+    coordinator.accuracy.add_tallies(
         name,
         {old: AccuracyTally.from_dict(tally.to_dict()), recent: tally},
         dt_util.utcnow(),
@@ -615,7 +615,7 @@ def test_area_accuracy_offers_a_threshold_that_is_strictly_better(
         tally.bin_hit[index] = hit
         tally.bin_count[index] = 100
         tally.bin_prob[index] = (index + 0.5) / 10 * weight
-    coordinator.add_accuracy_tallies(name, {recent: tally}, dt_util.utcnow())
+    coordinator.accuracy.add_tallies(name, {recent: tally}, dt_util.utcnow())
 
     month = area_accuracy(area)["last_month"]
 
@@ -653,7 +653,7 @@ def test_area_accuracy_doesnt_offer_a_fix_for_a_threshold_inside_a_bin(
         tally.bin_hit[index] = hit
         tally.bin_count[index] = 200
         tally.bin_prob[index] = (index + 0.5) / 10 * weight
-    coordinator.add_accuracy_tallies(name, {recent: tally}, dt_util.utcnow())
+    coordinator.accuracy.add_tallies(name, {recent: tally}, dt_util.utcnow())
 
     month = area_accuracy(area)["last_month"]
 
@@ -669,7 +669,7 @@ def test_area_accuracy_counts_only_days_with_scored_time(
     today = dt_util.now().date()
     scored = (today - timedelta(days=2)).isoformat()
     fading_only = (today - timedelta(days=1)).isoformat()
-    coordinator.add_accuracy_tallies(
+    coordinator.accuracy.add_tallies(
         name,
         {
             scored: AccuracyTally(samples=10, true_on=600, true_off=600),
@@ -693,7 +693,7 @@ def test_a_few_seconds_wrong_is_not_right_all_day(
     today = dt_util.now().date()
     clean = (today - timedelta(days=2)).isoformat()
     slip = (today - timedelta(days=1)).isoformat()
-    coordinator.add_accuracy_tallies(
+    coordinator.accuracy.add_tallies(
         name,
         {
             clean: AccuracyTally(samples=10, true_on=600, true_off=600),
@@ -716,7 +716,7 @@ def test_part_of_a_second_wrong_survives_to_the_page(
     name = coordinator.get_area_names()[0]
     day = (dt_util.now().date() - timedelta(days=1)).isoformat()
     # Two state-change ticks 20 ms apart can score this little.
-    coordinator.add_accuracy_tallies(
+    coordinator.accuracy.add_tallies(
         name,
         {day: AccuracyTally(samples=5, true_on=300, true_off=299.98, false_on=0.02)},
         dt_util.utcnow(),

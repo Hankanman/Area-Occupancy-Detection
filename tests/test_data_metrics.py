@@ -223,7 +223,7 @@ class TestShadowWiring:
         await coordinator.update()
         await coordinator.update()
 
-        samples = coordinator.accuracy_samples_for(area_name)
+        samples = coordinator.accuracy.samples_for(area_name)
         assert len(samples) == 2
         assert 0.0 <= samples[0].probability <= 1.0
         assert isinstance(samples[0].occupied, bool)
@@ -237,7 +237,7 @@ class TestShadowWiring:
 
         await _run_shadow_metrics(coordinator)
 
-        metrics = coordinator.accuracy_metrics_for(area_name)
+        metrics = coordinator.accuracy.metrics_for(area_name)
         assert metrics is not None
         assert metrics.sample_count >= 1
         # With no occupied intervals, truth is always False
@@ -251,7 +251,7 @@ class TestShadowWiring:
 
         await _run_shadow_metrics(coordinator)
 
-        assert coordinator.accuracy_metrics_for(area_name) is None
+        assert coordinator.accuracy.metrics_for(area_name) is None
 
     async def test_diagnostics_exports_accuracy_block(
         self, hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
@@ -261,7 +261,7 @@ class TestShadowWiring:
         entry = coordinator.config_entry
         entry.runtime_data = coordinator
 
-        coordinator.set_accuracy_metrics(
+        coordinator.accuracy.set_metrics(
             area_name,
             compute_accuracy_metrics(
                 _samples([(0.8, True)] * 3),
@@ -285,7 +285,7 @@ class TestShadowWiring:
         area = coordinator.get_area(area_name)
         before = area.probability()
 
-        coordinator.set_accuracy_metrics(area_name, AccuracyMetrics(sample_count=999))
+        coordinator.accuracy.set_metrics(area_name, AccuracyMetrics(sample_count=999))
 
         assert area.probability() == before
 
@@ -478,24 +478,24 @@ class TestAccuracyHistory:
         self, coordinator: AreaOccupancyCoordinator
     ) -> None:
         area = coordinator.get_area_names()[0]
-        coordinator.add_accuracy_tallies(
+        coordinator.accuracy.add_tallies(
             area, {"2026-10-06": AccuracyTally(samples=1, true_on=10.0)}, T0
         )
-        coordinator.add_accuracy_tallies(
+        coordinator.accuracy.add_tallies(
             area, {"2026-10-06": AccuracyTally(samples=2, true_on=5.0)}, T0
         )
-        days = coordinator.accuracy_days_for(area)
+        days = coordinator.accuracy.days_for(area)
         assert list(days) == ["2026-10-06"]
         assert days["2026-10-06"].samples == 3
         assert days["2026-10-06"].true_on == 15.0
 
         for day in range(100):
             date = (datetime(2026, 11, 1) + timedelta(days=day)).date().isoformat()
-            coordinator.add_accuracy_tallies(area, {date: AccuracyTally(samples=1)}, T0)
-        days = coordinator.accuracy_days_for(area)
+            coordinator.accuracy.add_tallies(area, {date: AccuracyTally(samples=1)}, T0)
+        days = coordinator.accuracy.days_for(area)
         assert len(days) == ACCURACY_HISTORY_DAYS
         assert min(days) == "2026-11-11"  # the oldest days went first
-        assert coordinator.accuracy_scored_until(area) == T0
+        assert coordinator.accuracy.scored_until(area) == T0
 
     def test_tally_round_trips_through_the_store_format(self) -> None:
         tally = AccuracyTally(samples=4, true_on=1.5, fade=3.0)
@@ -523,11 +523,11 @@ class TestAccuracyHistory:
         self, hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
     ) -> None:
         area = coordinator.get_area_names()[0]
-        coordinator.add_accuracy_tallies(
+        coordinator.accuracy.add_tallies(
             area, {"2026-10-06": AccuracyTally(samples=7, true_off=70.0)}, T0
         )
-        await coordinator.async_save_accuracy_history()
-        store = coordinator._accuracy_store  # noqa: SLF001
+        await coordinator.accuracy.async_save()
+        store = coordinator.accuracy._store  # noqa: SLF001
         saved = await store.async_load()
         key = coordinator.get_area(area).statistics_key
         assert saved[key]["scored_until"] == T0.isoformat()
@@ -584,7 +584,7 @@ class TestAccuracyHistory:
         day2 = AccuracyTally(samples=1440, true_off=3600.0, false_on=10800.0)
         day2.bin_weight[1], day2.bin_count[1] = 3600.0, 360
         day2.bin_weight[9], day2.bin_count[9] = 10800.0, 1080
-        coordinator.add_accuracy_tallies(
+        coordinator.accuracy.add_tallies(
             area_name,
             {
                 "2026-09-01": AccuracyTally(samples=360, false_on=3600.0),
@@ -593,7 +593,7 @@ class TestAccuracyHistory:
             },
             T0,
         )
-        coordinator.set_accuracy_metrics(area_name, AccuracyMetrics(sample_count=1))
+        coordinator.accuracy.set_metrics(area_name, AccuracyMetrics(sample_count=1))
 
         result = await async_get_config_entry_diagnostics(hass, entry)
 

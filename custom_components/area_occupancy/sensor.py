@@ -676,7 +676,7 @@ class AccuracySensor(AreaOccupancySensorBase):
         self.set_enabled_default(False)
 
     def _metrics(self) -> AccuracyMetrics | None:
-        return self.coordinator.accuracy_metrics_for(self._area_name)
+        return self.coordinator.accuracy.metrics_for(self._area_name)
 
     @property
     def native_value(self) -> float | None:

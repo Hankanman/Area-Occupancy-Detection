@@ -1634,7 +1634,7 @@ class TestAccuracySensor:
         from custom_components.area_occupancy.sensor import AccuracySensor
 
         area_name = coordinator.get_area_names()[0]
-        coordinator.set_accuracy_metrics(area_name, self._metrics())
+        coordinator.accuracy.set_metrics(area_name, self._metrics())
         sensor = AccuracySensor(area_handle=coordinator.get_area_handle(area_name))
 
         # agreement 0.964 -> 96.4% at the default 1-decimal precision

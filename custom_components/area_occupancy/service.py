@@ -672,7 +672,7 @@ async def _export_training_data(
                 half_life=area.config.decay.half_life,
                 sensors=sensors,
                 occupied=occupied,
-                accuracy=coordinator.accuracy_days_for(name),
+                accuracy=coordinator.accuracy.days_for(name),
                 context=counts.cells if counts is not None else {},
                 hours={
                     hour: (totals.occupied, totals.observed)
