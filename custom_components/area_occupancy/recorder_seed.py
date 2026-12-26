@@ -35,10 +35,8 @@ from .const import (
     OBSERVED_GAP_TOLERANCE_SECONDS,
     RETENTION_RAW_NUMERIC_SAMPLES_DAYS,
 )
-from .data.door_hold import clear_time
 from .data.entity_type import InputType
 from .data.ground_truth import extend_pulses
-from .data.health import stuck_active_threshold
 from .data.intervals import (
     Row,
     Span,
@@ -64,7 +62,9 @@ from .data.occupancy_statistics import (
     seconds_per_hour,
 )
 from .data.transition_shadow import Counts, TransitionShadow, TransitionShadowState
+from .health.monitor import stuck_active_threshold
 from .time_utils import ensure_utc_datetime
+from .tracker.door_hold import clear_time
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant

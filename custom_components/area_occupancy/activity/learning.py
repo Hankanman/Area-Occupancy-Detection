@@ -37,8 +37,8 @@ from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant, State
 from homeassistant.util import dt as dt_util
 
-from .activity import ACTIVITY_DEFINITIONS, ActivityId, activity_fits_purpose
-from .entity_type import InputType
+from ..data.entity_type import InputType
+from .detection import ACTIVITY_DEFINITIONS, ActivityId, activity_fits_purpose
 from .tags import SOURCE_ACCEPTED, SOURCE_CORRECTED, SOURCE_MANUAL, Tag, tag_store
 
 if TYPE_CHECKING:

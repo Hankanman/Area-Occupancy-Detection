@@ -24,7 +24,6 @@ from custom_components.area_occupancy.data.likelihood_statistics import (
     NumericHour,
 )
 from custom_components.area_occupancy.data.occupancy_statistics import HourTotals, utc
-from custom_components.area_occupancy.data.room_tracker import KIND_PIR, KIND_PRESENCE
 from custom_components.area_occupancy.data.transition_shadow import Counts
 from custom_components.area_occupancy.recorder_seed import (
     RecorderSeed,
@@ -34,6 +33,10 @@ from custom_components.area_occupancy.recorder_seed import (
     state_rows,
 )
 from custom_components.area_occupancy.time_utils import to_local
+from custom_components.area_occupancy.tracker.room_tracker import (
+    KIND_PIR,
+    KIND_PRESENCE,
+)
 from homeassistant.components.recorder import Recorder, get_instance
 from homeassistant.components.recorder.db_schema import States, StatesMeta
 from homeassistant.components.recorder.history import get_significant_states

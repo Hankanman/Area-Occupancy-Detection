@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fit the room tracker's shipped defaults from harness truth (#743).
 
-The room tracker (``custom_components/area_occupancy/data/room_tracker.py``)
+The room tracker (``custom_components/area_occupancy/tracker/room_tracker.py``)
 starts every home from defaults: transitions per room purpose group and
 emissions per sensor kind. They come from here: each room of each given
 harness instance is fitted against the truth the harness drove, with the
@@ -40,12 +40,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from harness.plugins.aod import occupancy_status as status_entity
 from harness.score import read_states
 
-from custom_components.area_occupancy.data import room_tracker as rt
+from custom_components.area_occupancy.tracker import room_tracker as rt
 from harness_aod.tracker_replay import RoomReplay, replay
 
 DEFAULT_OUTPUT = (
     Path(__file__).resolve().parent.parent
-    / "custom_components/area_occupancy/data/room_tracker_defaults.json"
+    / "custom_components/area_occupancy/tracker/room_tracker_defaults.json"
 )
 #: EM rounds when fitting a room against its truth.
 TRUTH_ITERATIONS = 10

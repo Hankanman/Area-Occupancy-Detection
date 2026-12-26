@@ -13,14 +13,14 @@ from custom_components.area_occupancy.coordinator import (
     AreaOccupancyCoordinator,
     _doors_open,
 )
-from custom_components.area_occupancy.data.door_hold import (
+from custom_components.area_occupancy.data.entity_type import EntityType, InputType
+from custom_components.area_occupancy.tracker.door_hold import (
     DoorHold,
     DoorHoldState,
     clear_time,
     hold_logit,
 )
-from custom_components.area_occupancy.data.entity_type import EntityType, InputType
-from custom_components.area_occupancy.data.room_tracker import KIND_PRESENCE
+from custom_components.area_occupancy.tracker.room_tracker import KIND_PRESENCE
 from custom_components.area_occupancy.utils import logit, sigmoid
 from homeassistant.const import STATE_OFF, STATE_ON, STATE_OPEN
 from homeassistant.helpers import device_registry as dr, entity_registry as er

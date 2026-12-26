@@ -16,7 +16,7 @@ Finally, it contains the end-to-end loop for diagnosing and fixing bad learned v
 ## When NOT to use this
 
 - You need the Bayesian formula itself (sigmoid/logit pipeline, exact constants, clamping) rather than "why is my number wrong" → `aod-math-reference`.
-- You want the *current*, authoritative semantics of decay/prior/health calculations (not their history) → `aod-math-reference` (calculation) or read `data/decay.py`, `data/prior.py`, `data/health.py` directly.
+- You want the *current*, authoritative semantics of decay/prior/health calculations (not their history) → `aod-math-reference` (calculation) or read `data/decay.py`, `data/prior.py`, `health/monitor.py` directly.
 - For the underlying formulas themselves (sigmoid/logit math, clamps, `combine_priors` derivation) → `aod-math-reference`.
 - You're deciding whether a proposed code change is safe to ship / needs a migration / could break configs → `aod-change-and-validation`.
 - You're deciding whether a fix is safe to ship (silent-math-change / config-break rules) → `aod-change-and-validation`.
@@ -130,9 +130,9 @@ Repair issue ID format (useful for grepping `core.issue_registry`): sensor-scope
 
 Fix pattern: check the toggle first (fastest), then the purpose/threshold table, then the ignore-state mechanics — in that order of likelihood.
 
-Verified: `custom_components/area_occupancy/data/health.py` lines 39-116 (thresholds/multipliers/exemption), 293-323 (`_is_ignored`), 824-901 (`_update_repair_issues` partitioning) — identical on `main` and this working tree; `const.py:93,138` (`CONF_HEALTH_ENABLED`/`DEFAULT_HEALTH_ENABLED`, verified against `main`); `data/config.py:189-198` (`IntegrationConfig.health_enabled`); commits `3471e7a` (#474), `b9df513` (#473), `67e53ac` (#472).
+Verified: `custom_components/area_occupancy/health/monitor.py` lines 39-116 (thresholds/multipliers/exemption), 293-323 (`_is_ignored`), 824-901 (`_update_repair_issues` partitioning) — identical on `main` and this working tree; `const.py:93,138` (`CONF_HEALTH_ENABLED`/`DEFAULT_HEALTH_ENABLED`, verified against `main`); `data/config.py:189-198` (`IntegrationConfig.health_enabled`); commits `3471e7a` (#474), `b9df513` (#473), `67e53ac` (#472).
 
-⚠️ **Docs trap**: `docs/docs/features/sensor-health.md` is stale as of 2026-07-06 — it still says the motion stuck-active threshold is 2 hours and doesn't mention the purpose multipliers, the `media_player.*` exemption, the `health_enabled` toggle, or the sticky-ignore fix. Trust the code (`data/health.py`) over that page. (Re-check before relying on this: `grep -n "2 hours" docs/docs/features/sensor-health.md`.)
+⚠️ **Docs trap**: `docs/docs/features/sensor-health.md` is stale as of 2026-07-06 — it still says the motion stuck-active threshold is 2 hours and doesn't mention the purpose multipliers, the `media_player.*` exemption, the `health_enabled` toggle, or the sticky-ignore fix. Trust the code (`health/monitor.py`) over that page. (Re-check before relying on this: `grep -n "2 hours" docs/docs/features/sensor-health.md`.)
 
 ### 5. Custom setting ignored / silently reset
 
@@ -196,7 +196,7 @@ Re-verification commands by volatile fact category:
 - **Clamp/threshold constants** (`MIN/MAX_PROBABILITY`, `MIN/MAX_PRIOR`, `TIME_PRIOR_*_BOUND`, `PRIOR_FLOOR_THRESHOLD_MARGIN`, `MIN_CORRELATION_SAMPLES`, `DEFAULT_THRESHOLD`, `DEFAULT_HEALTH_ENABLED`, `DEFAULT_MIN_PRIOR_OVERRIDE`): `git show main:custom_components/area_occupancy/const.py | grep -n "MIN_PROBABILITY\|MAX_PROBABILITY\|MIN_PRIOR\|MAX_PRIOR\|MIN_CORRELATION_SAMPLES\|DEFAULT_THRESHOLD\|HEALTH_ENABLED\|MIN_PRIOR_OVERRIDE"`
 - **Purpose half-life table**: `git show main:custom_components/area_occupancy/data/purpose.py | grep -n "_half_life="`
 - **Decay half-life sentinel resolution and sleep/awake switch**: `git show main:custom_components/area_occupancy/data/decay.py` and `git show main:custom_components/area_occupancy/data/entity.py | grep -n "half_life"`
-- **Health-check thresholds/exemptions/toggle**: `git show main:custom_components/area_occupancy/data/health.py | sed -n '39,120p'`
+- **Health-check thresholds/exemptions/toggle**: `git show main:custom_components/area_occupancy/health/monitor.py | sed -n '39,120p'`
 - **Config-flow error keys and half-life validation range**: `git show main:custom_components/area_occupancy/config_flow.py | grep -n 'errors\[.*\] = "'` and `grep -n "10 or decay_window > 3600" custom_components/area_occupancy/config_flow.py`
 - **strings.json / translations drift**: `diff <(grep -o '"[a-z_]*":' custom_components/area_occupancy/strings.json) <(grep -o '"[a-z_]*":' custom_components/area_occupancy/translations/en.json)`
 - **Diagnostic-sensor default-disabled list**: `grep -n "set_enabled_default(False)" custom_components/area_occupancy/sensor.py`
@@ -233,7 +233,7 @@ Do not describe anything marked OPEN below as shipped. Re-check merge state befo
 
 **Current mechanism (verified, `custom_components/area_occupancy/time_utils.py:1-8`):** a policy stated in the module docstring — runtime arithmetic uses timezone-aware UTC; wall-clock bucketing (time priors, daily/weekly grouping) uses HA's local timezone via `dt_util.as_local()`. Helpers: `to_utc()`, `to_local()`, `assert_utc_aware()` (debug-only invariant check).
 
-**Symptom (round 2, April 2026 — the bug class recurred in a *different* module):** Issues #444/#445, "TypeError: can't subtract offset-naive and offset-aware datetimes in `_check_stuck_sensor`" — `data/health.py` line 257, ~87–116 failures over 21 hours on real installs. `now = dt_util.utcnow()` (aware) minus `entity.last_updated` (naive when restored from storage) raised `TypeError`, failing `sensor_health_check` on every analysis cycle.
+**Symptom (round 2, April 2026 — the bug class recurred in a *different* module):** Issues #444/#445, "TypeError: can't subtract offset-naive and offset-aware datetimes in `_check_stuck_sensor`" — `health/monitor.py` line 257, ~87–116 failures over 21 hours on real installs. `now = dt_util.utcnow()` (aware) minus `entity.last_updated` (naive when restored from storage) raised `TypeError`, failing `sensor_health_check` on every analysis cycle.
 
 **Fix:** PR #446 "Fix TypeError on naive vs aware datetime in health checks" (merged 2026-04-27) normalizes via `dt_util.as_utc(entity.last_updated)` in both `_check_stuck_sensor` and `_check_unavailable`, plus normalizes on entity restore from DB.
 
@@ -275,7 +275,7 @@ Evidence: issue #301 (closed 2025-12-29); PR #304 (merged 2025-12-12, `time_util
 
 **The lesson:** Health-check false positives are a *defaults and UX* problem more than a *detection-logic* problem — three of the four shipped fixes (#459's unavailable clock, #472's toggle, #473's sticky-ignore, #474's thresholds) all worked around the same underlying tension: a single global timeout can't be right for every sensor type, purpose, and household schedule simultaneously. When you get a new "false positive repair" report, first check whether it fits an existing per-purpose/per-type carve-out before adding a new global threshold — and check #466/#485 before designing a new per-sensor mechanism, since both are explicitly requested and unclaimed.
 
-Evidence: PR #429 (merged 2026-03-31); issue #455 (closed 2026-05-04); PR #459 (merged 2026-05-04, commit `368c03a`); `origin/hotfix-repairs-455` branch (`git log origin/main..origin/hotfix-repairs-455`, 6 commits, last 3 dropped); issues #463, #465, #466 (open), #468; PRs #472, #473, #474 (all merged 2026-05-16/17); `custom_components/area_occupancy/data/health.py:40-80` (current, read directly); issue #485 (open).
+Evidence: PR #429 (merged 2026-03-31); issue #455 (closed 2026-05-04); PR #459 (merged 2026-05-04, commit `368c03a`); `origin/hotfix-repairs-455` branch (`git log origin/main..origin/hotfix-repairs-455`, 6 commits, last 3 dropped); issues #463, #465, #466 (open), #468; PRs #472, #473, #474 (all merged 2026-05-16/17); `custom_components/area_occupancy/health/monitor.py:40-80` (current, read directly); issue #485 (open).
 
 ---
 
@@ -442,7 +442,7 @@ Re-verification commands, one per volatile fact category in this section:
 - **PR/issue merge state (any SAGA marked OPEN):** `gh pr view <number> --json state,mergedAt,baseRefName`
 - **Current decay half-life logic:** `git show origin/main:custom_components/area_occupancy/data/decay.py | sed -n '55,92p'`
 - **Current prior calculation logic:** `git show origin/main:custom_components/area_occupancy/data/analysis.py | grep -n "actual_period_end" -A3 -B3`
-- **Current health-check thresholds:** `git show origin/main:custom_components/area_occupancy/data/health.py | grep -n "STUCK_ACTIVE_THRESHOLDS\|_PURPOSE_STUCK_ACTIVE_MULTIPLIER\|_UNAVAILABLE_EXEMPT_PREFIXES" -A8`
+- **Current health-check thresholds:** `git show origin/main:custom_components/area_occupancy/health/monitor.py | grep -n "STUCK_ACTIVE_THRESHOLDS\|_PURPOSE_STUCK_ACTIVE_MULTIPLIER\|_UNAVAILABLE_EXEMPT_PREFIXES" -A8`
 - **Timezone policy module:** `git show origin/main:custom_components/area_occupancy/time_utils.py | head -10`
 - **Adjacent-areas merge status and tunables:** `gh pr view 454 --json state,mergedAt` (now returns `MERGED`, 2026-07-06); `git show origin/main:custom_components/area_occupancy/const.py | grep -n ADJACENCY_`
 - **Recorder-load measured numbers:** `gh pr view 486 --json body -q .body` (table is in the PR body verbatim)

@@ -57,7 +57,6 @@ from .const import (
 )
 from .coordinator import AreaOccupancyCoordinator
 from .data.analysis import recheck_thresholds
-from .data.health import SensorHealthRepairs, delete_pipeline_repairs
 from .data.house_context import (
     STORE_KEY_PREFIX as HOUSE_CONTEXT_STORE_KEY_PREFIX,
     STORE_VERSION as HOUSE_CONTEXT_STORE_VERSION,
@@ -76,16 +75,17 @@ from .data.removal import (
     STORE_VERSION as REMOVED_STORE_VERSION,
     async_delete_entry_statistics,
 )
-from .data.room_tracker import preload_defaults
 from .data.sensor_statistics import (
     STORE_KEY_PREFIX as SENSOR_STATISTICS_STORE_KEY_PREFIX,
     STORE_VERSION as SENSOR_STATISTICS_STORE_VERSION,
 )
+from .health.monitor import SensorHealthRepairs, delete_pipeline_repairs
 from .integrations.bermuda.distance_repair import DISTANCE_ISSUE, async_watch_distances
 from .migrations import async_migrate_entry, async_rescue_stranded_areas
 from .old_database import delete_files, old_database_files, seed_copy_files
 from .panel.page import async_register_panel, async_unregister_panel
 from .service import async_setup_services, async_unload_services
+from .tracker.room_tracker import preload_defaults
 
 _LOGGER = logging.getLogger(__name__)
 

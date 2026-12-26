@@ -18,13 +18,13 @@ from ..const import (
     ACTIVITY_BOOST_MODERATE,
     ACTIVITY_BOOST_STRONG,
 )
-from .entity_type import InputType
-from .purpose import AreaPurpose
+from ..data.entity_type import InputType
+from ..data.purpose import AreaPurpose
 from .tags import ACTIVITIES
 
 if TYPE_CHECKING:
     from ..area.area import Area
-    from .entity import Entity
+    from ..data.entity import Entity
 
 _LOGGER = logging.getLogger(__name__)
 

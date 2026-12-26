@@ -15,7 +15,6 @@ from custom_components.area_occupancy.const import MAX_PRIOR, MIN_CORRELATION_SA
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.data import statistics_store
 from custom_components.area_occupancy.data.analysis import compute_zone_priors
-from custom_components.area_occupancy.data.door_hold import DoorHold, DoorHoldState
 from custom_components.area_occupancy.data.entity import entity_signature
 from custom_components.area_occupancy.data.entity_type import InputType
 from custom_components.area_occupancy.data.fusion import (
@@ -42,6 +41,7 @@ from custom_components.area_occupancy.data.prior_statistics import (
 from custom_components.area_occupancy.data.statistics_store import object_id
 from custom_components.area_occupancy.recorder_seed import zone_hours
 from custom_components.area_occupancy.service import async_purge_area_data
+from custom_components.area_occupancy.tracker.door_hold import DoorHold, DoorHoldState
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 

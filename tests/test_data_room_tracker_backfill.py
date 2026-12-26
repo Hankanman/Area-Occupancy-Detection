@@ -16,16 +16,12 @@ from custom_components.area_occupancy.coordinator import (
     AreaOccupancyCoordinator,
     _doors_open,
 )
-from custom_components.area_occupancy.data import room_tracker as rt
-from custom_components.area_occupancy.data.room_tracker_backfill import (
-    RoomInputs,
-    Series,
-    replay,
-)
 from custom_components.area_occupancy.service import (
     BACKFILL_ROOM_TRACKER_SCHEMA,
     _backfill_room_tracker,
 )
+from custom_components.area_occupancy.tracker import room_tracker as rt
+from custom_components.area_occupancy.tracker.backfill import RoomInputs, Series, replay
 from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant, ServiceCall, State
 from homeassistant.exceptions import ServiceValidationError

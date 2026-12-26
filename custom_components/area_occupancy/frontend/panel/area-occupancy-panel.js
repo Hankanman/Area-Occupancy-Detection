@@ -126,7 +126,7 @@ const RANGE_STORAGE_KEY = "area-occupancy-timeline-range";
 const SERIES_STORAGE_KEY = "area-occupancy-timeline-series";
 const INSIGHTS = { accuracy: "area_occupancy/accuracy", health: "area_occupancy/health" };
 const INSIGHT_REFRESH_MS = 60000;
-// Short names for the health checks (data/health.py HealthIssueType).
+// Short names for the health checks (health/monitor.py HealthIssueType).
 const ISSUE_LABELS = {
   stuck_active: "Stuck on",
   stuck_inactive: "Not changing",

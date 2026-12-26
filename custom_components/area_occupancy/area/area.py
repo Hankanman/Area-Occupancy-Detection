@@ -13,6 +13,13 @@ from typing import TYPE_CHECKING, Any, cast
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.util import dt as dt_util
 
+from ..activity.detection import (
+    ActivityId,
+    DetectedActivity,
+    activity_fits_purpose,
+    detect_activity,
+)
+from ..activity.learning import ActivityModel
 from ..const import (
     DEVICE_MANUFACTURER,
     DEVICE_MODEL,
@@ -20,18 +27,11 @@ from ..const import (
     DOMAIN,
     MIN_PROBABILITY,
 )
-from ..data.activity import (
-    ActivityId,
-    DetectedActivity,
-    activity_fits_purpose,
-    detect_activity,
-)
-from ..data.activity_learning import ActivityModel
 from ..data.analysis import start_prior_analysis
-from ..data.door_hold import DoorHold
 from ..data.entity_type import InputType
-from ..data.health import HealthMonitor, delete_pipeline_repairs
-from ..data.room_tracker import RoomTracker, in_sleep_window
+from ..health.monitor import HealthMonitor, delete_pipeline_repairs
+from ..tracker.door_hold import DoorHold
+from ..tracker.room_tracker import RoomTracker, in_sleep_window
 from ..utils import (
     activity_boost_fade,
     apply_activity_boost,
@@ -465,7 +465,7 @@ class Area:
         """The area's room tracker when it is engaged, else None.
 
         Engaged once it has a week of history and passes its own check
-        (see ``data/room_tracker.py``). Never for an area with decay turned
+        (see ``tracker/room_tracker.py``). Never for an area with decay turned
         off: there the user has asked for the room not to be held.
         """
         if not self.config.decay.enabled:

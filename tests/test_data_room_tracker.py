@@ -8,12 +8,8 @@ import numpy as np
 import pytest
 
 from custom_components.area_occupancy.const import ROOM_TRACKER_CLEAR_DEFAULT
-from custom_components.area_occupancy.data import room_tracker as rt
-from custom_components.area_occupancy.data.room_tracker_backfill import (
-    RoomInputs,
-    Series,
-    replay,
-)
+from custom_components.area_occupancy.tracker import room_tracker as rt
+from custom_components.area_occupancy.tracker.backfill import RoomInputs, Series, replay
 from homeassistant.util import dt as dt_util
 
 T0 = datetime(2026, 11, 20, 12, 0, 0, tzinfo=UTC)

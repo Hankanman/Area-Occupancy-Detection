@@ -24,7 +24,8 @@ from custom_components.area_occupancy.data.analysis import (
 from custom_components.area_occupancy.data.decay import Decay
 from custom_components.area_occupancy.data.entity import Entity
 from custom_components.area_occupancy.data.entity_type import EntityType, InputType
-from custom_components.area_occupancy.data.health import (
+from custom_components.area_occupancy.data.purpose import AreaPurpose
+from custom_components.area_occupancy.health.monitor import (
     STUCK_ACTIVE_THRESHOLDS,
     HealthIssue,
     HealthIssueType,
@@ -36,7 +37,6 @@ from custom_components.area_occupancy.data.health import (
     stuck_active_threshold,
     suggested_threshold,
 )
-from custom_components.area_occupancy.data.purpose import AreaPurpose
 from custom_components.area_occupancy.utils import evidence_value, sigmoid_probability
 from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
@@ -89,10 +89,10 @@ def mock_hass() -> Generator[Mock]:
     hass = Mock()
     hass.states.async_all.return_value = []
     with (
-        patch("custom_components.area_occupancy.data.health.Store"),
+        patch("custom_components.area_occupancy.health.monitor.Store"),
         # It reads registries, which this mock has none of (test_data_feedback).
         patch(
-            "custom_components.area_occupancy.data.health.own_source",
+            "custom_components.area_occupancy.health.monitor.own_source",
             return_value=None,
         ),
     ):
@@ -120,7 +120,7 @@ class TestStuckActive:
             last_updated=dt_util.utcnow() - timedelta(hours=9),
             evidence=True,
         )
-        with patch("custom_components.area_occupancy.data.health.ir"):
+        with patch("custom_components.area_occupancy.health.monitor.ir"):
             issues = monitor.check_health({"motion_1": entity})
 
         assert len(issues) == 1
@@ -137,7 +137,7 @@ class TestStuckActive:
             last_updated=dt_util.utcnow() - timedelta(hours=4),
             evidence=True,
         )
-        with patch("custom_components.area_occupancy.data.health.ir"):
+        with patch("custom_components.area_occupancy.health.monitor.ir"):
             issues = monitor.check_health({"motion_1": entity})
 
         assert len(issues) == 0
@@ -151,7 +151,7 @@ class TestStuckActive:
             last_updated=dt_util.utcnow() - timedelta(hours=24),
             evidence=True,
         )
-        with patch("custom_components.area_occupancy.data.health.ir"):
+        with patch("custom_components.area_occupancy.health.monitor.ir"):
             issues = monitor.check_health({"door_1": entity})
 
         assert len(issues) == 0
@@ -165,7 +165,7 @@ class TestStuckActive:
             last_updated=dt_util.utcnow() - timedelta(hours=50),
             evidence=True,
         )
-        with patch("custom_components.area_occupancy.data.health.ir"):
+        with patch("custom_components.area_occupancy.health.monitor.ir"):
             issues = monitor.check_health({"door_1": entity})
 
         assert len(issues) == 1
@@ -180,7 +180,7 @@ class TestStuckActive:
             last_updated=dt_util.utcnow() - timedelta(hours=24),
             evidence=True,
         )
-        with patch("custom_components.area_occupancy.data.health.ir"):
+        with patch("custom_components.area_occupancy.health.monitor.ir"):
             issues = monitor.check_health({"lock_1": entity})
 
         assert len(issues) == 0
@@ -194,7 +194,7 @@ class TestStuckActive:
             last_updated=dt_util.utcnow() - timedelta(hours=50),
             evidence=True,
         )
-        with patch("custom_components.area_occupancy.data.health.ir"):
+        with patch("custom_components.area_occupancy.health.monitor.ir"):
             issues = monitor.check_health({"lock_1": entity})
 
         assert len(issues) == 1
@@ -216,7 +216,7 @@ class TestStuckInactive:
             last_updated=dt_util.utcnow() - timedelta(days=8),
             evidence=False,
         )
-        with patch("custom_components.area_occupancy.data.health.ir"):
+        with patch("custom_components.area_occupancy.health.monitor.ir"):
             issues = monitor.check_health({"motion_1": entity})
 
         assert len(issues) == 1
@@ -231,7 +231,7 @@ class TestStuckInactive:
             last_updated=dt_util.utcnow() - timedelta(days=3),
             evidence=False,
         )
-        with patch("custom_components.area_occupancy.data.health.ir"):
+        with patch("custom_components.area_occupancy.health.monitor.ir"):
             issues = monitor.check_health({"door_1": entity})
 
         assert len(issues) == 0
@@ -245,7 +245,7 @@ class TestStuckInactive:
             last_updated=dt_util.utcnow() - timedelta(days=30),
             evidence=False,
         )
-        with patch("custom_components.area_occupancy.data.health.ir"):
+        with patch("custom_components.area_occupancy.health.monitor.ir"):
             issues = monitor.check_health({"oven": entity})
 
         assert len(issues) == 1
@@ -275,7 +275,7 @@ class TestUnavailable:
         monitor._unavailable_since[entity.entity_id] = dt_util.utcnow() - timedelta(
             hours=2
         )
-        with patch("custom_components.area_occupancy.data.health.ir"):
+        with patch("custom_components.area_occupancy.health.monitor.ir"):
             issues = monitor.check_health({"motion_1": entity})
 
         assert len(issues) == 1
@@ -293,7 +293,7 @@ class TestUnavailable:
         monitor._unavailable_since[entity.entity_id] = dt_util.utcnow() - timedelta(
             minutes=30
         )
-        with patch("custom_components.area_occupancy.data.health.ir"):
+        with patch("custom_components.area_occupancy.health.monitor.ir"):
             issues = monitor.check_health({"motion_1": entity})
 
         assert len(issues) == 0
@@ -310,7 +310,7 @@ class TestUnavailable:
         monitor._unavailable_since[entity.entity_id] = dt_util.utcnow() - timedelta(
             hours=3
         )
-        with patch("custom_components.area_occupancy.data.health.ir"):
+        with patch("custom_components.area_occupancy.health.monitor.ir"):
             issues = monitor.check_health({"temp_1": entity})
 
         assert len(issues) == 1
@@ -333,7 +333,7 @@ class TestUnavailable:
             last_updated=dt_util.utcnow() - timedelta(days=14),
             evidence=None,
         )
-        with patch("custom_components.area_occupancy.data.health.ir"):
+        with patch("custom_components.area_occupancy.health.monitor.ir"):
             issues = monitor.check_health({"motion_1": entity})
 
         # The 14-day-old ``last_updated`` may legitimately produce a
@@ -355,7 +355,7 @@ class TestUnavailable:
             state=STATE_UNKNOWN,
             evidence=None,
         )
-        with patch("custom_components.area_occupancy.data.health.ir"):
+        with patch("custom_components.area_occupancy.health.monitor.ir"):
             issues = monitor.check_health({"motion_1": entity})
 
         assert issues == []
@@ -374,7 +374,7 @@ class TestUnavailable:
             last_updated=dt_util.utcnow(),
             evidence=False,
         )
-        with patch("custom_components.area_occupancy.data.health.ir"):
+        with patch("custom_components.area_occupancy.health.monitor.ir"):
             monitor.check_health({"motion_1": entity_ok})
 
         assert entity_id not in monitor._unavailable_since
@@ -402,7 +402,7 @@ class TestUnavailable:
             last_updated=dt_util.utcnow(),
             evidence=False,
         )
-        with patch("custom_components.area_occupancy.data.health.ir"):
+        with patch("custom_components.area_occupancy.health.monitor.ir"):
             monitor.check_health({"motion_1": replacement})
 
         assert entity_id not in monitor._unavailable_since
@@ -421,7 +421,7 @@ class TestUnavailable:
             last_updated=dt_util.utcnow() - timedelta(hours=10),
             evidence=None,
         )
-        with patch("custom_components.area_occupancy.data.health.ir"):
+        with patch("custom_components.area_occupancy.health.monitor.ir"):
             monitor.check_health({"wasp": entity}, excluded_entity_ids={entity_id})
 
         assert entity_id not in monitor._unavailable_since
@@ -442,7 +442,7 @@ class TestEnvironmentalExclusion:
             last_updated=dt_util.utcnow() - timedelta(days=30),
             evidence=False,
         )
-        with patch("custom_components.area_occupancy.data.health.ir"):
+        with patch("custom_components.area_occupancy.health.monitor.ir"):
             issues = monitor.check_health({"temp_1": entity})
 
         # Should not have stuck issues (environmental excluded from stuck checks)
@@ -463,7 +463,7 @@ class TestEnvironmentalExclusion:
             last_updated=dt_util.utcnow() - timedelta(days=30),
             evidence=False,
         )
-        with patch("custom_components.area_occupancy.data.health.ir"):
+        with patch("custom_components.area_occupancy.health.monitor.ir"):
             issues = monitor.check_health({"humidity_1": entity})
 
         stuck_issues = [
@@ -490,7 +490,7 @@ class TestSleepExclusion:
             last_updated=dt_util.utcnow() - timedelta(days=30),
             evidence=None,
         )
-        with patch("custom_components.area_occupancy.data.health.ir"):
+        with patch("custom_components.area_occupancy.health.monitor.ir"):
             issues = monitor.check_health({"sleeping": entity})
 
         assert len(issues) == 0
@@ -511,7 +511,7 @@ class TestNeverTriggered:
             last_updated=dt_util.utcnow() - timedelta(days=10),
             evidence=False,
         )
-        with patch("custom_components.area_occupancy.data.health.ir"):
+        with patch("custom_components.area_occupancy.health.monitor.ir"):
             issues = monitor.check_health({"oven": entity})
 
         assert len(issues) == 1
@@ -526,7 +526,7 @@ class TestNeverTriggered:
             last_updated=dt_util.utcnow() - timedelta(days=3),
             evidence=False,
         )
-        with patch("custom_components.area_occupancy.data.health.ir"):
+        with patch("custom_components.area_occupancy.health.monitor.ir"):
             issues = monitor.check_health({"oven": entity})
 
         never_triggered = [
@@ -545,7 +545,7 @@ class TestNeverTriggered:
         )
         # Simulate that the sensor was previously active
         entity.previous_evidence = True
-        with patch("custom_components.area_occupancy.data.health.ir"):
+        with patch("custom_components.area_occupancy.health.monitor.ir"):
             issues = monitor.check_health({"oven": entity})
 
         never_triggered = [
@@ -573,7 +573,7 @@ class TestIssueResolution:
         monitor._unavailable_since[entity_unavail.entity_id] = (
             dt_util.utcnow() - timedelta(hours=5)
         )
-        with patch("custom_components.area_occupancy.data.health.ir"):
+        with patch("custom_components.area_occupancy.health.monitor.ir"):
             issues = monitor.check_health({"motion_1": entity_unavail})
         assert len(issues) == 1
 
@@ -585,7 +585,7 @@ class TestIssueResolution:
             last_updated=dt_util.utcnow(),
             evidence=False,
         )
-        with patch("custom_components.area_occupancy.data.health.ir"):
+        with patch("custom_components.area_occupancy.health.monitor.ir"):
             issues = monitor.check_health({"motion_1": entity_ok})
         assert len(issues) == 0
 
@@ -608,7 +608,7 @@ class TestRepairIssues:
         monitor._unavailable_since[entity.entity_id] = dt_util.utcnow() - timedelta(
             hours=5
         )
-        with patch("custom_components.area_occupancy.data.health.ir") as mock_ir:
+        with patch("custom_components.area_occupancy.health.monitor.ir") as mock_ir:
             monitor.check_health({"motion_1": entity})
 
         mock_ir.async_create_issue.assert_called_once()
@@ -633,7 +633,7 @@ class TestRepairIssues:
         monitor._unavailable_since[entity_bad.entity_id] = dt_util.utcnow() - timedelta(
             hours=5
         )
-        with patch("custom_components.area_occupancy.data.health.ir"):
+        with patch("custom_components.area_occupancy.health.monitor.ir"):
             monitor.check_health({"motion_1": entity_bad})
 
         # Then: resolve the issue
@@ -644,7 +644,7 @@ class TestRepairIssues:
             last_updated=dt_util.utcnow(),
             evidence=False,
         )
-        with patch("custom_components.area_occupancy.data.health.ir") as mock_ir:
+        with patch("custom_components.area_occupancy.health.monitor.ir") as mock_ir:
             monitor.check_health({"motion_1": entity_ok})
 
         mock_ir.async_delete_issue.assert_called_once()
@@ -661,7 +661,7 @@ class TestRepairIssues:
         monitor._unavailable_since[entity.entity_id] = dt_util.utcnow() - timedelta(
             hours=5
         )
-        with patch("custom_components.area_occupancy.data.health.ir") as mock_ir:
+        with patch("custom_components.area_occupancy.health.monitor.ir") as mock_ir:
             monitor.check_health({"motion_1": entity})
             monitor.check_health({"motion_1": entity})
 
@@ -698,7 +698,7 @@ class TestMultipleIssues:
         monitor._unavailable_since["binary_sensor.motion_1"] = (
             dt_util.utcnow() - timedelta(hours=5)
         )
-        with patch("custom_components.area_occupancy.data.health.ir"):
+        with patch("custom_components.area_occupancy.health.monitor.ir"):
             issues = monitor.check_health(entities)
 
         assert len(issues) == 2
@@ -722,7 +722,7 @@ class TestExcludedEntities:
             last_updated=dt_util.utcnow() - timedelta(hours=5),
             evidence=None,
         )
-        with patch("custom_components.area_occupancy.data.health.ir"):
+        with patch("custom_components.area_occupancy.health.monitor.ir"):
             issues = monitor.check_health(
                 {"wasp": entity},
                 excluded_entity_ids={"binary_sensor.wasp"},
@@ -749,7 +749,7 @@ class TestGetIssueForEntity:
         monitor._unavailable_since[entity.entity_id] = dt_util.utcnow() - timedelta(
             hours=5
         )
-        with patch("custom_components.area_occupancy.data.health.ir"):
+        with patch("custom_components.area_occupancy.health.monitor.ir"):
             monitor.check_health({"motion_1": entity})
 
         issue = monitor.get_issue_for_entity("binary_sensor.motion_1")
@@ -765,7 +765,7 @@ class TestGetIssueForEntity:
             last_updated=dt_util.utcnow(),
             evidence=False,
         )
-        with patch("custom_components.area_occupancy.data.health.ir"):
+        with patch("custom_components.area_occupancy.health.monitor.ir"):
             monitor.check_health({"motion_1": entity})
 
         issue = monitor.get_issue_for_entity("binary_sensor.motion_1")
@@ -787,7 +787,7 @@ class TestProperties:
             last_updated=dt_util.utcnow() - timedelta(hours=10),
             evidence=True,
         )
-        with patch("custom_components.area_occupancy.data.health.ir"):
+        with patch("custom_components.area_occupancy.health.monitor.ir"):
             monitor.check_health({"motion_1": entity})
 
         assert monitor.has_critical_issues is True
@@ -801,7 +801,7 @@ class TestProperties:
             last_updated=dt_util.utcnow() - timedelta(days=10),
             evidence=False,
         )
-        with patch("custom_components.area_occupancy.data.health.ir"):
+        with patch("custom_components.area_occupancy.health.monitor.ir"):
             monitor.check_health({"motion_1": entity})
 
         assert monitor.has_critical_issues is False
@@ -816,7 +816,7 @@ class TestProperties:
             last_updated=dt_util.utcnow(),
             evidence=False,
         )
-        with patch("custom_components.area_occupancy.data.health.ir"):
+        with patch("custom_components.area_occupancy.health.monitor.ir"):
             monitor.check_health({"motion_1": entity})
 
         assert monitor.last_check is not None
@@ -858,7 +858,7 @@ class TestNaiveLastUpdatedRegression:
             naive_last_updated=True,
             evidence=True,
         )
-        with patch("custom_components.area_occupancy.data.health.ir"):
+        with patch("custom_components.area_occupancy.health.monitor.ir"):
             issues = monitor.check_health({"motion_1": entity})
 
         assert len(issues) == 1
@@ -877,7 +877,7 @@ class TestNaiveLastUpdatedRegression:
         monitor._unavailable_since[entity.entity_id] = dt_util.utcnow() - timedelta(
             hours=3
         )
-        with patch("custom_components.area_occupancy.data.health.ir"):
+        with patch("custom_components.area_occupancy.health.monitor.ir"):
             issues = monitor.check_health({"motion_1": entity})
 
         assert len(issues) == 1
@@ -895,7 +895,7 @@ class TestNaiveLastUpdatedRegression:
             naive_last_updated=True,
             evidence=False,
         )
-        with patch("custom_components.area_occupancy.data.health.ir"):
+        with patch("custom_components.area_occupancy.health.monitor.ir"):
             issues = monitor.check_health({"oven": entity})
 
         never_triggered = [
@@ -912,7 +912,7 @@ class TestPipelineHealth:
 
     def test_no_issues_when_all_inputs_healthy(self, monitor: HealthMonitor) -> None:
         """Healthy inputs produce no pipeline issues."""
-        with patch("custom_components.area_occupancy.data.health.ir"):
+        with patch("custom_components.area_occupancy.health.monitor.ir"):
             issues = monitor.check_pipeline_health(
                 area_age_hours=24 * 30,  # mature area
                 has_global_prior=True,
@@ -926,7 +926,7 @@ class TestPipelineHealth:
         self, monitor: HealthMonitor
     ) -> None:
         """Mature area with no global prior triggers insufficient_priors."""
-        with patch("custom_components.area_occupancy.data.health.ir"):
+        with patch("custom_components.area_occupancy.health.monitor.ir"):
             issues = monitor.check_pipeline_health(
                 area_age_hours=24 * 14,  # 14 days
                 has_global_prior=False,
@@ -942,7 +942,7 @@ class TestPipelineHealth:
         self, monitor: HealthMonitor
     ) -> None:
         """Young area with no prior is *not* flagged — still warming up."""
-        with patch("custom_components.area_occupancy.data.health.ir"):
+        with patch("custom_components.area_occupancy.health.monitor.ir"):
             issues = monitor.check_pipeline_health(
                 area_age_hours=24 * 3,  # 3 days
                 has_global_prior=False,
@@ -961,7 +961,7 @@ class TestPipelineHealth:
         the last successful calculation clears the 25h staleness threshold
         (``PRIOR_RECALCULATION_STALE_THRESHOLD``).
         """
-        with patch("custom_components.area_occupancy.data.health.ir"):
+        with patch("custom_components.area_occupancy.health.monitor.ir"):
             issues = monitor.check_pipeline_health(
                 area_age_hours=24 * 30,
                 has_global_prior=True,
@@ -978,7 +978,7 @@ class TestPipelineHealth:
         self, monitor: HealthMonitor
     ) -> None:
         """A prior recalculated within the staleness threshold is not flagged."""
-        with patch("custom_components.area_occupancy.data.health.ir"):
+        with patch("custom_components.area_occupancy.health.monitor.ir"):
             issues = monitor.check_pipeline_health(
                 area_age_hours=24 * 30,
                 has_global_prior=True,
@@ -998,7 +998,7 @@ class TestPipelineHealth:
         matches the existing has_global_prior=True/no-timestamp case that
         predates #520.
         """
-        with patch("custom_components.area_occupancy.data.health.ir"):
+        with patch("custom_components.area_occupancy.health.monitor.ir"):
             issues = monitor.check_pipeline_health(
                 area_age_hours=24 * 30,
                 has_global_prior=True,
@@ -1035,7 +1035,7 @@ class TestPipelineHealth:
 
     def test_slow_analysis_above_threshold(self, monitor: HealthMonitor) -> None:
         """Last analysis past the 3-minute threshold triggers slow_analysis."""
-        with patch("custom_components.area_occupancy.data.health.ir"):
+        with patch("custom_components.area_occupancy.health.monitor.ir"):
             issues = monitor.check_pipeline_health(
                 area_age_hours=24 * 30,
                 has_global_prior=True,
@@ -1048,7 +1048,7 @@ class TestPipelineHealth:
 
     def test_slow_analysis_below_threshold(self, monitor: HealthMonitor) -> None:
         """A 45s analysis cycle no longer trips the (now 3-minute) threshold."""
-        with patch("custom_components.area_occupancy.data.health.ir"):
+        with patch("custom_components.area_occupancy.health.monitor.ir"):
             issues = monitor.check_pipeline_health(
                 area_age_hours=24 * 30,
                 has_global_prior=True,
@@ -1060,7 +1060,7 @@ class TestPipelineHealth:
 
     def test_correlation_failures_above_ratio(self, monitor: HealthMonitor) -> None:
         """≥50% correlatable entities failed → correlation_failures."""
-        with patch("custom_components.area_occupancy.data.health.ir"):
+        with patch("custom_components.area_occupancy.health.monitor.ir"):
             issues = monitor.check_pipeline_health(
                 area_age_hours=24 * 30,
                 has_global_prior=True,
@@ -1073,7 +1073,7 @@ class TestPipelineHealth:
 
     def test_correlation_failures_below_ratio(self, monitor: HealthMonitor) -> None:
         """Failures under the 50% ratio are tolerated."""
-        with patch("custom_components.area_occupancy.data.health.ir"):
+        with patch("custom_components.area_occupancy.health.monitor.ir"):
             issues = monitor.check_pipeline_health(
                 area_age_hours=24 * 30,
                 has_global_prior=True,
@@ -1087,7 +1087,7 @@ class TestPipelineHealth:
         self, monitor: HealthMonitor
     ) -> None:
         """No correlatable entities → no failures issue (avoid div by zero)."""
-        with patch("custom_components.area_occupancy.data.health.ir"):
+        with patch("custom_components.area_occupancy.health.monitor.ir"):
             issues = monitor.check_pipeline_health(
                 area_age_hours=24 * 30,
                 has_global_prior=True,
@@ -1108,7 +1108,7 @@ class TestPipelineHealth:
         produces a repair the user can't action — gate on the same grace
         period used for ``insufficient_priors``.
         """
-        with patch("custom_components.area_occupancy.data.health.ir"):
+        with patch("custom_components.area_occupancy.health.monitor.ir"):
             issues = monitor.check_pipeline_health(
                 area_age_hours=24 * 3,  # 3 days — inside 7d grace
                 has_global_prior=False,
@@ -1120,7 +1120,7 @@ class TestPipelineHealth:
 
     def test_correlation_failures_unknown_age(self, monitor: HealthMonitor) -> None:
         """Unknown area age (e.g. DB read failed) suppresses the issue."""
-        with patch("custom_components.area_occupancy.data.health.ir"):
+        with patch("custom_components.area_occupancy.health.monitor.ir"):
             issues = monitor.check_pipeline_health(
                 area_age_hours=None,
                 has_global_prior=False,
@@ -1136,7 +1136,7 @@ class TestPipelineHealth:
         self, monitor: HealthMonitor
     ) -> None:
         """Pipeline issues are registered with the ``pipeline_health_*`` prefix."""
-        with patch("custom_components.area_occupancy.data.health.ir") as mock_ir:
+        with patch("custom_components.area_occupancy.health.monitor.ir") as mock_ir:
             monitor.check_pipeline_health(
                 area_age_hours=24 * 14,
                 has_global_prior=False,
@@ -1165,7 +1165,7 @@ class TestPipelineHealth:
         monitor._unavailable_since[sensor_entity.entity_id] = (
             dt_util.utcnow() - timedelta(hours=3)
         )
-        with patch("custom_components.area_occupancy.data.health.ir"):
+        with patch("custom_components.area_occupancy.health.monitor.ir"):
             monitor.check_health({"motion_1": sensor_entity})
             issues = monitor.check_pipeline_health(
                 area_age_hours=24 * 14,
@@ -1187,7 +1187,7 @@ class TestPipelineHealth:
         list into the new run, so an issue whose check no longer fires would
         survive as a ghost entry on every subsequent call.
         """
-        with patch("custom_components.area_occupancy.data.health.ir"):
+        with patch("custom_components.area_occupancy.health.monitor.ir"):
             # First pass: priors missing → insufficient_priors fires.
             first = monitor.check_pipeline_health(
                 area_age_hours=24 * 14,
@@ -1251,7 +1251,7 @@ class TestPipelinePlaceholderFormatting:
         self, monitor: HealthMonitor
     ) -> None:
         """A 14-day insufficient_priors duration is rendered as '14d'."""
-        with patch("custom_components.area_occupancy.data.health.ir") as mock_ir:
+        with patch("custom_components.area_occupancy.health.monitor.ir") as mock_ir:
             monitor.check_pipeline_health(
                 area_age_hours=24 * 14,
                 has_global_prior=False,
@@ -1288,7 +1288,7 @@ class TestClearAllIssues:
         monitor._unavailable_since[entity.entity_id] = dt_util.utcnow() - timedelta(
             hours=5
         )
-        with patch("custom_components.area_occupancy.data.health.ir") as mock_ir:
+        with patch("custom_components.area_occupancy.health.monitor.ir") as mock_ir:
             monitor.check_health({"motion_1": entity})
             assert monitor._sensor_repairs._active_issue_ids  # sanity
             monitor.clear_all_issues()
@@ -1299,7 +1299,7 @@ class TestClearAllIssues:
 
     def test_clear_is_no_op_when_no_active_issues(self, monitor: HealthMonitor) -> None:
         """No registry calls when there's nothing to clear."""
-        with patch("custom_components.area_occupancy.data.health.ir") as mock_ir:
+        with patch("custom_components.area_occupancy.health.monitor.ir") as mock_ir:
             monitor.clear_all_issues()
         mock_ir.async_delete_issue.assert_not_called()
 
@@ -1311,7 +1311,7 @@ class TestClearAllIssues:
         currently-unavailable sensors instantly trip the threshold.
         """
         monitor._unavailable_since["sensor.foo"] = dt_util.utcnow()
-        with patch("custom_components.area_occupancy.data.health.ir"):
+        with patch("custom_components.area_occupancy.health.monitor.ir"):
             monitor.clear_all_issues()
         assert "sensor.foo" in monitor._unavailable_since
 
@@ -1353,7 +1353,7 @@ class TestStickyIgnore:
         monitor._unavailable_since[entity.entity_id] = dt_util.utcnow() - timedelta(
             hours=5
         )
-        with patch("custom_components.area_occupancy.data.health.ir"):
+        with patch("custom_components.area_occupancy.health.monitor.ir"):
             monitor.check_health({"tv": entity})
         assert monitor._sensor_repairs._active_issue_ids, (
             "seed step must register an issue"
@@ -1374,7 +1374,7 @@ class TestStickyIgnore:
             evidence=False,
         )
         mock_ir = self._patch_ir(ignored=True)
-        with patch("custom_components.area_occupancy.data.health.ir", mock_ir):
+        with patch("custom_components.area_occupancy.health.monitor.ir", mock_ir):
             monitor.check_health({"tv": entity_ok})
 
         mock_ir.async_delete_issue.assert_not_called()
@@ -1391,7 +1391,7 @@ class TestStickyIgnore:
             evidence=False,
         )
         mock_ir = self._patch_ir(ignored=True)
-        with patch("custom_components.area_occupancy.data.health.ir", mock_ir):
+        with patch("custom_components.area_occupancy.health.monitor.ir", mock_ir):
             monitor.check_health({"tv": entity_ok})
 
         assert issue_id in monitor._sensor_repairs._active_issue_ids
@@ -1410,7 +1410,7 @@ class TestStickyIgnore:
             evidence=False,
         )
         mock_ir = self._patch_ir(ignored=False)
-        with patch("custom_components.area_occupancy.data.health.ir", mock_ir):
+        with patch("custom_components.area_occupancy.health.monitor.ir", mock_ir):
             monitor.check_health({"tv": entity_ok})
 
         mock_ir.async_delete_issue.assert_called_once()
@@ -1438,7 +1438,7 @@ class TestStickyIgnore:
             evidence=False,
         )
         with patch(
-            "custom_components.area_occupancy.data.health.ir",
+            "custom_components.area_occupancy.health.monitor.ir",
             self._patch_ir(ignored=True),
         ):
             monitor.check_health({"tv": entity_ok})
@@ -1456,11 +1456,11 @@ class TestStickyIgnore:
         )
         with (
             patch(
-                "custom_components.area_occupancy.data.health.ir",
+                "custom_components.area_occupancy.health.monitor.ir",
                 self._patch_ir(ignored=True),
             ),
             patch(
-                "custom_components.area_occupancy.data.health._LOGGER"
+                "custom_components.area_occupancy.health.monitor._LOGGER"
             ) as mock_logger,
         ):
             monitor.check_health({"tv": entity_unavail})
@@ -1524,7 +1524,7 @@ class TestPurposeAwareStuckActive:
             last_updated=dt_util.utcnow() - timedelta(hours=12),
             evidence=True,
         )
-        with patch("custom_components.area_occupancy.data.health.ir"):
+        with patch("custom_components.area_occupancy.health.monitor.ir"):
             issues = monitor.check_health({"mmwave": entity})
 
         assert issues == []
@@ -1543,7 +1543,7 @@ class TestPurposeAwareStuckActive:
             last_updated=dt_util.utcnow() - timedelta(hours=49),
             evidence=True,
         )
-        with patch("custom_components.area_occupancy.data.health.ir"):
+        with patch("custom_components.area_occupancy.health.monitor.ir"):
             issues = monitor.check_health({"mmwave": entity})
 
         assert len(issues) == 1
@@ -1561,7 +1561,7 @@ class TestPurposeAwareStuckActive:
             last_updated=dt_util.utcnow() - timedelta(hours=9),
             evidence=True,
         )
-        with patch("custom_components.area_occupancy.data.health.ir"):
+        with patch("custom_components.area_occupancy.health.monitor.ir"):
             issues = monitor.check_health({"lounge_motion": entity})
 
         assert len(issues) == 1
@@ -1587,7 +1587,7 @@ class TestMediaPlayerUnavailableExempt:
         monitor._unavailable_since[entity.entity_id] = dt_util.utcnow() - timedelta(
             hours=2
         )
-        with patch("custom_components.area_occupancy.data.health.ir"):
+        with patch("custom_components.area_occupancy.health.monitor.ir"):
             issues = monitor.check_health({"tv": entity})
 
         assert issues == []
@@ -1607,7 +1607,7 @@ class TestMediaPlayerUnavailableExempt:
         monitor._unavailable_since[entity.entity_id] = dt_util.utcnow() - timedelta(
             hours=2
         )
-        with patch("custom_components.area_occupancy.data.health.ir"):
+        with patch("custom_components.area_occupancy.health.monitor.ir"):
             issues = monitor.check_health({"contact": entity})
 
         assert len(issues) == 1
@@ -1639,7 +1639,7 @@ class TestAwayFromHome:
         )
 
     def _check(self, monitor: HealthMonitor, entity: Entity) -> list:
-        with patch("custom_components.area_occupancy.data.health.ir"):
+        with patch("custom_components.area_occupancy.health.monitor.ir"):
             return monitor.check_health({"motion_1": entity})
 
     def test_no_inactivity_alerts_while_nobody_is_home(
@@ -1667,7 +1667,7 @@ class TestAwayFromHome:
             HealthIssueType.STUCK_INACTIVE
         ]
 
-        with patch("custom_components.area_occupancy.data.health.ir") as mock_ir:
+        with patch("custom_components.area_occupancy.health.monitor.ir") as mock_ir:
             assert not monitor.entity_changed(entity)
 
         mock_ir.async_delete_issue.assert_not_called()
@@ -1813,7 +1813,7 @@ class TestAwayModeEntity:
         entity: Entity,
         away_entity: str | None = ENTITY,
     ) -> list:
-        with patch("custom_components.area_occupancy.data.health.ir"):
+        with patch("custom_components.area_occupancy.health.monitor.ir"):
             return monitor.check_health({"e": entity}, away_entity=away_entity)
 
     def test_stuck_inactive_pauses_while_the_entity_is_on(
@@ -1969,7 +1969,7 @@ class TestStuckSensorsStopCounting:
     @staticmethod
     def _check(monitor: HealthMonitor, entity: Entity, *, ignored: bool) -> None:
         with patch(
-            "custom_components.area_occupancy.data.health.ir",
+            "custom_components.area_occupancy.health.monitor.ir",
             TestStickyIgnore._patch_ir(ignored),
         ):
             monitor.check_health({"kitchen": entity})
@@ -2020,7 +2020,7 @@ class TestPriorAboveThreshold:
 
     @staticmethod
     def _pipeline(monitor: HealthMonitor, peak, threshold):
-        with patch("custom_components.area_occupancy.data.health.ir"):
+        with patch("custom_components.area_occupancy.health.monitor.ir"):
             return monitor.check_pipeline_health(
                 area_age_hours=None,
                 has_global_prior=True,

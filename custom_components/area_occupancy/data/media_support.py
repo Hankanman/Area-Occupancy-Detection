@@ -35,7 +35,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from ..time_utils import ensure_utc_datetime
-from .room_tracker import DROPPED_SECONDS, any_reading
+from ..tracker.room_tracker import DROPPED_SECONDS, any_reading
 
 #: Someone seen this long before a player came on counts as being there for it.
 SUPPORT_SECONDS = 600.0

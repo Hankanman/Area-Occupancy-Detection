@@ -51,14 +51,14 @@ from .const import (
     NAME_SLEEP_PRESENCE,
     NAME_WASP_IN_BOX,
 )
-from .data.room_tracker import in_sleep_window
+from .tracker.room_tracker import in_sleep_window
 from .utils import generate_entity_unique_id
 
 if TYPE_CHECKING:
     from .area import Area
     from .coordinator import AreaOccupancyCoordinator
     from .data.config import PersonConfig
-    from .data.door_hold import DoorHold
+    from .tracker.door_hold import DoorHold
 
 _LOGGER = logging.getLogger(__name__)
 

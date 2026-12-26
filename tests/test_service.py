@@ -23,7 +23,6 @@ from custom_components.area_occupancy.data.entity import Entity
 from custom_components.area_occupancy.data.entity_type import EntityType, InputType
 from custom_components.area_occupancy.data.prior import DEFAULT_SLOT_MINUTES
 from custom_components.area_occupancy.data.purpose import get_default_decay_half_life
-from custom_components.area_occupancy.data.room_tracker import RoomTracker
 from custom_components.area_occupancy.data.types import GaussianParams
 from custom_components.area_occupancy.service import (
     SET_AREA_OPTION_SCHEMA,
@@ -40,6 +39,7 @@ from custom_components.area_occupancy.service import (
     async_setup_services,
     async_unload_services,
 )
+from custom_components.area_occupancy.tracker.room_tracker import RoomTracker
 from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.util import dt as dt_util

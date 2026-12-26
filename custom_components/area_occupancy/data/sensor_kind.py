@@ -47,7 +47,7 @@ from typing import TYPE_CHECKING
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.entity import entity_sources
 
-from .room_tracker import KIND_PIR, KIND_PRESENCE
+from ..tracker.room_tracker import KIND_PIR, KIND_PRESENCE
 from .sensor_models import SENSOR_MODELS
 
 if TYPE_CHECKING:

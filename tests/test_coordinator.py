@@ -23,8 +23,8 @@ from custom_components.area_occupancy.coordinator import (
     _raw_activity,
 )
 from custom_components.area_occupancy.data.config import Sensors
-from custom_components.area_occupancy.data.door_hold import DoorHold
 from custom_components.area_occupancy.data.entity_type import InputType
+from custom_components.area_occupancy.tracker.door_hold import DoorHold
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady, HomeAssistantError

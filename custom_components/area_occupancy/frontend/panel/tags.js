@@ -13,7 +13,7 @@
 
 import { sheet } from "./styles.js";
 
-/** Names for the activities data/tags.py offers (ids from the backend). */
+/** Names for the activities activity/tags.py offers (ids from the backend). */
 export const ACTIVITY_LABELS = {
   sleeping: "Sleeping",
   napping: "Napping",
@@ -245,7 +245,7 @@ export function nearbyPoints(t, points, within = NEAR_WITHIN, limit = 4, field =
 
 /**
  * The area's tags a draft ({ tag_id?, start, end (ms or null) }) would clash
- * with on saving, by the backend's own rules (data/tags.py async_save):
+ * with on saving, by the backend's own rules (activity/tags.py async_save):
  * touching ends don't overlap; a moment overlaps a period it falls strictly
  * inside; an open tag that started earlier is ended by the draft, not
  * clashed with; an open draft may have no tag after it; and no draft may

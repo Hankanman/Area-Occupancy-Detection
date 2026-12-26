@@ -13,9 +13,9 @@ import pytest
 
 from custom_components.area_occupancy.const import ROOM_TRACKER_CLEAR_DEFAULT
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
-from custom_components.area_occupancy.data import room_tracker as rt
-from custom_components.area_occupancy.data.door_hold import DoorHold, DoorHoldState
 from custom_components.area_occupancy.data.entity_type import InputType
+from custom_components.area_occupancy.tracker import room_tracker as rt
+from custom_components.area_occupancy.tracker.door_hold import DoorHold, DoorHoldState
 from custom_components.area_occupancy.utils import clamp_probability, logit, sigmoid
 from homeassistant.helpers.json import json_bytes
 from homeassistant.util import dt as dt_util

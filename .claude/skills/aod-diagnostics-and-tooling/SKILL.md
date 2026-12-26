@@ -181,7 +181,7 @@ user-identifying strings — review before attaching to a public issue.
 
 ## 2. Health / repairs as a diagnostic
 
-Implemented in `custom_components/area_occupancy/data/health.py`. Two
+Implemented in `custom_components/area_occupancy/health/monitor.py`. Two
 independent check families, both surfaced as HA repair issues
 (Settings → Repairs) and both cached into the diagnostics export's
 `health` section without re-running:
@@ -322,7 +322,7 @@ signal, not ground truth, until it's watched running for a while).
 Re-verification commands, by volatile fact category:
 
 - **Diagnostics export shape**: `sed -n '1,410p' custom_components/area_occupancy/diagnostics.py` (re-read `_area_snapshot`, `_entity_snapshot`, `_adjacency_snapshot`)
-- **Health thresholds**: `grep -n "THRESHOLD\|MULTIPLIER" custom_components/area_occupancy/data/health.py`
+- **Health thresholds**: `grep -n "THRESHOLD\|MULTIPLIER" custom_components/area_occupancy/health/monitor.py`
 - **Adjacent-areas / PR #454 merge state**: `gh pr view 454 --json state,mergeStateStatus,mergeable` (confirmed MERGED 2026-07-06)
 - **Prior quiet-tail fix / PR #491 merge state**: `gh pr view 491 --json state,mergeable`
 - **`AnalysisStatus` exact values**: `grep -n "NOT_ANALYZED\|MOTION_EXCLUDED\|ANALYZED =" custom_components/area_occupancy/data/entity_type.py`

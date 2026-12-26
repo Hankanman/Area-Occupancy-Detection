@@ -8,14 +8,8 @@ from unittest.mock import Mock
 
 import pytest
 
-from custom_components.area_occupancy.area.area import Area
-from custom_components.area_occupancy.const import (
-    ACTIVITY_BOOST_HIGH,
-    ACTIVITY_BOOST_STRONG,
-)
-from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
-from custom_components.area_occupancy.data import activity as activity_module
-from custom_components.area_occupancy.data.activity import (
+from custom_components.area_occupancy.activity import detection as activity_module
+from custom_components.area_occupancy.activity.detection import (
     ACTIVITY_DEFINITIONS,
     NON_ACTIVITY_STATES,
     ActivityDefinition,
@@ -26,11 +20,17 @@ from custom_components.area_occupancy.data.activity import (
     activity_fits_purpose,
     detect_activity,
 )
+from custom_components.area_occupancy.activity.tags import ACTIVITIES
+from custom_components.area_occupancy.area.area import Area
+from custom_components.area_occupancy.const import (
+    ACTIVITY_BOOST_HIGH,
+    ACTIVITY_BOOST_STRONG,
+)
+from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.data.decay import Decay
 from custom_components.area_occupancy.data.entity import Entity
 from custom_components.area_occupancy.data.entity_type import EntityType, InputType
 from custom_components.area_occupancy.data.purpose import AreaPurpose, Purpose
-from custom_components.area_occupancy.data.tags import ACTIVITIES
 from custom_components.area_occupancy.data.types import GaussianParams
 
 # ruff: noqa: SLF001

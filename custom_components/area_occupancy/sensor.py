@@ -18,11 +18,11 @@ from homeassistant.helpers.event import async_track_time_change
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
+from .activity.detection import ActivityId
 from .area import AllAreas, AreaDeviceHandle, FloorAreas
 from .area_devices import suggest_matching_ids
 from .config_helpers import areas_to_set_up
 from .const import ALL_AREAS_IDENTIFIER, DEFAULT_SENSOR_PRECISION
-from .data.activity import ActivityId
 from .data.entity_type import InputType
 from .data.forecast_hours import ForecastEntry, hourly_forecast, next_hour
 from .data.metrics import AccuracyMetrics, suggest_threshold

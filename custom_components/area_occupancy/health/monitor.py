@@ -35,15 +35,15 @@ from ..const import (
     SENSOR_HEALTH_IGNORE_STORE_KEY,
     SENSOR_HEALTH_IGNORE_STORE_VERSION,
 )
-from .entity_type import BINARY_INPUT_TYPES, InputType
+from ..data.entity_type import BINARY_INPUT_TYPES, InputType
+from ..data.likelihood_statistics import rekey
+from ..data.purpose import AreaPurpose
 from .feedback import own_source
-from .likelihood_statistics import rekey
-from .purpose import AreaPurpose
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
 
-    from .entity import Entity
+    from ..data.entity import Entity
 
 _LOGGER = logging.getLogger(__name__)
 

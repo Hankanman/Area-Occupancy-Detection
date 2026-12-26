@@ -129,7 +129,7 @@ async def run_full_analysis(
 
     async def _learn_activities() -> None:
         # Lazy: recorder history is only needed here.
-        from .activity_learning import async_fit_area  # noqa: PLC0415
+        from ..activity.learning import async_fit_area  # noqa: PLC0415
 
         for area in coordinator.areas.values():
             area.activity_model = await async_fit_area(coordinator.hass, area)

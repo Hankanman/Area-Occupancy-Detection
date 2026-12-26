@@ -1686,7 +1686,7 @@
                 }
             }
         ],
-        "./custom_components/area_occupancy/data/activity.py": [
+        "./custom_components/area_occupancy/activity/detection.py": [
             {
                 "code": "reportUnusedParameter",
                 "range": {
@@ -2182,7 +2182,7 @@
                 }
             }
         ],
-        "./custom_components/area_occupancy/data/door_hold.py": [
+        "./custom_components/area_occupancy/tracker/door_hold.py": [
             {
                 "code": "reportUnannotatedClassAttribute",
                 "range": {
@@ -2776,7 +2776,7 @@
                 }
             }
         ],
-        "./custom_components/area_occupancy/data/health.py": [
+        "./custom_components/area_occupancy/health/monitor.py": [
             {
                 "code": "reportUnannotatedClassAttribute",
                 "range": {

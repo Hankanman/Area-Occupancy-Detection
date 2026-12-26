@@ -320,7 +320,7 @@ TIME_PRIOR_PSEUDO_WEEKS: Final[float] = 2.0
 # occupied/elapsed ratio is dominated by sampling noise (e.g. a single short
 # occupied interval minutes after a sensor swap or "Reset learning" computes
 # occupied/elapsed ~= 1.0, which clamps to MAX_PRIOR every time — issue
-# #520 Bug B). 25h mirrors ``PRIOR_RECALCULATION_STALE_THRESHOLD`` in data/health.py: both
+# #520 Bug B). 25h mirrors ``PRIOR_RECALCULATION_STALE_THRESHOLD`` in health/monitor.py: both
 # describe "one full day plus buffer for a missed hourly analysis cycle" for
 # data fed by the same occupied-intervals pipeline, so reusing the value
 # keeps the two thresholds conceptually aligned instead of introducing an
@@ -462,7 +462,7 @@ FLOOR_PLAN_STORE_KEY: Final = f"{DOMAIN}.floor_plan"
 TAGS_STORE_VERSION: Final = 1
 TAGS_STORE_KEY: Final = f"{DOMAIN}.tags"
 
-# --- The room tracker (#743, data/room_tracker.py) ---
+# --- The room tracker (#743, tracker/room_tracker.py) ---
 # Each area's tracker: its recent steps and its own fitted values.
 ROOM_TRACKER_STORE_VERSION: Final = 1
 ROOM_TRACKER_STORE_KEY_PREFIX: Final = f"{DOMAIN}.room_tracker"

@@ -4,15 +4,15 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
-from custom_components.area_occupancy.data.activity_learning import (
+from custom_components.area_occupancy.activity.learning import (
     MIN_POSTERIOR,
     ActivityModel,
     Sample,
     leave_one_day_out,
     samples_from_history,
 )
+from custom_components.area_occupancy.activity.tags import Tag
 from custom_components.area_occupancy.data.entity_type import InputType
-from custom_components.area_occupancy.data.tags import Tag
 
 T0 = datetime(2026, 12, 1, 19, 0, tzinfo=UTC)
 TYPES = {
@@ -177,8 +177,8 @@ async def test_fit_area_from_tags_and_recorder(hass, coordinator) -> None:
     """The analysis step: no tags is the rules; tagged evenings teach reading."""
     from unittest.mock import Mock, patch  # noqa: PLC0415
 
-    from custom_components.area_occupancy.data.activity_learning import async_fit_area  # noqa: PLC0415
-    from custom_components.area_occupancy.data.tags import TagStore  # noqa: PLC0415
+    from custom_components.area_occupancy.activity.learning import async_fit_area  # noqa: PLC0415
+    from custom_components.area_occupancy.activity.tags import TagStore  # noqa: PLC0415
     from homeassistant.core import State  # noqa: PLC0415
 
     area = coordinator.areas[coordinator.get_area_names()[0]]
@@ -214,15 +214,15 @@ async def test_fit_area_from_tags_and_recorder(hass, coordinator) -> None:
     recorder.async_add_executor_job = hass.async_add_executor_job
     with (
         patch(
-            "custom_components.area_occupancy.data.activity_learning.tag_store",
+            "custom_components.area_occupancy.activity.learning.tag_store",
             return_value=store,
         ),
         patch(
-            "custom_components.area_occupancy.data.activity_learning.get_instance",
+            "custom_components.area_occupancy.activity.learning.get_instance",
             return_value=recorder,
         ),
         patch(
-            "custom_components.area_occupancy.data.activity_learning.history.get_significant_states",
+            "custom_components.area_occupancy.activity.learning.history.get_significant_states",
             return_value=history,
         ),
     ):
