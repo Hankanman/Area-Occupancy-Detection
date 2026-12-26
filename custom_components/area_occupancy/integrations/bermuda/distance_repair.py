@@ -23,7 +23,7 @@ if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry
     from homeassistant.core import HomeAssistant
 
-    from ...coordinator import AreaOccupancyCoordinator
+    from ...coordinator import AreaOccupancyConfigEntry, AreaOccupancyCoordinator
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -131,7 +131,9 @@ def distance_problem(hass: HomeAssistant) -> dict[str, str] | None:
 
 @callback
 def async_watch_distances(
-    hass: HomeAssistant, entry: ConfigEntry, coordinator: AreaOccupancyCoordinator
+    hass: HomeAssistant,
+    entry: AreaOccupancyConfigEntry,
+    coordinator: AreaOccupancyCoordinator,
 ) -> None:
     """Look now, and when a setting or one of Bermuda's sensors changes.
 

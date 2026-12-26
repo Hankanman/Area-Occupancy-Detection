@@ -12,11 +12,9 @@ them into an exception as they see fit.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import probatio as vol
-
-from homeassistant.config_entries import ConfigEntry
 
 from .const import (
     CONF_ADJACENT_AREAS,
@@ -98,6 +96,9 @@ from .const import (
     SUBENTRY_TYPE_AREA,
 )
 from .data.purpose import Purpose
+
+if TYPE_CHECKING:
+    from .coordinator import AreaOccupancyConfigEntry
 
 # ── Shared bounds ────────────────────────────────────────────────────
 # One definition for the UI selectors, the server-side validator and the
@@ -514,7 +515,7 @@ def areas_to_set_up(coordinator: Any) -> list[tuple[str, str | None]]:
     return found
 
 
-def find_area_subentry_id(entry: ConfigEntry, area_id: str) -> str | None:
+def find_area_subentry_id(entry: AreaOccupancyConfigEntry, area_id: str) -> str | None:
     """Return the subentry id configured for ``area_id``, if any."""
     for subentry_id, subentry in entry.subentries.items():
         if subentry.subentry_type == SUBENTRY_TYPE_AREA and (

@@ -12,7 +12,6 @@ from homeassistant.components.binary_sensor import (
     BinarySensorDeviceClass,
     BinarySensorEntity,
 )
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
     STATE_HOME,
     STATE_OFF,
@@ -208,7 +207,7 @@ class WaspInBoxSensor(AreaOccupancyCoordinatorEntity, BinarySensorEntity):
     def __init__(
         self,
         area_handle: AreaDeviceHandle,
-        config_entry: ConfigEntry,
+        config_entry: AreaOccupancyConfigEntry,
     ) -> None:
         """Initialize the sensor.
 
@@ -272,7 +271,7 @@ class SleepPresenceSensor(AreaOccupancyEntity, RestoreEntity, BinarySensorEntity
     def __init__(
         self,
         area_handle: AreaDeviceHandle,
-        config_entry: ConfigEntry,
+        config_entry: AreaOccupancyConfigEntry,
         people: list[PersonConfig],
     ) -> None:
         """Initialize the sensor."""

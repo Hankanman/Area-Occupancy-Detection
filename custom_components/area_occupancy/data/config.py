@@ -7,7 +7,6 @@ from datetime import datetime, timedelta
 import logging
 from typing import TYPE_CHECKING, Any
 
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import STATE_ON
 from homeassistant.helpers import area_registry as ar
 from homeassistant.util import dt as dt_util
@@ -134,7 +133,7 @@ from ..errors import failed, reason
 from .purpose import get_default_decay_half_life
 
 if TYPE_CHECKING:
-    from ..coordinator import AreaOccupancyCoordinator
+    from ..coordinator import AreaOccupancyConfigEntry, AreaOccupancyCoordinator
 
 
 _LOGGER = logging.getLogger(__name__)
@@ -167,7 +166,7 @@ class IntegrationConfig:
     def __init__(
         self,
         coordinator: AreaOccupancyCoordinator,
-        config_entry: ConfigEntry,
+        config_entry: AreaOccupancyConfigEntry,
     ) -> None:
         """Initialize the integration configuration.
 
@@ -691,7 +690,7 @@ class AreaConfig:
         ]
 
     def _find_area_subentry(
-        self, config_entry: ConfigEntry, area_name: str | None
+        self, config_entry: AreaOccupancyConfigEntry, area_name: str | None
     ) -> tuple[str, dict[str, Any]] | None:
         """Find the area subentry whose Home Assistant area is ``area_name``.
 
@@ -714,7 +713,7 @@ class AreaConfig:
                 return subentry_id, area_data
         return None
 
-    def update_from_entry(self, config_entry: ConfigEntry) -> None:
+    def update_from_entry(self, config_entry: AreaOccupancyConfigEntry) -> None:
         """Update the config from a new config entry.
 
         Finds this area's subentry and reloads config from its data. The

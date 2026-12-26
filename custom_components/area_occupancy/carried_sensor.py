@@ -69,7 +69,7 @@ from .utils import generate_entity_unique_id
 
 if TYPE_CHECKING:
     from .area import Area, AreaDeviceHandle
-    from .coordinator import AreaOccupancyCoordinator
+    from .coordinator import AreaOccupancyConfigEntry, AreaOccupancyCoordinator
 
 _UNIQUE_ID_SUFFIX = "_" + NAME_CARRIED_DEVICES.lower().replace(" ", "_")
 
@@ -504,7 +504,7 @@ class CarriedDevicesSensor(AreaOccupancyEntity, BinarySensorEntity):
 
 @callback
 def register_known_sensors(
-    hass: HomeAssistant, entry: ConfigEntry, areas: Iterable[Area]
+    hass: HomeAssistant, entry: AreaOccupancyConfigEntry, areas: Iterable[Area]
 ) -> None:
     """Make each area's sensor an input before what it learned is restored.
 
@@ -529,7 +529,9 @@ def register_known_sensors(
 
 
 def carried_sensors(
-    hass: HomeAssistant, entry: ConfigEntry, coordinator: AreaOccupancyCoordinator
+    hass: HomeAssistant,
+    entry: AreaOccupancyConfigEntry,
+    coordinator: AreaOccupancyCoordinator,
 ) -> dict[str, CarriedDevicesSensor]:
     """Each area's sensor, by area name; none until a device is ticked.
 

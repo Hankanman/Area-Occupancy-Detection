@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any
 
 import probatio as vol
 
-from homeassistant.config_entries import ConfigEntry, ConfigFlowResult, ConfigSubentry
+from homeassistant.config_entries import ConfigFlowResult, ConfigSubentry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.selector import SelectOptionDict
@@ -92,6 +92,8 @@ def handle_step_error(err: Exception) -> str:
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from ..coordinator import AreaOccupancyConfigEntry
+
     class _FlowBase:
         """What the mixin below uses from Home Assistant's flow classes.
 
@@ -114,7 +116,7 @@ else:
 
 @callback
 def async_write_area_rows(
-    hass: HomeAssistant, entry: ConfigEntry, areas: list[dict[str, Any]]
+    hass: HomeAssistant, entry: AreaOccupancyConfigEntry, areas: list[dict[str, Any]]
 ) -> None:
     """Write each changed area's data back to its own subentry."""
     by_area_id = {
@@ -288,7 +290,7 @@ class BaseOccupancyFlow(_FlowBase):
 
     def _persist_area_subentry(
         self,
-        entry: ConfigEntry,
+        entry: AreaOccupancyConfigEntry,
         config: dict[str, Any],
         area_id_being_edited: str | None,
         *,

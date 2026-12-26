@@ -8,7 +8,6 @@ from typing import Any
 
 from homeassistant.components.frontend import add_extra_js_url
 from homeassistant.components.http import StaticPathConfig
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import (
@@ -493,7 +492,7 @@ async def async_unload_entry(
 
 
 def _configured_and_loaded_area_ids(
-    entry: ConfigEntry, coordinator: Any
+    entry: AreaOccupancyConfigEntry, coordinator: Any
 ) -> tuple[set[str], set[str]]:
     """Area ids the entry's subentries configure, and the ones actually loaded.
 
