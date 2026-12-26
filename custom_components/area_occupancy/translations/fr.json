@@ -1837,5 +1837,112 @@
                 "other": "Autre (voir la note)"
             }
         }
+    },
+    "exceptions": {
+        "action_failed": {
+            "message": "{action} a échoué : {error}"
+        },
+        "analysis_failed": {
+            "message": "L'analyse a échoué : {error}"
+        },
+        "analysis_incomplete": {
+            "message": "L'analyse s'est terminée sans une partie de ses données : {parts}. Le journal en donne la raison."
+        },
+        "analysis_running": {
+            "message": "Une analyse est déjà en cours."
+        },
+        "analysis_steps": {
+            "message": "ces étapes ont échoué : {steps}"
+        },
+        "analysis_stopping": {
+            "message": "Area Occupancy Detection est en cours d'arrêt : l'analyse n'a pas été lancée ou terminée."
+        },
+        "area_gone": {
+            "message": "{area} n'est plus configuré dans Area Occupancy Detection."
+        },
+        "backfill_failed": {
+            "message": "La reconstruction de l'historique a échoué pour {areas}"
+        },
+        "end_before_start": {
+            "message": "La fin doit être postérieure au début."
+        },
+        "invalid_options": {
+            "message": "Ces réglages ne peuvent pas être utilisés pour {area} : {errors}"
+        },
+        "migration_failed": {
+            "message": "Les réglages n'ont pas pu être mis à jour vers cette version : {error}"
+        },
+        "no_areas": {
+            "message": "Aucune pièce n'est configurée."
+        },
+        "no_recorder": {
+            "message": "L'enregistreur (recorder) n'est pas chargé : il n'y a pas d'historique à lire."
+        },
+        "not_loaded": {
+            "message": "Area Occupancy Detection n'est pas chargé. Vérifiez-le dans Paramètres > Appareils et services."
+        },
+        "out_of_range": {
+            "message": "Le début ou la fin est hors limites."
+        },
+        "range_too_long": {
+            "message": "La période peut durer au maximum {days} jours."
+        },
+        "save_failed": {
+            "message": "Le réglage n'a pas pu être enregistré : {error}"
+        },
+        "setup_failed": {
+            "message": "La configuration a échoué : {error}"
+        },
+        "tag_combined_too_many": {
+            "message": "Une fois combinée, une partie aurait plus de {max} activités."
+        },
+        "tag_end_before_start": {
+            "message": "La fin est antérieure au début."
+        },
+        "tag_in_future": {
+            "message": "Une étiquette ne peut pas être dans le futur."
+        },
+        "tag_moment_and_period": {
+            "message": "Un instant ne peut pas être combiné avec une période. Remplacez-le plutôt."
+        },
+        "tag_not_found": {
+            "message": "Il n'y a pas d'étiquette {tag_id} dans cette pièce."
+        },
+        "tag_note_too_long": {
+            "message": "Une note peut contenir au maximum {max} caractères."
+        },
+        "tag_overlaps": {
+            "message": "Chevauche l'étiquette du {start}."
+        },
+        "tag_states_differ": {
+            "message": "Seules les étiquettes de même état (occupé ou libre) peuvent être combinées. Remplacez-la plutôt."
+        },
+        "tag_too_long": {
+            "message": "Une étiquette peut durer au maximum {days} jours."
+        },
+        "tag_too_many_activities": {
+            "message": "Une étiquette peut avoir au maximum {max} activités."
+        },
+        "tag_too_old": {
+            "message": "Cette pièce garde ses {max} étiquettes les plus récentes, et celle-ci est plus ancienne que toutes."
+        },
+        "tag_unknown_activity": {
+            "message": "Activité inconnue : {activity}"
+        },
+        "tag_unknown_overlap": {
+            "message": "Mode de chevauchement inconnu : {overlap}"
+        },
+        "tag_unknown_source": {
+            "message": "Source inconnue : {source}"
+        },
+        "threshold_range": {
+            "message": "Le seuil doit être compris entre {min} et {max}."
+        },
+        "unknown_area": {
+            "message": "Aucune pièce configurée n'a l'identifiant {area_id}. Celles configurées sont : {known}"
+        },
+        "unknown_floor": {
+            "message": "Il n'y a pas d'étage {floor_id} sur le plan. Ses étages sont : {known}"
+        }
     }
 }

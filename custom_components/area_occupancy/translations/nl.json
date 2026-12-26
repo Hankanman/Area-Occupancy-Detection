@@ -1837,5 +1837,112 @@
                 "other": "Overig (zie notitie)"
             }
         }
+    },
+    "exceptions": {
+        "action_failed": {
+            "message": "{action} is mislukt: {error}"
+        },
+        "analysis_failed": {
+            "message": "De analyse is mislukt: {error}"
+        },
+        "analysis_incomplete": {
+            "message": "De analyse is voltooid zonder een deel van de gegevens: {parts}. De reden staat in het logboek."
+        },
+        "analysis_running": {
+            "message": "Er loopt al een analyse."
+        },
+        "analysis_steps": {
+            "message": "deze stappen zijn mislukt: {steps}"
+        },
+        "analysis_stopping": {
+            "message": "Area Occupancy Detection wordt gestopt, dus de analyse is niet uitgevoerd of voltooid."
+        },
+        "area_gone": {
+            "message": "{area} is niet meer ingesteld in Area Occupancy Detection."
+        },
+        "backfill_failed": {
+            "message": "Het opnieuw opbouwen van de geschiedenis is mislukt voor {areas}"
+        },
+        "end_before_start": {
+            "message": "Het einde moet na het begin liggen."
+        },
+        "invalid_options": {
+            "message": "Deze instellingen kunnen niet worden gebruikt voor {area}: {errors}"
+        },
+        "migration_failed": {
+            "message": "De instellingen konden niet naar deze versie worden bijgewerkt: {error}"
+        },
+        "no_areas": {
+            "message": "Er zijn geen ruimtes geconfigureerd."
+        },
+        "no_recorder": {
+            "message": "De recorder is niet geladen, dus er is geen geschiedenis om te lezen."
+        },
+        "not_loaded": {
+            "message": "Area Occupancy Detection is niet geladen. Controleer het onder Instellingen > Apparaten & diensten."
+        },
+        "out_of_range": {
+            "message": "Het begin of het einde valt buiten het bereik."
+        },
+        "range_too_long": {
+            "message": "De periode mag maximaal {days} dagen lang zijn."
+        },
+        "save_failed": {
+            "message": "De instelling kon niet worden opgeslagen: {error}"
+        },
+        "setup_failed": {
+            "message": "Het instellen is mislukt: {error}"
+        },
+        "tag_combined_too_many": {
+            "message": "Gecombineerd zou een deel meer dan {max} activiteiten hebben."
+        },
+        "tag_end_before_start": {
+            "message": "Het einde ligt voor het begin."
+        },
+        "tag_in_future": {
+            "message": "Een label kan niet in de toekomst liggen."
+        },
+        "tag_moment_and_period": {
+            "message": "Een moment kan niet met een periode worden gecombineerd. Vervang het in plaats daarvan."
+        },
+        "tag_not_found": {
+            "message": "Er is geen label {tag_id} in deze ruimte."
+        },
+        "tag_note_too_long": {
+            "message": "Een notitie kan maximaal {max} tekens hebben."
+        },
+        "tag_overlaps": {
+            "message": "Overlapt met het label van {start}."
+        },
+        "tag_states_differ": {
+            "message": "Alleen labels met dezelfde status (bezet of vrij) kunnen worden gecombineerd. Vervang het in plaats daarvan."
+        },
+        "tag_too_long": {
+            "message": "Een label kan maximaal {days} dagen duren."
+        },
+        "tag_too_many_activities": {
+            "message": "Een label kan maximaal {max} activiteiten hebben."
+        },
+        "tag_too_old": {
+            "message": "Deze ruimte bewaart de nieuwste {max} labels, en dit label is ouder dan al die labels."
+        },
+        "tag_unknown_activity": {
+            "message": "Onbekende activiteit: {activity}"
+        },
+        "tag_unknown_overlap": {
+            "message": "Onbekende overlapmodus: {overlap}"
+        },
+        "tag_unknown_source": {
+            "message": "Onbekende bron: {source}"
+        },
+        "threshold_range": {
+            "message": "De drempelwaarde moet tussen {min} en {max} liggen."
+        },
+        "unknown_area": {
+            "message": "Geen geconfigureerde ruimte heeft de ruimte-ID {area_id}. Geconfigureerd zijn: {known}"
+        },
+        "unknown_floor": {
+            "message": "Er is geen verdieping {floor_id} op de plattegrond. De verdiepingen zijn: {known}"
+        }
     }
 }

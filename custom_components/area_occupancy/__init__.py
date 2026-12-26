@@ -56,6 +56,7 @@ from .const import (
     WASP_IN_BOX_DEPRECATION_ISSUE,
 )
 from .coordinator import AreaOccupancyConfigEntry, AreaOccupancyCoordinator
+from .errors import not_ready, reason
 from .floor_devices import async_remove_old_floors, async_watch_floors
 from .health.monitor import SensorHealthRepairs, delete_pipeline_repairs
 from .integrations.bermuda.distance_repair import DISTANCE_ISSUE, async_watch_distances
@@ -106,7 +107,7 @@ def _validate_migration_result(migration_result: bool, entry_id: str) -> None:
     """
     if not migration_result:
         _LOGGER.error("Migration failed for entry %s", entry_id)
-        raise ConfigEntryNotReady("Migration failed")
+        raise not_ready("migration_failed", error="-")
 
 
 async def async_setup_entry(
@@ -162,9 +163,7 @@ async def async_setup_entry(
                 _LOGGER.error(
                     "Migration threw exception for entry %s: %s", entry.entry_id, err
                 )
-                raise ConfigEntryNotReady(
-                    f"Migration failed with exception: {err}"
-                ) from err
+                raise not_ready("migration_failed", error=reason(err)) from err
     elif entry.version is None or entry.version == 0:
         # Fresh entry - just set the version without migration
         _LOGGER.debug(
@@ -189,7 +188,7 @@ async def async_setup_entry(
             coordinator = AreaOccupancyCoordinator(hass, entry)
         except Exception as err:
             _LOGGER.error("Failed to create coordinator: %s", err)
-            raise ConfigEntryNotReady(f"Failed to create coordinator: {err}") from err
+            raise not_ready("setup_failed", error=reason(err)) from err
 
         # The room tracker's shipped defaults are a file; read it off the loop.
         await hass.async_add_executor_job(preload_defaults)
@@ -197,9 +196,12 @@ async def async_setup_entry(
         # Use modern coordinator setup pattern
         try:
             await coordinator.async_config_entry_first_refresh()
+        except ConfigEntryNotReady as err:
+            _LOGGER.error("Failed to setup coordinator: %s", err)
+            raise
         except Exception as err:
             _LOGGER.error("Failed to setup coordinator: %s", err)
-            raise ConfigEntryNotReady(f"Failed to setup coordinator: {err}") from err
+            raise not_ready("setup_failed", error=reason(err)) from err
     else:
         # Coordinator already exists - reuse it (migration scenario)
         _LOGGER.info("Reusing existing global coordinator for entry %s", entry.entry_id)

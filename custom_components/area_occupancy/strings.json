@@ -1837,5 +1837,112 @@
                 "other": "Other (see note)"
             }
         }
+    },
+    "exceptions": {
+        "action_failed": {
+            "message": "{action} failed: {error}"
+        },
+        "analysis_failed": {
+            "message": "Failed to run analysis: {error}"
+        },
+        "analysis_incomplete": {
+            "message": "The analysis finished without some of its data: {parts}. The log says why."
+        },
+        "analysis_running": {
+            "message": "An analysis is already running."
+        },
+        "analysis_steps": {
+            "message": "these steps failed: {steps}"
+        },
+        "analysis_stopping": {
+            "message": "Area Occupancy Detection is stopping, so the analysis didn't run or finish."
+        },
+        "area_gone": {
+            "message": "{area} is no longer set up in Area Occupancy Detection."
+        },
+        "backfill_failed": {
+            "message": "Backfill failed for {areas}"
+        },
+        "end_before_start": {
+            "message": "The end must be later than the start."
+        },
+        "invalid_options": {
+            "message": "These settings can't be used for {area}: {errors}"
+        },
+        "migration_failed": {
+            "message": "The settings couldn't be updated to this version: {error}"
+        },
+        "no_areas": {
+            "message": "No areas are configured."
+        },
+        "no_recorder": {
+            "message": "The recorder isn't loaded, so there is no history to read."
+        },
+        "not_loaded": {
+            "message": "Area Occupancy Detection isn't loaded. Check it under Settings > Devices & services."
+        },
+        "out_of_range": {
+            "message": "The start or the end is out of range."
+        },
+        "range_too_long": {
+            "message": "The period can be at most {days} days long."
+        },
+        "save_failed": {
+            "message": "The setting couldn't be saved: {error}"
+        },
+        "setup_failed": {
+            "message": "Setting up failed: {error}"
+        },
+        "tag_combined_too_many": {
+            "message": "Combined, a stretch would have more than {max} activities."
+        },
+        "tag_end_before_start": {
+            "message": "The end is before the start."
+        },
+        "tag_in_future": {
+            "message": "A tag can't be in the future."
+        },
+        "tag_moment_and_period": {
+            "message": "A moment can't be combined with a period. Replace it instead."
+        },
+        "tag_not_found": {
+            "message": "There is no tag {tag_id} in this area."
+        },
+        "tag_note_too_long": {
+            "message": "A note can have at most {max} characters."
+        },
+        "tag_overlaps": {
+            "message": "Overlaps the tag from {start}."
+        },
+        "tag_states_differ": {
+            "message": "Only tags that agree on occupied or clear can be combined. Replace it instead."
+        },
+        "tag_too_long": {
+            "message": "A tag can run for at most {days} days."
+        },
+        "tag_too_many_activities": {
+            "message": "A tag can have at most {max} activities."
+        },
+        "tag_too_old": {
+            "message": "This area keeps its newest {max} tags, and this one is older than all of them."
+        },
+        "tag_unknown_activity": {
+            "message": "Unknown activity: {activity}"
+        },
+        "tag_unknown_overlap": {
+            "message": "Unknown overlap: {overlap}"
+        },
+        "tag_unknown_source": {
+            "message": "Unknown source: {source}"
+        },
+        "threshold_range": {
+            "message": "The threshold must be between {min} and {max}."
+        },
+        "unknown_area": {
+            "message": "No configured area has the area ID {area_id}. The configured ones are: {known}"
+        },
+        "unknown_floor": {
+            "message": "There is no floor {floor_id} on the plan. Its floors are: {known}"
+        }
     }
 }

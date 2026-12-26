@@ -1837,5 +1837,112 @@
                 "other": "Diğer (nota bakın)"
             }
         }
+    },
+    "exceptions": {
+        "action_failed": {
+            "message": "{action} başarısız oldu: {error}"
+        },
+        "analysis_failed": {
+            "message": "Analiz başarısız oldu: {error}"
+        },
+        "analysis_incomplete": {
+            "message": "Analiz, verilerinin bir kısmı olmadan tamamlandı: {parts}. Nedeni günlükte yazıyor."
+        },
+        "analysis_running": {
+            "message": "Zaten çalışan bir analiz var."
+        },
+        "analysis_steps": {
+            "message": "şu adımlar başarısız oldu: {steps}"
+        },
+        "analysis_stopping": {
+            "message": "Area Occupancy Detection durduruluyor, bu yüzden analiz çalışmadı veya tamamlanmadı."
+        },
+        "area_gone": {
+            "message": "{area} artık Area Occupancy Detection içinde ayarlı değil."
+        },
+        "backfill_failed": {
+            "message": "Geçmişin yeniden oluşturulması şunlar için başarısız oldu: {areas}"
+        },
+        "end_before_start": {
+            "message": "Bitiş, başlangıçtan sonra olmalıdır."
+        },
+        "invalid_options": {
+            "message": "Bu ayarlar {area} için kullanılamaz: {errors}"
+        },
+        "migration_failed": {
+            "message": "Ayarlar bu sürüme güncellenemedi: {error}"
+        },
+        "no_areas": {
+            "message": "Hiçbir alan yapılandırılmamış."
+        },
+        "no_recorder": {
+            "message": "Kaydedici (recorder) yüklü değil, bu yüzden okunacak geçmiş yok."
+        },
+        "not_loaded": {
+            "message": "Area Occupancy Detection yüklü değil. Ayarlar > Cihazlar ve hizmetler bölümünden kontrol edin."
+        },
+        "out_of_range": {
+            "message": "Başlangıç veya bitiş aralık dışında."
+        },
+        "range_too_long": {
+            "message": "Dönem en fazla {days} gün uzunluğunda olabilir."
+        },
+        "save_failed": {
+            "message": "Ayar kaydedilemedi: {error}"
+        },
+        "setup_failed": {
+            "message": "Kurulum başarısız oldu: {error}"
+        },
+        "tag_combined_too_many": {
+            "message": "Birleştirildiğinde bir bölümde {max} etkinlikten fazlası olurdu."
+        },
+        "tag_end_before_start": {
+            "message": "Bitiş, başlangıçtan önce."
+        },
+        "tag_in_future": {
+            "message": "Bir etiket gelecekte olamaz."
+        },
+        "tag_moment_and_period": {
+            "message": "Bir an, bir dönemle birleştirilemez. Bunun yerine değiştirin."
+        },
+        "tag_not_found": {
+            "message": "Bu alanda {tag_id} etiketi yok."
+        },
+        "tag_note_too_long": {
+            "message": "Bir not en fazla {max} karakter olabilir."
+        },
+        "tag_overlaps": {
+            "message": "{start} tarihli etiketle çakışıyor."
+        },
+        "tag_states_differ": {
+            "message": "Yalnızca durumu aynı olan (dolu veya boş) etiketler birleştirilebilir. Bunun yerine değiştirin."
+        },
+        "tag_too_long": {
+            "message": "Bir etiket en fazla {days} gün sürebilir."
+        },
+        "tag_too_many_activities": {
+            "message": "Bir etikette en fazla {max} etkinlik olabilir."
+        },
+        "tag_too_old": {
+            "message": "Bu alan en yeni {max} etiketini saklar ve bu etiket hepsinden daha eski."
+        },
+        "tag_unknown_activity": {
+            "message": "Bilinmeyen etkinlik: {activity}"
+        },
+        "tag_unknown_overlap": {
+            "message": "Bilinmeyen çakışma modu: {overlap}"
+        },
+        "tag_unknown_source": {
+            "message": "Bilinmeyen kaynak: {source}"
+        },
+        "threshold_range": {
+            "message": "Eşik {min} ile {max} arasında olmalıdır."
+        },
+        "unknown_area": {
+            "message": "{area_id} alan kimliğine sahip yapılandırılmış bir alan yok. Yapılandırılmış olanlar: {known}"
+        },
+        "unknown_floor": {
+            "message": "Planda {floor_id} katı yok. Planın katları: {known}"
+        }
     }
 }

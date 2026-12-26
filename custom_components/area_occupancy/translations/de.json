@@ -1837,5 +1837,112 @@
                 "other": "Sonstiges (siehe Notiz)"
             }
         }
+    },
+    "exceptions": {
+        "action_failed": {
+            "message": "{action} ist fehlgeschlagen: {error}"
+        },
+        "analysis_failed": {
+            "message": "Die Analyse ist fehlgeschlagen: {error}"
+        },
+        "analysis_incomplete": {
+            "message": "Die Analyse wurde ohne einen Teil ihrer Daten abgeschlossen: {parts}. Der Grund steht im Protokoll."
+        },
+        "analysis_running": {
+            "message": "Es läuft bereits eine Analyse."
+        },
+        "analysis_steps": {
+            "message": "diese Schritte sind fehlgeschlagen: {steps}"
+        },
+        "analysis_stopping": {
+            "message": "Area Occupancy Detection wird beendet, daher wurde die Analyse nicht ausgeführt oder abgeschlossen."
+        },
+        "area_gone": {
+            "message": "{area} ist in Area Occupancy Detection nicht mehr eingerichtet."
+        },
+        "backfill_failed": {
+            "message": "Das Nachlernen ist fehlgeschlagen für {areas}"
+        },
+        "end_before_start": {
+            "message": "Das Ende muss nach dem Beginn liegen."
+        },
+        "invalid_options": {
+            "message": "Diese Einstellungen können für {area} nicht verwendet werden: {errors}"
+        },
+        "migration_failed": {
+            "message": "Die Einstellungen konnten nicht auf diese Version aktualisiert werden: {error}"
+        },
+        "no_areas": {
+            "message": "Es sind keine Bereiche konfiguriert."
+        },
+        "no_recorder": {
+            "message": "Der Recorder ist nicht geladen, daher gibt es keinen Verlauf zum Lesen."
+        },
+        "not_loaded": {
+            "message": "Area Occupancy Detection ist nicht geladen. Prüfe es unter Einstellungen > Geräte & Dienste."
+        },
+        "out_of_range": {
+            "message": "Beginn oder Ende liegt außerhalb des zulässigen Bereichs."
+        },
+        "range_too_long": {
+            "message": "Der Zeitraum darf höchstens {days} Tage lang sein."
+        },
+        "save_failed": {
+            "message": "Die Einstellung konnte nicht gespeichert werden: {error}"
+        },
+        "setup_failed": {
+            "message": "Die Einrichtung ist fehlgeschlagen: {error}"
+        },
+        "tag_combined_too_many": {
+            "message": "Kombiniert hätte ein Abschnitt mehr als {max} Aktivitäten."
+        },
+        "tag_end_before_start": {
+            "message": "Das Ende liegt vor dem Beginn."
+        },
+        "tag_in_future": {
+            "message": "Eine Markierung kann nicht in der Zukunft liegen."
+        },
+        "tag_moment_and_period": {
+            "message": "Ein Zeitpunkt kann nicht mit einem Zeitraum kombiniert werden. Ersetze ihn stattdessen."
+        },
+        "tag_not_found": {
+            "message": "In diesem Bereich gibt es keine Markierung {tag_id}."
+        },
+        "tag_note_too_long": {
+            "message": "Eine Notiz kann höchstens {max} Zeichen haben."
+        },
+        "tag_overlaps": {
+            "message": "Überschneidet sich mit der Markierung ab {start}."
+        },
+        "tag_states_differ": {
+            "message": "Nur Markierungen mit demselben Zustand (belegt oder frei) können kombiniert werden. Ersetze sie stattdessen."
+        },
+        "tag_too_long": {
+            "message": "Eine Markierung kann höchstens {days} Tage dauern."
+        },
+        "tag_too_many_activities": {
+            "message": "Eine Markierung kann höchstens {max} Aktivitäten haben."
+        },
+        "tag_too_old": {
+            "message": "Dieser Bereich behält seine neuesten {max} Markierungen, und diese ist älter als alle."
+        },
+        "tag_unknown_activity": {
+            "message": "Unbekannte Aktivität: {activity}"
+        },
+        "tag_unknown_overlap": {
+            "message": "Unbekannte Überlappungsart: {overlap}"
+        },
+        "tag_unknown_source": {
+            "message": "Unbekannte Quelle: {source}"
+        },
+        "threshold_range": {
+            "message": "Der Schwellenwert muss zwischen {min} und {max} liegen."
+        },
+        "unknown_area": {
+            "message": "Kein konfigurierter Bereich hat die Bereichs-ID {area_id}. Konfiguriert sind: {known}"
+        },
+        "unknown_floor": {
+            "message": "Auf dem Plan gibt es kein Stockwerk {floor_id}. Vorhanden sind: {known}"
+        }
     }
 }

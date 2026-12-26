@@ -8,7 +8,6 @@ from homeassistant.components.number import NumberEntity, NumberMode
 from homeassistant.components.sensor import SensorStateClass
 from homeassistant.const import PERCENTAGE, EntityCategory
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .area import AreaDeviceHandle
@@ -21,6 +20,7 @@ from .config_helpers import (
 from .const import CONF_THRESHOLD
 from .coordinator import AreaOccupancyConfigEntry, AreaOccupancyCoordinator
 from .entity import AreaOccupancyCoordinatorEntity
+from .errors import failed, invalid
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -55,11 +55,11 @@ class Threshold(AreaOccupancyCoordinatorEntity, NumberEntity):
         self._attr_state_class = SensorStateClass.MEASUREMENT
 
     @property
-    def native_value(self) -> float:
+    def native_value(self) -> float | None:
         """Return the current threshold value as a percentage."""
         area = self._get_area()
         if area is None:
-            return 0.0
+            return None
         return area.threshold() * 100.0
 
     async def async_set_native_value(self, value: float) -> None:
@@ -67,14 +67,10 @@ class Threshold(AreaOccupancyCoordinatorEntity, NumberEntity):
         # Same rule as the config flow (config_helpers.validate_threshold), so
         # every threshold writer agrees on the accepted range.
         if validate_threshold(value) is not None:
-            raise ServiceValidationError(
-                f"Threshold value must be between {THRESHOLD_MIN} and {THRESHOLD_MAX}"
-            )
+            raise invalid("threshold_range", min=THRESHOLD_MIN, max=THRESHOLD_MAX)
         area = self._get_area()
         if area is None:
-            raise HomeAssistantError(
-                f"{self._area_name} is no longer set up in Area Occupancy Detection"
-            )
+            raise failed("area_gone", area=self._area_name)
         # Store percentage directly; _load_config will convert to 0.0–1.0 for internal use
         await area.config.update_config({CONF_THRESHOLD: value})
 

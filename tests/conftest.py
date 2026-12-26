@@ -7,6 +7,8 @@ from collections.abc import Generator
 import contextlib
 from contextlib import contextmanager, suppress
 from datetime import datetime, timedelta
+import json
+from pathlib import Path
 import types
 
 # ruff: noqa: SLF001
@@ -90,6 +92,7 @@ from homeassistant.config_entries import (
 )
 from homeassistant.const import STATE_OFF, STATE_ON
 from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.exceptions import _function_cache, import_async_get_exception_message
 from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers.event import async_track_point_in_time
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
@@ -446,6 +449,25 @@ def freeze_time() -> Generator[datetime]:
 
 
 # Removed unused fixtures: valid_entity_data, valid_db_data
+
+
+@pytest.fixture(autouse=True)
+def error_messages() -> Generator[None]:
+    """Give AOD's errors their English text, as Home Assistant does once loaded.
+
+    A key without a message, or a message without one of its values, fails.
+    """
+    path = Path(__file__).parent.parent / "custom_components" / DOMAIN / "strings.json"
+    messages = json.loads(path.read_text(encoding="utf-8"))["exceptions"]
+    original = import_async_get_exception_message()
+
+    def message(domain: str, key: str, values: dict[str, str] | None = None) -> str:
+        if domain != DOMAIN:
+            return original(domain, key, values)
+        return messages[key]["message"].format(**(values or {}))
+
+    with patch.dict(_function_cache, {"async_get_exception_message": message}):
+        yield
 
 
 @pytest.fixture(autouse=True)

@@ -276,9 +276,9 @@ class TestRunAnalysis:
         with pytest.raises(HomeAssistantError) as raised:
             await _run_analysis(hass, _create_service_call())
         assert str(raised.value) == (
-            f"Failed to run analysis: it couldn't use the prior statistics for {name}, "
+            f"The analysis finished without some of its data: the prior statistics for {name}, "
             "the statistics for All Areas, the house statistics, the sensor "
-            f"statistics for {name}, the moves between rooms"
+            f"statistics for {name}, the moves between rooms. The log says why."
         )
 
         # And a later run that works says nothing of it.
@@ -692,7 +692,7 @@ class TestPurgeAreaHistory:
 
         message = str(excinfo.value)
         assert "does_not_exist" in message
-        assert "Known area_ids" in message
+        assert "The configured ones are" in message
         for area_id in known_ids:
             assert area_id in message
 
@@ -1003,7 +1003,7 @@ class TestSetAreaOption:
             )
 
         assert "nope" in str(excinfo.value)
-        assert "Known area_ids" in str(excinfo.value)
+        assert "The configured ones are" in str(excinfo.value)
 
     def test_schema_rejects_a_call_that_changes_nothing(self) -> None:
         with pytest.raises(vol.Invalid, match="at least one option"):
@@ -1178,7 +1178,7 @@ class TestGetTimePriors:
 
         message = str(excinfo.value)
         assert "does_not_exist" in message
-        assert "Known area_ids" in message
+        assert "The configured ones are" in message
 
     async def test_get_time_priors_registered_supports_response_only(
         self, hass: HomeAssistant, coordinator: AreaOccupancyCoordinator

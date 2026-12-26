@@ -25,6 +25,7 @@ from ..const import (
 )
 from ..data.entity import entity_signature
 from ..data.types import ZonePriors
+from ..errors import failed
 from ..time_utils import ensure_utc_datetime, to_local, to_utc
 from .intervals import (
     intersect_intervals,
@@ -217,10 +218,7 @@ async def run_full_analysis(
     # Reached only when no fatal error occurred — step-level failures should
     # still trigger coordinator backoff via the raised exception.
     if failed_steps:
-        raise HomeAssistantError(
-            f"Analysis pipeline had {len(failed_steps)} failed step(s): "
-            f"{', '.join(failed_steps)}"
-        )
+        raise failed("analysis_steps", steps=", ".join(failed_steps))
 
 
 async def _run_sensor_health_check(coordinator: AreaOccupancyCoordinator) -> None:
