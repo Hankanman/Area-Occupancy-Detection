@@ -1562,7 +1562,7 @@ async def test_suggestions_from_a_compact_history(
         config_entry_id=entry.entry_id, identifiers={(DOMAIN, "compact")}
     )
     registry = er.async_get(hass)
-    occupancy, confidence = (
+    occupancy, activity, confidence = (
         registry.async_get_or_create(
             domain,
             DOMAIN,
@@ -1573,6 +1573,7 @@ async def test_suggestions_from_a_compact_history(
         ).entity_id
         for domain, key in (
             ("binary_sensor", "occupancy_status"),
+            ("sensor", "detected_activity"),
             ("sensor", "activity_confidence"),
         )
     )
@@ -1584,6 +1585,7 @@ async def test_suggestions_from_a_compact_history(
 
     history_by_id = {
         occupancy: [row("on", 0), row("off", 60)],
+        activity: [row("watching_tv", 0), row("unoccupied", 60)],
         confidence: [row("unavailable", 0), row("55", 30)],
     }
     recorder = Mock(async_add_executor_job=hass.async_add_executor_job)
@@ -1622,7 +1624,11 @@ async def test_suggestions_from_a_compact_history(
         read.assert_not_called()
 
         found = await suggestions(3, start, 2)
-    assert [s["occupied"] for s in found] == [True, False]
+    # 55% for the half hour that could be read, not dragged down by the rest.
+    assert [(s["occupied"], s["confidence"]) for s in found] == [
+        (True, 0.55),
+        (False, None),
+    ]
 
 
 def test_area_detail_copes_with_what_isnt_there_yet(
