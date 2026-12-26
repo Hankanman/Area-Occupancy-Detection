@@ -34,6 +34,9 @@ if TYPE_CHECKING:
 
 _LOGGER = logging.getLogger(__name__)
 
+# Entities only read what the coordinator has: nothing to limit.
+PARALLEL_UPDATES = 0
+
 NAME_PRIORS_SENSOR = "Prior Probability"
 NAME_DECAY_SENSOR = "Decay Status"
 NAME_PROBABILITY_SENSOR = "Occupancy Probability"
@@ -603,14 +606,6 @@ class SensorHealthSensor(AreaOccupancySensorBase):
         return area.health_monitor.issue_count
 
     @property
-    def icon(self) -> str:
-        """Return icon based on health status."""
-        area = self._get_area()
-        if area and area.health_monitor.issue_count > 0:
-            return "mdi:alert-circle"
-        return "mdi:heart-pulse"
-
-    @property
     def extra_state_attributes(self) -> dict[str, Any]:
         """Return health issue details."""
         try:
@@ -690,13 +685,6 @@ class AccuracySensor(AreaOccupancySensorBase):
         if metrics is None or metrics.agreement is None:
             return None
         return format_float(metrics.agreement * 100, self._get_sensor_precision())
-
-    @property
-    def icon(self) -> str:
-        """Return an icon reflecting whether a report card exists yet."""
-        if self._metrics() is None:
-            return "mdi:school-outline"
-        return "mdi:school"
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:

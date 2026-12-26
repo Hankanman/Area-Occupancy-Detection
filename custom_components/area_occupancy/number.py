@@ -30,6 +30,9 @@ if TYPE_CHECKING:
 
 _LOGGER = logging.getLogger(__name__)
 
+# Setting a threshold saves the configuration, so one at a time.
+PARALLEL_UPDATES = 1
+
 NAME_THRESHOLD_NUMBER = "Occupancy Threshold"
 
 

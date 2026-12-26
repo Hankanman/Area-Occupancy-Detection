@@ -30,6 +30,9 @@
                 "description": "Wähle einen Bereich zum Bearbeiten oder Entfernen.",
                 "data": {
                     "selected_option": "Bereich auswählen"
+                },
+                "data_description": {
+                    "selected_option": "Der Bereich, der bearbeitet oder entfernt werden soll."
                 }
             },
             "area_action": {
@@ -116,7 +119,10 @@
                             "weight_window": "Die Gewichtung von Fenstersensoren in der Belegungsberechnung.",
                             "cover_sensors": "Abdeckungs-Entitäten (Jalousien, Rollos, Garagentore, Rollläden), die bei einer Zustandsänderung auf Belegung hinweisen.",
                             "cover_active_states": "Die Zustände der Abdeckungen, die auf Belegung hinweisen (z. B. offen, öffnet, schließt).",
-                            "weight_cover": "Die Gewichtung von Abdeckungssensoren in der Belegungsberechnung."
+                            "weight_cover": "Die Gewichtung von Abdeckungssensoren in der Belegungsberechnung.",
+                            "door_sensors": "Sensoren an den Türen des Raums. Eine Tür im gewählten Zustand zählt als Hinweis darauf, dass jemand da ist.",
+                            "lock_sensors": "Schlösser an den Türen des Raums. Ein Schloss im gewählten Zustand zählt als Hinweis darauf, dass jemand da ist.",
+                            "window_sensors": "Sensoren an den Fenstern des Raums. Ein Fenster im gewählten Zustand zählt als Hinweis darauf, dass jemand da ist."
                         }
                     },
                     "wasp_in_box": {
@@ -141,7 +147,8 @@
                         },
                         "data_description": {
                             "media_active_states": "Die Zustände der Mediaplayer, die zur Erkennung der Belegung verwendet werden.",
-                            "weight_media": "Die Gewichtung von Mediaplayern in der Belegungsberechnung."
+                            "weight_media": "Die Gewichtung von Mediaplayern in der Belegungsberechnung.",
+                            "media_devices": "Fernseher, Lautsprecher und andere Mediaplayer im Raum."
                         }
                     },
                     "appliances": {
@@ -159,7 +166,9 @@
                             "appliance_active_states": "Die Zustände der Elektrogeräte, die zur Erkennung der Belegung verwendet werden.",
                             "weight_appliance": "Die Gewichtung von Elektrogeräten in der Belegungsberechnung.",
                             "weight_button": "Die Gewichtung von Tastendrücken in der Belegungsberechnung.",
-                            "button_pulse_duration": "Wie lange ein Tastendruck als Hinweis auf Anwesenheit zählt (5 Sekunden bis 10 Minuten)."
+                            "button_pulse_duration": "Wie lange ein Tastendruck als Hinweis auf Anwesenheit zählt (5 Sekunden bis 10 Minuten).",
+                            "appliances": "Geräte, die eingeschaltet werden, wenn jemand im Raum ist, zum Beispiel ein Ventilator, eine Lampe oder ein Wasserkocher.",
+                            "button_sensors": "Taster und Ereignisse, die zeigen, dass jemand im Raum ist. Jeder Druck zählt für die unten eingestellte Zeit."
                         }
                     },
                     "environmental": {
@@ -188,7 +197,10 @@
                             "voc_sensors": "Sensoren für flüchtige organische Verbindungen, die chemische Spuren menschlicher Anwesenheit erkennen und so auf Belegung hinweisen.",
                             "pm25_sensors": "PM2,5-Feinstaubsensoren, die feine Partikel aus menschlicher Aktivität erkennen und so auf Belegung hinweisen.",
                             "pm10_sensors": "PM10-Feinstaubsensoren, die grobe Partikel aus menschlicher Aktivität erkennen und so auf Belegung hinweisen.",
-                            "weight_environmental": "Die Gewichtung von Umweltsensoren in der Belegungsberechnung."
+                            "weight_environmental": "Die Gewichtung von Umweltsensoren in der Belegungsberechnung.",
+                            "illuminance_sensors": "Helligkeitssensoren im Raum. Sie bemerken Änderungen, etwa wenn eine Lampe eingeschaltet wird.",
+                            "humidity_sensors": "Luftfeuchtigkeitssensoren im Raum. Sie bemerken zum Beispiel Duschen oder Kochen.",
+                            "temperature_sensors": "Temperatursensoren im Raum. Menschen und die Geräte, die sie benutzen, erwärmen ihn ein wenig."
                         }
                     },
                     "power": {
@@ -321,7 +333,10 @@
                             "weight_window": "Die Gewichtung von Fenstersensoren in der Belegungsberechnung.",
                             "cover_sensors": "Abdeckungs-Entitäten (Jalousien, Rollos, Garagentore, Rollläden), die bei einer Zustandsänderung auf Belegung hinweisen.",
                             "cover_active_states": "Die Zustände der Abdeckungen, die auf Belegung hinweisen (z. B. offen, öffnet, schließt).",
-                            "weight_cover": "Die Gewichtung von Abdeckungssensoren in der Belegungsberechnung."
+                            "weight_cover": "Die Gewichtung von Abdeckungssensoren in der Belegungsberechnung.",
+                            "door_sensors": "Sensoren an den Türen des Raums. Eine Tür im gewählten Zustand zählt als Hinweis darauf, dass jemand da ist.",
+                            "lock_sensors": "Schlösser an den Türen des Raums. Ein Schloss im gewählten Zustand zählt als Hinweis darauf, dass jemand da ist.",
+                            "window_sensors": "Sensoren an den Fenstern des Raums. Ein Fenster im gewählten Zustand zählt als Hinweis darauf, dass jemand da ist."
                         }
                     },
                     "media": {
@@ -334,7 +349,8 @@
                         },
                         "data_description": {
                             "media_active_states": "Die Zustände der Mediaplayer, die zur Erkennung der Belegung verwendet werden.",
-                            "weight_media": "Die Gewichtung von Mediaplayern in der Belegungsberechnung."
+                            "weight_media": "Die Gewichtung von Mediaplayern in der Belegungsberechnung.",
+                            "media_devices": "Fernseher, Lautsprecher und andere Mediaplayer im Raum."
                         }
                     },
                     "appliances": {
@@ -352,7 +368,9 @@
                             "appliance_active_states": "Die Zustände der Elektrogeräte, die zur Erkennung der Belegung verwendet werden.",
                             "weight_appliance": "Die Gewichtung von Elektrogeräten in der Belegungsberechnung.",
                             "weight_button": "Die Gewichtung von Tastendrücken in der Belegungsberechnung.",
-                            "button_pulse_duration": "Wie lange ein Tastendruck als Hinweis auf Anwesenheit zählt (5 Sekunden bis 10 Minuten)."
+                            "button_pulse_duration": "Wie lange ein Tastendruck als Hinweis auf Anwesenheit zählt (5 Sekunden bis 10 Minuten).",
+                            "appliances": "Geräte, die eingeschaltet werden, wenn jemand im Raum ist, zum Beispiel ein Ventilator, eine Lampe oder ein Wasserkocher.",
+                            "button_sensors": "Taster und Ereignisse, die zeigen, dass jemand im Raum ist. Jeder Druck zählt für die unten eingestellte Zeit."
                         }
                     },
                     "environmental": {
@@ -381,7 +399,10 @@
                             "voc_sensors": "Sensoren für flüchtige organische Verbindungen, die chemische Spuren menschlicher Anwesenheit erkennen und so auf Belegung hinweisen.",
                             "pm25_sensors": "PM2,5-Feinstaubsensoren, die feine Partikel aus menschlicher Aktivität erkennen und so auf Belegung hinweisen.",
                             "pm10_sensors": "PM10-Feinstaubsensoren, die grobe Partikel aus menschlicher Aktivität erkennen und so auf Belegung hinweisen.",
-                            "weight_environmental": "Die Gewichtung von Umweltsensoren in der Belegungsberechnung."
+                            "weight_environmental": "Die Gewichtung von Umweltsensoren in der Belegungsberechnung.",
+                            "illuminance_sensors": "Helligkeitssensoren im Raum. Sie bemerken Änderungen, etwa wenn eine Lampe eingeschaltet wird.",
+                            "humidity_sensors": "Luftfeuchtigkeitssensoren im Raum. Sie bemerken zum Beispiel Duschen oder Kochen.",
+                            "temperature_sensors": "Temperatursensoren im Raum. Menschen und die Geräte, die sie benutzen, erwärmen ihn ein wenig."
                         }
                     },
                     "power": {
@@ -554,6 +575,9 @@
                 "description": "Wähle einen Bereich zum Bearbeiten oder Entfernen.",
                 "data": {
                     "selected_option": "Bereich auswählen"
+                },
+                "data_description": {
+                    "selected_option": "Der Bereich, der bearbeitet oder entfernt werden soll."
                 }
             },
             "area_action": {
@@ -642,7 +666,10 @@
                             "weight_window": "Die Gewichtung von Fenstersensoren in der Belegungsberechnung.",
                             "cover_sensors": "Abdeckungs-Entitäten (Jalousien, Rollos, Garagentore, Rollläden), die bei einer Zustandsänderung auf Belegung hinweisen.",
                             "cover_active_states": "Die Zustände der Abdeckungen, die auf Belegung hinweisen (z. B. offen, öffnet, schließt).",
-                            "weight_cover": "Die Gewichtung von Abdeckungssensoren in der Belegungsberechnung."
+                            "weight_cover": "Die Gewichtung von Abdeckungssensoren in der Belegungsberechnung.",
+                            "door_sensors": "Sensoren an den Türen des Raums. Eine Tür im gewählten Zustand zählt als Hinweis darauf, dass jemand da ist.",
+                            "lock_sensors": "Schlösser an den Türen des Raums. Ein Schloss im gewählten Zustand zählt als Hinweis darauf, dass jemand da ist.",
+                            "window_sensors": "Sensoren an den Fenstern des Raums. Ein Fenster im gewählten Zustand zählt als Hinweis darauf, dass jemand da ist."
                         }
                     },
                     "wasp_in_box": {
@@ -667,7 +694,8 @@
                         },
                         "data_description": {
                             "media_active_states": "Die Zustände der Mediaplayer, die zur Erkennung der Belegung verwendet werden.",
-                            "weight_media": "Die Gewichtung von Mediaplayern in der Belegungsberechnung."
+                            "weight_media": "Die Gewichtung von Mediaplayern in der Belegungsberechnung.",
+                            "media_devices": "Fernseher, Lautsprecher und andere Mediaplayer im Raum."
                         }
                     },
                     "appliances": {
@@ -685,7 +713,9 @@
                             "appliance_active_states": "Die Zustände der Elektrogeräte, die zur Erkennung der Belegung verwendet werden.",
                             "weight_appliance": "Die Gewichtung von Elektrogeräten in der Belegungsberechnung.",
                             "weight_button": "Die Gewichtung von Tastendrücken in der Belegungsberechnung.",
-                            "button_pulse_duration": "Wie lange ein Tastendruck als Hinweis auf Anwesenheit zählt (5 Sekunden bis 10 Minuten)."
+                            "button_pulse_duration": "Wie lange ein Tastendruck als Hinweis auf Anwesenheit zählt (5 Sekunden bis 10 Minuten).",
+                            "appliances": "Geräte, die eingeschaltet werden, wenn jemand im Raum ist, zum Beispiel ein Ventilator, eine Lampe oder ein Wasserkocher.",
+                            "button_sensors": "Taster und Ereignisse, die zeigen, dass jemand im Raum ist. Jeder Druck zählt für die unten eingestellte Zeit."
                         }
                     },
                     "environmental": {
@@ -714,7 +744,10 @@
                             "voc_sensors": "Sensoren für flüchtige organische Verbindungen, die chemische Spuren menschlicher Anwesenheit erkennen und so auf Belegung hinweisen.",
                             "pm25_sensors": "PM2,5-Feinstaubsensoren, die feine Partikel aus menschlicher Aktivität erkennen und so auf Belegung hinweisen.",
                             "pm10_sensors": "PM10-Feinstaubsensoren, die grobe Partikel aus menschlicher Aktivität erkennen und so auf Belegung hinweisen.",
-                            "weight_environmental": "Die Gewichtung von Umweltsensoren in der Belegungsberechnung."
+                            "weight_environmental": "Die Gewichtung von Umweltsensoren in der Belegungsberechnung.",
+                            "illuminance_sensors": "Helligkeitssensoren im Raum. Sie bemerken Änderungen, etwa wenn eine Lampe eingeschaltet wird.",
+                            "humidity_sensors": "Luftfeuchtigkeitssensoren im Raum. Sie bemerken zum Beispiel Duschen oder Kochen.",
+                            "temperature_sensors": "Temperatursensoren im Raum. Menschen und die Geräte, die sie benutzen, erwärmen ihn ein wenig."
                         }
                     },
                     "power": {
@@ -847,7 +880,10 @@
                             "weight_window": "Die Gewichtung von Fenstersensoren in der Belegungsberechnung.",
                             "cover_sensors": "Abdeckungs-Entitäten (Jalousien, Rollos, Garagentore, Rollläden), die bei einer Zustandsänderung auf Belegung hinweisen.",
                             "cover_active_states": "Die Zustände der Abdeckungen, die auf Belegung hinweisen (z. B. offen, öffnet, schließt).",
-                            "weight_cover": "Die Gewichtung von Abdeckungssensoren in der Belegungsberechnung."
+                            "weight_cover": "Die Gewichtung von Abdeckungssensoren in der Belegungsberechnung.",
+                            "door_sensors": "Sensoren an den Türen des Raums. Eine Tür im gewählten Zustand zählt als Hinweis darauf, dass jemand da ist.",
+                            "lock_sensors": "Schlösser an den Türen des Raums. Ein Schloss im gewählten Zustand zählt als Hinweis darauf, dass jemand da ist.",
+                            "window_sensors": "Sensoren an den Fenstern des Raums. Ein Fenster im gewählten Zustand zählt als Hinweis darauf, dass jemand da ist."
                         }
                     },
                     "media": {
@@ -860,7 +896,8 @@
                         },
                         "data_description": {
                             "media_active_states": "Die Zustände der Mediaplayer, die zur Erkennung der Belegung verwendet werden.",
-                            "weight_media": "Die Gewichtung von Mediaplayern in der Belegungsberechnung."
+                            "weight_media": "Die Gewichtung von Mediaplayern in der Belegungsberechnung.",
+                            "media_devices": "Fernseher, Lautsprecher und andere Mediaplayer im Raum."
                         }
                     },
                     "appliances": {
@@ -878,7 +915,9 @@
                             "appliance_active_states": "Die Zustände der Elektrogeräte, die zur Erkennung der Belegung verwendet werden.",
                             "weight_appliance": "Die Gewichtung von Elektrogeräten in der Belegungsberechnung.",
                             "weight_button": "Die Gewichtung von Tastendrücken in der Belegungsberechnung.",
-                            "button_pulse_duration": "Wie lange ein Tastendruck als Hinweis auf Anwesenheit zählt (5 Sekunden bis 10 Minuten)."
+                            "button_pulse_duration": "Wie lange ein Tastendruck als Hinweis auf Anwesenheit zählt (5 Sekunden bis 10 Minuten).",
+                            "appliances": "Geräte, die eingeschaltet werden, wenn jemand im Raum ist, zum Beispiel ein Ventilator, eine Lampe oder ein Wasserkocher.",
+                            "button_sensors": "Taster und Ereignisse, die zeigen, dass jemand im Raum ist. Jeder Druck zählt für die unten eingestellte Zeit."
                         }
                     },
                     "environmental": {
@@ -907,7 +946,10 @@
                             "voc_sensors": "Sensoren für flüchtige organische Verbindungen, die chemische Spuren menschlicher Anwesenheit erkennen und so auf Belegung hinweisen.",
                             "pm25_sensors": "PM2,5-Feinstaubsensoren, die feine Partikel aus menschlicher Aktivität erkennen und so auf Belegung hinweisen.",
                             "pm10_sensors": "PM10-Feinstaubsensoren, die grobe Partikel aus menschlicher Aktivität erkennen und so auf Belegung hinweisen.",
-                            "weight_environmental": "Die Gewichtung von Umweltsensoren in der Belegungsberechnung."
+                            "weight_environmental": "Die Gewichtung von Umweltsensoren in der Belegungsberechnung.",
+                            "illuminance_sensors": "Helligkeitssensoren im Raum. Sie bemerken Änderungen, etwa wenn eine Lampe eingeschaltet wird.",
+                            "humidity_sensors": "Luftfeuchtigkeitssensoren im Raum. Sie bemerken zum Beispiel Duschen oder Kochen.",
+                            "temperature_sensors": "Temperatursensoren im Raum. Menschen und die Geräte, die sie benutzen, erwärmen ihn ein wenig."
                         }
                     },
                     "power": {
@@ -1053,6 +1095,9 @@
                 "description": "Personen für die Schlaf-Anwesenheitserkennung konfigurieren. Jede Person braucht eine Home-Assistant-Personen-Entität und einen Schlafkonfidenz-Sensor aus der Companion-App.",
                 "data": {
                     "selected_option": "Person auswählen"
+                },
+                "data_description": {
+                    "selected_option": "Die Person, die bearbeitet oder entfernt werden soll."
                 }
             },
             "person_action": {
@@ -1545,7 +1590,10 @@
                                 "weight_window": "Die Gewichtung von Fenstersensoren in der Belegungsberechnung.",
                                 "cover_sensors": "Abdeckungs-Entitäten (Jalousien, Rollos, Garagentore, Rollläden), die bei einer Zustandsänderung auf Belegung hinweisen.",
                                 "cover_active_states": "Die Zustände der Abdeckungen, die auf Belegung hinweisen (z. B. offen, öffnet, schließt).",
-                                "weight_cover": "Die Gewichtung von Abdeckungssensoren in der Belegungsberechnung."
+                                "weight_cover": "Die Gewichtung von Abdeckungssensoren in der Belegungsberechnung.",
+                                "door_sensors": "Sensoren an den Türen des Raums. Eine Tür im gewählten Zustand zählt als Hinweis darauf, dass jemand da ist.",
+                                "lock_sensors": "Schlösser an den Türen des Raums. Ein Schloss im gewählten Zustand zählt als Hinweis darauf, dass jemand da ist.",
+                                "window_sensors": "Sensoren an den Fenstern des Raums. Ein Fenster im gewählten Zustand zählt als Hinweis darauf, dass jemand da ist."
                             }
                         },
                         "media": {
@@ -1558,7 +1606,8 @@
                             },
                             "data_description": {
                                 "media_active_states": "Die Zustände der Mediaplayer, die zur Erkennung der Belegung verwendet werden.",
-                                "weight_media": "Die Gewichtung von Mediaplayern in der Belegungsberechnung."
+                                "weight_media": "Die Gewichtung von Mediaplayern in der Belegungsberechnung.",
+                                "media_devices": "Fernseher, Lautsprecher und andere Mediaplayer im Raum."
                             }
                         },
                         "appliances": {
@@ -1576,7 +1625,9 @@
                                 "appliance_active_states": "Die Zustände der Elektrogeräte, die zur Erkennung der Belegung verwendet werden.",
                                 "weight_appliance": "Die Gewichtung von Elektrogeräten in der Belegungsberechnung.",
                                 "weight_button": "Die Gewichtung von Tastendrücken in der Belegungsberechnung.",
-                                "button_pulse_duration": "Wie lange ein Tastendruck als Hinweis auf Anwesenheit zählt (5 Sekunden bis 10 Minuten)."
+                                "button_pulse_duration": "Wie lange ein Tastendruck als Hinweis auf Anwesenheit zählt (5 Sekunden bis 10 Minuten).",
+                                "appliances": "Geräte, die eingeschaltet werden, wenn jemand im Raum ist, zum Beispiel ein Ventilator, eine Lampe oder ein Wasserkocher.",
+                                "button_sensors": "Taster und Ereignisse, die zeigen, dass jemand im Raum ist. Jeder Druck zählt für die unten eingestellte Zeit."
                             }
                         },
                         "environmental": {
@@ -1605,7 +1656,10 @@
                                 "voc_sensors": "Sensoren für flüchtige organische Verbindungen, die chemische Spuren menschlicher Anwesenheit erkennen und so auf Belegung hinweisen.",
                                 "pm25_sensors": "PM2,5-Feinstaubsensoren, die feine Partikel aus menschlicher Aktivität erkennen und so auf Belegung hinweisen.",
                                 "pm10_sensors": "PM10-Feinstaubsensoren, die grobe Partikel aus menschlicher Aktivität erkennen und so auf Belegung hinweisen.",
-                                "weight_environmental": "Die Gewichtung von Umweltsensoren in der Belegungsberechnung."
+                                "weight_environmental": "Die Gewichtung von Umweltsensoren in der Belegungsberechnung.",
+                                "illuminance_sensors": "Helligkeitssensoren im Raum. Sie bemerken Änderungen, etwa wenn eine Lampe eingeschaltet wird.",
+                                "humidity_sensors": "Luftfeuchtigkeitssensoren im Raum. Sie bemerken zum Beispiel Duschen oder Kochen.",
+                                "temperature_sensors": "Temperatursensoren im Raum. Menschen und die Geräte, die sie benutzen, erwärmen ihn ein wenig."
                             }
                         },
                         "power": {

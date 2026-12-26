@@ -95,6 +95,34 @@ class TestGlobalSettings:
         )
 
 
+def _undescribed(data: Any, path: str = "") -> list[str]:
+    if not isinstance(data, dict):
+        return []
+    found = [
+        f"{path}.{field}"
+        for field in data.get("data", {})
+        if not data.get("data_description", {}).get(field)
+    ]
+    for key, value in data.items():
+        if key not in ("data", "data_description"):
+            found += _undescribed(value, f"{path}.{key}")
+    return found
+
+
+@pytest.mark.parametrize("language", ["de", "en", "fr", "nl", "tr"])
+class TestEveryLanguage:
+    """Every language has every string, and every field says what it's for."""
+
+    def test_nothing_missing(self, language: str) -> None:
+        translated = _load(COMPONENT / f"translations/{language}.json")
+        assert set(_flatten(translated)) == set(_flatten(_load(STRINGS)))
+
+    def test_every_field_is_described(self, language: str) -> None:
+        translated = _load(COMPONENT / f"translations/{language}.json")
+        flows = ("config", "options", "config_subentries")
+        assert not _undescribed({flow: translated[flow] for flow in flows})
+
+
 class TestTranslationsMatchStrings:
     """``translations/en.json`` is generated from ``strings.json``."""
 

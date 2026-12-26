@@ -1,4 +1,108 @@
 {
+    "entity": {
+        "binary_sensor": {
+            "carried_devices": {
+                "default": "mdi:cellphone-marker"
+            },
+            "occupancy_status": {
+                "default": "mdi:home-outline",
+                "state": {
+                    "on": "mdi:home-account"
+                }
+            },
+            "sleeping": {
+                "default": "mdi:sleep"
+            },
+            "wasp_in_box": {
+                "default": "mdi:bee"
+            }
+        },
+        "number": {
+            "threshold": {
+                "default": "mdi:tune-variant"
+            }
+        },
+        "sensor": {
+            "accuracy": {
+                "default": "mdi:school",
+                "state": {
+                    "unknown": "mdi:school-outline"
+                }
+            },
+            "activity_confidence": {
+                "default": "mdi:percent"
+            },
+            "decay_status": {
+                "default": "mdi:timer-sand"
+            },
+            "detected_activity": {
+                "default": "mdi:run"
+            },
+            "environmental_confidence": {
+                "default": "mdi:leaf"
+            },
+            "evidence": {
+                "default": "mdi:magnify"
+            },
+            "occupancy_forecast": {
+                "default": "mdi:chart-timeline-variant"
+            },
+            "occupancy_probability": {
+                "default": "mdi:percent"
+            },
+            "presence_confidence": {
+                "default": "mdi:account-check"
+            },
+            "prior_probability": {
+                "default": "mdi:chart-bell-curve"
+            },
+            "sensor_health": {
+                "default": "mdi:heart-pulse",
+                "range": {
+                    "0": "mdi:heart-pulse",
+                    "1": "mdi:alert-circle"
+                }
+            }
+        }
+    },
+    "services": {
+        "backfill_room_tracker": {
+            "service": "mdi:history"
+        },
+        "end_area_tag": {
+            "service": "mdi:tag-off"
+        },
+        "export_config": {
+            "service": "mdi:export"
+        },
+        "export_training_data": {
+            "service": "mdi:database-export"
+        },
+        "get_floor_plan": {
+            "service": "mdi:floor-plan"
+        },
+        "get_forecast": {
+            "service": "mdi:chart-timeline-variant"
+        },
+        "get_prompts": {
+            "service": "mdi:comment-question"
+        },
+        "get_time_priors": {
+            "service": "mdi:clock-outline"
+        },
+        "purge_area_history": {
+            "service": "mdi:delete-clock"
+        },
+        "run_analysis": {
+            "service": "mdi:chart-line"
+        },
+        "set_area_option": {
+            "service": "mdi:cog"
+        },
+        "tag_area": {
+            "service": "mdi:tag"
+        }
+    },
     "config": {
         "step": {
             "area_motion": {

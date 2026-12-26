@@ -30,6 +30,9 @@
                 "description": "Selecteer een ruimte om te bewerken of te verwijderen.",
                 "data": {
                     "selected_option": "Selecteer een ruimte"
+                },
+                "data_description": {
+                    "selected_option": "De ruimte die je wilt bewerken of verwijderen."
                 }
             },
             "area_action": {
@@ -116,7 +119,10 @@
                             "weight_window": "Het gewicht van raamsensoren in de bezettingsberekening.",
                             "cover_sensors": "Raambekledingsentiteiten (jaloezieën, zonwering, garagedeuren, rolluiken) die op bezetting wijzen als hun status verandert.",
                             "cover_active_states": "De statussen van de raambekleding die op bezetting wijzen (bijv. open, openen, sluiten).",
-                            "weight_cover": "Het gewicht van raambekledingssensoren in de bezettingsberekening."
+                            "weight_cover": "Het gewicht van raambekledingssensoren in de bezettingsberekening.",
+                            "door_sensors": "Sensoren op de deuren van de ruimte. Een deur in de gekozen toestand telt als aanwijzing dat er iemand is.",
+                            "lock_sensors": "Sloten op de deuren van de ruimte. Een slot in de gekozen toestand telt als aanwijzing dat er iemand is.",
+                            "window_sensors": "Sensoren op de ramen van de ruimte. Een raam in de gekozen toestand telt als aanwijzing dat er iemand is."
                         }
                     },
                     "wasp_in_box": {
@@ -141,7 +147,8 @@
                         },
                         "data_description": {
                             "media_active_states": "De statussen van de mediaspelers die worden gebruikt om bezetting te detecteren.",
-                            "weight_media": "Het gewicht van mediaspelers in de bezettingsberekening."
+                            "weight_media": "Het gewicht van mediaspelers in de bezettingsberekening.",
+                            "media_devices": "Tv's, luidsprekers en andere mediaspelers in de ruimte."
                         }
                     },
                     "appliances": {
@@ -159,7 +166,9 @@
                             "appliance_active_states": "De statussen van de huishoudapparaten die worden gebruikt om bezetting te detecteren.",
                             "weight_appliance": "Het gewicht van huishoudapparaten in de bezettingsberekening.",
                             "weight_button": "Het gewicht van knopdrukken in de bezettingsberekening.",
-                            "button_pulse_duration": "Hoe lang een druk op de knop als bewijs van aanwezigheid meetelt (5 seconden tot 10 minuten)."
+                            "button_pulse_duration": "Hoe lang een druk op de knop als bewijs van aanwezigheid meetelt (5 seconden tot 10 minuten).",
+                            "appliances": "Apparaten die mensen aanzetten als ze in de ruimte zijn, zoals een ventilator, een lamp of een waterkoker.",
+                            "button_sensors": "Knoppen en gebeurtenissen die laten zien dat er iemand in de ruimte is. Elke druk telt voor de hieronder ingestelde tijd."
                         }
                     },
                     "environmental": {
@@ -188,7 +197,10 @@
                             "voc_sensors": "Sensoren voor vluchtige organische stoffen die chemische sporen van menselijke aanwezigheid detecteren, wat op bezetting wijst.",
                             "pm25_sensors": "PM2,5-fijnstofsensoren die fijne deeltjes van menselijke activiteit detecteren, wat op bezetting wijst.",
                             "pm10_sensors": "PM10-fijnstofsensoren die grove deeltjes van menselijke activiteit detecteren, wat op bezetting wijst.",
-                            "weight_environmental": "Het gewicht van omgevingssensoren in de bezettingsberekening."
+                            "weight_environmental": "Het gewicht van omgevingssensoren in de bezettingsberekening.",
+                            "illuminance_sensors": "Lichtsterktesensoren in de ruimte. Ze merken veranderingen op, zoals een lamp die aangaat.",
+                            "humidity_sensors": "Luchtvochtigheidssensoren in de ruimte. Ze merken bijvoorbeeld douchen of koken op.",
+                            "temperature_sensors": "Temperatuursensoren in de ruimte. Mensen, en de apparaten die ze gebruiken, warmen die een beetje op."
                         }
                     },
                     "power": {
@@ -321,7 +333,10 @@
                             "weight_window": "Het gewicht van raamsensoren in de bezettingsberekening.",
                             "cover_sensors": "Raambekledingsentiteiten (jaloezieën, zonwering, garagedeuren, rolluiken) die op bezetting wijzen als hun status verandert.",
                             "cover_active_states": "De statussen van de raambekleding die op bezetting wijzen (bijv. open, openen, sluiten).",
-                            "weight_cover": "Het gewicht van raambekledingssensoren in de bezettingsberekening."
+                            "weight_cover": "Het gewicht van raambekledingssensoren in de bezettingsberekening.",
+                            "door_sensors": "Sensoren op de deuren van de ruimte. Een deur in de gekozen toestand telt als aanwijzing dat er iemand is.",
+                            "lock_sensors": "Sloten op de deuren van de ruimte. Een slot in de gekozen toestand telt als aanwijzing dat er iemand is.",
+                            "window_sensors": "Sensoren op de ramen van de ruimte. Een raam in de gekozen toestand telt als aanwijzing dat er iemand is."
                         }
                     },
                     "media": {
@@ -334,7 +349,8 @@
                         },
                         "data_description": {
                             "media_active_states": "De statussen van de mediaspelers die worden gebruikt om bezetting te detecteren.",
-                            "weight_media": "Het gewicht van mediaspelers in de bezettingsberekening."
+                            "weight_media": "Het gewicht van mediaspelers in de bezettingsberekening.",
+                            "media_devices": "Tv's, luidsprekers en andere mediaspelers in de ruimte."
                         }
                     },
                     "appliances": {
@@ -352,7 +368,9 @@
                             "appliance_active_states": "De statussen van de huishoudapparaten die worden gebruikt om bezetting te detecteren.",
                             "weight_appliance": "Het gewicht van huishoudapparaten in de bezettingsberekening.",
                             "weight_button": "Het gewicht van knopdrukken in de bezettingsberekening.",
-                            "button_pulse_duration": "Hoe lang een druk op de knop als bewijs van aanwezigheid meetelt (5 seconden tot 10 minuten)."
+                            "button_pulse_duration": "Hoe lang een druk op de knop als bewijs van aanwezigheid meetelt (5 seconden tot 10 minuten).",
+                            "appliances": "Apparaten die mensen aanzetten als ze in de ruimte zijn, zoals een ventilator, een lamp of een waterkoker.",
+                            "button_sensors": "Knoppen en gebeurtenissen die laten zien dat er iemand in de ruimte is. Elke druk telt voor de hieronder ingestelde tijd."
                         }
                     },
                     "environmental": {
@@ -381,7 +399,10 @@
                             "voc_sensors": "Sensoren voor vluchtige organische stoffen die chemische sporen van menselijke aanwezigheid detecteren, wat op bezetting wijst.",
                             "pm25_sensors": "PM2,5-fijnstofsensoren die fijne deeltjes van menselijke activiteit detecteren, wat op bezetting wijst.",
                             "pm10_sensors": "PM10-fijnstofsensoren die grove deeltjes van menselijke activiteit detecteren, wat op bezetting wijst.",
-                            "weight_environmental": "Het gewicht van omgevingssensoren in de bezettingsberekening."
+                            "weight_environmental": "Het gewicht van omgevingssensoren in de bezettingsberekening.",
+                            "illuminance_sensors": "Lichtsterktesensoren in de ruimte. Ze merken veranderingen op, zoals een lamp die aangaat.",
+                            "humidity_sensors": "Luchtvochtigheidssensoren in de ruimte. Ze merken bijvoorbeeld douchen of koken op.",
+                            "temperature_sensors": "Temperatuursensoren in de ruimte. Mensen, en de apparaten die ze gebruiken, warmen die een beetje op."
                         }
                     },
                     "power": {
@@ -554,6 +575,9 @@
                 "description": "Selecteer een ruimte om te bewerken of te verwijderen.",
                 "data": {
                     "selected_option": "Selecteer een ruimte"
+                },
+                "data_description": {
+                    "selected_option": "De ruimte die je wilt bewerken of verwijderen."
                 }
             },
             "area_action": {
@@ -642,7 +666,10 @@
                             "weight_window": "Het gewicht van raamsensoren in de bezettingsberekening.",
                             "cover_sensors": "Raambekledingsentiteiten (jaloezieën, zonwering, garagedeuren, rolluiken) die op bezetting wijzen als hun status verandert.",
                             "cover_active_states": "De statussen van de raambekleding die op bezetting wijzen (bijv. open, openen, sluiten).",
-                            "weight_cover": "Het gewicht van raambekledingssensoren in de bezettingsberekening."
+                            "weight_cover": "Het gewicht van raambekledingssensoren in de bezettingsberekening.",
+                            "door_sensors": "Sensoren op de deuren van de ruimte. Een deur in de gekozen toestand telt als aanwijzing dat er iemand is.",
+                            "lock_sensors": "Sloten op de deuren van de ruimte. Een slot in de gekozen toestand telt als aanwijzing dat er iemand is.",
+                            "window_sensors": "Sensoren op de ramen van de ruimte. Een raam in de gekozen toestand telt als aanwijzing dat er iemand is."
                         }
                     },
                     "wasp_in_box": {
@@ -667,7 +694,8 @@
                         },
                         "data_description": {
                             "media_active_states": "De statussen van de mediaspelers die worden gebruikt om bezetting te detecteren.",
-                            "weight_media": "Het gewicht van mediaspelers in de bezettingsberekening."
+                            "weight_media": "Het gewicht van mediaspelers in de bezettingsberekening.",
+                            "media_devices": "Tv's, luidsprekers en andere mediaspelers in de ruimte."
                         }
                     },
                     "appliances": {
@@ -685,7 +713,9 @@
                             "appliance_active_states": "De statussen van de huishoudapparaten die worden gebruikt om bezetting te detecteren.",
                             "weight_appliance": "Het gewicht van huishoudapparaten in de bezettingsberekening.",
                             "weight_button": "Het gewicht van knopdrukken in de bezettingsberekening.",
-                            "button_pulse_duration": "Hoe lang een druk op de knop als bewijs van aanwezigheid meetelt (5 seconden tot 10 minuten)."
+                            "button_pulse_duration": "Hoe lang een druk op de knop als bewijs van aanwezigheid meetelt (5 seconden tot 10 minuten).",
+                            "appliances": "Apparaten die mensen aanzetten als ze in de ruimte zijn, zoals een ventilator, een lamp of een waterkoker.",
+                            "button_sensors": "Knoppen en gebeurtenissen die laten zien dat er iemand in de ruimte is. Elke druk telt voor de hieronder ingestelde tijd."
                         }
                     },
                     "environmental": {
@@ -714,7 +744,10 @@
                             "voc_sensors": "Sensoren voor vluchtige organische stoffen die chemische sporen van menselijke aanwezigheid detecteren, wat op bezetting wijst.",
                             "pm25_sensors": "PM2,5-fijnstofsensoren die fijne deeltjes van menselijke activiteit detecteren, wat op bezetting wijst.",
                             "pm10_sensors": "PM10-fijnstofsensoren die grove deeltjes van menselijke activiteit detecteren, wat op bezetting wijst.",
-                            "weight_environmental": "Het gewicht van omgevingssensoren in de bezettingsberekening."
+                            "weight_environmental": "Het gewicht van omgevingssensoren in de bezettingsberekening.",
+                            "illuminance_sensors": "Lichtsterktesensoren in de ruimte. Ze merken veranderingen op, zoals een lamp die aangaat.",
+                            "humidity_sensors": "Luchtvochtigheidssensoren in de ruimte. Ze merken bijvoorbeeld douchen of koken op.",
+                            "temperature_sensors": "Temperatuursensoren in de ruimte. Mensen, en de apparaten die ze gebruiken, warmen die een beetje op."
                         }
                     },
                     "power": {
@@ -847,7 +880,10 @@
                             "weight_window": "Het gewicht van raamsensoren in de bezettingsberekening.",
                             "cover_sensors": "Raambekledingsentiteiten (jaloezieën, zonwering, garagedeuren, rolluiken) die op bezetting wijzen als hun status verandert.",
                             "cover_active_states": "De statussen van de raambekleding die op bezetting wijzen (bijv. open, openen, sluiten).",
-                            "weight_cover": "Het gewicht van raambekledingssensoren in de bezettingsberekening."
+                            "weight_cover": "Het gewicht van raambekledingssensoren in de bezettingsberekening.",
+                            "door_sensors": "Sensoren op de deuren van de ruimte. Een deur in de gekozen toestand telt als aanwijzing dat er iemand is.",
+                            "lock_sensors": "Sloten op de deuren van de ruimte. Een slot in de gekozen toestand telt als aanwijzing dat er iemand is.",
+                            "window_sensors": "Sensoren op de ramen van de ruimte. Een raam in de gekozen toestand telt als aanwijzing dat er iemand is."
                         }
                     },
                     "media": {
@@ -860,7 +896,8 @@
                         },
                         "data_description": {
                             "media_active_states": "De statussen van de mediaspelers die worden gebruikt om bezetting te detecteren.",
-                            "weight_media": "Het gewicht van mediaspelers in de bezettingsberekening."
+                            "weight_media": "Het gewicht van mediaspelers in de bezettingsberekening.",
+                            "media_devices": "Tv's, luidsprekers en andere mediaspelers in de ruimte."
                         }
                     },
                     "appliances": {
@@ -878,7 +915,9 @@
                             "appliance_active_states": "De statussen van de huishoudapparaten die worden gebruikt om bezetting te detecteren.",
                             "weight_appliance": "Het gewicht van huishoudapparaten in de bezettingsberekening.",
                             "weight_button": "Het gewicht van knopdrukken in de bezettingsberekening.",
-                            "button_pulse_duration": "Hoe lang een druk op de knop als bewijs van aanwezigheid meetelt (5 seconden tot 10 minuten)."
+                            "button_pulse_duration": "Hoe lang een druk op de knop als bewijs van aanwezigheid meetelt (5 seconden tot 10 minuten).",
+                            "appliances": "Apparaten die mensen aanzetten als ze in de ruimte zijn, zoals een ventilator, een lamp of een waterkoker.",
+                            "button_sensors": "Knoppen en gebeurtenissen die laten zien dat er iemand in de ruimte is. Elke druk telt voor de hieronder ingestelde tijd."
                         }
                     },
                     "environmental": {
@@ -907,7 +946,10 @@
                             "voc_sensors": "Sensoren voor vluchtige organische stoffen die chemische sporen van menselijke aanwezigheid detecteren, wat op bezetting wijst.",
                             "pm25_sensors": "PM2,5-fijnstofsensoren die fijne deeltjes van menselijke activiteit detecteren, wat op bezetting wijst.",
                             "pm10_sensors": "PM10-fijnstofsensoren die grove deeltjes van menselijke activiteit detecteren, wat op bezetting wijst.",
-                            "weight_environmental": "Het gewicht van omgevingssensoren in de bezettingsberekening."
+                            "weight_environmental": "Het gewicht van omgevingssensoren in de bezettingsberekening.",
+                            "illuminance_sensors": "Lichtsterktesensoren in de ruimte. Ze merken veranderingen op, zoals een lamp die aangaat.",
+                            "humidity_sensors": "Luchtvochtigheidssensoren in de ruimte. Ze merken bijvoorbeeld douchen of koken op.",
+                            "temperature_sensors": "Temperatuursensoren in de ruimte. Mensen, en de apparaten die ze gebruiken, warmen die een beetje op."
                         }
                     },
                     "power": {
@@ -1053,6 +1095,9 @@
                 "description": "Configureer personen voor slaapdetectie. Elke persoon heeft een Home Assistant-persoonsentiteit en een sensor voor slaapzekerheid uit de Companion-app nodig.",
                 "data": {
                     "selected_option": "Selecteer een persoon"
+                },
+                "data_description": {
+                    "selected_option": "De persoon die je wilt bewerken of verwijderen."
                 }
             },
             "person_action": {
@@ -1545,7 +1590,10 @@
                                 "weight_window": "Het gewicht van raamsensoren in de bezettingsberekening.",
                                 "cover_sensors": "Raambekledingsentiteiten (jaloezieën, zonwering, garagedeuren, rolluiken) die op bezetting wijzen als hun status verandert.",
                                 "cover_active_states": "De statussen van de raambekleding die op bezetting wijzen (bijv. open, openen, sluiten).",
-                                "weight_cover": "Het gewicht van raambekledingssensoren in de bezettingsberekening."
+                                "weight_cover": "Het gewicht van raambekledingssensoren in de bezettingsberekening.",
+                                "door_sensors": "Sensoren op de deuren van de ruimte. Een deur in de gekozen toestand telt als aanwijzing dat er iemand is.",
+                                "lock_sensors": "Sloten op de deuren van de ruimte. Een slot in de gekozen toestand telt als aanwijzing dat er iemand is.",
+                                "window_sensors": "Sensoren op de ramen van de ruimte. Een raam in de gekozen toestand telt als aanwijzing dat er iemand is."
                             }
                         },
                         "media": {
@@ -1558,7 +1606,8 @@
                             },
                             "data_description": {
                                 "media_active_states": "De statussen van de mediaspelers die worden gebruikt om bezetting te detecteren.",
-                                "weight_media": "Het gewicht van mediaspelers in de bezettingsberekening."
+                                "weight_media": "Het gewicht van mediaspelers in de bezettingsberekening.",
+                                "media_devices": "Tv's, luidsprekers en andere mediaspelers in de ruimte."
                             }
                         },
                         "appliances": {
@@ -1576,7 +1625,9 @@
                                 "appliance_active_states": "De statussen van de huishoudapparaten die worden gebruikt om bezetting te detecteren.",
                                 "weight_appliance": "Het gewicht van huishoudapparaten in de bezettingsberekening.",
                                 "weight_button": "Het gewicht van knopdrukken in de bezettingsberekening.",
-                                "button_pulse_duration": "Hoe lang een druk op de knop als bewijs van aanwezigheid meetelt (5 seconden tot 10 minuten)."
+                                "button_pulse_duration": "Hoe lang een druk op de knop als bewijs van aanwezigheid meetelt (5 seconden tot 10 minuten).",
+                                "appliances": "Apparaten die mensen aanzetten als ze in de ruimte zijn, zoals een ventilator, een lamp of een waterkoker.",
+                                "button_sensors": "Knoppen en gebeurtenissen die laten zien dat er iemand in de ruimte is. Elke druk telt voor de hieronder ingestelde tijd."
                             }
                         },
                         "environmental": {
@@ -1605,7 +1656,10 @@
                                 "voc_sensors": "Sensoren voor vluchtige organische stoffen die chemische sporen van menselijke aanwezigheid detecteren, wat op bezetting wijst.",
                                 "pm25_sensors": "PM2,5-fijnstofsensoren die fijne deeltjes van menselijke activiteit detecteren, wat op bezetting wijst.",
                                 "pm10_sensors": "PM10-fijnstofsensoren die grove deeltjes van menselijke activiteit detecteren, wat op bezetting wijst.",
-                                "weight_environmental": "Het gewicht van omgevingssensoren in de bezettingsberekening."
+                                "weight_environmental": "Het gewicht van omgevingssensoren in de bezettingsberekening.",
+                                "illuminance_sensors": "Lichtsterktesensoren in de ruimte. Ze merken veranderingen op, zoals een lamp die aangaat.",
+                                "humidity_sensors": "Luchtvochtigheidssensoren in de ruimte. Ze merken bijvoorbeeld douchen of koken op.",
+                                "temperature_sensors": "Temperatuursensoren in de ruimte. Mensen, en de apparaten die ze gebruiken, warmen die een beetje op."
                             }
                         },
                         "power": {

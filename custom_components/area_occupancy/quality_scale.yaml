@@ -1,0 +1,116 @@
+# Home Assistant's Integration Quality Scale, rule by rule (#1157).
+# https://developers.home-assistant.io/docs/core/integration-quality-scale/
+#
+# Home Assistant doesn't review custom integrations, so this is our own
+# account of it. tests/test_quality_scale.py fails if a rule is missing, or if
+# the manifest claims a tier with rules still to do.
+rules:
+  # Bronze
+  action-setup:
+    status: todo
+    comment: Actions are registered with the entry, and go when it unloads.
+  appropriate-polling:
+    status: exempt
+    comment: Calculated from other entities' states, so nothing is polled.
+  brands: done
+  common-modules:
+    status: todo
+    comment: Each platform has a base of its own; what they share belongs in entity.py.
+  config-flow-test-coverage:
+    status: todo
+    comment: config_flow.py isn't fully covered.
+  config-flow: done
+  dependency-transparency:
+    status: exempt
+    comment: No Python dependencies.
+  docs-actions: done
+  docs-conditions:
+    status: exempt
+    comment: No conditions.
+  docs-high-level-description: done
+  docs-installation-instructions: done
+  docs-removal-instructions: done
+  docs-triggers:
+    status: exempt
+    comment: No triggers.
+  entity-event-setup: done
+  entity-unique-id: done
+  has-entity-name: done
+  runtime-data:
+    status: todo
+    comment: The coordinator is also kept in hass.data.
+  test-before-configure:
+    status: exempt
+    comment: No device or service to connect to.
+  test-before-setup: done
+  unique-config-entry: done
+
+  # Silver
+  action-exceptions:
+    status: todo
+    comment: To check for every action, along with action-setup.
+  config-entry-unloading: done
+  docs-configuration-parameters: done
+  docs-installation-parameters: done
+  entity-unavailable:
+    status: todo
+    comment: The threshold shows 0 when its area is gone.
+  integration-owner: done
+  log-when-unavailable:
+    status: exempt
+    comment: No device or service to lose.
+  parallel-updates: done
+  reauthentication-flow:
+    status: exempt
+    comment: Nothing to sign in to.
+  test-coverage:
+    status: todo
+    comment: Over 95% together, but not in every module.
+
+  # Gold
+  devices: done
+  diagnostics: done
+  discovery-update-info:
+    status: exempt
+    comment: Nothing on the network to discover.
+  discovery:
+    status: exempt
+    comment: Nothing on the network to discover.
+  docs-data-update:
+    status: todo
+    comment: Spread over the technical pages.
+  docs-examples: done
+  docs-known-limitations:
+    status: todo
+    comment: In the release notes, not the docs.
+  docs-supported-devices: done
+  docs-supported-functions: done
+  docs-troubleshooting: done
+  docs-use-cases: done
+  dynamic-devices:
+    status: todo
+    comment: A floor added while AOD runs gets its device at the next reload.
+  entity-category: done
+  entity-device-class: done
+  entity-disabled-by-default: done
+  entity-translations: done
+  exception-translations:
+    status: todo
+    comment: Errors are in English only.
+  icon-translations: done
+  reconfiguration-flow: done
+  repair-issues: done
+  stale-devices:
+    status: todo
+    comment: A floor's device stays after its floor is deleted or has no areas left.
+
+  # Platinum
+  async-dependency:
+    status: exempt
+    comment: No Python dependencies.
+  inject-websession:
+    status: exempt
+    comment: No Python dependencies.
+  strict-typing:
+    status: todo
+    comment: The type checker still has a baseline of known findings.
