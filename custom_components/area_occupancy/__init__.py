@@ -84,7 +84,7 @@ from .learning.sensor_statistics import (
 )
 from .migrations import async_migrate_entry, async_rescue_stranded_areas
 from .panel.page import async_register_panel, async_unregister_panel
-from .service import async_setup_services, async_unload_services
+from .service import async_setup_services
 from .tracker.room_tracker import preload_defaults
 from .utils import loaded_coordinator
 
@@ -216,13 +216,6 @@ async def async_setup_entry(
     except Exception:
         _LOGGER.exception("Could not put the area devices in their areas")
 
-    # Setup services (idempotent - only needs to run once)
-    if DOMAIN not in hass.data.get("_services_setup", {}):
-        await async_setup_services(hass)
-        if "_services_setup" not in hass.data:
-            hass.data["_services_setup"] = {}
-        hass.data["_services_setup"][DOMAIN] = True
-
     # The Occupancy page in the sidebar (#712); a companion, so a failure
     # here is logged and never fails the setup.
     try:
@@ -268,6 +261,7 @@ async def async_setup_entry(
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up the Area Occupancy Detection integration."""
     _LOGGER.debug("Starting async_setup for %s", DOMAIN)
+    await async_setup_services(hass)
     await _async_register_frontend(hass)
     return True
 
@@ -479,18 +473,11 @@ async def async_unload_entry(
             await coordinator.async_shutdown()
 
         if not other_entries:
-            # Remove services and clean up the setup flag
-            async_unload_services(hass)
             # A reload unloads too: taking the page away then would throw
             # whoever is on it back to their dashboard. Only a disabled
             # entry loses it here; a deleted one in async_remove_entry.
             if entry.disabled_by is not None:
                 async_unregister_panel(hass)
-            if (
-                "_services_setup" in hass.data
-                and DOMAIN in hass.data["_services_setup"]
-            ):
-                del hass.data["_services_setup"][DOMAIN]
 
         # Home Assistant clears this too, but only once every unload callback
         # has run: until then the page would find a stopped coordinator.

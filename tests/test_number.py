@@ -14,7 +14,7 @@ from homeassistant.components.number import NumberMode
 from homeassistant.components.sensor import SensorStateClass
 from homeassistant.const import PERCENTAGE, EntityCategory
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from tests.conftest import create_test_area
 
 
@@ -221,8 +221,9 @@ class TestThreshold:
     async def test_async_set_native_value_with_missing_area(
         self, threshold_entity: Threshold
     ) -> None:
-        """Test async_set_native_value handles missing area gracefully without raising exception."""
-        # Act & Assert: Should not raise an error, just log warning and return
-        with patch.object(threshold_entity, "_get_area", return_value=None):
+        """Setting the threshold of an area that has gone fails, not silently (#1157)."""
+        with (
+            patch.object(threshold_entity, "_get_area", return_value=None),
+            pytest.raises(HomeAssistantError, match="no longer set up"),
+        ):
             await threshold_entity.async_set_native_value(50.0)
-            # No exception should be raised

@@ -24,10 +24,7 @@ from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinato
 from custom_components.area_occupancy.floor_plan.document import DOCUMENT_VERSION
 from custom_components.area_occupancy.integrations.external_plan import NEONPLAN
 from custom_components.area_occupancy.panel.page import async_register_panel
-from custom_components.area_occupancy.service import (
-    async_setup_services,
-    async_unload_services,
-)
+from custom_components.area_occupancy.service import async_setup_services
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -192,8 +189,6 @@ async def services(
     """Register the actions against the test coordinator."""
     load(hass, coordinator)
     await async_setup_services(hass)
-    yield
-    async_unload_services(hass)
 
 
 async def _get(
@@ -962,13 +957,3 @@ async def test_openings_at_the_limits(
     assert odd["style"] is None
     # A height without a sill is still one AOD filled in.
     assert (odd["sill"], odd["height"], odd["vertical_assumed"]) == (None, 2.0, True)
-
-
-async def test_unloading_takes_the_action_away(
-    hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
-) -> None:
-    load(hass, coordinator)
-    await async_setup_services(hass)
-    assert hass.services.has_service(DOMAIN, "get_floor_plan")
-    async_unload_services(hass)
-    assert not hass.services.has_service(DOMAIN, "get_floor_plan")

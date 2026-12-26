@@ -25,7 +25,7 @@ from custom_components.area_occupancy.tracker.recorder_backfill import (
 )
 from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant, ServiceCall, State
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.json import json_bytes
 from homeassistant.util import dt as dt_util
 
@@ -607,6 +607,55 @@ class TestBackfillService:
         if len(names) > 1:
             # One area failing doesn't stop the rest.
             assert result["areas"][names[1]]["backfilled"] is False
+
+    async def test_one_area_failing_is_raised(
+        self, hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        """Asked for one area, the action fails with it (#1157)."""
+        load(hass, coordinator)
+        hass.config.components.add("recorder")
+        area = next(iter(coordinator.areas.values()))
+        call = Mock(spec=ServiceCall)
+        call.data = {"area_id": area.config.area_id, "days": 7.0}
+        with (
+            patch(
+                "custom_components.area_occupancy.service.async_backfill_room_tracker",
+                AsyncMock(side_effect=RuntimeError("boom")),
+            ),
+            pytest.raises(HomeAssistantError, match="boom"),
+        ):
+            await _backfill_room_tracker(hass, call)
+
+    async def test_it_ends_when_the_integration_stops(
+        self, hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        """The rooms still to come are left alone, not reported as failed."""
+        load(hass, coordinator)
+        hass.config.components.add("recorder")
+        first = next(iter(coordinator.areas))
+        coordinator.areas = dict.fromkeys((first, "Den"), coordinator.areas[first])
+        coordinator.async_request_refresh = AsyncMock()
+
+        async def stops(*_args: Any) -> dict[str, Any]:
+            coordinator._stop_requested = True  # noqa: SLF001
+            coordinator.areas = {}
+            return {"backfilled": False, "reason": "the integration stopped"}
+
+        backfill = AsyncMock(side_effect=stops)
+        call = Mock(spec=ServiceCall)
+        call.data = {"days": 7.0}
+        with patch(
+            "custom_components.area_occupancy.service.async_backfill_room_tracker",
+            backfill,
+        ):
+            result = await _backfill_room_tracker(hass, call)
+
+        backfill.assert_awaited_once()
+        assert result["areas"]["Den"] == {
+            "backfilled": False,
+            "reason": "the integration stopped",
+        }
+        coordinator.async_request_refresh.assert_not_awaited()
 
     async def test_needs_the_recorder(
         self, hass: HomeAssistant, coordinator: AreaOccupancyCoordinator

@@ -30,7 +30,6 @@ from custom_components.area_occupancy.const import (
     WASP_IN_BOX_DEPRECATION_ISSUE,
 )
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
-from custom_components.area_occupancy.service import async_setup_services
 from custom_components.area_occupancy.utils import loaded_coordinator
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
@@ -155,9 +154,6 @@ class TestAsyncSetupEntry:
                 "custom_components.area_occupancy.AreaOccupancyCoordinator",
                 return_value=coordinator,
             ) as mock_coord,
-            patch(
-                "custom_components.area_occupancy.async_setup_services", AsyncMock()
-            ) as mock_services,
             patch.object(
                 hass.config_entries, "async_forward_entry_setups", new=AsyncMock()
             ) as mock_forward_setups,
@@ -178,9 +174,6 @@ class TestAsyncSetupEntry:
         # Learning runs on statistics and Stores: the coordinator has no
         # database of its own.
         assert not hasattr(coordinator, "db")
-
-        # Verify services setup was called
-        mock_services.assert_awaited_once()
 
         # Verify platforms were set up
         mock_forward_setups.assert_awaited_once_with(mock_config_entry, PLATFORMS)
@@ -205,7 +198,6 @@ class TestAsyncSetupEntry:
                 "custom_components.area_occupancy.AreaOccupancyCoordinator",
                 return_value=coordinator,
             ),
-            patch("custom_components.area_occupancy.async_setup_services", AsyncMock()),
             patch.object(
                 hass.config_entries,
                 "async_forward_entry_setups",
@@ -298,7 +290,6 @@ class TestAsyncSetupEntry:
                 "custom_components.area_occupancy.AreaOccupancyCoordinator",
                 return_value=coordinator,
             ),
-            patch("custom_components.area_occupancy.async_setup_services", AsyncMock()),
             patch.object(
                 hass.config_entries, "async_forward_entry_setups", new=AsyncMock()
             ),
@@ -378,9 +369,6 @@ class TestAsyncSetupEntry:
         new_entry.runtime_data = None
 
         with (
-            patch(
-                "custom_components.area_occupancy.async_setup_services", AsyncMock()
-            ) as mock_services,
             patch.object(
                 hass.config_entries, "async_forward_entry_setups", new=AsyncMock()
             ) as mock_forward_setups,
@@ -390,47 +378,10 @@ class TestAsyncSetupEntry:
 
         assert result is True
         # Verify existing coordinator was reused
-        # Verify services setup was called (idempotent check)
-        mock_services.assert_awaited_once()
         # Verify platforms were set up
         mock_forward_setups.assert_awaited_once_with(new_entry, PLATFORMS)
         # Verify runtime_data was set
         assert new_entry.runtime_data == existing_coordinator
-
-    async def test_async_setup_entry_services_idempotency(
-        self, hass: HomeAssistant, mock_config_entry: Mock
-    ) -> None:
-        """Test that services setup only happens once (idempotent)."""
-        # Set up services flag to simulate services already set up
-        if "_services_setup" not in hass.data:
-            hass.data["_services_setup"] = {}
-        hass.data["_services_setup"][DOMAIN_CONST] = True
-
-        # Use real coordinator
-        coordinator = AreaOccupancyCoordinator(hass, mock_config_entry)
-        coordinator.get_area_names = Mock(return_value=["Test Area"])
-
-        with (
-            patch.object(
-                coordinator, "async_config_entry_first_refresh", new=AsyncMock()
-            ),
-            patch(
-                "custom_components.area_occupancy.AreaOccupancyCoordinator",
-                return_value=coordinator,
-            ),
-            patch(
-                "custom_components.area_occupancy.async_setup_services", AsyncMock()
-            ) as mock_services,
-            patch.object(
-                hass.config_entries, "async_forward_entry_setups", new=AsyncMock()
-            ),
-            patch.object(mock_config_entry, "async_on_unload", new=Mock()),
-        ):
-            result = await async_setup_entry(hass, mock_config_entry)
-
-        assert result is True
-        # Verify services setup was NOT called (already set up)
-        mock_services.assert_not_awaited()
 
 
 class TestAsyncUnloadEntry:
@@ -446,14 +397,14 @@ class TestAsyncUnloadEntry:
         return mock_coordinator
 
     @pytest.mark.parametrize(
-        ("other_entries", "other_shares", "expect_shutdown", "has_services_flag"),
+        ("other_entries", "other_shares", "expect_shutdown"),
         [
             # Last entry scenario - coordinator should be shut down
-            ([], False, True, True),
+            ([], False, True),
             # Another entry uses the same coordinator: it should NOT be
-            (["other_entry_id"], True, False, False),
+            (["other_entry_id"], True, False),
             # Another entry that never loaded doesn't keep it running
-            (["other_entry_id"], False, True, False),
+            (["other_entry_id"], False, True),
         ],
     )
     async def test_async_unload_entry_success(
@@ -463,7 +414,6 @@ class TestAsyncUnloadEntry:
         other_entries: list[str],
         other_shares: bool,
         expect_shutdown: bool,
-        has_services_flag: bool,
     ) -> None:
         """Test successful unload with different entry scenarios."""
         mock_coordinator = self._setup_coordinator_mock(hass, mock_config_entry)
@@ -486,12 +436,6 @@ class TestAsyncUnloadEntry:
             # No other entries
             hass.config_entries.async_entries = Mock(return_value=[])
 
-        # Set up services flag if needed
-        if has_services_flag:
-            if "_services_setup" not in hass.data:
-                hass.data["_services_setup"] = {}
-            hass.data["_services_setup"][DOMAIN_CONST] = True
-
         result = await async_unload_entry(hass, mock_config_entry)
 
         assert result is True
@@ -500,32 +444,12 @@ class TestAsyncUnloadEntry:
         if expect_shutdown:
             # Coordinator should be shut down when it's the last entry
             mock_coordinator.async_shutdown.assert_called_once()
-            if has_services_flag:
-                assert DOMAIN_CONST not in hass.data.get("_services_setup", {})
-                assert "_services_setup" in hass.data
         else:
             # Coordinator should NOT be shut down when other entries exist
             mock_coordinator.async_shutdown.assert_not_called()
 
         # A stopped coordinator can't be found through its entry
         assert not hasattr(mock_config_entry, "runtime_data")
-
-    async def test_async_unload_entry_removes_services_on_last_entry(
-        self, hass: HomeAssistant, mock_config_entry: Mock
-    ) -> None:
-        """Unloading the last entry unregisters the domain services."""
-        await async_setup_services(hass)
-        assert hass.services.has_service(DOMAIN_CONST, "run_analysis")
-
-        self._setup_coordinator_mock(hass, mock_config_entry)
-        hass.config_entries.async_unload_platforms = AsyncMock(return_value=True)
-        hass.config_entries.async_entries = Mock(return_value=[])
-
-        result = await async_unload_entry(hass, mock_config_entry)
-
-        assert result is True
-        for service in ("run_analysis", "export_config", "purge_area_history"):
-            assert not hass.services.has_service(DOMAIN_CONST, service)
 
     async def test_async_unload_entry_platform_unload_failure(
         self, hass: HomeAssistant, mock_config_entry: Mock

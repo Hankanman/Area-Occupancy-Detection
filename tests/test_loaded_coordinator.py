@@ -17,6 +17,7 @@ from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinato
 from custom_components.area_occupancy.utils import loaded_coordinator
 from homeassistant.components.recorder import Recorder
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import area_registry as ar
 
 # The recorder must be set up before ``hass``; these conftest fixtures are
@@ -100,3 +101,8 @@ async def test_the_coordinator_is_found_only_while_the_entry_is_loaded(
     assert await hass.config_entries.async_unload(entry.entry_id)
     assert second.stop_requested
     assert loaded_coordinator(hass) is None
+    # The actions stay, and say why they can't run.
+    with pytest.raises(ServiceValidationError, match="isn't loaded"):
+        await hass.services.async_call(
+            DOMAIN, "export_config", blocking=True, return_response=True
+        )

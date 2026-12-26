@@ -9,7 +9,7 @@ from homeassistant.components.number import NumberEntity, NumberMode
 from homeassistant.components.sensor import SensorStateClass
 from homeassistant.const import PERCENTAGE, EntityCategory
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
@@ -84,14 +84,11 @@ class Threshold(CoordinatorEntity["AreaOccupancyCoordinator"], NumberEntity):
             raise ServiceValidationError(
                 f"Threshold value must be between {THRESHOLD_MIN} and {THRESHOLD_MAX}"
             )
-        # Update the area's config threshold, guarding against a missing area
         area = self._get_area()
         if area is None:
-            _LOGGER.warning(
-                "Threshold update requested for unknown area '%s'; ignoring",
-                self._area_name,
+            raise HomeAssistantError(
+                f"{self._area_name} is no longer set up in Area Occupancy Detection"
             )
-            return
         # Store percentage directly; _load_config will convert to 0.0–1.0 for internal use
         await area.config.update_config({CONF_THRESHOLD: value})
 

@@ -37,7 +37,6 @@ from custom_components.area_occupancy.service import (
     _run_analysis,
     _set_area_option,
     async_setup_services,
-    async_unload_services,
 )
 from custom_components.area_occupancy.tracker.room_tracker import RoomTracker
 from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse
@@ -232,7 +231,7 @@ class TestRunAnalysis:
 
         with pytest.raises(
             HomeAssistantError,
-            match="Area Occupancy coordinator not found",
+            match="Failed to run analysis.*isn't loaded",
         ):
             await _run_analysis(hass, mock_service_call)
 
@@ -977,29 +976,37 @@ class TestSetAreaOption:
                 SET_AREA_OPTION_SCHEMA({"area_id": "living_room", key: "x"})
 
 
-class TestAsyncUnloadServices:
-    """Unloading must remove every service setup registered."""
+CALLS: dict[str, dict[str, Any]] = {
+    "run_analysis": {},
+    "export_config": {},
+    "purge_area_history": {"area_id": "office"},
+    "backfill_room_tracker": {},
+    "export_training_data": {},
+    "get_time_priors": {},
+    "get_forecast": {"area_id": ["office"]},
+    "get_floor_plan": {},
+    "set_area_option": {"area_id": "office", "threshold": 60},
+    "tag_area": {"area_id": "office", "occupied": True},
+    "end_area_tag": {"area_id": "office"},
+    "get_prompts": {},
+}
 
-    async def test_every_registered_service_is_removed(
-        self, hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
-    ) -> None:
-        """A handler left behind raises once the coordinator is gone.
 
-        Asserting the domain is empty rather than naming services keeps this
-        honest when a new one is added: registering without unregistering
-        fails here instead of at the user's next service call.
-        """
-        load(hass, coordinator)
+class TestActionsWhileNotLoaded:
+    """The actions are always there; calling one says AOD isn't loaded (#1157)."""
+
+    async def test_every_action_is_checked_here(self, hass: HomeAssistant) -> None:
         await async_setup_services(hass)
-        registered = set(hass.services.async_services().get(DOMAIN, {}))
-        assert registered
+        assert set(hass.services.async_services()[DOMAIN]) == set(CALLS)
 
-        async_unload_services(hass)
-
-        assert not hass.services.async_services().get(DOMAIN, {}), (
-            "services left registered after unload: "
-            f"{sorted(registered & set(hass.services.async_services().get(DOMAIN, {})))}"
-        )
+    @pytest.mark.parametrize("action", CALLS)
+    async def test_it_says_so(self, hass: HomeAssistant, action: str) -> None:
+        unload(hass)
+        await async_setup_services(hass)
+        with pytest.raises(ServiceValidationError, match="isn't loaded"):
+            await hass.services.async_call(
+                DOMAIN, action, CALLS[action], blocking=True, return_response=True
+            )
 
 
 class TestGetTimePriors:
