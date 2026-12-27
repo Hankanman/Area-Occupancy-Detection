@@ -332,3 +332,87 @@ async def test_the_reply_says_what_the_page_needs_and_names_rooms_as_ha_does(
         )
         ids.append(reply["result"]["room_id"])
     assert ids[0] != ids[1]
+
+
+async def test_an_area_moved_to_another_floor_can_take_its_room_along(
+    hass: HomeAssistant,
+    coordinator: AreaOccupancyCoordinator,
+    hass_ws_client: Any,
+    hass_read_only_access_token: str,
+    tmp_path: Path,
+) -> None:
+    """The room is offered its area's new floor, and moves when asked (#1194)."""
+    hass.config.config_dir = str(tmp_path)
+    assert await async_setup_component(hass, "websocket_api", {})
+    load(hass, coordinator)
+    with (
+        patch.object(hass.http, "register_view", Mock(), create=True),
+        patch(
+            "custom_components.area_occupancy.panel.page.panel_custom.async_register_panel",
+            AsyncMock(),
+        ),
+    ):
+        await async_register_panel(hass)
+    client = await hass_ws_client(hass)
+    reader = await hass_ws_client(hass, hass_read_only_access_token)
+    floors = fr.async_get(hass)
+    ground = floors.async_create("Downstairs", level=0).floor_id
+    upper = floors.async_create("Upstairs", level=1).floor_id
+    areas = ar.async_get(hass)
+    tracked = next(a.config.area_id for a in coordinator.areas.values())
+    assert tracked is not None
+    _ = areas.async_update(tracked, floor_id=ground)
+    hall = areas.async_create("Hallway", floor_id=ground).id
+
+    async def call(command: str, using: Any = client, **more: Any) -> dict[str, Any]:
+        await using.send_json_auto_id({"type": f"{DOMAIN}/floor_plan{command}", **more})
+        return await using.receive_json()
+
+    async def offers(using: Any = client) -> list[dict[str, Any]]:
+        found = (await call("", using))["result"]["neighbour_suggestions"]
+        return [s for s in found if s["kind"] == "floor"]
+
+    async def floor_of(area_id: str) -> str:
+        building = (await call(""))["result"]["building"]
+        return next(
+            f["ha_floor"]
+            for f in building["floors"]
+            if any(r["area_id"] == area_id for r in f["rooms"])
+        )
+
+    assert (await call("/save_outline", area_id=hall, points=APART))["success"]
+    assert await offers() == []
+    _ = areas.async_update(hall, floor_id=upper)
+    [offer] = await offers()
+    assert (offer["areas"], offer["from"], offer["to"]) == (
+        [hall],
+        "Downstairs",
+        "Upstairs",
+    )
+    # Only offered: the room stays until someone who may says so.
+    assert await floor_of(hall) == ground
+    assert await offers(reader) == []
+    refused = await call("/move_area", reader, area_id=hall)
+    assert refused["error"]["code"] == "unauthorized"
+    reply = await call("/move_area", area_id=hall)
+    assert reply["result"] == {"area_id": hall, "aside": False}
+    assert await floor_of(hall) == upper
+    assert await offers() == []
+    again = await call("/move_area", area_id=hall)
+    assert again["error"]["code"] == "not_found"
+
+    # The sketch shows Home Assistant's floors, so its save follows them.
+    rooms = {tracked: [0, 0, 300, 300]}
+    assert (await call("/save", rooms=rooms))["success"]
+    assert await floor_of(tracked) == ground
+    _ = areas.async_update(tracked, floor_id=upper)
+    assert (await call("/save", rooms=rooms))["success"]
+    assert await floor_of(tracked) == upper
+    saved = (await call(""))["result"]
+    assert saved["rooms"][tracked] == [0, 0, 300, 300]
+    # But not where someone chose to leave the room as drawn.
+    _ = areas.async_update(tracked, floor_id=ground)
+    [offer] = await offers()
+    assert (await call("/dismiss_suggestion", key=offer["key"]))["success"]
+    assert (await call("/save", rooms=rooms))["success"]
+    assert await floor_of(tracked) == upper

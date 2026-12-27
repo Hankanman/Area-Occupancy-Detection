@@ -91,13 +91,14 @@ def _near(points: Points, x: float, z: float) -> bool:
     return inside
 
 
-def _holding(outlines: Outlines, x: float, z: float) -> list[str]:
+def rooms_holding(outlines: Outlines, x: float, z: float) -> list[str]:
+    """The rooms the point is in, or on a wall of."""
     return [room_id for room_id, points in outlines.items() if _near(points, x, z)]
 
 
 def room_at(outlines: Outlines, x: float, z: float) -> str | None:
     """The one room holding the point, or None outside all or between two."""
-    found = _holding(outlines, x, z)
+    found = rooms_holding(outlines, x, z)
     return found[0] if len(found) == 1 else None
 
 
@@ -150,7 +151,7 @@ def carry_placements(placements: list[Any], old: Outlines, new: Outlines) -> lis
             x, z = number(placement.get("x")), number(placement.get("z"))
             if x is None or z is None:
                 continue
-            rooms = _holding(old, x, z)
+            rooms = rooms_holding(old, x, z)
             if not rooms or any(room_id not in shifts for room_id in rooms):
                 continue
             shift = _spread_shift([shifts[room_id] for room_id in rooms])

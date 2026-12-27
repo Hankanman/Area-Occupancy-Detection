@@ -83,6 +83,7 @@ from ..floor_plan.placements import (
     remove_placement,
     set_placement,
 )
+from ..floor_plan.storeys import floor_suggestions, move_to_own_floor
 from ..integrations.bermuda.devices import (
     bermuda_receivers,
     carried_device_candidates,
@@ -604,7 +605,9 @@ async def ws_floor_plan(
     editor, empty while another tool's is drawn. ``neonplan_reason`` and
     ``nextfloor_reason`` say why a set-up tool's file couldn't be used.
     ``neighbour_suggestions`` are where the plan's doors and the areas'
-    configured neighbours disagree (#934), less those dismissed.
+    configured neighbours disagree (#934), less those dismissed. For admins,
+    AOD's own plan adds the areas drawn on another floor than their own
+    (``kind`` "floor", #1194).
     ``placements`` are the plan's devices with what the registries say of
     them (#935).
     Rooms of an area HA still has carry its current name. ``areas_removed``
@@ -668,6 +671,9 @@ async def ws_floor_plan(
     result["neighbour_suggestions"] = neighbour_suggestions(building, neighbours, skip)
     if connection.user.is_admin:
         result["other_areas"] = _other_areas(hass, coordinator, building)
+        result["neighbour_suggestions"] += floor_suggestions(
+            building, _plan_context(hass), skip
+        )
         with_pictures(result["building"], building)
         # With no room there's only the sketch, which holds no devices.
         if any(floor["rooms"] for floor in building["floors"]):
@@ -758,11 +764,21 @@ async def ws_floor_plan_save(
     # import) are not its to remove.
     shown = {a.config.area_id for a in coordinator.areas.values() if a.config.area_id}
     async with _floor_plan_lock(hass):
+        building = await _load_building(hass)
+        context = _plan_context(hass)
+        # The sketch goes by Home Assistant's floors, so the plan does too,
+        # except for a room someone chose to leave where it is.
+        for offer in floor_suggestions(building, context, dismissed(building)):
+            [area_id] = offer["areas"]
+            if area_id in rooms and (
+                moved := move_to_own_floor(building, area_id, context)
+            ):
+                building = moved[0]
         building = apply_rects(
-            await _load_building(hass),
+            building,
             rooms,
             measured,
-            _plan_context(hass),
+            context,
             shown,
             new_guesses="doors" in msg,
         )
@@ -925,6 +941,41 @@ async def ws_floor_plan_delete_room(
             "openings": openings,
         },
     )
+
+
+_FLOOR_PLAN_MOVE_AREA_SCHEMA: VolDictType = {
+    vol.Required("type"): f"{DOMAIN}/floor_plan/move_area",
+    vol.Required("area_id"): str,
+}
+
+
+@websocket_command(_FLOOR_PLAN_MOVE_AREA_SCHEMA)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_floor_plan_move_area(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Move an area's room to the floor its area is on now (#1194).
+
+    ``aside`` in the reply says its place was taken there, so it was put
+    beside the other rooms.
+    """
+    if await _own_plan(hass, connection, msg) is None:
+        return
+    async with _floor_plan_lock(hass):
+        moved = move_to_own_floor(
+            await _load_building(hass), msg["area_id"], _plan_context(hass)
+        )
+        if moved is not None:
+            await _floor_plan_store(hass).async_save(moved[0])
+    if moved is None:
+        connection.send_error(
+            msg["id"], "not_found", "That area has no room to move to another floor"
+        )
+        return
+    connection.send_result(msg["id"], {"area_id": msg["area_id"], "aside": moved[1]})
 
 
 _FLOOR_PLAN_RESKETCH_SCHEMA: VolDictType = {
@@ -1313,6 +1364,7 @@ FLOOR_PLAN_COMMANDS: Final = (
     ws_floor_plan_save,
     ws_floor_plan_save_outline,
     ws_floor_plan_delete_room,
+    ws_floor_plan_move_area,
     ws_floor_plan_resketch_floor,
     ws_floor_plan_save_opening,
     ws_floor_plan_delete_opening,

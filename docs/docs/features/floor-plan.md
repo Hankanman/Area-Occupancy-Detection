@@ -243,6 +243,15 @@ A missing door is only asked about once every indoor area on that floor with a n
 
 Nothing changes until you choose. **Dismiss** stops a suggestion being offered again. Neighbours on different floors are never questioned. A door into a room AOD doesn't track, such as a landing, joins nothing, but two neighbours with doors into the same one are never questioned: people do walk between them. A hallway drawn as several rooms counts as one when doors join them, or when they share a Home Assistant area.
 
+### When an area moves to another floor
+
+A room stays on the floor it was drawn on. If you then put its area on another floor in Home Assistant, an administrator sees the difference beside the plan, with two choices:
+
+- **Move room** puts it on its area's floor, with its own doors and windows and the devices in it ([assumed doors](#assumed-doors) go). It keeps its shape and position. If another room is already there, it goes beside the other rooms, for you to drag into place in **Edit plan**.
+- **Dismiss** leaves it where it is, and doesn't ask again unless the area moves to yet another floor.
+
+An area with rooms on several floors, such as a stairwell, isn't asked about. The automatic sketch needs none of this: it always follows Home Assistant's floors.
+
 ## Placing devices
 
 Choose **Place devices**. The devices not yet on the plan are listed beside it (below it on a narrow screen), grouped by area and kind, with **Search** and a kind filter.

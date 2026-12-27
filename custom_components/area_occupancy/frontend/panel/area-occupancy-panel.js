@@ -87,6 +87,7 @@ import "./bermuda-guide.js";
 const OVERVIEW = "area_occupancy/overview";
 const FLOOR_PLAN = "area_occupancy/floor_plan";
 const FLOOR_PLAN_SAVE = "area_occupancy/floor_plan/save";
+const FLOOR_PLAN_MOVE_AREA = "area_occupancy/floor_plan/move_area";
 const FLOOR_PLAN_DISMISS = "area_occupancy/floor_plan/dismiss_suggestion";
 const FLOOR_PLAN_OUTLINE = "area_occupancy/floor_plan/save_outline";
 const FLOOR_PLAN_OSM_MOVE = "area_occupancy/floor_plan/osm_move";
@@ -3012,6 +3013,7 @@ class AreaOccupancyPanel extends HTMLElement {
   /** Keep where the rooms are now; {} goes back to the automatic layout. */
   async _savePlan(rooms, measured = [], more = {}) {
     const state = this._plan;
+    state.suggestDone = null;
     state.revision = (state.revision ?? 0) + 1;
     // In place: the element has drawn the move already, and keeping the
     // same object keeps it (and the focus on the moved room) on the next
@@ -3184,6 +3186,7 @@ class AreaOccupancyPanel extends HTMLElement {
   /** Send one change from the plan's editors, then show the plan as saved. */
   async _changePlan(message, seq, kept, refused) {
     const state = this._plan;
+    state.suggestDone = null; // where a room went is old news once the plan changes
     state.revision = (state.revision ?? 0) + 1;
     state.saving = (state.saving ?? 0) + 1;
     try {
@@ -3227,7 +3230,7 @@ class AreaOccupancyPanel extends HTMLElement {
     const state = this._plan;
     const data = state.data;
     if (!data) return "";
-    return JSON.stringify([data.source, data.drawn, Boolean(data.location_held), !state.outlines && this._sketchHidden(), state.saveError, state.suggestError, data.neighbour_suggestions ?? [], state.asking && this._arrangeLosses(), drawnBy(data) ? receiverNote(data) : "", guideWanted(data)]);
+    return JSON.stringify([data.source, data.drawn, Boolean(data.location_held), !state.outlines && this._sketchHidden(), state.saveError, state.suggestError, state.suggestDone, data.neighbour_suggestions ?? [], state.asking && this._arrangeLosses(), drawnBy(data) ? receiverNote(data) : "", guideWanted(data)]);
   }
 
   /**
@@ -3371,32 +3374,41 @@ class AreaOccupancyPanel extends HTMLElement {
   }
 
   /**
-   * Where the plan's doors and the areas' neighbours disagree (#934), each
-   * with a fix and a way to stop being asked. Nothing changes until a
-   * button is pressed.
+   * Where the plan's doors and the areas' neighbours disagree (#934), and
+   * areas drawn on another floor than their own (#1194), each with a fix and a
+   * way to stop being asked. Nothing changes until a button is pressed.
    */
   _renderPlanSuggestions() {
     const state = this._plan;
-    const list = state.data.neighbour_suggestions || [];
-    if (!list.length && !state.suggestError) return "";
+    // The sketch goes by Home Assistant's floors already.
+    const list = (state.data.neighbour_suggestions || []).filter((s) => s.kind !== "floor" || state.data.drawn);
+    if (!list.length && !state.suggestError && !state.suggestDone) return "";
     const nameOf = new Map(state.data.areas.map((a) => [a.area_id, a.area_name]));
     const name = (id) => `<b>${escape(nameOf.get(id) ?? id)}</b>`;
     const tool = drawnBy(state.data);
+    const kinds = {
+      add: ["mdi:door-open", "Make neighbours"],
+      no_door: ["mdi:wall", "Not neighbours"],
+      floor: ["mdi:stairs", "Move room"],
+    };
     const rows = list
       .map((s) => {
         const [a, b] = s.areas;
+        const [icon, fix] = kinds[s.kind] ?? kinds.no_door;
         const busy = state.suggestBusy === s.key ? " disabled" : "";
         const text =
-          s.kind === "add"
+          s.kind === "floor"
+            ? `<b>${escape(s.area_name)}</b> is on ${escape(s.to)} in Home Assistant, but drawn on ${escape(s.from)}.`
+            : s.kind === "add"
             ? `${name(a)} and ${name(b)}: a door joins them on the plan, but they aren't set as neighbours.`
             : `${name(a)} and ${name(b)} are set as neighbours, but no door joins them on the plan.
                <span class="secondary">If a door or opening joins them, add it${tool ? ` in ${tool}` : " to the plan"} instead.</span>`;
         return `
           <div class="plan-suggestion">
-            <ha-icon icon="${s.kind === "add" ? "mdi:door-open" : "mdi:wall"}"></ha-icon>
+            <ha-icon icon="${icon}"></ha-icon>
             <div class="plan-suggestion-text">${text}</div>
             <div class="plan-suggestion-actions">
-              <ha-button appearance="plain" data-neighbour-suggestion="apply" data-key="${escape(s.key)}"${busy}>${s.kind === "add" ? "Make neighbours" : "Not neighbours"}</ha-button>
+              <ha-button appearance="plain" data-neighbour-suggestion="apply" data-key="${escape(s.key)}"${busy}>${fix}</ha-button>
               <ha-button appearance="plain" data-neighbour-suggestion="dismiss" data-key="${escape(s.key)}"${busy}>Dismiss</ha-button>
             </div>
           </div>`;
@@ -3404,8 +3416,9 @@ class AreaOccupancyPanel extends HTMLElement {
       .join("");
     return `
       <ha-card class="plan-suggestions" tabindex="-1">
-        <div class="card-header">Doors and neighbours</div>
+        <div class="card-header">${list.some((s) => s.kind === "floor") || (!list.length && state.suggestDone) ? "Suggestions" : "Doors and neighbours"}</div>
         <div class="card-content">
+          ${state.suggestDone ? `<ha-alert alert-type="info" role="status">${escape(state.suggestDone)}</ha-alert>` : ""}
           ${state.suggestError ? `<ha-alert alert-type="warning" title="Couldn't make that change">${escape(state.suggestError)}</ha-alert>` : ""}
           ${rows}
         </div>
@@ -3418,11 +3431,16 @@ class AreaOccupancyPanel extends HTMLElement {
     const suggestion = (state.data?.neighbour_suggestions || []).find((s) => s.key === key);
     if (!suggestion || state.suggestBusy) return;
     state.suggestBusy = key;
-    state.suggestError = null;
+    state.suggestError = state.suggestDone = null;
     this._renderPlanFrame();
     try {
       if (action === "dismiss") {
         await this._hass.callWS({ type: FLOOR_PLAN_DISMISS, key });
+      } else if (suggestion.kind === "floor") {
+        const { aside } = await this._hass.callWS({ type: FLOOR_PLAN_MOVE_AREA, area_id: suggestion.areas[0] });
+        if (aside) {
+          state.suggestDone = `${suggestion.area_name} is beside the other rooms on ${suggestion.to}, as another room was in its place. Drag it into place in Edit plan.`;
+        }
       } else {
         const [a, b] = suggestion.areas;
         // Each area's neighbours as saved now, not as the plan was fetched:
