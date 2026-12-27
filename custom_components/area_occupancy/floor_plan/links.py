@@ -32,7 +32,9 @@ _STEP: Final = 0.01
 # Openings people walk through.
 _WALKABLE: Final = frozenset({"door", "garage"})
 # A dismissed suggestion, as the page sends it and the Store keeps it.
-SUGGESTION_KEY: Final = re.compile(r"\A(add|no_door):[^|\s]{1,255}\|[^|\s]{1,255}\Z")
+SUGGESTION_KEY: Final = re.compile(
+    r"\A(add|no_door|floor):[^|\s]{1,255}\|[^|\s]{1,255}\Z"
+)
 DISMISSED_KEY: Final = "dismissed_neighbours"
 _DISMISSED_LIMIT: Final = 500
 
@@ -224,6 +226,11 @@ def suggestion_key(kind: SuggestionKind, a: str, b: str) -> str:
     return f"{kind}:{first}|{second}"
 
 
+def floor_key(area_id: str, floor_id: str) -> str:
+    """The offer to move an area's room to that floor (see storeys.py)."""
+    return f"floor:{area_id}|{floor_id}"
+
+
 def _dismissed_list(building: Mapping[str, Any]) -> list[str]:
     raw: object = building.get(DISMISSED_KEY)
     if not isinstance(raw, list):
@@ -240,9 +247,13 @@ def dismissed(building: Mapping[str, Any]) -> set[str]:
     return set(_dismissed_list(building))
 
 
-def _areas_of(key: str) -> tuple[str, str]:
-    first, second = key.split(":", 1)[1].split("|")
-    return first, second
+def _neighbours_of(key: str) -> set[str]:
+    """The AOD areas a suggestion is about.
+
+    None for one about a floor, whose area may be any on the plan.
+    """
+    kind, about = key.split(":", 1)
+    return set() if kind == "floor" else set(about.split("|"))
 
 
 class DismissedFull(Exception):
@@ -261,7 +272,7 @@ def with_dismissed(
     keys = [
         k
         for k in _dismissed_list(building)
-        if known is None or set(_areas_of(k)) <= known
+        if known is None or _neighbours_of(k) <= known
     ]
     if key not in keys:
         if len(keys) >= _DISMISSED_LIMIT:

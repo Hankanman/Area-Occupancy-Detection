@@ -220,7 +220,7 @@ def clean_building(raw: object) -> dict[str, Any]:
             seen.add(floor["id"])
             floors.append(floor)
     # One order everywhere, so every read and save picks the same room.
-    building["floors"] = sorted(floors, key=_floor_order)
+    building["floors"] = sorted(floors, key=floor_order)
     geo: object = building.get("geo")
     if geo is not None:
         anchor = cast("dict[str, object]", geo) if isinstance(geo, dict) else {}
@@ -512,16 +512,16 @@ def drop_if_empty(building: dict[str, Any], floor: dict[str, Any]) -> None:
         building["floors"].remove(floor)
 
 
-def _is_home_floor(floor: dict[str, Any]) -> bool:
+def is_home_floor(floor: dict[str, Any]) -> bool:
     """AOD's floor for areas on no HA floor (suffixed if its id was taken)."""
     return floor["ha_floor"] is None and bool(
         re.fullmatch(rf"{re.escape(HOME_FLOOR_ID)}(-\d+)?", floor["id"])
     )
 
 
-def _floor_order(floor: dict[str, Any]) -> tuple[float, bool, str]:
+def floor_order(floor: dict[str, Any]) -> tuple[float, bool, str]:
     """Lowest first; at one height the home floor last, then by id."""
-    return (floor["elevation"], _is_home_floor(floor), floor["id"])
+    return (floor["elevation"], is_home_floor(floor), floor["id"])
 
 
 def _first_rooms(building: dict[str, Any]) -> dict[str, dict[str, Any]]:
@@ -535,7 +535,7 @@ def _first_rooms(building: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return first
 
 
-def _floor_to_use(plan: dict[str, Any], new: dict[str, Any]) -> dict[str, Any]:
+def floor_to_use(plan: dict[str, Any], new: dict[str, Any]) -> dict[str, Any]:
     """The plan's floor for a new room, adding ``new`` if there is none.
 
     A floor is found by its HA floor, or for areas on none, as the home
@@ -546,7 +546,7 @@ def _floor_to_use(plan: dict[str, Any], new: dict[str, Any]) -> dict[str, Any]:
     for floor in floors:
         if new["ha_floor"] is not None and floor["ha_floor"] == new["ha_floor"]:
             return floor
-        if new["ha_floor"] is None and _is_home_floor(floor):
+        if new["ha_floor"] is None and is_home_floor(floor):
             return floor
     taken = {f["id"] for f in plan["floors"]}
     base, n = new["id"], 2
@@ -628,13 +628,13 @@ def apply_rects(
         )
     shown = set(rects) if areas is None else set(rects) & areas
     for area_id in sorted(shown - set(first)):
-        floor = _floor_to_use(plan, context.floor_for(area_id))
+        floor = floor_to_use(plan, context.floor_for(area_id))
         name = context.areas.get(area_id, (area_id, None))[0]
         room = {"id": _free_room_id(plan, area_id), "name": name}
         floor["rooms"].append(_room_from_rect(room, area_id, rects, measured))
     plan["floors"] = sorted(
         (f for f in plan["floors"] if _keep_floor(f)),
-        key=_floor_order,
+        key=floor_order,
     )
     # An empty save is Auto arrange: the sketch starts again, with every area.
     _note_removed(plan, _removed_areas(plan) if rects else [])
@@ -691,9 +691,9 @@ def named_floor(
             if floor[key] == floor_id:
                 return floor
     if floor_id == HOME_FLOOR_ID:
-        return _floor_to_use(plan, context.new_floor(None))
+        return floor_to_use(plan, context.new_floor(None))
     if floor_id in context.floors:
-        return _floor_to_use(plan, context.new_floor(floor_id))
+        return floor_to_use(plan, context.new_floor(floor_id))
     return None
 
 
@@ -741,7 +741,7 @@ def set_outline(
         if area_id is None and (name is None or floor_id is None):
             return clean_building(building), "A room of no area needs a name and floor"
         floor = (
-            _floor_to_use(plan, context.floor_for(area_id or ""))
+            floor_to_use(plan, context.floor_for(area_id or ""))
             if floor_id is None
             else named_floor(plan, floor_id, context)
         )
@@ -783,7 +783,7 @@ def set_outline(
     if new:
         floor["rooms"].append(room)
         # A floor added for it goes in its place, as everywhere else.
-        plan["floors"] = sorted(plan["floors"], key=_floor_order)
+        plan["floors"] = sorted(plan["floors"], key=floor_order)
     _note_removed(plan, _removed_areas(plan))
     return drop_stray_guesses(plan), None
 

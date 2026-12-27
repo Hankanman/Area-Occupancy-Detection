@@ -177,3 +177,25 @@ test("re-sketching a floor sends what was counted, and is asked again if there's
   assert.equal(other.panel.element.refused[0][1], 7);
   assert.deepEqual(other.asked, []);
 });
+
+test("an area on another floor now is offered the move, and told where it went (#1194)", async () => {
+  globalThis.requestAnimationFrame ??= () => {};
+  const offer = { kind: "floor", key: "floor:den|first", areas: ["den"], area_name: "Den <1>", from: "Ground Floor", to: "First Floor" };
+  const plan = (drawn) => ({ data: { source: "aod", drawn, areas: [], building: { floors: [] }, neighbour_suggestions: [offer] } });
+  for (const aside of [false, true]) {
+    const panel = page({ area_id: "den", aside });
+    panel._plan = plan(true);
+    const html = panel._renderPlanSuggestions();
+    assert.match(html, /<b>Den &lt;1&gt;<\/b> is on First Floor in Home Assistant, but drawn on Ground Floor\./);
+    assert.match(html, />Move room</);
+    await panel._actOnSuggestion("apply", offer.key);
+    assert.deepEqual(panel.calls, [{ type: "area_occupancy/floor_plan/move_area", area_id: "den" }]);
+    const after = panel._renderPlanSuggestions();
+    if (aside) assert.match(after, /beside the other rooms on First Floor/);
+    else assert.equal(after, "");
+  }
+  // The sketch is laid out by Home Assistant's floors: nothing to move.
+  const panel = page();
+  panel._plan = plan(false);
+  assert.equal(panel._renderPlanSuggestions(), "");
+});
