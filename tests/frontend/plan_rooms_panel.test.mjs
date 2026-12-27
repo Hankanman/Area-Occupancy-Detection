@@ -191,8 +191,12 @@ test("an area on another floor now is offered the move, and told where it went (
     await panel._actOnSuggestion("apply", offer.key);
     assert.deepEqual(panel.calls, [{ type: "area_occupancy/floor_plan/move_area", area_id: "den" }]);
     const after = panel._renderPlanSuggestions();
-    if (aside) assert.match(after, /beside the other rooms on First Floor/);
-    else assert.equal(after, "");
+    if (aside) {
+      assert.match(after, /beside the other rooms on First Floor/);
+      // Gone once the plan is changed: the room may be too.
+      await panel._deleteRoom({ room_id: "den", seq: 1 });
+      assert.equal(panel._renderPlanSuggestions(), "");
+    } else assert.equal(after, "");
   }
   // The sketch is laid out by Home Assistant's floors: nothing to move.
   const panel = page();

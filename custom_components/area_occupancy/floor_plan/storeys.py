@@ -124,7 +124,9 @@ def move_to_own_floor(
                 return held["id"] in ids
             if kind == "openings":
                 # One in a free-standing wall is on no room's.
-                return not held.get("wall") and held.get("room_id") in ids
+                room_id = held.get("room_id")
+                on_room = isinstance(room_id, str) and not held.get("wall")
+                return on_room and room_id in ids
             x, z = number(held.get("x")), number(held.get("z"))
             if x is not None and z is not None:
                 rooms = set(rooms_holding(outlines, x, z))

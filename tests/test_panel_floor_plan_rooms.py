@@ -410,3 +410,9 @@ async def test_an_area_moved_to_another_floor_can_take_its_room_along(
     assert await floor_of(tracked) == upper
     saved = (await call(""))["result"]
     assert saved["rooms"][tracked] == [0, 0, 300, 300]
+    # But not where someone chose to leave the room as drawn.
+    _ = areas.async_update(tracked, floor_id=ground)
+    [offer] = await offers()
+    assert (await call("/dismiss_suggestion", key=offer["key"]))["success"]
+    assert (await call("/save", rooms=rooms))["success"]
+    assert await floor_of(tracked) == upper

@@ -3013,6 +3013,7 @@ class AreaOccupancyPanel extends HTMLElement {
   /** Keep where the rooms are now; {} goes back to the automatic layout. */
   async _savePlan(rooms, measured = [], more = {}) {
     const state = this._plan;
+    state.suggestDone = null;
     state.revision = (state.revision ?? 0) + 1;
     // In place: the element has drawn the move already, and keeping the
     // same object keeps it (and the focus on the moved room) on the next
@@ -3082,7 +3083,6 @@ class AreaOccupancyPanel extends HTMLElement {
   async _saveOutline({ seq, traced, ...room }) {
     if (!Array.isArray(room.points)) return;
     this._plan.reshaped = true;
-    this._plan.suggestDone = null;
     await this._changePlan(
       { type: FLOOR_PLAN_OUTLINE, ...room, measured: Boolean(room.measured) },
       seq,
@@ -3186,6 +3186,7 @@ class AreaOccupancyPanel extends HTMLElement {
   /** Send one change from the plan's editors, then show the plan as saved. */
   async _changePlan(message, seq, kept, refused) {
     const state = this._plan;
+    state.suggestDone = null; // where a room went is old news once the plan changes
     state.revision = (state.revision ?? 0) + 1;
     state.saving = (state.saving ?? 0) + 1;
     try {

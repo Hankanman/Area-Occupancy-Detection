@@ -119,6 +119,7 @@ def test_a_moved_room_takes_its_doors_windows_and_devices() -> None:
             openings=[
                 opening("mine", "den"),
                 opening("theirs", "hall"),
+                opening("odd", "den") | {"room_id": ["den"]},
                 opening("guess", "den", edge=1, assumed=True, between=["den", "hall"]),
             ],
             placements=[
@@ -137,7 +138,7 @@ def test_a_moved_room_takes_its_doors_windows_and_devices() -> None:
     assert aside is False
     assert (_on(building, "ground"), _on(building, "first")) == (["hall"], ["den"])
     assert _on(building, "first", "openings") == ["mine"]
-    assert _on(building, "ground", "openings") == ["theirs"]
+    assert _on(building, "ground", "openings") == ["theirs", "odd"]
     assert _on(building, "first", "placements") == ["in"]
     assert _on(building, "ground", "placements") == ["between", "away", "outside"]
     [room] = building["floors"][1]["rooms"]

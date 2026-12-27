@@ -766,9 +766,13 @@ async def ws_floor_plan_save(
     async with _floor_plan_lock(hass):
         building = await _load_building(hass)
         context = _plan_context(hass)
-        for area_id in rooms:
-            # The sketch goes by Home Assistant's floors, so the plan does too.
-            if moved := move_to_own_floor(building, area_id, context):
+        # The sketch goes by Home Assistant's floors, so the plan does too,
+        # except for a room someone chose to leave where it is.
+        for offer in floor_suggestions(building, context, dismissed(building)):
+            [area_id] = offer["areas"]
+            if area_id in rooms and (
+                moved := move_to_own_floor(building, area_id, context)
+            ):
                 building = moved[0]
         building = apply_rects(
             building,
