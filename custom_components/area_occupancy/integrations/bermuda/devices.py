@@ -1,4 +1,4 @@
-"""The Bermuda devices a person could carry, read from Home Assistant (#1075).
+"""Bermuda's carried devices and receivers, read from Home Assistant (#1075).
 
 Only registries and states are read; Bermuda itself is never imported, so
 without it there is simply nothing to find.
@@ -15,6 +15,9 @@ proxy it receives from. A receiver unknown to that integration is listed.
 Home Assistant gives each integration its own device entry, even for the same
 physical device, so what belongs to a device (a person's tracker, a receiver)
 is looked for on every entry sharing an identifier or connection with it.
+
+The receivers are those Bermuda's per-receiver distance sensors name, with
+which of them are placed on the floor plan and what is wrong with one (#1076).
 """
 
 from __future__ import annotations
