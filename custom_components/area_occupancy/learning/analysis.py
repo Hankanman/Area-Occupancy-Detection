@@ -149,8 +149,8 @@ async def run_full_analysis(
             _LOGGER.exception("Could not check Bermuda's distance sensors")
 
     async def _refresh() -> None:
-        # The refresh path reads adjacency data from memory. Rebuild it
-        # first so it has the transitions seeded or learned since.
+        # The refresh path reads the neighbours from memory. Rebuild them
+        # first.
         try:
             await coordinator.transitions.async_load_snapshot()
         finally:

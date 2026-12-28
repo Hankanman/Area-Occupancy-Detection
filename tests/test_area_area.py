@@ -640,7 +640,7 @@ class TestTwoPhaseActivityBoost:
         assert base > presence
 
     def test_detected_activity_uses_base_probability(self, default_area: Area) -> None:
-        """detected_activity() should use _base_probability() for cache key."""
+        """An empty room that isn't occupied reads unoccupied."""
         default_area.entities._entities = {}
         default_area.config.threshold = 0.5
 

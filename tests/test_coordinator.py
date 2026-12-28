@@ -597,6 +597,44 @@ class TestAreaOccupancyCoordinator:
         second_button.has_new_evidence.assert_called_once_with(count_button_press=False)
         mock_refresh.assert_called_once()
 
+    async def test_decay_timer_ignores_a_press_while_the_tracker_holds_the_room(
+        self,
+        hass: HomeAssistant,
+        mock_realistic_config_entry: Mock,
+    ) -> None:
+        """Held occupied below the threshold is still occupied (#1208)."""
+        coordinator = AreaOccupancyCoordinator(hass, mock_realistic_config_entry)
+        coordinator._global_decay_timer = Mock()
+        area = create_test_area(coordinator, area_name="Test Area")
+        coordinator.areas = {area.area_name: area}
+        area.config.decay.enabled = False
+        area.probability = Mock(return_value=0.2)
+        area.room_tracker = Mock(return_value=Mock())
+        coordinator.room_trackers.latch[area.area_name] = True
+
+        button = Mock()
+        button.type.input_type = InputType.BUTTON
+        button.weight = 0.0
+        button.learned_fusion = None
+        button.has_new_evidence.return_value = False
+        area.entities._entities = {"button.exit": button}
+
+        with (
+            patch.object(coordinator.room_trackers, "on_threshold", return_value=0.5),
+            patch.object(
+                coordinator.room_trackers, "clear_threshold", return_value=0.03
+            ),
+            patch.object(coordinator.room_trackers, "observe"),
+            patch.object(coordinator, "async_refresh", new=AsyncMock()),
+            patch(
+                "custom_components.area_occupancy.coordinator.async_track_point_in_time",
+                return_value=None,
+            ),
+        ):
+            await coordinator._handle_decay_timer(dt_util.utcnow())
+
+        button.has_new_evidence.assert_called_once_with(count_button_press=False)
+
     async def test_run_analysis(
         self, hass: HomeAssistant, mock_realistic_config_entry: Mock
     ) -> None:
@@ -1836,6 +1874,23 @@ class TestCoordinatorOrphanedAreaCleanup:
             finally:
                 coordinator.config_entry.subentries = original_subentries
 
+    async def test_cleanup_orphaned_areas_ignores_a_new_area_of_the_same_name(
+        self, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        """Deleted and made again: only the old area's sensors are cleared."""
+        area_name = coordinator.get_area_names()[0]
+        coordinator.learned_state.areas["deleted_ha_area_id"] = {
+            "name": area_name,
+            "entity_ids": ["binary_sensor.old_door"],
+        }
+
+        with patch.object(coordinator.sensor_statistics, "remove") as sensor_remove:
+            await coordinator._cleanup_orphaned_areas(["deleted_ha_area_id"])
+
+        sensor_remove.assert_called_once_with(
+            area_name, "deleted_ha_area_id", ["binary_sensor.old_door"]
+        )
+
     async def test_cleanup_orphaned_areas_no_db_name(
         self,
         hass: HomeAssistant,
@@ -2039,7 +2094,7 @@ class TestPriorStatisticsTicks:
             patch.object(coordinator.household, "away_entity_on", return_value=away),
             patch.object(coordinator.prior_statistics, "observe") as observe,
         ):
-            coordinator._record_shadow_tick(
+            coordinator._record_tick(
                 area_name, area, now, probability=0.5, is_occupied=truth
             )
         observe.assert_called_once()

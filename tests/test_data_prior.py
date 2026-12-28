@@ -627,7 +627,7 @@ def test_passageway_purpose_min_prior(coordinator: AreaOccupancyCoordinator):
     assert result_social < 0.1
 
     # Switch area purpose to passageway
-    area._purpose = Purpose(purpose=AreaPurpose.PASSAGEWAY)
+    area.config.purpose = AreaPurpose.PASSAGEWAY
     with patch.object(
         Prior, "time_prior", new_callable=PropertyMock, return_value=None
     ):
@@ -648,7 +648,7 @@ def test_purpose_min_prior_does_not_override_higher_value(
     # covered by its own tests.
     prior.config.threshold = 1.0
 
-    area._purpose = Purpose(purpose=AreaPurpose.PASSAGEWAY)
+    area.config.purpose = AreaPurpose.PASSAGEWAY
     prior.global_prior = 0.5
 
     with patch.object(
@@ -690,7 +690,7 @@ def test_purpose_min_prior_capped_below_threshold(
     prior = Prior(coordinator, area_name=area_name)
 
     area.config.threshold = 0.05
-    area._purpose = Purpose(purpose=AreaPurpose.PASSAGEWAY)
+    area.config.purpose = AreaPurpose.PASSAGEWAY
     prior.global_prior = 0.01
 
     with patch.object(

@@ -18,6 +18,7 @@ from custom_components.area_occupancy import (
 )
 from custom_components.area_occupancy.const import (
     CONF_AREA_ID,
+    CONF_PURPOSE,
     CONF_VERSION,
     DB_NAME,
     DOMAIN as DOMAIN_CONST,
@@ -31,7 +32,9 @@ from custom_components.area_occupancy.const import (
     WASP_IN_BOX_DEPRECATION_ISSUE,
 )
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
+from custom_components.area_occupancy.data.purpose import AreaPurpose
 from custom_components.area_occupancy.errors import not_ready
+from custom_components.area_occupancy.tracker.room_tracker import GROUP_SLEEPING
 from custom_components.area_occupancy.utils import loaded_coordinator
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
@@ -556,6 +559,39 @@ class TestEntryUpdated:
         await _async_entry_updated(hass, mock_config_entry)
 
         coordinator.source_entities.async_track.assert_awaited_once()
+
+    async def test_a_new_purpose_applies_without_a_reload(
+        self,
+        hass: HomeAssistant,
+        coordinator: AreaOccupancyCoordinator,
+        mock_realistic_config_entry: Mock,
+    ) -> None:
+        """Everything that reads the purpose follows the saved setting (#1208)."""
+        entry = mock_realistic_config_entry
+        entry.runtime_data = coordinator
+        area = coordinator.get_area()
+        assert area.purpose.purpose == AreaPurpose.SOCIAL
+        monitor = area.health_monitor  # built under the old purpose
+        coordinator.wasp_sensor_areas = {
+            name for name, a in coordinator.areas.items() if a.config.closed_door_hold
+        }
+        (subentry,) = entry.subentries.values()
+        entry.subentries = make_area_subentries(
+            [{**subentry.data, CONF_PURPOSE: "sleeping"}], hass
+        )
+
+        with (
+            patch.object(coordinator.source_entities, "async_track", new=AsyncMock()),
+            patch.object(coordinator, "async_request_refresh", new=AsyncMock()),
+        ):
+            await _async_entry_updated(hass, entry)
+
+        assert area.purpose.purpose == AreaPurpose.SLEEPING
+        assert area.health_monitor is monitor
+        assert monitor._purpose == AreaPurpose.SLEEPING  # noqa: SLF001
+        assert coordinator.room_trackers.inputs(area.area_name, area)[2] == (
+            GROUP_SLEEPING
+        )
 
     async def test_no_coordinator_returns_early(
         self, hass: HomeAssistant, mock_config_entry: Mock

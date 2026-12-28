@@ -314,7 +314,7 @@ class TransitionShadow:
         state.recent_ends = [(a, t) for a, t in state.recent_ends if a != area_name]
 
     def snapshot_counts(self) -> dict[tuple[str, str], dict[int, dict[str, float]]]:
-        """A copy of the counts, keyed as ``AdjacencySnapshot.counts`` is."""
+        """A copy of the counts, keyed by ``(from_area, mid_area)``."""
         counts: dict[tuple[str, str], dict[int, dict[str, float]]] = {}
         for chain, by_hour in self.state.counts.items():
             from_area, _, mid_area = chain.partition("|")

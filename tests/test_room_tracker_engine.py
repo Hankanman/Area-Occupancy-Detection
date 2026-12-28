@@ -826,5 +826,5 @@ def test_the_tracker_starts_from_its_purposes_group(
 ) -> None:
     """Bedrooms, halls and bathrooms start from their own shipped defaults."""
     area = coordinator.get_area(coordinator.get_area_names()[0])
-    with patch.object(area.purpose, "purpose", purpose):
-        assert coordinator.room_trackers.inputs(area.area_name, area)[2] == group
+    area.config.purpose = purpose
+    assert coordinator.room_trackers.inputs(area.area_name, area)[2] == group

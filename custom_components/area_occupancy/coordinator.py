@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 # Standard library imports
-from collections.abc import Awaitable, Callable, Collection, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 import contextlib
 from datetime import UTC, datetime, timedelta
 import logging
@@ -42,7 +42,6 @@ from .const import (
 from .data.config import IntegrationConfig
 from .data.entity_type import (
     BINARY_INPUT_TYPES,
-    GROUND_TRUTH_INPUT_TYPES,
     NUMERIC_INPUT_TYPES,
     PRESENCE_INPUT_TYPES,
     InputType,
@@ -88,35 +87,6 @@ _LOGGER = logging.getLogger(__name__)
 
 #: AOD's config entry: its ``runtime_data`` is the running coordinator.
 type AreaOccupancyConfigEntry = ConfigEntry[AreaOccupancyCoordinator]
-
-
-def _ground_truth_present(
-    area: Area,
-    *,
-    include_stuck: bool = False,
-    silent: Collection[str] = (),
-) -> bool:
-    """Return whether any of the area's ground-truth sensors is active.
-
-    Motion, media and sleep: the evidence the learned
-    priors and area transitions are built from.
-
-    Args:
-        area: The area.
-        include_stuck: Count sensors flagged stuck active. The trajectory
-            tracker needs this: flagging a sensor that is still on is not
-            anyone leaving, and dropping it would record a departure.
-        silent: Its media players on by themselves
-            (``RoomTrackers.silent_media``): no one is there for them, so
-            them going off isn't anyone leaving (#1205).
-    """
-    return any(
-        entity.evidence is True
-        and entity.type.input_type in GROUND_TRUTH_INPUT_TYPES
-        and (include_stuck or getattr(entity, "is_stuck", False) is not True)
-        and entity.entity_id not in silent
-        for entity in area.entities.entities.values()
-    )
 
 
 # Presence types whose "active" state is a standing condition (a door left open,
@@ -221,9 +191,6 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         # Movement between areas (#603): the counts, and who is next to whom.
         self.transitions: AreaTransitions = AreaTransitions(self)
-        # Whether each area's ground-truth sensors were active on the
-        # previous tick, which is how ``update`` spots a departure.
-        self._ground_truth_presence: dict[str, bool] = {}
         # Accuracy (#499): each area's ticks, score and daily tallies.
         self.accuracy: AreaAccuracy = AreaAccuracy(self)
         # The prior's hourly statistics (#500): occupied and observed time,
@@ -799,33 +766,19 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # A fusion gate whose scores left its window at midnight shuts
         # before this tick's probabilities use a learned weight (#501).
         _ = self.fusion.refresh_gates(now)
-        # Record departures before this tick's boosts are computed. An area
-        # is left when its ground-truth sensors go quiet, which is the event
-        # the transition learner records. Its probability dropping below the
-        # threshold is not a departure: that happens minutes later as the
-        # decay tail runs out, and in an empty house it would make every
-        # fading area look like someone moving on to its neighbours.
-        for area_name, area in self.areas.items():
-            # Which players are silent is as of the latest look at them.
-            _ = self.room_trackers.media_readings(area_name, area, now)
-            present = _ground_truth_present(
-                area,
-                include_stuck=True,
-                silent=self.room_trackers.silent_media(area_name),
-            )
-            self.transitions.tracker.observe(
-                area_name,
-                was_present=self._ground_truth_presence.get(area_name, False),
-                is_present=present,
-                now=now,
-            )
-            self._ground_truth_presence[area_name] = present
-
         for area_name, area in self.areas.items():
             self.door_holds.observe(area_name, area, now)
 
+        return self._tick_areas(now)
+
+    def _tick_areas(self, now: datetime) -> dict[str, Any]:
+        """Work out every area's figures for this tick, and learn from it.
+
+        Shared by ``update`` and the decay timer's no-decay path, which
+        discards the result: the learners need a steady tick either way.
+        """
         # Step the room trackers before any probability is read, so this
-        # refresh's evidence (an arrival) counts on this refresh (#743).
+        # tick's evidence (an arrival) counts on this tick (#743).
         for area_name, area in self.areas.items():
             self.room_trackers.observe(area_name, area, now)
 
@@ -835,7 +788,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             is_occupied = self.room_trackers.decide_occupied(
                 area_name, area, probability
             )
-            self._record_shadow_tick(area_name, area, now, probability, is_occupied)
+            self._record_tick(area_name, area, now, probability, is_occupied)
             result[area_name] = {
                 "probability": probability,
                 "occupied": is_occupied,
@@ -844,6 +797,14 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "decay": area.decay(),
                 "last_updated": now,
             }
+        # Once, with every area labelled: a move between two rooms in one
+        # tick, and the memory restored after a restart, need the whole
+        # picture (#1208).
+        self.transitions.shadow.observe(
+            now=now,
+            labels=self.ground_truth.labels,
+            adjacency=self.transitions.snapshot.adjacency_index,
+        )
         self._observe_zones(now)
         self.household.observe_context(
             now, latest=self.ground_truth.labels, observed=self.ground_truth.observed
@@ -875,7 +836,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 max_gap_seconds=OBSERVED_GAP_TOLERANCE_SECONDS,
             )
 
-    def _record_shadow_tick(
+    def _record_tick(
         self,
         area_name: str,
         area: Area,
@@ -883,21 +844,15 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         probability: float,
         is_occupied: bool,
     ) -> None:
-        """Record one shadow-mode accuracy/online-prior sample for an area.
+        """Feed one area's tick to accuracy and the learners.
 
-        Read-only: does not touch ``self.data`` or notify listeners, so
-        calling it outside a full ``update()`` (see
-        ``_handle_decay_timer``) has no effect on entity state or the
-        production refresh cadence.
+        Does not touch ``self.data`` or notify listeners, so calling it
+        outside a full ``update()`` (see ``_handle_decay_timer``) has no
+        effect on entity state or the refresh cadence.
         """
         truth = self.ground_truth.label(area_name, area, now)
         self._observe_likelihoods(area_name, area, now, truth)
         self.ground_truth.labels[area_name] = truth
-        self.transitions.shadow.observe(
-            now=now,
-            labels=self.ground_truth.labels,
-            adjacency=self.transitions.snapshot.adjacency_index,
-        )
         self.accuracy.record(
             area_name,
             TickSample(
@@ -1288,12 +1243,9 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     )
 
             self.prior_statistics.remove(area_name or area_id, area_id)
-            orphan = self.areas.get(area_name) if area_name else None
-            self.sensor_statistics.remove(
-                area_name or area_id,
-                area_id,
-                list(orphan.entities.entities) if orphan else entity_ids,
-            )
+            # The saved sensors: an orphan is never loaded, so an area of its
+            # name in ``self.areas`` is a different one (#1208).
+            self.sensor_statistics.remove(area_name or area_id, area_id, entity_ids)
             if area_name:
                 self.transitions.shadow.forget_area(area_name)
                 self.household.context.forget_area(area_name)
@@ -1420,41 +1372,23 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 gates_changed = self.fusion.refresh_gates(dt_util.utcnow())
                 button_expired = False
                 for area in self.areas.values():
-                    area_occupied = area.probability() >= area.threshold()
+                    press_counts = area.button_press_counts()
                     for entity in area.entities.entities.values():
                         if entity.type.input_type is not InputType.BUTTON:
                             continue
                         button_expired |= entity.has_new_evidence(
-                            count_button_press=not area_occupied
+                            count_button_press=press_counts
                         )
                 if button_expired:
                     await self.async_refresh()
-                # Shadow-mode estimators (#499/#500) still need a steady tick
-                # cadence even when no area has decay enabled — without this,
-                # they'd only observe on evidence-triggered refreshes, whose
-                # gaps routinely exceed the online-prior's downtime threshold
-                # and starve its occupied-seconds numerator. Record ticks
-                # directly rather than going through ``async_refresh()`` so
-                # this doesn't change entity refresh cadence for users who
-                # disabled decay to reduce state churn.
+                # Accuracy and the learners (#499/#500) need a steady tick
+                # even when no area has decay enabled: evidence-triggered
+                # refreshes leave gaps too long for their statistics. Tick
+                # directly rather than through ``async_refresh()``, so users
+                # who disabled decay to reduce state churn see no change.
                 now = dt_util.utcnow()
                 self.household.observe_motion(now)
-                for area_name, area in self.areas.items():
-                    self.room_trackers.observe(area_name, area, now)
-                for area_name, area in self.areas.items():
-                    probability = area.probability()
-                    is_occupied = self.room_trackers.decide_occupied(
-                        area_name, area, probability
-                    )
-                    self._record_shadow_tick(
-                        area_name, area, now, probability, is_occupied
-                    )
-                self._observe_zones(now)
-                self.household.observe_context(
-                    now,
-                    latest=self.ground_truth.labels,
-                    observed=self.ground_truth.observed,
-                )
+                _ = self._tick_areas(now)
                 # The house reading away (or no longer), or an area's context
                 # shift changing, changes priors with no sensor event. Publish
                 # then, and only then, so a house without decay still gets
@@ -1464,7 +1398,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     await self.async_refresh()
         except Exception:
             # One failing area mustn't stop the tick for good: no decay, no
-            # room tracker steps, no shadow ticks until a restart (#880).
+            # room tracker steps, no learning ticks until a restart (#880).
             _LOGGER.exception("Decay tick failed; trying again next tick")
         finally:
             # Reschedule — but not if shutdown was signalled during

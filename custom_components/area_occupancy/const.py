@@ -338,16 +338,9 @@ ADJACENCY_TRANSITION_WINDOW_S: Final[int] = 60
 # each pipeline run (so the model adapts to changing household patterns).
 ADJACENCY_RECENCY_HALF_LIFE_DAYS: Final[int] = 30
 
-# How far back to look for the recent-history slots used to build the
-# two-step trajectory feeding the Bayesian boost.
+# How long before the previous area ended an earlier one still counts as
+# the first step of a two-step move.
 ADJACENCY_TRAJECTORY_WINDOW_S: Final[int] = 300
-
-# Smoothing fallback thresholds for the per-chain, per-time-bucket lookup.
-# Higher levels require more observations before they are trusted.
-ADJACENCY_N_SPECIFIC: Final[int] = 5  # specific 2-hop chain at exact hour-of-week
-ADJACENCY_N_HOUR: Final[int] = 20  # day-collapsed (just hour-of-day)
-ADJACENCY_N_CHAIN: Final[int] = 50  # chain un-bucketed
-ADJACENCY_N_PAIR: Final[int] = 20  # 1-hop pair un-bucketed
 
 # Default prior probabilities
 # (Per-type probabilities/priors live in data/entity_type.py DEFAULT_TYPES.)

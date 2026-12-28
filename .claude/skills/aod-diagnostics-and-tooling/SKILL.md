@@ -77,34 +77,6 @@ The live snapshot at the moment the diagnostic ran.
 | `occupied` | `probability >= threshold` |
 | `decay_factor` | Average decay multiplier across all entities |
 | `active_entity_count` / `decaying_entity_count` / `entity_count` | Sensor counts |
-| `adjacency` | Present only if the adjacent-areas feature has fired this tick — see below |
-
-**`adjacency` sub-block** (shipped in PR #454, merged 2026-07-06 — now on
-`main`. Omitted entirely, not a null field, when there's no boost/modifier
-yet — e.g. before the first `update()` tick, or the area has no configured
-neighbours):
-
-| Field | Meaning |
-|---|---|
-| `boost.fired` | Whether the transition lookup ran for this area this tick. The `boost` block is only present when the area's own presence sensor turned on within 60 s after the most recent departure from another area and is still on; `fired` with a `logit_contribution` of 0 means the lookup ran but found no reason to raise the area |
-| `boost.trajectory_prev` / `trajectory_prev_prev` | The 2-hop trajectory used to look up the transition probability: the two areas, other than this one, most recently left within the 300 s window. An area is left when its motion, media and sleep sensors go quiet, not when its probability drops below the threshold |
-| `boost.hour_of_week` | 0-167 bucket (day-of-week × 24 + hour) used for the lookup |
-| `boost.raw_probability` | The learned/fallback transition probability before gain is applied |
-| `boost.fallback_level` | Which of the 6 smoothing levels answered the lookup — `2hop_hour_of_week`, `2hop_hour_of_day`, `2hop_unbucketed`, `1hop_hour_of_week`, `1hop_unbucketed`, or `static_default` (the constant `DEFAULT_INFLUENCE_WEIGHTS["adjacent"] = 0.3`, observed/total forced to 0 to signal "no learned data") |
-| `boost.observed_count` / `total_count` | How many observations backed the chosen level |
-| `boost.logit_contribution` | `ADJACENCY_BOOST_GAIN (0.5) * max(0, logit(raw_probability) - logit(0.5))`, and 0 at `static_default` — the actual amount added to the area's logit-space probability this tick. Never negative |
-| `decay_modifier.fired` | Whether a decay half-life stretch was applied |
-| `decay_modifier.silence_score` | Σ over silent neighbours of `(1 - P_neighbour_lagged) * P(target→neighbour \| trajectory)`, clamped to [0,1] |
-| `decay_modifier.decay_modifier` | `min(1 + 0.75*silence_score, 1.75)` — the multiplier stretching this area's decay half-life (max +75%) |
-| `decay_modifier.silent_neighbours[]` | Per-neighbour `(neighbour, lagged_probability, transition_probability)` breakdown — read this to see *which* neighbour is holding this area's decay open. `transition_probability` is 0 for an exit with nothing learned (`static_default`) |
-
-A `boost.fallback_level` of `static_default` with `observed_count`/`total_count`
-both 0 means the adjacency feature has no learned data for that pair yet.
-Since #565 that has no effect: `logit_contribution` is 0, and such an exit
-counts as 0 in `silence_score`. On 2026.9.2 and earlier the 0.3 default was
-used as a real probability (a −0.42 logit boost, and a 0.3 exit weight in
-`silence_score`), so a `static_default` row with a non-zero
-`logit_contribution` comes from an old version.
 
 #### `prior`
 
@@ -312,16 +284,12 @@ script.
 Re-verified 2026-07-06 against `main` at `17b71d2` (post merge-wave; integration
 release version is still 2026.5.17 in `pyproject.toml` line 7 /
 `manifest.json` line 20 / `const.py` `DEVICE_SW_VERSION` — none of this
-wave's merges are in a tagged release yet). `feat/adjacent-areas` (PR #454)
-merged into `main` 2026-07-06 — the `adjacency`
-diagnostics sub-block, and the six-level transition-lookup smoothing
-described in §1 are now on `main` and generally available; the feature
-remains unvalidated on real homes (still worth treating as a candidate
-signal, not ground truth, until it's watched running for a while).
+wave's merges are in a tagged release yet). Since then
+the adjacency boost, decay modifier, transition lookup and departure tracker are gone (#690, #1208); only the transition counts and the configured neighbours remain.
 
 Re-verification commands, by volatile fact category:
 
-- **Diagnostics export shape**: `sed -n '1,410p' custom_components/area_occupancy/diagnostics.py` (re-read `_area_snapshot`, `_entity_snapshot`, `_adjacency_snapshot`)
+- **Diagnostics export shape**: `sed -n '1,410p' custom_components/area_occupancy/diagnostics.py` (re-read `_area_snapshot`, `_entity_snapshot`)
 - **Health thresholds**: `grep -n "THRESHOLD\|MULTIPLIER" custom_components/area_occupancy/health/monitor.py`
 - **Adjacent-areas / PR #454 merge state**: `gh pr view 454 --json state,mergeStateStatus,mergeable` (confirmed MERGED 2026-07-06)
 - **Prior quiet-tail fix / PR #491 merge state**: `gh pr view 491 --json state,mergeable`

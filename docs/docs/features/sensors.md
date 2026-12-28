@@ -48,8 +48,8 @@ You will be prompted to select entities for various categories. You only need to
     configured button pulse duration (5 seconds to 10 minutes, default 5
     seconds), then expires automatically. A button is therefore a strong
     indication that someone was present recently, not a permanent
-    occupancy state. Presses are ignored while the area's probability is
-    already at or above its threshold — the room reads occupied anyway,
+    occupancy state. Presses are ignored while the area reads occupied,
+    including while its room tracker holds it on at a lower probability,
     so the press adds nothing.
 
 ## Sensor Weights

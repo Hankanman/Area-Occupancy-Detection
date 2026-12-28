@@ -109,9 +109,9 @@ class SourceEntities:
                     except ValueError:
                         # Entity doesn't belong to this area, skip it
                         continue
-                    count_button_press = not (
-                        entity.type.input_type is InputType.BUTTON
-                        and area.probability() >= area.threshold()
+                    count_button_press = (
+                        entity.type.input_type is not InputType.BUTTON
+                        or area.button_press_counts()
                     )
                     was_active = entity.previous_evidence is True
                     changed = entity.has_new_evidence(count_button_press)

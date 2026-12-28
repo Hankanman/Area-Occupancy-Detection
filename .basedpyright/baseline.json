@@ -2740,24 +2740,6 @@
                 }
             }
         ],
-        "./custom_components/area_occupancy/learning/trajectory.py": [
-            {
-                "code": "reportUnannotatedClassAttribute",
-                "range": {
-                    "startColumn": 13,
-                    "endColumn": 20,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportUnusedCallResult",
-                "range": {
-                    "startColumn": 12,
-                    "endColumn": 34,
-                    "lineCount": 1
-                }
-            }
-        ],
         "./custom_components/area_occupancy/learning/transitions.py": [
             {
                 "code": "reportUnannotatedClassAttribute",

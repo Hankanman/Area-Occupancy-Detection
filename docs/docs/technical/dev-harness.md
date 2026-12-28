@@ -178,7 +178,7 @@ scripts/harness upgrade --to working       # the working tree, symlinked
 4. Adds a person with sleep detection through the options flow.
 5. Makes the changes a user would: enables two areas' diagnostic entities,
    renames and re-ids the "All Areas" occupancy sensor, and moves a threshold slider.
-6. Walks the house live (motion on, area by area) so the trajectory tracker,
+6. Walks the house live (motion on, area by area) so the transition counts,
    statistics and shadow learners have real ticks, then runs the analysis.
 7. Captures everything below as `captures/baseline.json` and snapshots the
    stopped instance to `instances/upgrade@baseline`.

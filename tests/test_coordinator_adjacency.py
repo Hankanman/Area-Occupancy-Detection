@@ -1,7 +1,7 @@
 """Tests for the coordinator's adjacent-areas bookkeeping.
 
-Trajectory recording, the in-memory adjacency snapshot, the neighbours
-read from the config, and a small house driven through the real tick to
+The in-memory adjacency snapshot, the neighbours read from the config, the
+live learner's tick, and a small house driven through the real tick to
 check that a house emptying or a departure elsewhere never lifts a room.
 (The adjacency boost and decay modifier these once tested were retired
 for house-wide context, #690.)
@@ -10,14 +10,12 @@ for house-wide context, #690.)
 from datetime import timedelta
 from itertools import pairwise
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
-from custom_components.area_occupancy.data.entity_type import InputType
-from custom_components.area_occupancy.learning.adjacency import LEVEL_2HOP_HOUR_OF_WEEK
-from custom_components.area_occupancy.time_utils import to_local
+from custom_components.area_occupancy.learning.adjacency import AdjacencySnapshot
 from homeassistant.util import dt as dt_util
 from tests.conftest import create_test_area
 
@@ -59,125 +57,6 @@ def _seed_adjacency(
     )
 
 
-class TestTrajectoryBookkeeping:
-    """Trajectory observation and hour-of-week bucketing."""
-
-    async def test_departure_recorded_when_sensors_go_quiet(
-        self, coordinator: AreaOccupancyCoordinator
-    ) -> None:
-        """Test that the area's motion going off lands in the tracker."""
-        area_name = coordinator.get_area_names()[0]
-        _motion_on(coordinator, area_name)
-        await coordinator.update()
-        assert coordinator.transitions.tracker.snapshot() == []
-
-        coordinator.hass.states.async_set(FIXTURE_MOTION, "off")
-        coordinator.get_area(area_name).entities.get_entity(
-            FIXTURE_MOTION
-        ).has_new_evidence()
-        await coordinator.update()
-
-        assert [name for name, _ in coordinator.transitions.tracker.snapshot()] == [
-            area_name
-        ]
-
-    @pytest.mark.parametrize("stuck", [False, True])
-    @pytest.mark.parametrize("someone", [False, True])
-    async def test_a_player_going_off_is_a_departure_only_if_it_counted(
-        self, coordinator: AreaOccupancyCoordinator, someone: bool, stuck: bool
-    ) -> None:
-        """A TV on a timer counted as someone leaving as it went off (#1205).
-
-        Being called stuck while it is on isn't leaving either, and doesn't
-        make one that was on by itself count.
-        """
-        area_name = coordinator.get_area_names()[0]
-        entities = coordinator.get_area(area_name).entities.entities.values()
-        motion, player = (
-            next(e for e in entities if e.type.input_type is kind)
-            for kind in (InputType.MOTION, InputType.MEDIA)
-        )
-        tracker = coordinator.transitions.tracker
-        on: set[str] = set()
-        called_stuck: set[str] = set()
-
-        async def update() -> None:
-            with (
-                patch.object(
-                    type(player), "evidence", property(lambda e: e.entity_id in on)
-                ),
-                patch.object(
-                    type(player),
-                    "is_stuck",
-                    property(lambda e: e.entity_id in called_stuck),
-                ),
-            ):
-                await coordinator.update()
-
-        on.add(player.entity_id)
-        if someone:
-            on.add(motion.entity_id)
-        await update()
-        on.discard(motion.entity_id)
-        await update()
-        if stuck:
-            called_stuck.add(player.entity_id)
-        await update()
-        assert tracker.snapshot() == []
-
-        on.clear()
-        await update()
-        assert [name for name, _ in tracker.snapshot()] == [area_name] * someone
-
-    async def test_probability_drop_is_not_a_departure(
-        self, coordinator: AreaOccupancyCoordinator
-    ) -> None:
-        """Test that falling below the threshold doesn't record a departure.
-
-        The previous tick was occupied and this one computes a low
-        probability, but no sensor changed. A decay tail running out is
-        not someone leaving; the learner records ends of sensor activity.
-        """
-        area_name = coordinator.get_area_names()[0]
-        coordinator.data = {area_name: {"probability": 0.99, "occupied": True}}
-
-        result = await coordinator.update()
-
-        assert result[area_name]["occupied"] is False
-        assert coordinator.transitions.tracker.snapshot() == []
-
-    def test_trajectory_hour_of_week_uses_local_time(
-        self, coordinator: AreaOccupancyCoordinator
-    ) -> None:
-        """Test the 0-167 bucket derives from local weekday and hour."""
-        now = dt_util.utcnow().replace(microsecond=0)
-        local = to_local(now)
-        expected = local.weekday() * 24 + local.hour
-
-        trajectory = coordinator.transitions.trajectory_for("anything", now=now)
-        assert trajectory.hour_of_week == expected
-
-    def test_trajectory_excludes_target_area(
-        self, coordinator: AreaOccupancyCoordinator
-    ) -> None:
-        """Test that the target's own end events don't feed its trajectory."""
-        now = dt_util.utcnow()
-        tracker = coordinator.transitions.tracker
-        tracker.observe("bedroom", was_present=True, is_present=False, now=now)
-        tracker.observe(
-            "hallway",
-            was_present=True,
-            is_present=False,
-            now=now + timedelta(seconds=1),
-        )
-
-        trajectory = coordinator.transitions.trajectory_for(
-            "hallway", now=now + timedelta(seconds=2)
-        )
-        assert trajectory.prev_area == "bedroom"
-        assert trajectory.prev_prev_area is None
-
-
 class TestAdjacencySnapshot:
     """The refresh path reads adjacency data from memory, never SQLite."""
 
@@ -187,13 +66,12 @@ class TestAdjacencySnapshot:
         """Test a refresh stays off the executor pool.
 
         ``update`` runs on every sensor state change. It used to open a
-        SQLite connection per fallback level per adjacency lookup inside
-        an executor job, which delayed occupancy updates by seconds on
-        slow hosts. With adjacency configured, a 2-hop trajectory (so
-        every lookup level can be walked) and a learned prior, the whole
-        refresh must now complete without a single executor job. (The
-        runtime has no database at all since #721; the static check in
-        test_statistics_only keeps it that way.)
+        SQLite connection per adjacency lookup inside an executor job, which
+        delayed occupancy updates by seconds on slow hosts. With adjacency
+        configured and a learned prior, the whole refresh must now complete
+        without a single executor job. (The runtime has no database at all
+        since #721; the static check in test_statistics_only keeps it that
+        way.)
         """
         area_name = coordinator.get_area_names()[0]
         area = coordinator.get_area(area_name)
@@ -207,22 +85,6 @@ class TestAdjacencySnapshot:
         # cache; publish it, as the restore does at setup.
         area.prior.set_global_prior(0.3)
         area.prior.publish_time_priors({})
-
-        now = dt_util.utcnow()
-        tracker = coordinator.transitions.tracker
-        tracker.observe(
-            "kitchen",
-            was_present=True,
-            is_present=False,
-            now=now - timedelta(seconds=2),
-        )
-        tracker.observe(
-            "hallway",
-            was_present=True,
-            is_present=False,
-            now=now - timedelta(seconds=1),
-        )
-        # This area's motion fires after the hallway departure.
         _motion_on(coordinator, area_name)
 
         with patch.object(
@@ -232,21 +94,10 @@ class TestAdjacencySnapshot:
         ):
             await coordinator.update()
 
-        # The 2-hop chain still resolves from the in-memory snapshot.
-        lookup = coordinator.transitions.snapshot.lookup(
-            from_area="kitchen",
-            mid_area="hallway",
-            to_area=area_name,
-            hour_of_week=coordinator.transitions.trajectory_for(
-                area_name, now=now
-            ).hour_of_week,
-        )
-        assert lookup.level == LEVEL_2HOP_HOUR_OF_WEEK
-
-    async def test_the_snapshot_holds_the_learned_counts(
+    async def test_seeded_counts_and_neighbours_are_in_use(
         self, coordinator: AreaOccupancyCoordinator
     ) -> None:
-        """The counts in use are the live learner's, once it is seeded."""
+        """The counts are the live learner's, once it is seeded."""
         area_name = coordinator.get_area_names()[0]
         _seed_adjacency(
             coordinator,
@@ -259,7 +110,8 @@ class TestAdjacencySnapshot:
             area_name: {"hallway"},
             "hallway": {area_name},
         }
-        assert snapshot.counts[("hallway", "")][0] == {area_name: 9.0, "kitchen": 1.0}
+        counts = coordinator.transitions.shadow.snapshot_counts()
+        assert counts[("hallway", "")][0] == {area_name: 9.0, "kitchen": 1.0}
 
 
 class TestAdjacencyIndexFromConfig:
@@ -433,3 +285,68 @@ class TestHouse:
         assert all(occupied for _, occupied in kitchen)
         probabilities = [probability for probability, _ in kitchen]
         assert max(probabilities) - min(probabilities) < 1e-9
+
+
+class TestMovesBetweenRooms:
+    """The live learner sees each tick's labels for every area at once (#1208)."""
+
+    async def _tick(
+        self,
+        coordinator: AreaOccupancyCoordinator,
+        order: tuple[str, str],
+        truth: dict[str, bool],
+        decay: bool,
+    ) -> None:
+        if list(coordinator.areas) != list(order):
+            coordinator.areas.clear()
+            for name in order:
+                create_test_area(coordinator, area_name=name)
+        coordinator.transitions.snapshot = AdjacencySnapshot(
+            adjacency_index={"Hall": {"Kitchen"}, "Kitchen": {"Hall"}}
+        )
+        for area in coordinator.areas.values():
+            area.config.decay.enabled = decay
+        with (
+            patch.object(
+                coordinator.ground_truth,
+                "label",
+                side_effect=lambda name, area, now: truth[name],
+            ),
+            patch.object(coordinator, "async_refresh", new=AsyncMock()),
+            patch(
+                "custom_components.area_occupancy.coordinator.async_track_point_in_time",
+                return_value=None,
+            ),
+        ):
+            if decay:
+                await coordinator.update()
+            else:
+                await coordinator._handle_decay_timer(dt_util.utcnow())
+
+    @pytest.mark.parametrize("decay", [True, False], ids=["update", "timer"])
+    @pytest.mark.parametrize("order", [("Hall", "Kitchen"), ("Kitchen", "Hall")])
+    async def test_a_same_tick_move_counts_in_either_area_order(
+        self,
+        coordinator: AreaOccupancyCoordinator,
+        order: tuple[str, str],
+        decay: bool,
+    ) -> None:
+        await self._tick(coordinator, order, {"Hall": True, "Kitchen": False}, decay)
+        await self._tick(coordinator, order, {"Hall": False, "Kitchen": True}, decay)
+
+        counts = coordinator.transitions.shadow.snapshot_counts()
+        assert [list(tos) for tos in counts[("Hall", "")].values()] == [["Kitchen"]]
+
+    async def test_the_first_tick_after_a_restart_keeps_the_restored_memory(
+        self, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        """A room already occupied isn't someone arriving from next door."""
+        state = coordinator.transitions.shadow.state
+        state.occupied = {"Hall": False, "Kitchen": True}
+        state.recent_ends = [("Hall", dt_util.utcnow() - timedelta(seconds=3))]
+
+        await self._tick(
+            coordinator, ("Hall", "Kitchen"), {"Hall": False, "Kitchen": True}, True
+        )
+
+        assert coordinator.transitions.shadow.snapshot_counts() == {}

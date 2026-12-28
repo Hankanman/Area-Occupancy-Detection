@@ -11,10 +11,7 @@ from freezegun.api import FrozenDateTimeFactory
 import pytest
 
 from custom_components.area_occupancy.const import CONF_HEALTH_ENABLED, DOMAIN
-from custom_components.area_occupancy.coordinator import (
-    AreaOccupancyCoordinator,
-    _ground_truth_present,
-)
+from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.data.decay import Decay
 from custom_components.area_occupancy.data.entity import Entity
 from custom_components.area_occupancy.data.entity_type import EntityType, InputType
@@ -2101,17 +2098,18 @@ class TestPriorAboveThreshold:
             "Occupancy threshold: 60.0%. Raise the threshold to 66% to stop this."
         )
 
-    def test_flagging_a_stuck_sensor_is_not_a_departure(
-        self, monitor: HealthMonitor
+    def test_a_stuck_sensor_is_not_ground_truth(
+        self, monitor: HealthMonitor, coordinator: AreaOccupancyCoordinator
     ) -> None:
-        """Trajectory presence still counts a stuck sensor; live labels don't."""
         entity = TestStuckSensorsStopCounting._stuck_media({"value": "on"})
         area = Mock()
         area.entities.entities = {"kitchen": entity}
-        TestStuckSensorsStopCounting._check(monitor, entity, ignored=False)
-
-        assert _ground_truth_present(area, include_stuck=True)
-        assert not _ground_truth_present(area)
+        area.config.sensors.motion_timeout = 300
+        with patch.object(coordinator.room_trackers, "media_readings", return_value={}):
+            truth = coordinator.ground_truth
+            assert truth.label("kitchen", area, dt_util.utcnow())
+            TestStuckSensorsStopCounting._check(monitor, entity, ignored=False)
+            assert not truth.label("kitchen", area, dt_util.utcnow())
 
     def test_peak_below_threshold_is_fine(self, monitor: HealthMonitor) -> None:
         assert self._pipeline(monitor, (0.49, "Monday 18:00"), 0.5) == []

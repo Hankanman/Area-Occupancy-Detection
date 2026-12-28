@@ -749,6 +749,10 @@ class HealthMonitor:
                 return issue
         return None
 
+    def set_purpose(self, purpose: AreaPurpose | None) -> None:
+        """Take the area's purpose, which scales the stuck-active thresholds."""
+        self._purpose = purpose
+
     def check_health(
         self,
         entities: dict[str, Entity],
