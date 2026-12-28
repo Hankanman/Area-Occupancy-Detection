@@ -37,7 +37,8 @@ const defined = new Map();
 globalThis.customElements = { get: (tag) => defined.get(tag), define: (tag, type) => defined.set(tag, type) };
 
 const panel = "../../custom_components/area_occupancy/frontend/panel";
-const { STEPS, firstUnfinished, roomsReady, listHtml, stepHtml } = await import(`${panel}/bermuda-guide.js`);
+const { STEPS, firstUnfinished, roomsReady, listHtml, stepHtml } = await import(`${panel}/bermuda-steps.js`);
+await import(`${panel}/bermuda-guide.js`);
 const { receiverNote } = await import(`${panel}/placement-edit.js`);
 
 const steps = (text) => Object.fromEntries(STEPS.map((s, i) => [s.key, text.split(" ")[i]]));
@@ -299,7 +300,7 @@ test("the guide lies over the floor plan's bar and docked dialog", async () => {
   const { readFileSync } = await import("node:fs");
   const read = (name) => readFileSync(new URL(`${panel}/${name}`, import.meta.url), "utf8");
   const level = (source, rule) => Number(source.match(new RegExp(`^${rule}[^}]*?z-index: (\\d+)`, "m"))[1]);
-  const guide = level(read("bermuda-guide.js"), ":host \\{");
+  const guide = level(read("bermuda-guide-styles.js"), ":host \\{");
   const tray = read("device-tray.js");
   for (const rule of ["\\.dock \\{", ":host\\(\\[below\\]\\) \\.place \\{"]) assert.ok(guide > level(tray, rule), rule);
 });

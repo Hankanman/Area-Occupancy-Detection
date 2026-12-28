@@ -36,7 +36,8 @@ globalThis.customElements = { get: (tag) => defined.get(tag), define: (tag, type
 const panel = "../../custom_components/area_occupancy/frontend/panel";
 const { follow, newWalk, walkDevices, walkHtml, walkNow } = await import(`${panel}/bermuda-walk.js`);
 const { walkDuration } = await import(`${panel}/format.js`);
-const { firstUnfinished, listHtml } = await import(`${panel}/bermuda-guide.js`);
+const { firstUnfinished, listHtml } = await import(`${panel}/bermuda-steps.js`);
+await import(`${panel}/bermuda-guide.js`);
 
 const AT = Date.parse("2026-01-01T12:00:00Z");
 const at = (s) => new Date(AT + s * 1000).toISOString();

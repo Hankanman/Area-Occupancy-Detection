@@ -31,7 +31,8 @@ globalThis.document = {
 
 const panel = "../../custom_components/area_occupancy/frontend/panel";
 const list = await import(`${panel}/bermuda-list.js`);
-const { STEPS } = await import(`${panel}/bermuda-guide.js`);
+const { STEPS } = await import(`${panel}/bermuda-steps.js`);
+await import(`${panel}/bermuda-guide.js`);
 
 const CTX = {
   area: (id) => ({ kit: "Kitchen", hall: "Hall" })[id] ?? id,
