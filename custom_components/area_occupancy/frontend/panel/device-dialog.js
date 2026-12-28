@@ -5,7 +5,7 @@
 
 import { callEntity, moreInfo, refusal } from "./live-actions.js";
 import { actionFor, deviceEntries, domainOf, isDisabled, stateText, TAP_ACTIONS } from "./live-devices.js";
-import { escape } from "./floor-plan-shared.js";
+import { escape, focusWhenDrawn } from "./html.js";
 import { dropSheet, makeSheet, useSheets } from "./phone-sheet.js";
 import { describe, kindInfo } from "./placement-edit.js";
 
@@ -196,15 +196,8 @@ function update(dialog) {
   // Redrawn or hidden, the focused control is kept, or Close takes its place.
   if (focused && (root.activeElement !== active || active.hidden)) {
     const again = root.querySelector(focused);
-    focusWhenDrawn(again && !again.hidden ? again : root.querySelector("[data-close]"));
+    focusWhenDrawn(again && !again.hidden ? again : root.querySelector("[data-close]"), { preventScroll: true });
   }
-}
-
-/** Focus a control; a new ha-switch has no input to take it until it has drawn. */
-function focusWhenDrawn(control) {
-  const focus = () => control.isConnected !== false && control.focus({ preventScroll: true });
-  if (control?.updateComplete) control.updateComplete.then(focus);
-  else if (control) focus();
 }
 
 /** Tab past either end leaves the dialog: back to its icon. */

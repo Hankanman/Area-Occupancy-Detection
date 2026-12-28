@@ -86,14 +86,23 @@ export function planPurpose(room) {
   return NAMED_PURPOSES.find(([pattern]) => pattern.test(name))?.[1] ?? purpose;
 }
 
+/** The group for areas on no floor. */
+export const NO_FLOOR = "__no_floor__";
+
+/** The areas by floor, as the sketch lays them out. */
+export function floorsOf(plan) {
+  const groups = new Map();
+  for (const f of plan.floors) groups.set(f.floor_id, { ...f, rooms: [] });
+  for (const r of plan.areas) {
+    const id = r.floor_id && groups.has(r.floor_id) ? r.floor_id : NO_FLOOR;
+    if (!groups.has(id)) groups.set(id, { floor_id: NO_FLOOR, name: plan.floors.length ? "No floor" : "", icon: null, level: null, rooms: [] });
+    groups.get(id).rooms.push(r);
+  }
+  return [...groups.values()].filter((g) => g.rooms.length);
+}
+
 /** The rooms with the purposes the plan lays them out by. */
 const resolved = (rooms) => rooms.map((r) => ({ ...r, purpose: planPurpose(r) }));
-
-/** Whether score `a` beats `b`, comparing entry by entry. */
-const lessThan = (a, b) => {
-  for (let i = 0; i < a.length; i += 1) if (a[i] !== b[i]) return a[i] < b[i];
-  return false;
-};
 
 /** The floor's neighbours, both ways, within the rooms given. */
 function neighbourMap(rooms) {
@@ -736,7 +745,7 @@ function search(given, saved) {
         const W = outline ? outline.W : Math.sqrt(biggest * ratio);
         const H = outline ? outline.H : biggest / W;
         const found = divide(house, scaled, W, H, ctxFor(W, H), `${seed}#${ratio}`);
-        if (!best || lessThan([found.cost], [best.cost])) best = { ...found, W, H };
+        if (!best || found.cost < best.cost) best = { ...found, W, H };
       }
       outline = outline ?? { W: best.W, H: best.H };
       rects = { ...best.rects };

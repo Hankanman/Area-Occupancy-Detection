@@ -2,8 +2,9 @@
 // the icon to show, the tray's list, and where to put a device in a room.
 // Pure: no DOM, so it is tested under node.
 
-import { escape } from "./floor-plan-shared.js";
-import { bounds, contains, edgeDistance, labelPoint, polygonArea } from "./plan-geometry.js";
+import { escape } from "./html.js";
+import { bounds, contains, edgeDistance, labelPoint, polygonArea, mm } from "./plan-geometry.js";
+import { devicePage } from "./live-actions.js";
 
 /** Kind: its name, icon, the height usual for it, and whether it faces a way. */
 export const KINDS = {
@@ -105,7 +106,7 @@ export const MISSING = "Bluetooth receivers not on the plan:";
  */
 export function sensorsNote(data, cls = "hint", slot = "") {
   return (data.distance_sensors || [])
-    .map((d) => `<p class="${cls}"${slot}>To show roughly where ${escape(d.name)} is in a room, turn on: ${escape(d.sensors.join(", "))}. <a href="/config/devices/device/${encodeURIComponent(d.device_id)}" data-navigate>Open its device page</a></p>`)
+    .map((d) => `<p class="${cls}"${slot}>To show roughly where ${escape(d.name)} is in a room, turn on: ${escape(d.sensors.join(", "))}. <a href="${devicePage(d.device_id)}" data-navigate>Open its device page</a></p>`)
     .join("");
 }
 
@@ -123,7 +124,7 @@ export function receiverNote(data) {
   const missing = missingReceivers(data).map((r) => r.name);
   const wrong = (data.placements || [])
     .filter((p) => p.bermuda_problem)
-    .map((p) => `<p class="secondary" slot="side">${escape(describe(p).name)}: ${escape(p.bermuda_problem)} <a href="/config/devices/device/${encodeURIComponent(p.device_id)}" data-navigate>Open its device page</a></p>`);
+    .map((p) => `<p class="secondary" slot="side">${escape(describe(p).name)}: ${escape(p.bermuda_problem)} <a href="${devicePage(p.device_id)}" data-navigate>Open its device page</a></p>`);
   const off = sensorsNote(data, "secondary", ` slot="side"`);
   const note = (missing.length ? `<p class="secondary" slot="side">${MISSING} ${escape(missing.join(", "))}</p>` : "") + wrong.join("") + off;
   return note && data.bermuda ? `${note}<div slot="side">${GUIDE_BUTTON}</div>` : note;
@@ -179,16 +180,6 @@ export function groupDevices(devices, areaName, onPlan) {
         .sort((a, b) => kindInfo(a.kind).label.localeCompare(kindInfo(b.kind).label)),
     }))
     .sort((a, b) => rank(a.area_id) - rank(b.area_id) || a.name.localeCompare(b.name));
-}
-
-/** A length or place in metres, to the millimetre: the plan's one rounding. */
-export const mm = (v) => Math.round(v * 1000) / 1000;
-
-/** A typed number: "1.5", "1,5" or ".5". Null when empty, undefined when it isn't one. */
-export function parseNumber(text) {
-  const typed = String(text).trim();
-  if (!typed) return null;
-  return /^-?(\d+([.,]\d*)?|[.,]\d+)$/.test(typed) ? Number(typed.replace(",", ".")) : undefined;
 }
 
 /** How far from the walls to keep, widest first: a narrow room takes less. */

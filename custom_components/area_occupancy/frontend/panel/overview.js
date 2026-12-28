@@ -3,13 +3,8 @@
 // show and hide their rooms. The panel works out the facts; this is how they
 // are laid out.
 
+import { escape } from "./html.js";
 import { OCCUPIED, sheet } from "./styles.js";
-
-const escape = (text) =>
-  String(text ?? "").replace(
-    /[&<>"']/g,
-    (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]
-  );
 
 /**
  * One fact of the summary: a value and a few words, linking to `tab` if given.

@@ -5,11 +5,14 @@
 // comes, every one still being saved (el._keptDoors: id -> {seq, draft}).
 
 import { isShown } from "./floor-plan-floors.js";
-import { escape, PX_PER_M } from "./floor-plan-shared.js";
-import { dragging, keptFloors, metres, nextSave, outlineTarget } from "./floor-plan-outline.js";
+import { escape, option } from "./html.js";
+import { PX_PER_M } from "./floor-plan-shared.js";
+import { outlineTarget } from "./floor-plan-outline.js";
 import { FINE, GRID } from "./outline-edit.js";
 import { KINDS, alongWall, contactChoices, freePlace, kindOf, slide } from "./opening-edit.js";
 import { placeOpenings, wallThickness } from "./plan-geometry.js";
+import { parseNumber } from "./format.js";
+import { dragging, keptFloors, metres, nextSave, whileEditing } from "./floor-plan-editing.js";
 
 /** The stand-in id of a new opening until the server has named it. */
 const NEW = "";
@@ -99,8 +102,6 @@ function addOpening(el, kind) {
   saveOpening(el, { id: NEW }, { room_id: room.id, edge, offset, width, type, style, contact: null, ...doorway }, handle(NEW));
 }
 
-const option = (value, label, chosen) => `<option value="${escape(value)}"${value === chosen ? " selected" : ""}>${escape(label)}</option>`;
-
 const select = (name, label, options) => `<label>${label}<select name="${name}">${options}</select></label>`;
 
 /** The buttons that put something on the wall picked. */
@@ -153,8 +154,8 @@ export function openingBar(el) {
 function applyWidth(el) {
   const target = openingTarget(el);
   if (!target) return;
-  const raw = String(el.shadowRoot.querySelector('.editor input[name="opening-width"]')?.value ?? "").replace(",", ".");
-  const width = raw.trim() ? Number(raw) : NaN;
+  const raw = String(el.shadowRoot.querySelector('.editor input[name="opening-width"]')?.value ?? "");
+  const width = parseNumber(raw) ?? NaN;
   if (!(width >= 0.3 && width <= 20)) {
     el._note = "A width goes from 0.3 m to 20 m.";
     el._renderDrawn();
@@ -352,8 +353,6 @@ function handles(el, { floor, px, wall }) {
   });
   return `<g class="opening-edit">${shapes.join("")}</g>`;
 }
-
-const whileEditing = (handler) => (el, event) => Boolean(el._outlines) && handler(el, event);
 
 export const openingEditLayer = {
   svg: (el, view) => (view.editing ? handles(el, view) : ""),

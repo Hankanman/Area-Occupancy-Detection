@@ -3,6 +3,8 @@
 // anything. Web Mercator, drag to pan, wheel and buttons to zoom. Made only once
 // the user has agreed, and without tiles it still draws the outline.
 
+import { ARROWS } from "./plan-geometry.js";
+
 const TILE = 256;
 export const MIN_ZOOM = 15; // buildings show from here in
 export const MAX_ZOOM = 19; // as far as the proxy's raster tiles go
@@ -347,8 +349,7 @@ export class TileMap {
 
   key(event) {
     if (this._own(event)) return;
-    const arrows = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
-    if (arrows[event.key]) this.pan(...arrows[event.key].map((v) => v * KEY_STEP));
+    if (ARROWS[event.key]) this.pan(...ARROWS[event.key].map((v) => v * KEY_STEP));
     else if (event.key === "+" || event.key === "=") this.zoomBy(1);
     else if (event.key === "-") this.zoomBy(-1);
     else if (event.key === "Enter") this.pickAt();

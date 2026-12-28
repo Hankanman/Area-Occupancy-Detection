@@ -5,7 +5,8 @@
  * a finger. Names are broadcast by strangers' devices: escape all of them.
  */
 import { nameField } from "./bermuda-names.js";
-import { escape } from "./setup.js";
+import { escape } from "./html.js";
+import { secondsAgo } from "./format.js";
 
 const DEVICES = "area_occupancy/bermuda_devices";
 const STRONG = -65;
@@ -37,13 +38,6 @@ export function parseLabel(label, value) {
   return { address: parts?.[1] || value, name };
 }
 
-const ago = (seconds) => {
-  if (seconds < 10) return "just now";
-  if (seconds < 60) return `${seconds} seconds ago`;
-  const minutes = Math.round(seconds / 60);
-  return minutes === 1 ? "1 minute ago" : `${minutes} minutes ago`;
-};
-
 const where = (signal, ctx) => (signal.area_id ? `in ${ctx.area(signal.area_id)}` : `by ${ctx.receiver(signal.device_id)}`);
 
 /** How well it is heard and when. The room is left out under its own heading. */
@@ -51,12 +45,12 @@ export function signalParts(data, under, ctx) {
   const best = data?.signals[0];
   const age = data?.age ?? null;
   if (!best) {
-    const rest = age === null ? "Not heard now" : age <= LATELY ? `Heard ${ago(age)}` : `Last heard ${ago(age)}`;
+    const rest = age === null ? "Not heard now" : age <= LATELY ? `Heard ${secondsAgo(age)}` : `Last heard ${secondsAgo(age)}`;
     return { level: "", word: "", dbm: "", rest };
   }
   const word = best.rssi >= STRONG ? "Strong" : best.rssi >= FAIR ? "Fair" : "Weak";
   const place = best.device_id === under ? "" : where(best, ctx);
-  return { level: word.toLowerCase(), word, dbm: `${best.rssi} dBm`, rest: [place, ago(age ?? 0)].filter(Boolean).join(" · ") };
+  return { level: word.toLowerCase(), word, dbm: `${best.rssi} dBm`, rest: [place, secondsAgo(age ?? 0)].filter(Boolean).join(" · ") };
 }
 
 // The word is there so that colour isn't the only sign.
@@ -265,7 +259,8 @@ function moreHtml(rows, changing, { all }, filtering) {
     <ha-button appearance="plain" data-more data-key="more"${filtering ? " hidden" : ""} data-count="${count}">${moreText(count, all)}</ha-button>`;
 }
 
-const matches = (label, filter) => label.toLowerCase().includes(filter.trim().toLowerCase());
+/** Whether a choice's label fits what was typed. */
+export const matches = (label, filter) => label.toLowerCase().includes(filter.trim().toLowerCase());
 
 /** The list under the search bar. `view` is `{filter, all}`. */
 export function foundHtml(chooser, ticks, found, view, ctx) {
@@ -333,8 +328,9 @@ export function paint(root, found, ctx) {
     const signal = signalParts(data, row.dataset.under, ctx);
     const node = row.querySelector(".signal");
     const html = signalHtml(signal);
-    if (node.innerHTML !== html) {
-      node.innerHTML = html;
+    // Kept on the node: innerHTML reads back with its escapes undone.
+    if (node._html !== html) {
+      node.innerHTML = node._html = html;
       node.dataset.level = signal.level;
     }
     if (data?.name && !("guess" in row.dataset)) set(row.querySelector(".name"), data.name);

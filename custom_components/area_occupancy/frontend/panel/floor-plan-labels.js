@@ -10,22 +10,16 @@
 // room's colour.
 
 import { sizeIcons, tight } from "./floor-plan-zoom.js";
-import { escape, PX_PER_M } from "./floor-plan-shared.js";
-import { placeOpenings } from "./plan-geometry.js";
+import { escape } from "./html.js";
+import { PX_PER_M } from "./floor-plan-shared.js";
+import { placeOpenings, contains } from "./plan-geometry.js";
 
 /** An icon's radius on screen (px), with a little air round it. */
 const ICON = 18;
 /** How finely free places are looked for, on screen (px). */
 const STEP = 4;
 
-function inside([x, y], points) {
-  let is = false;
-  for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
-    const [a, b] = [points[i], points[j]];
-    if (a[1] > y !== b[1] > y && x < ((b[0] - a[0]) * (y - a[1])) / (b[1] - a[1]) + a[0]) is = !is;
-  }
-  return is;
-}
+const inside = ([x, y], points) => contains(points, x, y);
 
 /** Whether a w by h label at a place touches an icon (a circle) or a door's box. */
 const hits = ([x, y], w, h, o) =>

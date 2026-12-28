@@ -14,6 +14,8 @@
 // (`history/history_during_period`), so nothing new is stored. Plain
 // functions over plain data: the panel fetches, this module draws.
 
+import { escape } from "./html.js";
+import { clockTime, dateValue, number } from "./format.js";
 import { sheet } from "./styles.js";
 
 /** Time ranges the chart offers, longest last. */
@@ -101,12 +103,6 @@ const PALETTE = [
 
 const UNAVAILABLE = new Set(["unavailable", "unknown", ""]);
 
-const escape = (text) =>
-  String(text ?? "").replace(
-    /[&<>"']/g,
-    (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]
-  );
-
 const rangeOf = (key) => RANGES.find((r) => r.key === key) || RANGES[RANGES.length - 1];
 
 /** Local midnight at the start of the day holding `t`. */
@@ -122,13 +118,6 @@ export function addDays(t, days) {
   d.setDate(d.getDate() + days);
   return d.getTime();
 }
-
-/** A local date as the value of an <input type="date">. */
-export const dateValue = (t) => {
-  const d = new Date(t);
-  const pad = (n) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-};
 
 /**
  * Where the window ends after a step back (-1) or forward (+1).
@@ -241,14 +230,6 @@ export function stateAt(pts, t) {
   return found ? found.s : null;
 }
 
-/**
- * A button's presses as pulse-length bands. ``button`` and ``event``
- * states are the press timestamp itself (the action lives in the
- * ``event_type`` attribute), so every row is a press, shaded for the
- * area's button pulse duration and clipped to the window. The state's
- * own timestamp is used rather than the row time, so a state carried
- * in from before the window can't paint a band at its edge.
- */
 // An ISO datetime, not Date.parse's loose reading: "1" would parse as
 // January 2001.
 const ISO_DATETIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/;
@@ -258,6 +239,14 @@ function stateTimeMs(state) {
   return ISO_DATETIME.test(state) ? Date.parse(state) : NaN;
 }
 
+/**
+ * A button's presses as pulse-length bands. ``button`` and ``event``
+ * states are the press timestamp itself (the action lives in the
+ * ``event_type`` attribute), so every row is a press, shaded for the
+ * area's button pulse duration and clipped to the window. The state's
+ * own timestamp is used rather than the row time, so a state carried
+ * in from before the window can't paint a band at its edge.
+ */
 function pressSegments(pts, start, end, pulseMs) {
   const out = [];
   for (const p of pts) {
@@ -588,7 +577,7 @@ export function readout(series, state, hass, t) {
     if (!Number.isFinite(v)) return state;
     if (series.sensor.percent) return `${Math.round(v)}%`;
     const unit = hass?.states?.[series.sensor.entity_id]?.attributes?.unit_of_measurement;
-    const text = Math.abs(v) >= 100 ? v.toFixed(0) : v.toFixed(1);
+    const text = number(v);
     return unit ? `${text} ${unit}` : text;
   }
   if (series.sensor.input_type === "button") {
@@ -771,7 +760,7 @@ export function timelineHtml(
     .filter((s) => !stripToggles || s.numeric)
     .map((s) => {
       const on = !hidden.has(s.sensor.entity_id);
-      const scaled = s.numeric && !s.sensor.percent ? " · on its own scale (its range ± 30%)" : "";
+      const scaled = s.numeric && !s.sensor.percent ? " · on its own scale (lowest to highest, with room to spare)" : "";
       return `<button type="button" class="series-toggle" data-series-toggle="${escape(s.sensor.entity_id)}"
         data-series-index="${s.index}" aria-pressed="${on}"${roomHidden(s) ? " disabled" : ""} title="${escape(s.sensor.name)}${scaled}">
         ${swatch(s)}<span>${escape(shortName(s.sensor.name, areaName))}</span></button>`;
@@ -804,7 +793,7 @@ export function timelineHtml(
       const first = Math.min(...firsts);
       const span = model.end - model.start;
       if (first - model.start > span * 0.75) {
-        const when = new Intl.DateTimeFormat(navigator.language || "en", { hour: "2-digit", minute: "2-digit" }).format(first);
+        const when = clockTime(first);
         return `<p class="caption history-note">History starts at ${escape(when)}, when AOD began recording.</p>`;
       }
       return "";
@@ -853,7 +842,7 @@ export function windowLabel(rangeKey, end, now = Date.now()) {
       year: new Date(t).getFullYear() === new Date(now).getFullYear() ? undefined : "numeric",
     }).format(t);
   if (start === startOfDay(start) && end === addDays(start, 1)) return day(start);
-  const time = (t) => new Intl.DateTimeFormat(lang, { hour: "2-digit", minute: "2-digit" }).format(t);
+  const time = (t) => clockTime(t, lang);
   return startOfDay(start) === startOfDay(end - 1)
     ? `${day(start)}, ${time(start)} – ${time(end)}`
     : `${day(start)} ${time(start)} – ${day(end)} ${time(end)}`;
@@ -889,6 +878,7 @@ const seriesVars = [
 ].join("\n  ");
 
 export const timelineCss = `
+.history-note { margin-block-start: var(--ha-space-2, 8px); }
 .timeline-card {
   ${seriesVars}
 }

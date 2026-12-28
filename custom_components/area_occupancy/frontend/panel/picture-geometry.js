@@ -5,6 +5,8 @@
 // metres, metres to one of its pixels, and degrees clockwise about that
 // corner. `[u, v]` is a place on the picture in its own pixels.
 
+import { bounds } from "./plan-geometry.js";
+
 const turn = (degrees, x, z) => {
   const a = (degrees * Math.PI) / 180;
   return [x * Math.cos(a) - z * Math.sin(a), x * Math.sin(a) + z * Math.cos(a)];
@@ -64,12 +66,6 @@ export function straightened(picture, a, b, upright = false) {
  * Its real size is set from a measured wall.
  */
 export function startingPlace(points, long) {
-  const xs = points.map((p) => p[0]);
-  const zs = points.map((p) => p[1]);
-  const wide = points.length ? Math.max(...xs) - Math.min(...xs) : 10;
-  return {
-    x: points.length ? Math.min(...xs) : 0,
-    z: points.length ? Math.min(...zs) : 0,
-    scale: Math.min(1, Math.max(1e-5, wide / long)),
-  };
+  const { minX, minZ, maxX } = points.length ? bounds(points) : { minX: 0, minZ: 0, maxX: 10 };
+  return { x: minX, z: minZ, scale: Math.min(1, Math.max(1e-5, (maxX - minX) / long)) };
 }
