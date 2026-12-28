@@ -2005,7 +2005,7 @@ class AreaOccupancyPanel extends HTMLElement {
         }`
       : `<p class="caption">Nothing is reporting presence.</p>`;
     return `
-      <ha-card class="">
+      <ha-card>
         <div class="card-content">
           <h1 class="visually-hidden">${escape(area.area_name)}</h1>
           <div class="summary">
