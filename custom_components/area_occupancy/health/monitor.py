@@ -117,8 +117,9 @@ STUCK_INACTIVE_THRESHOLDS: dict[InputType, timedelta] = {
 # Report unavailable sensors after this duration
 UNAVAILABLE_THRESHOLD: timedelta = timedelta(hours=1)
 
-# A sensor whose last_updated is older than this and has never been active
-# is flagged as "never triggered" (uses persisted last_updated, survives restarts)
+# A sensor of a type with no stuck-inactive threshold (the custom types) that
+# has been inactive this long is flagged "never triggered". The name is the
+# stored one; only the latest reading is kept, so the text doesn't claim never.
 NEVER_TRIGGERED_THRESHOLD: timedelta = timedelta(days=7)
 
 # --- Pipeline-health thresholds ---
@@ -1367,19 +1368,16 @@ class HealthMonitor:
     def _check_never_triggered(
         self, entity: Entity, now: datetime
     ) -> HealthIssue | None:
-        """Check if a binary sensor has never been active.
+        """Check for a long-idle sensor that may be misconfigured.
 
-        Uses the persisted entity.last_updated field (in the learned state, survives
-        restarts). An entity that has never transitioned will have last_updated
-        still at its initial value from when it was first created. If that
-        timestamp is older than NEVER_TRIGGERED_THRESHOLD and the entity is
-        currently inactive, it has likely never triggered.
-
-        This intentionally overlaps with stuck_inactive detection for long
-        durations but provides a distinct "misconfiguration" message for sensors
-        that have literally never been active.
+        Only for types with no stuck-inactive threshold: the others report
+        "hasn't triggered" at their own, longer or equal, threshold (#1208).
+        Uses the persisted ``entity.last_updated``, so it survives restarts.
         """
-        if entity.type.input_type not in _STUCK_CHECK_TYPES:
+        if (
+            entity.type.input_type not in _STUCK_CHECK_TYPES
+            or entity.type.input_type in STUCK_INACTIVE_THRESHOLDS
+        ):
             return None
 
         if entity.last_updated is None:
@@ -1389,15 +1387,12 @@ class HealthMonitor:
         if entity.evidence is True:
             return None
 
-        # If previous_evidence was ever set to True (and is now False),
-        # the sensor HAS triggered before - this is just normal inactive
+        # Last read as active and offline since: last_updated is when it came
+        # on, not how long it has been idle.
         if entity.previous_evidence is True:
             return None
 
-        # Check if last_updated is old enough to flag as never-triggered.
-        # Entity.last_updated is persisted and only advances on
-        # evidence transitions, so a sensor that has never triggered will
-        # have last_updated close to its creation time.
+        # last_updated only advances on evidence transitions.
         since = self._inactive_since(entity) or entity.last_updated
         time_since_update = now - since
         if time_since_update < NEVER_TRIGGERED_THRESHOLD:
@@ -1411,9 +1406,8 @@ class HealthMonitor:
             since=since,
             duration_hours=round(days * 24, 1),
             details=(
-                f"{entity.type.input_type.value} sensor has never been "
-                f"active in {days:.0f} days of monitoring "
-                f"(possible misconfiguration)"
+                f"{entity.type.input_type.value} sensor hasn't been active "
+                f"in {days:.0f} days (possible misconfiguration)"
             ),
         )
 

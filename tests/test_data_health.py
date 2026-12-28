@@ -503,10 +503,10 @@ class TestNeverTriggered:
     """Tests for never-triggered sensor detection."""
 
     def test_never_triggered_old_last_updated(self, monitor: HealthMonitor) -> None:
-        """Sensor with last_updated >7 days old and never active should trigger."""
+        """A custom sensor idle for over 7 days should be flagged."""
         entity = _make_entity(
             "binary_sensor.oven",
-            InputType.APPLIANCE,
+            InputType.CUSTOM_BINARY,
             state="off",
             last_updated=dt_util.utcnow() - timedelta(days=10),
             evidence=False,
@@ -521,7 +521,7 @@ class TestNeverTriggered:
         """Sensor with last_updated <7 days old should NOT trigger."""
         entity = _make_entity(
             "binary_sensor.oven",
-            InputType.APPLIANCE,
+            InputType.CUSTOM_BINARY,
             state="off",
             last_updated=dt_util.utcnow() - timedelta(days=3),
             evidence=False,
@@ -538,7 +538,7 @@ class TestNeverTriggered:
         """Sensor with previous_evidence=True should NOT be flagged."""
         entity = _make_entity(
             "binary_sensor.oven",
-            InputType.APPLIANCE,
+            InputType.CUSTOM_BINARY,
             state="off",
             last_updated=dt_util.utcnow() - timedelta(days=10),
             evidence=False,
@@ -552,6 +552,22 @@ class TestNeverTriggered:
             i for i in issues if i.issue_type == HealthIssueType.NEVER_TRIGGERED
         ]
         assert len(never_triggered) == 0
+
+    def test_type_with_its_own_idle_threshold_is_not_flagged(
+        self, monitor: HealthMonitor
+    ) -> None:
+        """A washing machine used last week is not "never active" (#1208)."""
+        entity = _make_entity(
+            "binary_sensor.washer",
+            InputType.APPLIANCE,
+            state="off",
+            last_updated=dt_util.utcnow() - timedelta(days=10),
+            evidence=False,
+        )
+        with patch("custom_components.area_occupancy.health.monitor.ir"):
+            issues = monitor.check_health({"washer": entity})
+
+        assert issues == []
 
 
 # --- Issue Resolution Tests ---
@@ -886,10 +902,10 @@ class TestNaiveLastUpdatedRegression:
     def test_check_never_triggered_with_naive_input(
         self, monitor: HealthMonitor
     ) -> None:
-        """Never-triggered fires for appliance whose caller supplied naive."""
+        """Never-triggered fires for a sensor whose caller supplied naive."""
         entity = _make_entity(
             "binary_sensor.oven",
-            InputType.APPLIANCE,
+            InputType.CUSTOM_BINARY,
             state="off",
             last_updated=dt_util.utcnow() - timedelta(days=10),
             naive_last_updated=True,
@@ -1827,11 +1843,11 @@ class TestAwayModeEntity:
     def test_never_triggered_pauses_while_the_entity_is_on(
         self, monitor: HealthMonitor, mock_hass: Mock
     ) -> None:
-        """An oven idle for ten days (threshold 7, never active) raises nothing."""
+        """A custom sensor idle for ten days (threshold 7) raises nothing."""
         self._states(mock_hass, away="on")
         oven = _make_entity(
             "binary_sensor.oven",
-            InputType.APPLIANCE,
+            InputType.CUSTOM_BINARY,
             state="off",
             last_updated=dt_util.utcnow() - timedelta(days=10),
             evidence=False,
@@ -2779,7 +2795,7 @@ class TestSharedSensorRepairs:
         [
             ("on", 9, InputType.MOTION, HealthIssueType.STUCK_ACTIVE),
             ("off", 8 * 24, InputType.MOTION, HealthIssueType.STUCK_INACTIVE),
-            ("off", 8 * 24, InputType.APPLIANCE, HealthIssueType.NEVER_TRIGGERED),
+            ("off", 8 * 24, InputType.CUSTOM_BINARY, HealthIssueType.NEVER_TRIGGERED),
             ("unavailable", 2, InputType.MOTION, HealthIssueType.UNAVAILABLE),
         ],
     )
@@ -3022,7 +3038,7 @@ class TestSharedSensorRepairs:
         ("state", "input_type", "issue_type"),
         [
             ("off", InputType.MOTION, HealthIssueType.STUCK_INACTIVE),
-            ("off", InputType.APPLIANCE, HealthIssueType.NEVER_TRIGGERED),
+            ("off", InputType.CUSTOM_BINARY, HealthIssueType.NEVER_TRIGGERED),
             ("unavailable", InputType.MOTION, HealthIssueType.UNAVAILABLE),
         ],
     )

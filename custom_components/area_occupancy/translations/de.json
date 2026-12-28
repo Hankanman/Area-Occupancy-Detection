@@ -1086,9 +1086,9 @@
                 "data_description": {
                     "sleep_start": "Die Uhrzeit, zu der deine Schlafenszeit beginnt. Bereiche mit dem Zweck „Schlafen“ verwenden in diesem Zeitraum ihre konfigurierte Halbwertszeit.",
                     "sleep_end": "Die Uhrzeit, zu der deine Schlafenszeit endet. Bereiche mit dem Zweck „Schlafen“ verhalten sich außerhalb der Schlafenszeit wie Bereiche mit dem Zweck „Entspannen“.",
-                    "health_enabled": "Wenn aktiviert, erstellt die Integration Home-Assistant-Reparaturmeldungen für hängende, nicht verfügbare oder nie ausgelöste Sensoren sowie für langsame oder fehlschlagende Analysezyklen. Ausschalten, um alle Reparaturmeldungen dieser Integration stummzuschalten; bereits erstellte Meldungen werden beim nächsten Analysezyklus entfernt.",
+                    "health_enabled": "Wenn aktiviert, erstellt die Integration Home-Assistant-Reparaturmeldungen für hängende, inaktive oder nicht verfügbare Sensoren sowie für langsame oder fehlschlagende Analysezyklen. Ausschalten, um alle Reparaturmeldungen dieser Integration stummzuschalten; bereits erstellte Meldungen werden beim nächsten Analysezyklus entfernt.",
                     "sensor_precision": "Niedrigere Werte verringern die Schreibvorgänge der Diagnosesensoren in die Recorder-Datenbank deutlich. 0 wird empfohlen, sofern du keine Auflösung unter einem Prozent brauchst.",
-                    "away_mode_entity": "Optional. Eine boolesche Entität (input_boolean, binary_sensor oder switch), die an ist, solange der Haushalt abwesend ist, etwa ein Urlaubsmodus-Schalter. Solange sie an ist, wird die Abwesenheit beim Lernen ausgelassen und die Warnungen für dauerhaft inaktive und nie ausgelöste Sensoren pausieren. Wenn gesetzt, wird sie für Warnungen anstelle der Personen- und Geräteverfolgung verwendet. Leer lassen, um die Personenverfolgung nur für Warnungen zu nutzen."
+                    "away_mode_entity": "Optional. Eine boolesche Entität (input_boolean, binary_sensor oder switch), die an ist, solange der Haushalt abwesend ist, etwa ein Urlaubsmodus-Schalter. Solange sie an ist, wird die Abwesenheit beim Lernen ausgelassen und die Warnungen für inaktive Sensoren pausieren. Wenn gesetzt, wird sie für Warnungen anstelle der Personen- und Geräteverfolgung verwendet. Leer lassen, um die Personenverfolgung nur für Warnungen zu nutzen."
                 }
             },
             "manage_people": {
@@ -1456,7 +1456,7 @@
         },
         "sensor_health_never_triggered": {
             "title": "{entity_id} ist in {area} möglicherweise falsch konfiguriert",
-            "description": "Der {sensor_type}-Sensor **{entity_id}** in **{area}** war in {duration} h Überwachung nie aktiv.\n\nDieser Sensor liefert keine nützlichen Daten für die Belegungserkennung. Er ist möglicherweise falsch konfiguriert (falscher aktiver Zustand), defekt oder für diesen Bereich ungeeignet.\n\n**Was du tun kannst:**\n- Prüfe, ob die Zuordnung des aktiven Zustands zum tatsächlichen Verhalten des Geräts passt\n- Prüfe, ob das Gerät funktioniert, indem du es manuell auslöst\n- Entferne es aus der Bereichskonfiguration, falls es nicht gebraucht wird\n\nDiese Meldung verschwindet automatisch, sobald der Sensor auslöst."
+            "description": "Der {sensor_type}-Sensor **{entity_id}** in **{area}** war seit {duration} h nicht aktiv.\n\nDieser Sensor liefert keine nützlichen Daten für die Belegungserkennung. Er ist möglicherweise falsch konfiguriert (falscher aktiver Zustand), defekt oder für diesen Bereich ungeeignet.\n\n**Was du tun kannst:**\n- Prüfe, ob die Zuordnung des aktiven Zustands zum tatsächlichen Verhalten des Geräts passt\n- Prüfe, ob das Gerät funktioniert, indem du es manuell auslöst\n- Entferne es aus der Bereichskonfiguration, falls es nicht gebraucht wird\n\nDiese Meldung verschwindet automatisch, sobald der Sensor auslöst."
         },
         "sensor_health_feedback_loop": {
             "title": "{entity_id} wiederholt in {area} die eigene Antwort von AOD",
