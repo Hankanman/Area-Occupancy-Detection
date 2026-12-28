@@ -44,14 +44,14 @@ from ..floor_plan.image import (
     owned_file,
     pictures_in,
 )
-from ..utils import loaded_coordinator
-from .floor_plan import (
-    NUMBER,
+from ..floor_plan.store import (
     external_refusal,
     picture_floor,
     plan_change,
     save_pictures,
 )
+from ..utils import loaded_coordinator
+from .floor_plan import NUMBER
 
 if TYPE_CHECKING:
     from collections.abc import Mapping

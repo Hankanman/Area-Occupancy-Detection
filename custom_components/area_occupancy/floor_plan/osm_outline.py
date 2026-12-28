@@ -9,8 +9,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Final, cast
 
+from ..geometry import MAX_COORD, finite
 from .building import (
-    MAX_COORD,
     MAX_ROOM_POINTS,
     OSM_OUTLINE_KEY,
     OSM_SOURCE,
@@ -53,10 +53,8 @@ class Outline:
 
 
 def _number(value: object, limit: float) -> float | None:
-    if isinstance(value, bool) or not isinstance(value, int | float):
-        return None
-    # Comparing is safe for any int, and false for NaN.
-    return float(value) if -limit <= value <= limit else None
+    number = finite(value)
+    return number if number is not None and abs(number) <= limit else None
 
 
 def _world(corners: object) -> Ring | None:

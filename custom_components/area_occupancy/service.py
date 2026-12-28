@@ -24,6 +24,7 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.util import dt as dt_util
 
 from .activity.prompts import MAX_PROMPTS
+from .activity.recorded import async_area_prompts, on_off, tagged_areas
 from .activity.tags import ACTIVITIES, MAX_ACTIVITIES, MAX_NOTE_LENGTH, tag_store
 from .config_helpers import (
     apply_purpose_based_decay_default,
@@ -56,7 +57,6 @@ from .learning.forecast_hours import floor_hour, hourly_forecast, next_hour
 from .learning.house_context import HOUSE_STATISTICS_KEY, house_series
 from .learning.prior import DEFAULT_SLOT_MINUTES, PRIOR_FACTOR
 from .learning.training_export import Point, RawArea, RawSensor, build_export
-from .panel.page import async_area_prompts, tagged_areas
 from .time_utils import to_local
 from .tracker.recorder_backfill import async_backfill_room_tracker
 from .utils import get_coordinator
@@ -534,11 +534,6 @@ async def _backfill_room_tracker(
     return {"days": days, "areas": results}
 
 
-def _on_off(state: str) -> bool | None:
-    """A binary state as on, off or unknown."""
-    return True if state == "on" else False if state == "off" else None
-
-
 # States that say nothing about the sensor: an outage, not quiet time (#883).
 _UNREADABLE = frozenset({"unknown", "unavailable", "", "none", "nan"})
 
@@ -659,7 +654,7 @@ async def _export_training_data(
                 RawSensor(kind, _state_points(rows.get(entity_id, []), parse))
                 for kind, entity_id, parse in sensors
             ]
-            raw.occupied = _state_points(rows.get(occupancy_id, []), _on_off)
+            raw.occupied = _state_points(rows.get(occupancy_id, []), on_off)
         document = build_export(
             [raw for raw, _, _ in gathered],
             dt_util.as_local(start),

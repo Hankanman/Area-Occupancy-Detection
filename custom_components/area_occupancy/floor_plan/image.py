@@ -18,6 +18,8 @@ import math
 import re
 from typing import Any, Final, cast
 
+from ..geometry import MAX_COORD, finite
+
 IMAGE_KEY: Final = "plan_image"
 # Where AOD's pictures go, inside a media folder.
 IMAGE_FOLDER: Final = "area_occupancy/floor_plans"
@@ -62,15 +64,8 @@ def owned_file(media_content_id: str) -> tuple[str, str] | None:
 
 
 def _number(value: object, low: float, high: float) -> float | None:
-    if isinstance(value, bool) or not isinstance(value, int | float):
-        return None
-    try:
-        number = float(value)
-    except OverflowError:  # an int past float's range
-        return None
-    if not (math.isfinite(number) and low <= number <= high):
-        return None
-    return number
+    number = finite(value)
+    return number if number is not None and low <= number <= high else None
 
 
 def clean_image(raw: object) -> dict[str, Any] | None:
@@ -79,8 +74,8 @@ def clean_image(raw: object) -> dict[str, Any] | None:
         return None
     image = cast("dict[str, object]", raw)
     content_id = image.get("media_content_id")
-    x = _number(image.get("x"), -1000, 1000)
-    z = _number(image.get("z"), -1000, 1000)
+    x = _number(image.get("x"), -MAX_COORD, MAX_COORD)
+    z = _number(image.get("z"), -MAX_COORD, MAX_COORD)
     scale = _number(image.get("scale"), MIN_SCALE, MAX_SCALE)
     if not isinstance(content_id, str) or not content_id.startswith(_LOCAL_PREFIX):
         return None

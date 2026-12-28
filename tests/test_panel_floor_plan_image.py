@@ -15,8 +15,8 @@ import pytest
 
 from custom_components.area_occupancy.const import DOMAIN
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
+from custom_components.area_occupancy.floor_plan.store import plan_change
 from custom_components.area_occupancy.integrations.external_plan import NEONPLAN
-from custom_components.area_occupancy.panel.floor_plan import plan_change
 from custom_components.area_occupancy.panel.floor_plan_image import (
     FloorPlanImageView,
     _unlink,

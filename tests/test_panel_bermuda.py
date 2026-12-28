@@ -30,7 +30,7 @@ from .test_data_bermuda import add_device
 from .test_panel_external_plan import _write, set_up, storage  # noqa: F401 (pytest fixtures)
 from .test_panel_receivers import _distance, _proxy
 
-INSTALLED = "custom_components.area_occupancy.panel.bermuda.async_get_custom_components"
+INSTALLED = "custom_components.area_occupancy.integrations.bermuda.guide.async_get_custom_components"
 
 
 @pytest.fixture
@@ -394,7 +394,7 @@ async def test_a_floor_with_no_receiver_on_aods_own_plan(
     area_id = ar.async_get(hass).async_create("Snug").id
     client_plan = _plan([area_id], [])["data"]["building"]
     with patch(
-        "custom_components.area_occupancy.panel.floor_plan._load_building",
+        "custom_components.area_occupancy.floor_plan.store.load_building",
         AsyncMock(return_value=client_plan),
     ):
         result = (await ask())["result"]

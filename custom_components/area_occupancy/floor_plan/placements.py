@@ -29,7 +29,8 @@ import re
 from typing import Any, Final, cast
 from uuid import uuid4
 
-from .links import dicts, finite
+from ..geometry import MAX_COORD, finite
+from .links import dicts
 
 type Points = Sequence[Sequence[float]]
 type Outlines = Mapping[str, Points]
@@ -40,7 +41,6 @@ _ON_WALL: Final = 0.01
 # corner up to 5 mm from where the move alone would have put it: the corners'
 # own moves, and two rooms' moves, then differ by up to this.
 _ROUNDING: Final = 0.010
-_MAX_COORD: Final = 1000.0
 _MAX_HEIGHT: Final = 20.0
 _KIND: Final = re.compile(r"\A[a-z0-9_]{1,64}\Z")
 # A field sent as null is forgotten; ``y`` stays, as NeonPlan keeps it.
@@ -57,17 +57,13 @@ _CLEARABLE: Final = (
 )
 # Field: lowest, highest, what to call it.
 _RANGES: Final[dict[str, tuple[float, float, str]]] = {
-    "x": (-_MAX_COORD, _MAX_COORD, "position"),
-    "z": (-_MAX_COORD, _MAX_COORD, "position"),
+    "x": (-MAX_COORD, MAX_COORD, "position"),
+    "z": (-MAX_COORD, MAX_COORD, "position"),
     "y": (0.0, _MAX_HEIGHT, "height"),
     "rotation": (-math.inf, math.inf, "heading"),
     "fov": (10.0, 360.0, "field of view"),
     "reach": (0.5, 50.0, "range"),
 }
-
-
-# Imported from here by those that read placements.
-number = finite
 
 
 def text(value: object) -> str | None:
@@ -148,7 +144,7 @@ def carry_placements(placements: list[Any], old: Outlines, new: Outlines) -> lis
     carried: list[Any] = []
     for item in placements:
         for placement in dicts([item]):
-            x, z = number(placement.get("x")), number(placement.get("z"))
+            x, z = finite(placement.get("x")), finite(placement.get("z"))
             if x is None or z is None:
                 continue
             rooms = rooms_holding(old, x, z)
@@ -173,7 +169,7 @@ def refit_placements(placements: list[Any], old: Outlines, new: Outlines) -> lis
     """
     refitted: list[Any] = []
     for placement in dicts(placements):
-        x, z = number(placement.get("x")), number(placement.get("z"))
+        x, z = finite(placement.get("x")), finite(placement.get("z"))
         if x is None or z is None:
             continue
         room_id = room_at(old, x, z)
@@ -238,7 +234,7 @@ def set_placement(
     for key, (low, high, name) in _RANGES.items():
         if key not in fields or (fields[key] is None and key not in ("x", "z")):
             continue
-        value = number(fields[key])
+        value = finite(fields[key])
         if value is None or not low <= value <= high:
             return building, None, f"That {name} isn't possible"
         fields[key] = round(value % 360.0 if key == "rotation" else value, 3) + 0.0
@@ -251,7 +247,7 @@ def set_placement(
     moved = "x" in fields or "z" in fields
     if placement.get("estimated") is not True or (moved and "estimated" not in fields):
         _ = placement.pop("estimated", None)
-    if number(placement.get("x")) is None or number(placement.get("z")) is None:
+    if finite(placement.get("x")) is None or finite(placement.get("z")) is None:
         # One stored without a place it can be drawn at needs one first.
         return building, None, "It needs a floor and a place on it"
     for key in _CLEARABLE:

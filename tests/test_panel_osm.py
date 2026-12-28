@@ -155,7 +155,7 @@ async def test_an_unknown_key_is_named_but_its_value_never_logged(
 
 def _neonplan() -> Any:
     return patch(
-        "custom_components.area_occupancy.panel.floor_plan.external_plan",
+        "custom_components.area_occupancy.floor_plan.store.external_plan",
         AsyncMock(return_value=ExternalPlan(NEONPLAN, {"floors": []})),
     )
 

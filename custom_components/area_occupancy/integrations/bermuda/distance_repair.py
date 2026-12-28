@@ -16,8 +16,8 @@ from homeassistant.helpers import entity_registry as er, issue_registry as ir
 from homeassistant.helpers.debounce import Debouncer
 
 from ...const import CONF_CARRIED_DEVICES, DOMAIN
-from ...panel.bermuda import bermuda_setup
 from .devices import BERMUDA_PLATFORM
+from .guide import bermuda_setup
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
