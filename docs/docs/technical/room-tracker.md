@@ -3,7 +3,10 @@
 The [room tracker](../features/room-tracker.md) replaces an area's
 half-life decay with a learned model of the room (#743, #734). This page
 is for those who want the detail. The code is
-`custom_components/area_occupancy/tracker/room_tracker.py`.
+`custom_components/area_occupancy/tracker/`: `room_tracker.py` (the live
+tracker), `model.py` (states, parameters, signal and filtering), `history.py`
+and `state.py` (what is kept), `thresholds.py` (the clear level) and `fit.py`
+(the daily fit).
 
 ## Why not decay?
 

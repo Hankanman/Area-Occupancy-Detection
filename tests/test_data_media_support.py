@@ -17,7 +17,12 @@ from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinato
 from custom_components.area_occupancy.data.decay import Decay
 from custom_components.area_occupancy.data.entity import Entity
 from custom_components.area_occupancy.data.entity_type import EntityType, InputType
-from custom_components.area_occupancy.tracker import room_tracker as rt
+from custom_components.area_occupancy.tracker import (
+    history as rt_history,
+    model as rt_model,
+    room_tracker as rt,
+    thresholds as rt_thresholds,
+)
 from custom_components.area_occupancy.tracker.backfill import (
     RoomInputs,
     RoomMedia,
@@ -267,8 +272,8 @@ def _room(
     pir = Series.from_changes(_changes(motion, minutes), before=False)
     return RoomInputs(
         channels=[PIR, TV],
-        kinds=[rt.KIND_PIR, rt.KIND_MEDIA],
-        group=rt.GROUP_OTHER,
+        kinds=[rt_model.KIND_PIR, rt_model.KIND_MEDIA],
+        group=rt_model.GROUP_OTHER,
         channel_on={
             PIR: pir,
             TV: Series.from_changes(
@@ -309,7 +314,7 @@ class TestTracker:
         player = lambda m: "playing" if m >= 180 else "off"  # noqa: E731
         inputs = _room(200, ARRIVED, player, left)
         tracker = _replay(inputs, 200)
-        assert tracker.probability < rt.CLEAR_DEFAULT
+        assert tracker.probability < rt_thresholds.CLEAR_DEFAULT
         # Unknown in the history, so the daily fit doesn't learn from it.
         steps = tracker.state.history.steps(2, None, None)
         assert steps.on[1].sum() == 0
@@ -335,7 +340,7 @@ class TestTracker:
         inputs.media.limit = 3600.0
         probability = float(_replay(inputs, 190).probability)
         assert (probability > 0.9) is stays_on
-        assert (probability < rt.CLEAR_DEFAULT) is not stays_on
+        assert (probability < rt_thresholds.CLEAR_DEFAULT) is not stays_on
 
     def test_paused_stops_holding_the_room(self) -> None:
         left = _spans((0, 0.5), (4.5, 5.0))
@@ -346,16 +351,18 @@ class TestTracker:
             left,
         )
         assert _replay(inputs, 19).probability > 0.5  # someone took a call
-        assert _replay(inputs, 120).probability < rt.CLEAR_DEFAULT
+        assert _replay(inputs, 120).probability < rt_thresholds.CLEAR_DEFAULT
         inputs.media = RoomMedia()
         assert _replay(inputs, 120).probability > 0.9
 
     def test_a_player_that_stops_counting_is_unknown_not_off(self) -> None:
         tracker = rt.RoomTracker()
-        tracker.configure([PIR, TV], [rt.KIND_PIR, rt.KIND_MEDIA], rt.GROUP_OTHER)
+        tracker.configure(
+            [PIR, TV], [rt_model.KIND_PIR, rt_model.KIND_MEDIA], rt_model.GROUP_OTHER
+        )
         for i, says in enumerate((True, True, None)):
             tracker.observe(
-                T0 + timedelta(seconds=i * rt.STEP_SECONDS),
+                T0 + timedelta(seconds=i * rt_model.STEP_SECONDS),
                 channel_on={PIR: False, TV: says},
                 doors_open=False,
                 neighbour_present={},
@@ -400,7 +407,7 @@ def area_name(hass: HomeAssistant, coordinator: AreaOccupancyCoordinator) -> str
             hass=hass,
         )
     area.entities._entities = entities
-    coordinator.ground_truth.sensor_kinds[PIR] = (rt.KIND_PIR, "test")
+    coordinator.ground_truth.sensor_kinds[PIR] = (rt_model.KIND_PIR, "test")
     for entity_id in (PIR, TV, DOOR):
         _set(hass, entity_id, "off", T0)
     return name
@@ -632,7 +639,7 @@ class TestRestart:
         assert not self._run(coordinator, area_name, 72, 120)
         assert coordinator.room_trackers.silent_media(area_name) == {TV}
         tracker = coordinator.room_trackers.trackers[area_name]
-        assert tracker.probability < rt.CLEAR_DEFAULT
+        assert tracker.probability < rt_thresholds.CLEAR_DEFAULT
 
     async def test_an_old_belief_isnt_trusted(
         self, hass: HomeAssistant, coordinator: AreaOccupancyCoordinator, area_name: str
@@ -668,12 +675,12 @@ class TestRestart:
 
 
 def test_the_last_look_skips_what_was_not_seen() -> None:
-    history = rt.History()
+    history = rt_history.History()
     assert history.last_look(2) is None
     history.append(0b01, T0, count=3, readability=0b101)
     history.append(-1, T0, count=4)
     assert history.last_look(2) == (T0 + timedelta(seconds=20), [True, False])
-    only_breaks = rt.History()
+    only_breaks = rt_history.History()
     only_breaks.append(-1, T0, count=4)
     assert only_breaks.last_look(2) is None
 
@@ -704,7 +711,7 @@ async def test_backfill_and_live_ticks_agree(
     tick, looks = T0, set()
     while tick <= _at(minutes):
         looks.add(tick)
-        tick += timedelta(seconds=rt.STEP_SECONDS)
+        tick += timedelta(seconds=rt_model.STEP_SECONDS)
     looks |= {at for at, _ in (*states[PIR], *states[DOOR])}
     area = coordinator.areas[area_name]
     for now in sorted(looks):
@@ -754,7 +761,7 @@ async def test_backfill_and_live_ticks_agree(
     # And the day exercised each case: counted, silent, and off.
     media = live.state.channels.index(TV)
     assert ours.on[media].any()
-    step = 60 / rt.STEP_SECONDS
+    step = 60 / rt_model.STEP_SECONDS
     assert not ours.on[media, int(225 * step) + 1 : int(226 * step) - 1].any()
     assert ours.on[media, int(256 * step) :].all()  # moved behind it at 230
     assert not ours.readable[media].all()

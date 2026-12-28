@@ -22,8 +22,8 @@ from ..data.entity_type import InputType
 from ..learning.recorder_seed import async_clear_times
 from ..utils import rekey
 from .door_hold import DOOR_HOLD_CONFIRMING_TYPES, DoorHold, DoorHoldState
+from .model import KIND_PRESENCE
 from .readings import door_motion_of, doors_of, read_doors
-from .room_tracker import KIND_PRESENCE
 from .sensor_kind import has_fixed_tail
 
 if TYPE_CHECKING:

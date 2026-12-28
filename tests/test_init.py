@@ -33,7 +33,7 @@ from custom_components.area_occupancy.const import (
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.data.purpose import AreaPurpose
 from custom_components.area_occupancy.source_entities import SourceEntities
-from custom_components.area_occupancy.tracker.room_tracker import GROUP_SLEEPING
+from custom_components.area_occupancy.tracker.model import GROUP_SLEEPING
 from custom_components.area_occupancy.utils import loaded_coordinator
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady

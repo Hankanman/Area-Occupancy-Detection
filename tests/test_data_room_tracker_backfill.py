@@ -17,7 +17,11 @@ from custom_components.area_occupancy.service import (
     BACKFILL_ROOM_TRACKER_SCHEMA,
     _backfill_room_tracker,
 )
-from custom_components.area_occupancy.tracker import room_tracker as rt
+from custom_components.area_occupancy.tracker import (
+    history as rt_history,
+    model as rt_model,
+    room_tracker as rt,
+)
 from custom_components.area_occupancy.tracker.backfill import RoomInputs, Series, replay
 from custom_components.area_occupancy.tracker.readings import read_doors
 from custom_components.area_occupancy.tracker.recorder_backfill import (
@@ -33,7 +37,7 @@ from .loaded import load
 from .test_data_room_tracker import adapt
 
 T0 = datetime(2026, 11, 20, 12, 0, 3, tzinfo=UTC)
-STEP = timedelta(seconds=rt.STEP_SECONDS)
+STEP = timedelta(seconds=rt_model.STEP_SECONDS)
 PIR = "binary_sensor.room_motion"
 MEDIA = "media_player.room_tv"
 DOOR = "binary_sensor.room_door"
@@ -83,8 +87,8 @@ def _inputs(end: datetime) -> RoomInputs:
     pir = Series.from_changes(_changes(readable(PIR_ON), end))
     return RoomInputs(
         channels=[PIR, MEDIA],
-        kinds=[rt.KIND_PIR, rt.KIND_MEDIA],
-        group=rt.GROUP_OTHER,
+        kinds=[rt_model.KIND_PIR, rt_model.KIND_MEDIA],
+        group=rt_model.GROUP_OTHER,
         channel_on={
             PIR: pir,
             MEDIA: Series.from_changes(_changes(MEDIA_ON, end)),
@@ -106,9 +110,11 @@ def _live(end: datetime) -> rt.RoomTracker:
     refreshes the coordinator.
     """
     tracker = rt.RoomTracker()
-    tracker.configure([PIR, MEDIA], [rt.KIND_PIR, rt.KIND_MEDIA], rt.GROUP_OTHER)
+    tracker.configure(
+        [PIR, MEDIA], [rt_model.KIND_PIR, rt_model.KIND_MEDIA], rt_model.GROUP_OTHER
+    )
     looks = set()
-    tick = rt.step_grid_from(T0)  # the decay timer ticks on the clock (#879)
+    tick = rt_history.step_grid_from(T0)  # the decay timer ticks on the clock (#879)
     while tick <= end:
         looks.add(tick)
         tick += STEP
@@ -143,7 +149,7 @@ def test_replay_matches_live_ticks() -> None:
     assert rebuilt.belief == pytest.approx(live.belief)
     # The outage is a break, not quiet: 15 minutes of the 2 hours unseen.
     unseen = rebuilt.state.history.length - rebuilt.state.history.observed_steps
-    assert unseen == pytest.approx(15 * 60 / rt.STEP_SECONDS, abs=1)
+    assert unseen == pytest.approx(15 * 60 / rt_model.STEP_SECONDS, abs=1)
 
 
 def test_replay_keeps_wall_clock_steps() -> None:
@@ -151,8 +157,8 @@ def test_replay_keeps_wall_clock_steps() -> None:
     end = T0 + timedelta(hours=2)
     rebuilt = replay(_inputs(end), T0, end, sleep_start=None, sleep_end=None)
     # From the first clock point at or after T0 (#879) to the end, inclusive.
-    first = rt.step_grid_from(T0)
-    expected = int((end - first).total_seconds() // rt.STEP_SECONDS) + 1
+    first = rt_history.step_grid_from(T0)
+    expected = int((end - first).total_seconds() // rt_model.STEP_SECONDS) + 1
     assert rebuilt.state.history.length == expected
 
 
@@ -161,8 +167,8 @@ def test_replay_with_no_recorded_motion_records_nothing() -> None:
     end = T0 + timedelta(hours=1)
     inputs = RoomInputs(
         channels=[PIR],
-        kinds=[rt.KIND_PIR],
-        group=rt.GROUP_OTHER,
+        kinds=[rt_model.KIND_PIR],
+        group=rt_model.GROUP_OTHER,
         channel_on={PIR: Series()},
         motion=[Series()],
     )
@@ -182,8 +188,8 @@ def test_unreadable_zero_weight_motion_still_breaks_the_history() -> None:
     )
     inputs = RoomInputs(
         channels=[MEDIA],
-        kinds=[rt.KIND_MEDIA],
-        group=rt.GROUP_OTHER,
+        kinds=[rt_model.KIND_MEDIA],
+        group=rt_model.GROUP_OTHER,
         channel_on={MEDIA: Series.from_changes([(T0, False)])},
         motion=[motion],
     )
@@ -212,8 +218,8 @@ def test_replayed_week_engages_on_fit() -> None:
             hall += [(leave, True), (leave + timedelta(seconds=40), False)]
     inputs = RoomInputs(
         channels=[PIR],
-        kinds=[rt.KIND_PIR],
-        group=rt.GROUP_OTHER,
+        kinds=[rt_model.KIND_PIR],
+        group=rt_model.GROUP_OTHER,
         channel_on={PIR: Series.from_changes(changes, before=False)},
         motion=[Series.from_changes(changes, before=False)],
         neighbours={"Hall": [Series.from_changes(hall, before=False)]},
@@ -420,7 +426,9 @@ class TestRecorderBackfill:
         area_name = coordinator.get_area_names()[0]
         channels = _motion_of(coordinator, area_name)
         live = rt.RoomTracker()
-        live.configure(channels, [rt.KIND_PIR] * len(channels), rt.GROUP_OTHER)
+        live.configure(
+            channels, [rt_model.KIND_PIR] * len(channels), rt_model.GROUP_OTHER
+        )
         live.state.history.append(0, dt_util.utcnow(), count=int(86400 / 10 * 5))
         coordinator.room_trackers.trackers[area_name] = live
         coordinator.hass.async_add_executor_job = AsyncMock(
@@ -449,7 +457,9 @@ class TestRecorderBackfill:
         area_name = coordinator.get_area_names()[0]
         channels = _motion_of(coordinator, area_name)
         old = rt.RoomTracker()
-        old.configure(["binary_sensor.removed"], [rt.KIND_PIR], rt.GROUP_OTHER)
+        old.configure(
+            ["binary_sensor.removed"], [rt_model.KIND_PIR], rt_model.GROUP_OTHER
+        )
         old.state.history.append(0, dt_util.utcnow(), count=int(86400 / 10 * 5))
         coordinator.room_trackers.trackers[area_name] = old
         coordinator.hass.async_add_executor_job = AsyncMock(
@@ -746,14 +756,14 @@ def test_series_at_reads_the_value_in_force() -> None:
 
 def test_history_length_stays_counted() -> None:
     """The cached length matches a recount through appends, trims, swaps."""
-    history = rt.History()
-    limit = round(rt.HISTORY_DAYS * 86400 / rt.STEP_SECONDS)
+    history = rt_history.History()
+    limit = round(rt_history.HISTORY_DAYS * 86400 / rt_model.STEP_SECONDS)
 
     def recount() -> int:
         return sum(count for _, count in history.runs)
 
     history.append(0, T0, count=10)
-    history.append(rt._BREAK, T0, count=5)  # noqa: SLF001
+    history.append(rt_history._BREAK, T0, count=5)  # noqa: SLF001
     history.replace_last(1)
     assert history.length == recount() == 15
     history.append(1, T0, count=limit)  # trims the oldest
@@ -767,8 +777,10 @@ def test_history_length_stays_counted() -> None:
 def test_short_history_message_rounds_down() -> None:
     """6.96 days reads as 6.9 of 7, not as a met 7.0 of 7."""
     tracker = rt.RoomTracker()
-    tracker.configure([PIR], [rt.KIND_PIR], rt.GROUP_OTHER)
-    tracker.state.history.append(0, T0, count=round(6.96 * 86400 / rt.STEP_SECONDS))
+    tracker.configure([PIR], [rt_model.KIND_PIR], rt_model.GROUP_OTHER)
+    tracker.state.history.append(
+        0, T0, count=round(6.96 * 86400 / rt_model.STEP_SECONDS)
+    )
     adapt(tracker, T0 + timedelta(days=7), None, None)
     assert tracker.state.reason == "collecting history (6.9 of 7 days)"
 
@@ -781,12 +793,12 @@ def test_a_replayed_hallway_has_the_live_arrivals() -> None:
     motion = _spans((10.1, 10.6), (20.35, 20.7), (21.0, 21.3), (40.2, 40.9))
     living = _spans((5.0, 30.0))
     looks = {at for at, _ in _changes(motion, end) if T0 <= at <= end}
-    tick = rt.step_grid_from(T0)
+    tick = rt_history.step_grid_from(T0)
     while tick <= end:
         looks.add(tick)
         tick += STEP
     live = rt.RoomTracker()
-    live.configure([PIR], [rt.KIND_PIR], rt.GROUP_PASSAGEWAY)
+    live.configure([PIR], [rt_model.KIND_PIR], rt_model.GROUP_PASSAGEWAY)
     for now in sorted(looks):
         live.observe(
             now,
@@ -799,8 +811,8 @@ def test_a_replayed_hallway_has_the_live_arrivals() -> None:
     rebuilt = replay(
         RoomInputs(
             channels=[PIR],
-            kinds=[rt.KIND_PIR],
-            group=rt.GROUP_PASSAGEWAY,
+            kinds=[rt_model.KIND_PIR],
+            group=rt_model.GROUP_PASSAGEWAY,
             channel_on={PIR: pir},
             motion=[pir],
             doors=[Series.from_changes([(T0, "off")])],

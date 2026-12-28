@@ -13,11 +13,12 @@ from custom_components.area_occupancy.learning.ground_truth import (
     LabelerState,
     LiveLabeler,
 )
-from custom_components.area_occupancy.tracker import room_tracker as rt
-from custom_components.area_occupancy.tracker.room_tracker import (
-    KIND_PIR,
-    KIND_PRESENCE,
+from custom_components.area_occupancy.tracker import (
+    model as rt_model,
+    room_tracker as rt,
+    state as rt_state,
 )
+from custom_components.area_occupancy.tracker.model import KIND_PIR, KIND_PRESENCE
 from custom_components.area_occupancy.tracker.sensor_kind import (
     SensorFacts,
     classify,
@@ -821,14 +822,14 @@ class TestKindChangeRefits:
 
     def test_a_changed_kind_drops_the_fit_and_keeps_the_history(self) -> None:
         tracker = rt.RoomTracker()
-        tracker.configure(["binary_sensor.a"], [KIND_PIR], rt.GROUP_OTHER)
+        tracker.configure(["binary_sensor.a"], [KIND_PIR], rt_model.GROUP_OTHER)
         tracker.state.params = tracker.defaults
         tracker.state.fitted_at = datetime(2026, 12, 18, tzinfo=UTC)
         history = tracker.state.history
         # The same kinds again (every tick): the fit stays.
-        tracker.configure(["binary_sensor.a"], [KIND_PIR], rt.GROUP_OTHER)
+        tracker.configure(["binary_sensor.a"], [KIND_PIR], rt_model.GROUP_OTHER)
         assert tracker.state.params is not None
-        tracker.configure(["binary_sensor.a"], [KIND_PRESENCE], rt.GROUP_OTHER)
+        tracker.configure(["binary_sensor.a"], [KIND_PRESENCE], rt_model.GROUP_OTHER)
         assert tracker.state.params is None
         assert tracker.state.fitted_at is None
         assert tracker.state.history is history
@@ -838,23 +839,25 @@ class TestKindChangeRefits:
         tracker = rt.RoomTracker()
         override = {b: False}
         tracker.configure(
-            [a, b], [KIND_PRESENCE, KIND_PRESENCE], rt.GROUP_OTHER, override
+            [a, b], [KIND_PRESENCE, KIND_PRESENCE], rt_model.GROUP_OTHER, override
         )
         tracker.state.partial_learned = {a: True, b: True}
-        tracker.configure([a, b], [KIND_PIR, KIND_PRESENCE], rt.GROUP_OTHER, override)
+        tracker.configure(
+            [a, b], [KIND_PIR, KIND_PRESENCE], rt_model.GROUP_OTHER, override
+        )
         assert tracker.state.partial_learned == {b: True}  # only a changed
         assert tracker.state.partial_override == {b: False}
 
     def test_a_restored_tracker_keeps_its_fit(self) -> None:
         """The first configure after a restart, kinds unchanged, isn't a change."""
-        state = rt.TrackerState(
+        state = rt_state.TrackerState(
             channels=["binary_sensor.a"],
             kinds=[KIND_PRESENCE],
-            group=rt.GROUP_OTHER,
+            group=rt_model.GROUP_OTHER,
             fitted_at=datetime(2026, 12, 18, tzinfo=UTC),
         )
-        tracker = rt.RoomTracker(rt.TrackerState.from_dict(state.to_dict()))
-        tracker.configure(["binary_sensor.a"], [KIND_PRESENCE], rt.GROUP_OTHER)
+        tracker = rt.RoomTracker(rt_state.TrackerState.from_dict(state.to_dict()))
+        tracker.configure(["binary_sensor.a"], [KIND_PRESENCE], rt_model.GROUP_OTHER)
         assert tracker.state.fitted_at is not None
 
 

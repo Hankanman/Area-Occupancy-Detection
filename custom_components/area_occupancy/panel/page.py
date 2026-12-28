@@ -108,7 +108,7 @@ from ..learning.metrics import (
     threshold_cost,
 )
 from ..learning.prior import DEFAULT_SLOT_MINUTES
-from ..tracker.room_tracker import ENGAGE_DAYS, STUCK_SHARE
+from ..tracker.fit import ENGAGE_DAYS, STUCK_SHARE
 from ..utils import clamp_probability, evidence_value, loaded_coordinator, logit
 from ..websocket import loaded_or_refuse
 from .bermuda import ws_bermuda_setup

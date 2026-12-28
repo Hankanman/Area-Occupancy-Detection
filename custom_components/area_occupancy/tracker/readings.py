@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 from ..const import UNREADABLE_STATES
 from ..data.entity_type import InputType
-from .room_tracker import any_reading
+from .history import any_reading
 
 if TYPE_CHECKING:
     from ..area import Area

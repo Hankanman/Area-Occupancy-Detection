@@ -15,9 +15,15 @@ from custom_components.area_occupancy.const import ROOM_TRACKER_CLEAR_DEFAULT
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.data.entity_type import InputType
 from custom_components.area_occupancy.data.purpose import AreaPurpose
-from custom_components.area_occupancy.tracker import room_tracker as rt
+from custom_components.area_occupancy.tracker import (
+    fit as rt_fit,
+    history as rt_history,
+    model as rt_model,
+    room_tracker as rt,
+    thresholds as rt_thresholds,
+)
 from custom_components.area_occupancy.tracker.door_hold import DoorHold, DoorHoldState
-from custom_components.area_occupancy.tracker.room_tracker import (
+from custom_components.area_occupancy.tracker.model import (
     GROUP_BATHROOM,
     GROUP_OTHER,
     GROUP_PASSAGEWAY,
@@ -216,7 +222,7 @@ class TestDecision:
 
     def test_live_and_the_stuck_on_check_clear_at_the_same_level(self) -> None:
         # The stuck-on check replays the decision as it runs live.
-        assert rt.CLEAR_DEFAULT == ROOM_TRACKER_CLEAR_DEFAULT
+        assert rt_thresholds.CLEAR_DEFAULT == ROOM_TRACKER_CLEAR_DEFAULT
 
     def test_a_decay_area_keeps_the_single_threshold(
         self, coordinator: AreaOccupancyCoordinator, area_name: str
@@ -328,22 +334,24 @@ class TestFeeding:
     ) -> None:
         area = coordinator.get_area(area_name)
         channels, kinds, _ = coordinator.room_trackers.inputs(area_name, area)
-        motion = [c for c, k in zip(channels, kinds, strict=True) if k != rt.KIND_MEDIA]
+        motion = [
+            c for c, k in zip(channels, kinds, strict=True) if k != rt_model.KIND_MEDIA
+        ]
         assert motion
         assert all(
-            k == rt.KIND_PIR
+            k == rt_model.KIND_PIR
             for c, k in zip(channels, kinds, strict=True)
             if c in motion
         )
         # The kind comes from the device (tracker.sensor_kind), not behaviour.
         for entity_id in motion:
             coordinator.ground_truth.sensor_kinds[entity_id] = (
-                rt.KIND_PRESENCE,
+                rt_model.KIND_PRESENCE,
                 "test",
             )
         channels, kinds, _ = coordinator.room_trackers.inputs(area_name, area)
         assert all(
-            k == rt.KIND_PRESENCE
+            k == rt_model.KIND_PRESENCE
             for c, k in zip(channels, kinds, strict=True)
             if c in motion
         )
@@ -356,7 +364,7 @@ class TestFeeding:
         with patch.object(entity_class, "state", "off"):  # readable motion
             for i in range(3):
                 coordinator.room_trackers.observe(
-                    area_name, area, T0 + timedelta(seconds=i * rt.STEP_SECONDS)
+                    area_name, area, T0 + timedelta(seconds=i * rt_model.STEP_SECONDS)
                 )
         assert (
             coordinator.room_trackers.tracker_for(area_name).state.history.length == 3
@@ -371,10 +379,10 @@ class TestFeeding:
             coordinator.room_trackers.observe(area_name, area, T0)
         with patch.object(entity_class, "state", None):  # unavailable
             coordinator.room_trackers.observe(
-                area_name, area, T0 + timedelta(seconds=rt.STEP_SECONDS)
+                area_name, area, T0 + timedelta(seconds=rt_model.STEP_SECONDS)
             )
         runs = coordinator.room_trackers.tracker_for(area_name).state.history.runs
-        assert runs[-1] == [rt._BREAK, 1]
+        assert runs[-1] == [rt_history._BREAK, 1]
 
     @pytest.mark.parametrize("away", [False, True])
     def test_media_left_playing_while_away_reads_off(
@@ -393,7 +401,11 @@ class TestFeeding:
             patch.object(
                 coordinator.room_trackers,
                 "inputs",
-                return_value=([motion, media], [rt.KIND_PIR, rt.KIND_MEDIA], "other"),
+                return_value=(
+                    [motion, media],
+                    [rt_model.KIND_PIR, rt_model.KIND_MEDIA],
+                    "other",
+                ),
             ),
             patch(
                 "custom_components.area_occupancy.tracker.room_trackers.channel_on",
@@ -741,12 +753,16 @@ class TestReviewFixes:
             # device's entities change: the next tick reconfigures the
             # tracker, which clears the fit.
             old = tracker.state.kinds[0]
-            new = rt.KIND_PRESENCE if old == rt.KIND_PIR else rt.KIND_PIR
+            new = (
+                rt_model.KIND_PRESENCE
+                if old == rt_model.KIND_PIR
+                else rt_model.KIND_PIR
+            )
             coordinator.ground_truth.sensor_kind = Mock(return_value=(new, "test"))
             coordinator.room_trackers.observe(
                 area_name,
                 coordinator.get_area(area_name),
-                T0 + timedelta(seconds=rt.STEP_SECONDS),
+                T0 + timedelta(seconds=rt_model.STEP_SECONDS),
             )
             assert tracker.state.kinds[0] == new
             assert tracker.state.fitted_at is None
@@ -773,8 +789,10 @@ class TestNoFitOnAnEmptyHistory:
 
     def test_run_adapt_on_an_empty_history_returns_no_fit(self) -> None:
         tracker = rt.RoomTracker()
-        tracker.configure(["binary_sensor.pir"], [rt.KIND_PIR], rt.GROUP_OTHER)
-        result = rt.run_adapt(tracker.snapshot(), None, None)
+        tracker.configure(
+            ["binary_sensor.pir"], [rt_model.KIND_PIR], rt_model.GROUP_OTHER
+        )
+        result = rt_fit.run_adapt(tracker.snapshot(), None, None)
         assert result.params is None
         assert not result.engaged
 
@@ -782,7 +800,9 @@ class TestNoFitOnAnEmptyHistory:
         self, coordinator: AreaOccupancyCoordinator, area_name: str
     ) -> None:
         tracker = rt.RoomTracker()
-        tracker.configure(["binary_sensor.pir"], [rt.KIND_PIR], rt.GROUP_OTHER)
+        tracker.configure(
+            ["binary_sensor.pir"], [rt_model.KIND_PIR], rt_model.GROUP_OTHER
+        )
         coordinator.room_trackers.trackers[area_name] = tracker
         with patch.object(
             coordinator.hass, "async_create_background_task"

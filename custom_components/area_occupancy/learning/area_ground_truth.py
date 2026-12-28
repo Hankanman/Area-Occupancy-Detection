@@ -21,7 +21,7 @@ from ..const import (
     PRESENCE_RELEASE_HALF_LIFE,
 )
 from ..data.entity_type import GROUND_TRUTH_INPUT_TYPES, InputType
-from ..tracker.room_tracker import KIND_PIR
+from ..tracker.model import KIND_PIR
 from ..tracker.sensor_kind import sensor_kind, with_behaviour
 from .ground_truth import LabelerState, LiveLabeler, holds_like_presence
 
