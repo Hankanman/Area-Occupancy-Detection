@@ -400,7 +400,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px
   background: color-mix(in srgb, var(--divider-color, #0000001f) 35%, transparent);
 }
 .ctx-tag, .ctx-draft { position: absolute; inset-block: 2px; box-sizing: border-box; border-radius: 3px; }
-.ctx-tag { --tag-c: var(--state-binary_sensor-occupancy-on-color, var(--state-binary_sensor-active-color, var(--state-active-color, #43a047))); border: 1px solid var(--tag-c); background: color-mix(in srgb, var(--tag-c) 30%, var(--card-background-color, #fff)); }
+.ctx-tag { --tag-c: var(--success-color, #43a047); border: 1px solid var(--tag-c); background: color-mix(in srgb, var(--tag-c) 30%, var(--card-background-color, #fff)); }
 .ctx-tag.clear { --tag-c: var(--secondary-text-color, #5e5e5e); }
 .ctx-tag.clash { --tag-c: var(--error-color, #db4437); }
 .ctx-draft { inset-block: 0; border: 2px solid var(--primary-color, #009ac7); background: color-mix(in srgb, var(--primary-color, #009ac7) 14%, transparent); }

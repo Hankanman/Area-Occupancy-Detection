@@ -760,7 +760,7 @@ export function timelineHtml(
     .filter((s) => !stripToggles || s.numeric)
     .map((s) => {
       const on = !hidden.has(s.sensor.entity_id);
-      const scaled = s.numeric && !s.sensor.percent ? " · on its own scale (its range ± 30%)" : "";
+      const scaled = s.numeric && !s.sensor.percent ? " · on its own scale (lowest to highest, with room to spare)" : "";
       return `<button type="button" class="series-toggle" data-series-toggle="${escape(s.sensor.entity_id)}"
         data-series-index="${s.index}" aria-pressed="${on}"${roomHidden(s) ? " disabled" : ""} title="${escape(s.sensor.name)}${scaled}">
         ${swatch(s)}<span>${escape(shortName(s.sensor.name, areaName))}</span></button>`;
