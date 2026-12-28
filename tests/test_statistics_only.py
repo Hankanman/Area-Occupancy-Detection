@@ -585,3 +585,46 @@ async def test_a_purge_forgets_the_other_stores_too(
         assert area.statistics_key not in await store.async_load()
     # The labeller holds how the sensors behave, not what was learned.
     assert coordinator.ground_truth.labelers[name] is labeler
+
+
+async def test_a_clock_that_was_ahead_does_not_stop_fusion_or_accuracy(
+    coordinator: AreaOccupancyCoordinator,
+) -> None:
+    """Their persisted watermarks come back to now, as do live ones (#1208)."""
+    name = coordinator.get_area_names()[0]
+    area = coordinator.get_area(name)
+    now = dt_util.utcnow()
+    later = now + timedelta(days=30)
+    with (
+        patch.object(
+            coordinator.fusion._store,
+            "async_load",
+            AsyncMock(
+                return_value={name: FusionState(trained_through=later).to_dict()}
+            ),
+        ),
+        patch.object(
+            coordinator.accuracy._store,
+            "async_load",
+            AsyncMock(return_value={name: {"scored_until": later.isoformat()}}),
+        ),
+        patch.object(coordinator, "by_area_name", lambda data, _: data),
+    ):
+        await coordinator.fusion.async_restore({})
+        await coordinator.accuracy.async_restore({})
+    learner = coordinator.fusion.learner_for(name)
+    assert learner.state.trained_through < later
+    assert coordinator.accuracy.scored_until(name) < later
+
+    # The clock is corrected while AOD runs.
+    coordinator.fusion.record(name, area, later, truth=True, probability=0.5)
+    coordinator.accuracy.record(name, TickSample(later, 0.5, False, False))
+    learner.state.trained_through = later
+    coordinator.accuracy.add_tallies(name, {}, later)
+    coordinator.fusion.record(name, area, now, truth=True, probability=0.5)
+    coordinator.accuracy.record(name, TickSample(now, 0.5, False, False))
+
+    assert [t.timestamp for t in coordinator.fusion.ticks_for(name)] == [now]
+    assert [s.timestamp for s in coordinator.accuracy.samples_for(name)] == [now]
+    assert learner.state.trained_through == now
+    assert coordinator.accuracy.scored_until(name) == now

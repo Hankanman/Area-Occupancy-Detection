@@ -69,7 +69,7 @@ from .occupancy_statistics import (
     hourly_totals,
     seconds_per_hour,
 )
-from .transitions import Counts, TransitionShadow, TransitionShadowState
+from .transitions import Counts, TransitionShadow
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
@@ -277,7 +277,6 @@ def numeric_samples(
 def transition_counts(
     occupied: Mapping[str, Sequence[Span]],
     adjacency: dict[str, set[str]],
-    now: datetime,
 ) -> Counts:
     """Replay the areas' occupied spans through the live transition learner."""
     changes: dict[datetime, dict[str, bool]] = {}
@@ -285,8 +284,8 @@ def transition_counts(
         for start, end in spans:
             changes.setdefault(start, {})[area_name] = True
             changes.setdefault(end, {})[area_name] = False
-    # Anchored at now, so nothing decays: the first counts are taken whole.
-    learner = TransitionShadow(TransitionShadowState(last_decay=now))
+    # Without decay: the first counts are taken whole.
+    learner = TransitionShadow(decays=False)
     labels = dict.fromkeys(occupied, False)
     for at in sorted(changes):
         labels |= changes[at]
@@ -610,4 +609,4 @@ class RecorderSeed:
     def _transitions(self, now: datetime) -> Counts:
         adjacency = self._coordinator.transitions.adjacency_index()
         occupied = {name: self._area(name, now).occupied for name in sorted(adjacency)}
-        return transition_counts(occupied, adjacency, now)
+        return transition_counts(occupied, adjacency)

@@ -208,6 +208,13 @@ class AwayPrior:
         """
         now = ensure_utc_datetime(now)
         state = self.state
+        last = state.last_tick
+        if last is not None and 0 < (last - now).total_seconds() <= (
+            MAX_TICK_GAP_SECONDS
+        ):
+            # As ``ContextCounts.observe``: a small step back is waited out,
+            # and after a larger one counting starts from the new time.
+            return
         if state.last_tick is not None:
             gap = (now - state.last_tick).total_seconds()
             if 0 < gap <= MAX_TICK_GAP_SECONDS and state.last_away:
@@ -216,8 +223,7 @@ class AwayPrior:
                     state.occupied_away_seconds += gap
                 if state.last_engaged:
                     state.engaged_seconds += gap
-        if state.last_tick is None or now > state.last_tick:
-            state.last_tick = now
+        state.last_tick = now
         state.last_away = away
         state.last_present = present
         state.last_engaged = away and engaged
