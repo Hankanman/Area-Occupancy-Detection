@@ -1045,7 +1045,11 @@ class AreaOccupancyPanel extends HTMLElement {
   _openAuto() {
     this._openSheet("aod-auto-setup", "[data-auto]", {
       load: { type: DISCOVER },
-      save: (plan, wanted) => this._applyAuto(plan, wanted),
+      save: (plan, wanted) =>
+        this._applyAuto(plan, wanted).catch((err) => {
+          // Cancelled on the way: the rooms already made still have to show.
+          if (wanted()) throw err;
+        }),
       show: async (sheet, found) => {
         // Purposes come with an area's own setup; any configured one lists them.
         const first = this._data?.areas?.[0];

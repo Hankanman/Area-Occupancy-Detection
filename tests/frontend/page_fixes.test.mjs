@@ -195,6 +195,14 @@ test("cancelling Auto setup stops what isn't saved yet", async () => {
   assert.deepEqual(calls, ["area_occupancy/area/create"]);
 });
 
+test("cancelled while AOD reloads, Auto setup still shows the rooms it made", async () => {
+  const p = page({ _openSheet: (_tag, _opener, sheet) => (p.save = sheet.save) });
+  p._applyAuto = async () => Promise.reject({ code: "not_loaded" });
+  p._openAuto();
+  await p.save({}, () => false); // Resolves, so what was saved is fetched.
+  await assert.rejects(p.save({}, () => true));
+});
+
 test("a refused subscription isn't asked again at every state change", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: 1e9 });
   let asked = 0;
