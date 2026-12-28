@@ -68,6 +68,7 @@ import {
   tagsStyle,
 } from "./tags.js";
 import { connectionLost, errorText } from "./errors.js";
+import { fetchInto } from "./fetch.js";
 import { neighbourHtml, neighbourRequest, neighbourRooms, neighbourStyle } from "./neighbours.js";
 import { NeighbourHistory } from "./neighbour-history.js";
 import "./floor-plan.js";
@@ -556,28 +557,15 @@ class AreaOccupancyPanel extends HTMLElement {
   }
 
   async _fetchInsight(name, force = false) {
-    const state = this._insights[name];
-    if (!this._hass || state.loading) return;
-    // Throttled on the last attempt, not the last success, so a failing
-    // command isn't retried on every overview update. Opening the tab
-    // (force) always tries.
-    if (!force && Date.now() - state.tried < INSIGHT_REFRESH_MS) return;
-    state.loading = true;
-    state.tried = Date.now();
-    try {
-      state.data = await this._hass.callWS({ type: INSIGHTS[name] });
-      state.error = null;
-      state.at = Date.now();
-    } catch (err) {
-      state.error = errorText(err);
-    } finally {
-      state.loading = false;
-    }
-    if (this._tab === name || (name === "accuracy" && this._tab === "overview")) this._renderContent();
-    if (state.again) {
-      state.again = false;
-      await this._fetchInsight(name, true);
-    }
+    if (!this._hass) return;
+    // Opening the tab (force) always tries.
+    await fetchInto(this._insights[name], () => this._hass.callWS({ type: INSIGHTS[name] }), {
+      force,
+      every: INSIGHT_REFRESH_MS,
+      done: () => {
+        if (this._tab === name || (name === "accuracy" && this._tab === "overview")) this._renderContent();
+      },
+    });
   }
 
   /**
@@ -588,28 +576,14 @@ class AreaOccupancyPanel extends HTMLElement {
   async _fetchPromptSummary(force = false) {
     const state = this._promptSummary;
     if (!this._hass) return;
-    if (state.loading) {
-      // One in flight may have read the old tags: fetch again once it lands.
-      if (force || state.tried === 0) state.again = true;
-      return;
-    }
-    if (!force && Date.now() - state.tried < PROMPTS_FRESH_MS) return;
-    state.loading = true;
-    state.tried = Date.now();
-    try {
-      state.data = await this._hass.callWS({ type: PROMPTS_SUMMARY });
-      state.error = null;
-    } catch (err) {
-      state.error = errorText(err);
-    } finally {
-      state.loading = false;
-    }
-    if (state.again) {
-      state.again = false;
-      this._fetchPromptSummary(true);
-      return;
-    }
-    if (this._tab === "overview") this._renderContent();
+    await fetchInto(state, () => this._hass.callWS({ type: PROMPTS_SUMMARY }), {
+      force,
+      every: PROMPTS_FRESH_MS,
+      done: () => {
+        // About to be read again: draw that one.
+        if (!state.again && this._tab === "overview") this._renderContent();
+      },
+    });
   }
 
   /** Moments to check per area name, from the summary (empty until it loads). */
@@ -631,17 +605,18 @@ class AreaOccupancyPanel extends HTMLElement {
     const requested = this._areaName;
     try {
       const detail = await this._hass.callWS({ type: AREA, area_name: requested });
-      if (requested !== this._areaName) return;
-      this._detail = detail;
-      this._detailError = null;
-      this._detailFetchedAt = Date.now();
+      if (requested === this._areaName) {
+        this._detail = detail;
+        this._detailError = null;
+        this._detailFetchedAt = Date.now();
+      }
     } catch (err) {
-      if (requested !== this._areaName) return;
-      this._detailError = errorText(err);
+      if (requested === this._areaName) this._detailError = errorText(err);
     } finally {
       this._detailLoading = false;
     }
-    if (this._detailRefetch) {
+    // Asked again meanwhile, or the reply is for a room no longer on show.
+    if (this._detailRefetch || requested !== this._areaName) {
       this._detailRefetch = false;
       this._fetchArea(true);
       return;
@@ -653,20 +628,16 @@ class AreaOccupancyPanel extends HTMLElement {
   /** The home's entities and its areas' (`area_occupancy/home`), for the overview's timeline. */
   async _fetchHome(force = false) {
     const state = this._home;
-    if (!this._hass || state.loading) return;
-    if (!force && state.data && Date.now() - state.tried < INSIGHT_REFRESH_MS) return;
-    state.loading = true;
-    state.tried = Date.now();
-    try {
-      state.data = await this._hass.callWS({ type: HOME });
-      state.error = null;
-    } catch (err) {
-      state.error = errorText(err);
-    } finally {
-      state.loading = false;
-    }
-    if (this._tab === "overview") this._renderContent();
-    this._fetchTimeline();
+    if (!this._hass) return;
+    await fetchInto(state, () => this._hass.callWS({ type: HOME }), {
+      force,
+      // With nothing to show yet, don't hold back.
+      every: state.data ? INSIGHT_REFRESH_MS : 0,
+      done: () => {
+        if (this._tab === "overview") this._renderContent();
+        this._fetchTimeline();
+      },
+    });
   }
 
   /**
@@ -995,7 +966,7 @@ class AreaOccupancyPanel extends HTMLElement {
       load: { type: HOUSE },
       save: { type: HOUSE_SAVE },
       show: (sheet, setup) => sheet.open({ ...setup, bermuda: this._bermuda }, this._hass),
-      saved: () => this._fetchHome(),
+      saved: () => this._fetchHome(true),
     });
   }
 
@@ -1054,7 +1025,7 @@ class AreaOccupancyPanel extends HTMLElement {
           : { purposes: [] };
         sheet.open(found, this._hass, setup.purposes);
       },
-      saved: () => this._fetchHome(),
+      saved: () => this._fetchHome(true),
     });
   }
 

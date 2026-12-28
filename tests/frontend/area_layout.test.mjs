@@ -693,3 +693,20 @@ test("every part of a strip's name is escaped", () => {
   const [drawn] = strips(["<head> words <b> <i> <x>"]);
   assert.equal(drawn, "&lt;head&gt; words &lt;b&gt;| &lt;i&gt;| &lt;x&gt;");
 });
+
+test("a room picked while another loads is fetched once that reply lands", async () => {
+  const asked = [];
+  const replies = [];
+  const p = panel({
+    _hass: { states: {}, callWS: (m) => (asked.push(m.area_name), new Promise((resolve) => replies.push(resolve))) },
+  });
+  delete p._fetchArea;
+  p._fetchArea(true);
+  p._selectArea("Hall");
+  replies[0](detailOf("Study"));
+  await new Promise((resolve) => setTimeout(resolve));
+  assert.deepEqual(asked, ["Study", "Hall"]);
+  replies[1](detailOf("Hall"));
+  await new Promise((resolve) => setTimeout(resolve));
+  assert.equal(p._detail.area_name, "Hall");
+});
