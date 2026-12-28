@@ -10,13 +10,16 @@ for house-wide context, #690.)
 from datetime import timedelta
 from itertools import pairwise
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.data.entity_type import InputType
-from custom_components.area_occupancy.learning.adjacency import LEVEL_2HOP_HOUR_OF_WEEK
+from custom_components.area_occupancy.learning.adjacency import (
+    LEVEL_2HOP_HOUR_OF_WEEK,
+    AdjacencySnapshot,
+)
 from custom_components.area_occupancy.time_utils import to_local
 from homeassistant.util import dt as dt_util
 from tests.conftest import create_test_area
@@ -433,3 +436,68 @@ class TestHouse:
         assert all(occupied for _, occupied in kitchen)
         probabilities = [probability for probability, _ in kitchen]
         assert max(probabilities) - min(probabilities) < 1e-9
+
+
+class TestMovesBetweenRooms:
+    """The live learner sees each tick's labels for every area at once (#1208)."""
+
+    async def _tick(
+        self,
+        coordinator: AreaOccupancyCoordinator,
+        order: tuple[str, str],
+        truth: dict[str, bool],
+        decay: bool,
+    ) -> None:
+        if list(coordinator.areas) != list(order):
+            coordinator.areas.clear()
+            for name in order:
+                create_test_area(coordinator, area_name=name)
+        coordinator.transitions.snapshot = AdjacencySnapshot(
+            adjacency_index={"Hall": {"Kitchen"}, "Kitchen": {"Hall"}}
+        )
+        for area in coordinator.areas.values():
+            area.config.decay.enabled = decay
+        with (
+            patch.object(
+                coordinator.ground_truth,
+                "label",
+                side_effect=lambda name, area, now: truth[name],
+            ),
+            patch.object(coordinator, "async_refresh", new=AsyncMock()),
+            patch(
+                "custom_components.area_occupancy.coordinator.async_track_point_in_time",
+                return_value=None,
+            ),
+        ):
+            if decay:
+                await coordinator.update()
+            else:
+                await coordinator._handle_decay_timer(dt_util.utcnow())
+
+    @pytest.mark.parametrize("decay", [True, False], ids=["update", "timer"])
+    @pytest.mark.parametrize("order", [("Hall", "Kitchen"), ("Kitchen", "Hall")])
+    async def test_a_same_tick_move_counts_in_either_area_order(
+        self,
+        coordinator: AreaOccupancyCoordinator,
+        order: tuple[str, str],
+        decay: bool,
+    ) -> None:
+        await self._tick(coordinator, order, {"Hall": True, "Kitchen": False}, decay)
+        await self._tick(coordinator, order, {"Hall": False, "Kitchen": True}, decay)
+
+        counts = coordinator.transitions.shadow.snapshot_counts()
+        assert [list(tos) for tos in counts[("Hall", "")].values()] == [["Kitchen"]]
+
+    async def test_the_first_tick_after_a_restart_keeps_the_restored_memory(
+        self, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        """A room already occupied isn't someone arriving from next door."""
+        state = coordinator.transitions.shadow.state
+        state.occupied = {"Hall": False, "Kitchen": True}
+        state.recent_ends = [("Hall", dt_util.utcnow() - timedelta(seconds=3))]
+
+        await self._tick(
+            coordinator, ("Hall", "Kitchen"), {"Hall": False, "Kitchen": True}, True
+        )
+
+        assert coordinator.transitions.shadow.snapshot_counts() == {}

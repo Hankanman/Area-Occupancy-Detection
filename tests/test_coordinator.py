@@ -2039,7 +2039,7 @@ class TestPriorStatisticsTicks:
             patch.object(coordinator.household, "away_entity_on", return_value=away),
             patch.object(coordinator.prior_statistics, "observe") as observe,
         ):
-            coordinator._record_shadow_tick(
+            coordinator._record_tick(
                 area_name, area, now, probability=0.5, is_occupied=truth
             )
         observe.assert_called_once()

@@ -824,8 +824,16 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         for area_name, area in self.areas.items():
             self.door_holds.observe(area_name, area, now)
 
+        return self._tick_areas(now)
+
+    def _tick_areas(self, now: datetime) -> dict[str, Any]:
+        """Work out every area's figures for this tick, and learn from it.
+
+        Shared by ``update`` and the decay timer's no-decay path, which
+        discards the result: the learners need a steady tick either way.
+        """
         # Step the room trackers before any probability is read, so this
-        # refresh's evidence (an arrival) counts on this refresh (#743).
+        # tick's evidence (an arrival) counts on this tick (#743).
         for area_name, area in self.areas.items():
             self.room_trackers.observe(area_name, area, now)
 
@@ -835,7 +843,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             is_occupied = self.room_trackers.decide_occupied(
                 area_name, area, probability
             )
-            self._record_shadow_tick(area_name, area, now, probability, is_occupied)
+            self._record_tick(area_name, area, now, probability, is_occupied)
             result[area_name] = {
                 "probability": probability,
                 "occupied": is_occupied,
@@ -844,6 +852,14 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "decay": area.decay(),
                 "last_updated": now,
             }
+        # Once, with every area labelled: a move between two rooms in one
+        # tick, and the memory restored after a restart, need the whole
+        # picture (#1208).
+        self.transitions.shadow.observe(
+            now=now,
+            labels=self.ground_truth.labels,
+            adjacency=self.transitions.snapshot.adjacency_index,
+        )
         self._observe_zones(now)
         self.household.observe_context(
             now, latest=self.ground_truth.labels, observed=self.ground_truth.observed
@@ -875,7 +891,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 max_gap_seconds=OBSERVED_GAP_TOLERANCE_SECONDS,
             )
 
-    def _record_shadow_tick(
+    def _record_tick(
         self,
         area_name: str,
         area: Area,
@@ -883,21 +899,15 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         probability: float,
         is_occupied: bool,
     ) -> None:
-        """Record one shadow-mode accuracy/online-prior sample for an area.
+        """Feed one area's tick to accuracy and the learners.
 
-        Read-only: does not touch ``self.data`` or notify listeners, so
-        calling it outside a full ``update()`` (see
-        ``_handle_decay_timer``) has no effect on entity state or the
-        production refresh cadence.
+        Does not touch ``self.data`` or notify listeners, so calling it
+        outside a full ``update()`` (see ``_handle_decay_timer``) has no
+        effect on entity state or the refresh cadence.
         """
         truth = self.ground_truth.label(area_name, area, now)
         self._observe_likelihoods(area_name, area, now, truth)
         self.ground_truth.labels[area_name] = truth
-        self.transitions.shadow.observe(
-            now=now,
-            labels=self.ground_truth.labels,
-            adjacency=self.transitions.snapshot.adjacency_index,
-        )
         self.accuracy.record(
             area_name,
             TickSample(
@@ -1429,32 +1439,14 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         )
                 if button_expired:
                     await self.async_refresh()
-                # Shadow-mode estimators (#499/#500) still need a steady tick
-                # cadence even when no area has decay enabled — without this,
-                # they'd only observe on evidence-triggered refreshes, whose
-                # gaps routinely exceed the online-prior's downtime threshold
-                # and starve its occupied-seconds numerator. Record ticks
-                # directly rather than going through ``async_refresh()`` so
-                # this doesn't change entity refresh cadence for users who
-                # disabled decay to reduce state churn.
+                # Accuracy and the learners (#499/#500) need a steady tick
+                # even when no area has decay enabled: evidence-triggered
+                # refreshes leave gaps too long for their statistics. Tick
+                # directly rather than through ``async_refresh()``, so users
+                # who disabled decay to reduce state churn see no change.
                 now = dt_util.utcnow()
                 self.household.observe_motion(now)
-                for area_name, area in self.areas.items():
-                    self.room_trackers.observe(area_name, area, now)
-                for area_name, area in self.areas.items():
-                    probability = area.probability()
-                    is_occupied = self.room_trackers.decide_occupied(
-                        area_name, area, probability
-                    )
-                    self._record_shadow_tick(
-                        area_name, area, now, probability, is_occupied
-                    )
-                self._observe_zones(now)
-                self.household.observe_context(
-                    now,
-                    latest=self.ground_truth.labels,
-                    observed=self.ground_truth.observed,
-                )
+                _ = self._tick_areas(now)
                 # The house reading away (or no longer), or an area's context
                 # shift changing, changes priors with no sensor event. Publish
                 # then, and only then, so a house without decay still gets
@@ -1464,7 +1456,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     await self.async_refresh()
         except Exception:
             # One failing area mustn't stop the tick for good: no decay, no
-            # room tracker steps, no shadow ticks until a restart (#880).
+            # room tracker steps, no learning ticks until a restart (#880).
             _LOGGER.exception("Decay tick failed; trying again next tick")
         finally:
             # Reschedule — but not if shutdown was signalled during
