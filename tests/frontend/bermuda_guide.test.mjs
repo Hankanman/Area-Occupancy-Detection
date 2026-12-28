@@ -39,7 +39,7 @@ globalThis.customElements = { get: (tag) => defined.get(tag), define: (tag, type
 const panel = "../../custom_components/area_occupancy/frontend/panel";
 const { STEPS, firstUnfinished, roomsReady, listHtml, stepHtml } = await import(`${panel}/bermuda-steps.js`);
 await import(`${panel}/bermuda-guide.js`);
-const { receiverNote } = await import(`${panel}/placement-edit.js`);
+const { receiverNote } = await import(`${panel}/bermuda-plan-notes.js`);
 
 const steps = (text) => Object.fromEntries(STEPS.map((s, i) => [s.key, text.split(" ")[i]]));
 const DATA = {

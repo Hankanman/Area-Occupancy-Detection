@@ -42,7 +42,8 @@ globalThis.customElements = { get: () => undefined, define: (_, cls) => (Tray = 
 
 const panel = "../../custom_components/area_occupancy/frontend/panel";
 await import(`${panel}/device-tray.js`);
-const { describe, missingReceivers, receiverNote } = await import(`${panel}/placement-edit.js`);
+const { describe, missingReceivers } = await import(`${panel}/placement-edit.js`);
+const { receiverNote } = await import(`${panel}/bermuda-plan-notes.js`);
 const { placementsLayer } = await import(`${panel}/floor-plan-placements.js`);
 
 const SQUARE = [[0, 0], [4, 0], [4, 4], [0, 4]];

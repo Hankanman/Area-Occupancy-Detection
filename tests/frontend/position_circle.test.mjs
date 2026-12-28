@@ -7,7 +7,7 @@ import { layoutCarried } from "../../custom_components/area_occupancy/frontend/p
 import { DRAWN_LAYERS } from "../../custom_components/area_occupancy/frontend/panel/floor-plan-drawn.js";
 import { placementsLayer } from "../../custom_components/area_occupancy/frontend/panel/floor-plan-placements.js";
 import { drawPositions, nameSpot, positionsLayer, positionsLegend, unwatchPositions } from "../../custom_components/area_occupancy/frontend/panel/floor-plan-position.js";
-import { receiverNote, sensorsNote } from "../../custom_components/area_occupancy/frontend/panel/placement-edit.js";
+import { receiverNote, sensorsNote } from "../../custom_components/area_occupancy/frontend/panel/bermuda-plan-notes.js";
 
 globalThis.CSS ??= { escape: (s) => String(s) };
 

@@ -77,7 +77,7 @@ import { fetchInto } from "./fetch.js";
 import { neighbourHtml, neighbourRequest, neighbourRooms, neighbourStyle } from "./neighbours.js";
 import { NeighbourHistory } from "./neighbour-history.js";
 import "./floor-plan.js";
-import { GUIDE_BUTTON, guideWanted, receiverNote } from "./placement-edit.js";
+import { GUIDE_BUTTON, guideWanted, receiverNote } from "./bermuda-plan-notes.js";
 import { lost, unsaved } from "./floor-plan-trace.js";
 import { coverageOn, sighted, toggleCoverage } from "./floor-plan-coverage.js";
 import { DEVICES_SLOT, holdFocus, onPlanDevice, planState, syncDevices } from "./plan-devices.js";
