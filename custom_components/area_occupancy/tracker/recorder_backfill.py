@@ -222,7 +222,7 @@ async def async_backfill_room_tracker(
     motion = room.ids(InputType.MOTION)
     wanted = sorted(
         {*channels, *doors, *motion, *people}
-        | ({away_entity} if away_entity else set())
+        | ({away_entity} if away_entity else set[str]())
         | {eid for other in house.values() for eid in other.ids(InputType.MOTION)}
         | {
             entity_id

@@ -268,7 +268,7 @@ class RoomInputs:
     media: RoomMedia = field(default_factory=RoomMedia)
     neighbour_media: dict[str, RoomMedia] = field(default_factory=dict)
     #: When the household read away (:func:`away_series`).
-    away: Series[bool] = field(default_factory=Series)
+    away: Series[bool] = field(default_factory=Series[bool])
 
 
 def away_series(
