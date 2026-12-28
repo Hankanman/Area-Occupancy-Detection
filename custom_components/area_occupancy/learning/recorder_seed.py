@@ -15,6 +15,7 @@ from __future__ import annotations
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from itertools import pairwise
 import logging
 import math
 from typing import TYPE_CHECKING, Any, cast, final
@@ -22,6 +23,7 @@ from typing import TYPE_CHECKING, Any, cast, final
 from homeassistant.const import (
     COMPRESSED_STATE_LAST_UPDATED,
     COMPRESSED_STATE_STATE,
+    STATE_OFF,
     STATE_ON,
 )
 from homeassistant.util import dt as dt_util
@@ -244,6 +246,18 @@ def state_rows(
     return coalesce_state_rows(rows, active_states, cap_seconds=longest_seconds)
 
 
+def _without_stuck(
+    states: Sequence[tuple[datetime, str]], limit: timedelta | None, end: datetime
+) -> list[tuple[datetime, str]]:
+    """A motion sensor's states, off once it has been on for ``limit``."""
+    kept: list[tuple[datetime, str]] = []
+    for (at, state), (until, _) in pairwise([*states, (end, "")]):
+        kept.append((at, state))
+        if limit is not None and state == STATE_ON and until - at > limit:
+            kept.append((at + limit, STATE_OFF))
+    return kept
+
+
 def numeric_samples(
     states: Iterable[tuple[datetime, str]], start: datetime
 ) -> Iterator[tuple[datetime, float]]:
@@ -435,7 +449,12 @@ class RecorderSeed:
         states: Mapping[str, Sequence[tuple[datetime, str]]],
         now: datetime,
     ) -> dict[str, list[Span]]:
-        """When each media player counted as someone there, as live (#1201)."""
+        """When each media player counted as someone there, as live (#1201).
+
+        A motion sensor on for longer than the health check allows is stuck, so
+        it reads off from then on, as it does live.
+        """
+        limit = stuck_active_threshold(InputType.MOTION, area.purpose.purpose)
         # It reads the device registry, so on the event loop.
         room = run_callback_threadsafe(
             self._coordinator.hass.loop, Room.of, area
@@ -443,7 +462,7 @@ class RecorderSeed:
         doors = room.ids(InputType.DOOR) if room.closed_door_hold else []
         changes = {
             # A sensor added since the others were read has nothing to say yet.
-            entity_id: states.get(entity_id, [])
+            entity_id: _without_stuck(states.get(entity_id, []), limit, now)
             for entity_id in room.ids(InputType.MOTION)
         }
         changes |= {entity_id: self._states(entity_id, now) for entity_id in doors}

@@ -224,11 +224,13 @@ def media_counts(
     seen = {at for series in media.motion.values() for at in series.times}
     played = {at for series in media.players.values() for at in series.times}
     changes = seen | played | {at for series in media.doors for at in series.times}
+    # A sensor with no history at all is unreadable from the first look.
+    dropped = seen | {min(changes, default=end)}
     looks = sorted(
         at
         for at in changes
         | {at - _INSTANT for at in changes}
-        | {at + timedelta(seconds=DROPPED_SECONDS) for at in seen}
+        | {at + timedelta(seconds=DROPPED_SECONDS) for at in dropped}
         | {at + timedelta(seconds=PAUSED_SECONDS) + _INSTANT for at in played}
         if at < end
     )

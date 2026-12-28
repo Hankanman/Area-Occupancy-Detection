@@ -792,7 +792,8 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         _ = self.fusion.refresh_gates(now)
         # Record departures before this tick's boosts are computed. An area
         # is left when its ground-truth sensors go quiet, which is the event
-        # the transition learner records. Its probability dropping below the
+        # the transition learner records (that one leaves out a media player
+        # on by itself, #1201; this doesn't yet, #1205). Its probability dropping below the
         # threshold is not a departure: that happens minutes later as the
         # decay tail runs out, and in an empty house it would make every
         # fading area look like someone moving on to its neighbours.

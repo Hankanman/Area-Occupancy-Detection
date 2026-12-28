@@ -415,6 +415,26 @@ async def test_media_counts_once_motion_backs_it(
     assert sum(h.occupied for h in hours.values()) == pytest.approx(occupied, abs=1)
 
 
+async def test_a_stuck_motion_sensor_doesnt_back_a_tv(hass: HomeAssistant) -> None:
+    """It reads off once it's called stuck, as it does live (#1201)."""
+    house = make_house(
+        hass, {"Lounge": {"motion_sensors": [MOTION], "media_devices": [TV]}}
+    )
+    await record(
+        hass,
+        {
+            MOTION: [(ago(days=6), "on"), (ago(days=1), "off")],
+            TV: [(ago(days=2), "playing"), (ago(days=2, hours=-2), "off")],
+        },
+    )
+    hours, _ = await RecorderSeed(house).async_sensors(
+        "Lounge", {TV: ["playing"]}, [], NOW
+    )
+    rows = [h.binary[TV] for h in hours.values() if TV in h.binary]
+    assert sum(r.active_occupied for r in rows) == 0
+    assert sum(r.active_empty for r in rows) == 2 * 3600
+
+
 async def test_a_tv_on_by_itself_is_learned_as_on_in_an_empty_room(
     hass: HomeAssistant,
 ) -> None:

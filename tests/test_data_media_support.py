@@ -828,6 +828,35 @@ def test_history_counts_players_as_live_ticks_do(seed: int) -> None:
     assert wrong / (len(looks) * len(players)) < 0.005
 
 
+@pytest.mark.parametrize(
+    "motion",
+    [
+        # Readable until a quarter of an hour in.
+        Series(times=[_at(0), _at(15)], values=[False, None]),
+        # Never recorded at all.
+        Series[bool | None](),
+    ],
+)
+def test_history_counts_a_player_once_the_sensors_have_dropped_out(
+    motion: Series[bool | None],
+) -> None:
+    """Nothing else changes when they have been unreadable for too long."""
+    counted = media_counts(
+        RoomMedia(
+            motion={PIR: motion},
+            players={TV: Series(times=[_at(0)], values=[_playing(0)])},
+        ),
+        _at(60),
+        read_doors,
+    )
+    out = motion.times[-1] if motion.times else _at(0)
+    [(start, end)] = counted[TV]
+    assert end == _at(60)
+    assert abs(start - (out + timedelta(seconds=rt.DROPPED_SECONDS))) < timedelta(
+        seconds=1
+    )
+
+
 def test_live_learning_leaves_out_a_tv_on_by_itself(
     coordinator: AreaOccupancyCoordinator,
 ) -> None:
