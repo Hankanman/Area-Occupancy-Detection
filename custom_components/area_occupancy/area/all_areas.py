@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from collections.abc import Callable
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, final, override
 
 from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
@@ -180,6 +180,7 @@ class _Zone(ABC):
         return _avg(self.areas(), lambda a: a.environmental_confidence(), 0.5, 0.0, 1.0)
 
 
+@final
 class AllAreas(_Zone):
     """Aggregates occupancy data from all areas.
 
@@ -195,6 +196,7 @@ class AllAreas(_Zone):
     name = "All Areas"
     identifier = ALL_AREAS_IDENTIFIER
 
+    @override
     def areas(self) -> list[Area]:
         """Return the areas not excluded from All Areas aggregation."""
         return [
@@ -204,6 +206,7 @@ class AllAreas(_Zone):
         ]
 
 
+@final
 class FloorAreas(_Zone):
     """Aggregates occupancy data for areas on a single floor.
 
@@ -232,6 +235,7 @@ class FloorAreas(_Zone):
         self.name = floor_name
         self.identifier = f"floor_{floor_id}"
 
+    @override
     def areas(self) -> list[Area]:
         """Return the list of areas on this floor."""
         area_reg = ar.async_get(self.coordinator.hass)
