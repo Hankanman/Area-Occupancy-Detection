@@ -1,9 +1,10 @@
 """The SQLite file AOD learned in before 2026.12, left where it is (#721).
 
-Nothing here opens it. A home that starts again beside one is told why. AOD can't tell a file whose history was carried over
-to the statistics from one whose never was, so it is only deleted when the
-integration is removed. A throwaway copy that 2026.12's upgrade made beside
-it, left behind by a crash, is deleted at the next start.
+Nothing here opens it. A home that starts again beside one is told why. AOD
+can't tell a file whose history was carried over to the statistics from one
+whose never was, so it is only deleted when the integration is removed. A
+throwaway copy that 2026.12's upgrade made beside it, left behind by a crash,
+is deleted at the next start.
 """
 
 from __future__ import annotations
