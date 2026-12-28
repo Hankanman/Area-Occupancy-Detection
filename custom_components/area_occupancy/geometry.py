@@ -8,11 +8,15 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 import math
+from typing import Final
 
 type Points = Sequence[Sequence[float]]
 
+# Further than 1 km from the origin is no part of a home.
+MAX_COORD: Final = 1000.0
 
-def contains(points: list[list[float]], x: float, z: float) -> bool:
+
+def contains(points: Points, x: float, z: float) -> bool:
     """Whether the point is inside the outline (even-odd)."""
     inside = False
     j = len(points) - 1
@@ -48,6 +52,18 @@ def signed_area(points: Sequence[Sequence[float]]) -> float:
     )
 
 
+def segment_distance(
+    point: Sequence[float], a: Sequence[float], b: Sequence[float]
+) -> float:
+    """How far a point is from the segment from ``a`` to ``b``."""
+    ax, az = a[0], a[1]
+    dx, dz = b[0] - ax, b[1] - az
+    length = dx * dx + dz * dz
+    t = ((point[0] - ax) * dx + (point[1] - az) * dz) / length if length else 0.0
+    t = min(1.0, max(0.0, t))
+    return math.dist((point[0], point[1]), (ax + t * dx, az + t * dz))
+
+
 @dataclass(frozen=True)
 class Wall:
     """One wall of a room: its start, length, direction and inward normal."""
@@ -74,10 +90,14 @@ class Wall:
             self.start[1] + self.along[1] * offset,
         )
 
-    def fit(self, offset: float, width: float) -> float:
+    def clamp(self, offset: float, width: float) -> float:
         """The offset nearest this one that keeps the whole width on the wall."""
         half = min(width, self.length) / 2
-        return round(min(self.length - half, max(half, offset)), 3) + 0.0
+        return min(self.length - half, max(half, offset))
+
+    def fit(self, offset: float, width: float) -> float:
+        """``clamp``, to the millimetre the plan is kept to."""
+        return round(self.clamp(offset, width), 3) + 0.0
 
 
 def wall_of(points: Points, edge: object) -> Wall | None:

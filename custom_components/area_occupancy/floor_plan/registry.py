@@ -22,6 +22,7 @@ from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from ..const import DOMAIN
 from ..data.sensor_kind import sensor_kind
+from ..geometry import finite
 from ..tracker.room_tracker import KIND_PRESENCE
 from ..utils import loaded_coordinator
 from .device_kind import (
@@ -32,7 +33,7 @@ from .device_kind import (
     suggest_kind,
 )
 from .links import dicts
-from .placements import number, room_at, text
+from .placements import room_at, text
 
 # The binary sensors data.sensor_kind tells a PIR from a presence sensor by.
 _SENSING: Final = frozenset({"motion", "occupancy", "presence"})
@@ -557,7 +558,7 @@ def placements_view(
         rooms = {r["id"]: r for r in dicts(floor.get("rooms"))}
         outlines = {room_id: r["points"] for room_id, r in rooms.items()}
         for item in dicts(floor.get("placements")):
-            x, z = number(item.get("x")), number(item.get("z"))
+            x, z = finite(item.get("x")), finite(item.get("z"))
             if x is None or z is None:
                 continue
             stored_entity = text(item.get("entity_id"))
@@ -595,8 +596,8 @@ def placements_view(
                 if stored in RADIO_KINDS:
                     radios = sorted({*radios, stored})
             fov, reach = SENSING_DEFAULTS.get(kind or "", (None, None))
-            own_fov, own_reach = number(item.get("fov")), number(item.get("reach"))
-            rotation = number(item.get("rotation"))
+            own_fov, own_reach = finite(item.get("fov")), finite(item.get("reach"))
+            rotation = finite(item.get("rotation"))
             if rotation is not None:
                 rotation = round(rotation % 360.0, 3) % 360.0
             if external and rotation == 0:
@@ -628,7 +629,7 @@ def placements_view(
                     "entity_id": entity_id,
                     "x": x,
                     "z": z,
-                    "y": number(item.get("y")),
+                    "y": finite(item.get("y")),
                     "room_id": room["id"] if room else None,
                     "area_id": room.get("area_id") if room else None,
                     "ha_area_id": ha_area,

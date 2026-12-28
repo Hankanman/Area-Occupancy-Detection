@@ -403,7 +403,7 @@ async def ws_floor_plan(
     connection.send_result(msg["id"], result)
 
 
-def finite(value: float) -> float:
+def _finite(value: float) -> float:
     """Refuse NaN and infinity, which pass a range check."""
     if not math.isfinite(value):
         raise vol.Invalid("must be a finite number")
@@ -417,7 +417,7 @@ def _not_bool(value: object) -> object:
     return value
 
 
-NUMBER = vol.All(_not_bool, vol.Coerce(float), finite)
+NUMBER = vol.All(_not_bool, vol.Coerce(float), _finite)
 
 # A door the sketch shows: whose wall it's in and where it leads, its middle
 # and width in metres.

@@ -28,7 +28,7 @@ from collections.abc import Mapping, Sequence
 import math
 from typing import Any, Final, cast
 
-from ..geometry import Points, Wall, finite, wall_of
+from ..geometry import MAX_COORD, Points, Wall, finite, wall_of
 from .links import dicts, room_beyond, wall_reach
 
 OPENING_TYPES: Final = ("door", "window", "garage")
@@ -49,8 +49,6 @@ OPENING_STYLES: Final = (
 )
 MIN_OPENING: Final = 0.3
 MAX_OPENING: Final = 20.0
-# Further than this from the origin is no wall of a home.
-_FAR: Final = 1000.0
 
 # The pairs of areas whose assumed door a person has settled.
 DECIDED_KEY: Final = "decided_doors"
@@ -202,7 +200,7 @@ def opening_line(
             if not isinstance(end, list) or len(pair := cast("list[object]", end)) != 2:
                 return None
             x, z = finite(pair[0]), finite(pair[1])
-            if x is None or z is None or max(abs(x), abs(z)) > _FAR:
+            if x is None or z is None or max(abs(x), abs(z)) > MAX_COORD:
                 return None
             points.append([x, z])
         wall = wall_of(points, 0)
@@ -452,17 +450,10 @@ def _assume(
     # A door to another floor's room is left out below: it leads elsewhere.
     (floor, room), (_, other) = first[areas[0]], first[areas[1]]
     reach = wall_reach(building)
-
-    def leads(item: Mapping[str, Any], frm: dict[str, Any]) -> object:
-        beyond = room_beyond(
-            item, frm, [r for r in floor["rooms"] if r is not frm], reach
-        )
-        return beyond["id"] if beyond else None
-
+    pair = frozenset((room["id"], other["id"]))
     for item in dicts(floor["openings"]):
-        for one, two in ((room, other), (other, room)):
-            if item.get("room_id") == one["id"] and leads(item, one) == two["id"]:
-                return building
+        if _joins(floor, item, reach) == pair:
+            return building
     walls = [
         (i, w) for i in range(len(room["points"])) if (w := wall_of(room["points"], i))
     ]
@@ -489,7 +480,7 @@ def _assume(
             "between": sorted(areas),
         },
     )
-    if opening is None or leads(opening, room) != other["id"]:
+    if opening is None or _joins(floor, opening, reach) != pair:
         return building
     return changed
 

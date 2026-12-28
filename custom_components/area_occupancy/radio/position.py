@@ -12,7 +12,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 import math
 
-from ..geometry import contains
+from ..geometry import contains, segment_distance
 
 MIN_RECEIVERS = 3
 # Heights the plan doesn't hold: a phone in a pocket or on a table, and a
@@ -149,13 +149,10 @@ def _mean(
 
 def _from_edge(outline: Sequence[Sequence[float]], x: float, z: float) -> float:
     """How far a point is from the nearest wall."""
-    nearest = math.inf
-    for (ax, az), (bx, bz) in zip(outline, [*outline[1:], outline[0]], strict=True):
-        dx, dz = bx - ax, bz - az
-        along = ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz or 1.0)
-        along = min(1.0, max(0.0, along))
-        nearest = min(nearest, math.dist((x, z), (ax + along * dx, az + along * dz)))
-    return nearest
+    return min(
+        segment_distance((x, z), a, b)
+        for a, b in zip(outline, [*outline[1:], outline[0]], strict=True)
+    )
 
 
 def _how_far_out(

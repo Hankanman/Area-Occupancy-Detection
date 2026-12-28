@@ -18,11 +18,11 @@ from typing import Any, Final, cast
 
 from homeassistant.core import valid_entity_id
 
-from ..geometry import signed_area
-from .building import DEFAULT_FLOOR_HEIGHT, MAX_COORD
+from ..geometry import MAX_COORD, finite, signed_area
+from .building import DEFAULT_FLOOR_HEIGHT
 from .links import dicts, room_beyond, wall_reach
 from .openings import opening_line
-from .placements import number, text
+from .placements import text
 
 # This document's own version, not the Store's: it starts at 2, as #939 asks.
 # Adding a key keeps it; anything a consumer could break on raises it.
@@ -83,7 +83,7 @@ def _entity(value: object) -> str | None:
 
 def _within(value: object) -> float | None:
     """A number no further from nothing than a home is big."""
-    found = number(value)
+    found = finite(value)
     return found if found is not None and abs(found) <= MAX_COORD else None
 
 
@@ -94,7 +94,7 @@ def _size(value: object) -> float | None:
 
 def _turn(value: object) -> float | None:
     """An angle within one turn."""
-    found = number(value)
+    found = finite(value)
     return None if found is None else round(found % 360.0, 3) % 360.0
 
 
@@ -155,7 +155,7 @@ def _openings(
             others = [r for r in rooms.values() if r is not room]
             far = room_beyond(item, room, others, reach) if room else None
         line = opening_line(item, outlines, walls)
-        sill, height = number(item.get("sill")), _size(item.get("height"))
+        sill, height = finite(item.get("sill")), _size(item.get("height"))
         contact = _entity(item.get("contact"))
         second = _entity(item.get("contact2")) if item.get("leaves") == 2 else None
         out.append(
@@ -262,7 +262,7 @@ def plan_document(
     """
     own_plan = source == "aod"
     reach = wall_reach(building)
-    north = None if source == "none" else number(building["settings"].get("north"))
+    north = None if source == "none" else finite(building["settings"].get("north"))
     listed: list[dict[str, Any]] = []
     for view in placements:
         item = {key: view[name] for key, name in _PLACEMENT.items()}
