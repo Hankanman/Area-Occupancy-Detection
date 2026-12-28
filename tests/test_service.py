@@ -174,7 +174,7 @@ class TestRunAnalysis:
         assert len(area.entities.entities) > 0
 
         # Mock run_analysis method - it always runs for all areas
-        coordinator.async_analyse = AsyncMock(return_value=None)
+        coordinator.analysis.async_analyse = AsyncMock(return_value=None)
 
         _setup_coordinator_test(hass, mock_config_entry, coordinator)
         mock_service_call = _create_service_call()
@@ -243,7 +243,7 @@ class TestRunAnalysis:
         _setup_coordinator_test(hass, mock_config_entry, coordinator)
         with (
             patch(
-                "custom_components.area_occupancy.coordinator.run_full_analysis",
+                "custom_components.area_occupancy.learning.analysis_schedule.run_full_analysis",
                 AsyncMock(side_effect=RuntimeError("Analysis failed")),
             ),
             pytest.raises(
@@ -280,9 +280,9 @@ class TestRunAnalysis:
         )
 
         # And a later run that works says nothing of it.
-        coordinator.analysis_problems.append("something from before")
+        coordinator.analysis.problems.append("something from before")
         with patch(
-            "custom_components.area_occupancy.coordinator.run_full_analysis",
+            "custom_components.area_occupancy.learning.analysis_schedule.run_full_analysis",
             AsyncMock(),
         ):
             assert (await _run_analysis(hass, _create_service_call()))["areas"]
@@ -294,7 +294,7 @@ class TestRunAnalysis:
         coordinator: AreaOccupancyCoordinator,
     ) -> None:
         _setup_coordinator_test(hass, mock_config_entry, coordinator)
-        coordinator._analysis_running = True  # noqa: SLF001
+        coordinator.analysis._running = True  # noqa: SLF001
         with pytest.raises(HomeAssistantError, match="already running"):
             await _run_analysis(hass, _create_service_call())
 
@@ -588,7 +588,7 @@ class TestRunAnalysisMultipleAreas:
         hass.states.async_set("binary_sensor.kitchen_motion", "on")
 
         # Mock run_analysis method
-        coordinator.async_analyse = AsyncMock(return_value=None)
+        coordinator.analysis.async_analyse = AsyncMock(return_value=None)
 
         _setup_coordinator_test(hass, mock_config_entry, coordinator)
         mock_service_call = _create_service_call()
@@ -635,7 +635,7 @@ class TestAsyncSetupServices:
         assert service.schema is None
 
         # Mock run_analysis to avoid actual execution
-        coordinator.async_analyse = AsyncMock(return_value=None)
+        coordinator.analysis.async_analyse = AsyncMock(return_value=None)
 
         # Call service through Home Assistant
         response = await hass.services.async_call(
@@ -655,7 +655,7 @@ class TestAsyncSetupServices:
         assert response["device_sw_version"] == DEVICE_SW_VERSION
 
         # Verify run_analysis was called
-        coordinator.async_analyse.assert_called_once()
+        coordinator.analysis.async_analyse.assert_called_once()
 
     async def test_async_setup_services_supports_response_only(
         self, hass: HomeAssistant, coordinator: AreaOccupancyCoordinator

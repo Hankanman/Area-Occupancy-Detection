@@ -356,14 +356,6 @@
                     "endColumn": 28,
                     "lineCount": 1
                 }
-            },
-            {
-                "code": "reportUnusedCallResult",
-                "range": {
-                    "startColumn": 20,
-                    "endColumn": 21,
-                    "lineCount": 3
-                }
             }
         ],
         "./custom_components/area_occupancy/data/config.py": [

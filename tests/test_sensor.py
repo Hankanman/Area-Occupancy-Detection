@@ -63,7 +63,7 @@ class TestAreaOccupancySensorBase:
         """Test initialization when both area_handle and all_areas are provided - uses area_handle."""
         area_name = coordinator.get_area_names()[0]
         handle = coordinator.get_area_handle(area_name)
-        all_areas = coordinator.get_all_areas()
+        all_areas = coordinator.zones.all_areas()
 
         sensor = PriorsSensor(area_handle=handle, all_areas=all_areas)
 
@@ -317,7 +317,7 @@ class TestEvidenceSensor:
         coordinator.data = None
 
         if use_all_areas:
-            all_areas = coordinator.get_all_areas()
+            all_areas = coordinator.zones.all_areas()
             sensor = sensor_class(all_areas=all_areas)
         else:
             area_name = coordinator.get_area_names()[0]
@@ -514,7 +514,7 @@ class TestAllAreasSensors:
         has_entity_category,
     ) -> None:
         """Test sensor initialization with AllAreas."""
-        all_areas = coordinator.get_all_areas()
+        all_areas = coordinator.zones.all_areas()
         sensor = sensor_class(all_areas=all_areas)
 
         assert sensor._area_name == ALL_AREAS_IDENTIFIER
@@ -568,7 +568,7 @@ class TestAllAreasSensors:
             # Create additional area for multiple areas test
             create_test_area(coordinator, area_name="Kitchen", entity_ids=[])
 
-        all_areas = coordinator.get_all_areas()
+        all_areas = coordinator.zones.all_areas()
         sensor = sensor_class(all_areas=all_areas)
 
         # Mock the appropriate AllAreas method
@@ -580,7 +580,7 @@ class TestAllAreasSensors:
     ) -> None:
         """Test All Areas PriorsSensor extra_state_attributes with single area."""
         coordinator.data = {"ready": True}
-        all_areas = coordinator.get_all_areas()
+        all_areas = coordinator.zones.all_areas()
         sensor = PriorsSensor(all_areas=all_areas)
 
         area_name = coordinator.get_area_names()[0]
@@ -620,7 +620,7 @@ class TestAllAreasSensors:
         # Create second area
         create_test_area(coordinator, area_name="Kitchen", entity_ids=[])
 
-        all_areas = coordinator.get_all_areas()
+        all_areas = coordinator.zones.all_areas()
         sensor = PriorsSensor(all_areas=all_areas)
 
         # Set up priors for both areas
@@ -657,7 +657,7 @@ class TestAllAreasSensors:
         self, coordinator: AreaOccupancyCoordinator
     ) -> None:
         """Test All Areas DecaySensor extra_state_attributes with single area."""
-        all_areas = coordinator.get_all_areas()
+        all_areas = coordinator.zones.all_areas()
         sensor = DecaySensor(all_areas=all_areas)
 
         area_name = coordinator.get_area_names()[0]
@@ -689,7 +689,7 @@ class TestAllAreasSensors:
         # Create second area
         create_test_area(coordinator, area_name="Kitchen", entity_ids=[])
 
-        all_areas = coordinator.get_all_areas()
+        all_areas = coordinator.zones.all_areas()
         sensor = DecaySensor(all_areas=all_areas)
 
         # Set up decaying entities for both areas
@@ -723,7 +723,7 @@ class TestAllAreasSensors:
         # Clear all areas
         coordinator.areas.clear()
 
-        all_areas = coordinator.get_all_areas()
+        all_areas = coordinator.zones.all_areas()
         priors_sensor = PriorsSensor(all_areas=all_areas)
         probability_sensor = ProbabilitySensor(all_areas=all_areas)
         decay_sensor = DecaySensor(all_areas=all_areas)
@@ -740,7 +740,7 @@ class TestAllAreasSensors:
         self, coordinator: AreaOccupancyCoordinator
     ) -> None:
         """Test All Areas sensors when _all_areas is None."""
-        all_areas = coordinator.get_all_areas()
+        all_areas = coordinator.zones.all_areas()
         sensor = PriorsSensor(all_areas=all_areas)
 
         # Simulate _all_areas being None (shouldn't happen but test edge case)
@@ -944,7 +944,7 @@ class TestSensorIntegration:
             PriorsSensor(
                 area_handle=coordinator_with_sensors.get_area_handle(area_name)
             ),
-            PriorsSensor(all_areas=coordinator_with_sensors.get_all_areas()),
+            PriorsSensor(all_areas=coordinator_with_sensors.zones.all_areas()),
         ]
 
         area.area_prior = Mock(return_value=0.362248686347429)
@@ -1232,7 +1232,7 @@ class TestSensorErrorHandling:
         self, coordinator: AreaOccupancyCoordinator
     ) -> None:
         """Test _get_area() returns None for 'All Areas' sensors."""
-        all_areas = coordinator.get_all_areas()
+        all_areas = coordinator.zones.all_areas()
         sensor = ProbabilitySensor(all_areas=all_areas)
 
         # _get_area() should return None for All Areas sensors
@@ -1299,7 +1299,7 @@ class TestSensorErrorHandling:
         self, coordinator: AreaOccupancyCoordinator, sensor_class
     ) -> None:
         """Test All Areas sensor native_value when _all_areas is None."""
-        all_areas = coordinator.get_all_areas()
+        all_areas = coordinator.zones.all_areas()
         sensor = sensor_class(all_areas=all_areas)
 
         # Simulate _all_areas being None

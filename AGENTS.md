@@ -176,10 +176,14 @@ Home Assistant looks for some files by name (`config_flow.py`, `diagnostics.py`,
 
 - `coordinator.py`: Main coordinator managing lifecycle, timers, and multi-area orchestration
 - `source_entities.py`: Listens to every area's sensors, and follows their entity id changes
+- `orphaned_areas.py`: Removes what areas deleted in Home Assistant leave behind, at set-up
+- `area/zones.py`: All Areas and each floor, with their members and statistics keys
 - `tracker/room_trackers.py`, `tracker/door_holds.py`: Each area's room tracker and decision, and its closed-door holds
 - `area/area.py`: Per-area logic, encapsulates configuration, entities, priors, and calculations
 - `data/entity.py`: Entity tracking, state management, evidence detection (380+ lines)
 - `learning/analysis.py`: Orchestrates the full analysis pipeline
+- `learning/analysis_schedule.py`: The analysis timer, first run, back-off and one run at a time
+- `learning/area_statistics.py`: Seeds the areas' and zones' statistics and puts likelihoods in use
 - `learning/prior.py`: Prior probability calculations from historical patterns
 - `data/config.py`: Configuration management for both integration-level and area-level settings
 - `data/decay.py`: Time-based probability decay implementation

@@ -419,7 +419,7 @@ class TestDiagnosticsFailures:
                 side_effect=TypeError("bad people"),
             ),
             patch.object(
-                coordinator, "zone_members", side_effect=RuntimeError("no zones")
+                coordinator.zones, "members", side_effect=RuntimeError("no zones")
             ),
         ):
             result = await async_get_config_entry_diagnostics(

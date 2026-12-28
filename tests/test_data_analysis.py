@@ -488,11 +488,13 @@ class TestRunFullAnalysisCancellation:
         coordinator._stop_requested = True
 
         with (
-            patch.object(
-                coordinator, "async_prepare_prior_statistics", new=AsyncMock()
+            patch(
+                "custom_components.area_occupancy.learning.analysis.async_prepare_prior_statistics",
+                new=AsyncMock(),
             ) as mock_prepare,
-            patch.object(
-                coordinator, "async_apply_sensor_statistics", new=AsyncMock()
+            patch(
+                "custom_components.area_occupancy.learning.analysis.async_apply_sensor_statistics",
+                new=AsyncMock(),
             ) as mock_likelihoods,
             patch.object(
                 coordinator.hass,

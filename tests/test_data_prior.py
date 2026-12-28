@@ -1048,7 +1048,7 @@ class TestAwayPriorIsLive:
         """The learned prior is kept; the one in force is the away prior."""
         area = coordinator.get_area(coordinator.get_area_names()[0])
         area.prior.global_prior = 0.3
-        all_areas = coordinator.get_all_areas()
+        all_areas = coordinator.zones.all_areas()
         prior_home = area.prior.value
         assert area.area_prior() == prior_home
 

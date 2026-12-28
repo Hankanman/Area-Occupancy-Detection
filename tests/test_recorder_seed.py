@@ -19,6 +19,11 @@ from custom_components.area_occupancy.const import CONF_VERSION, DOMAIN
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.data.entity_type import InputType
 from custom_components.area_occupancy.learning import recorder_seed
+from custom_components.area_occupancy.learning.area_statistics import (
+    async_apply_sensor_statistics,
+    async_prepare_prior_statistics,
+    statistics_seeded,
+)
 from custom_components.area_occupancy.learning.ground_truth import (
     LabelerState,
     LiveLabeler,
@@ -878,16 +883,16 @@ async def test_a_failed_read_is_logged_and_tried_again(
     with patch(
         "homeassistant.components.recorder.history.get_significant_states", fail
     ):
-        await house.async_prepare_prior_statistics()
-        await house.async_apply_sensor_statistics()
+        await async_prepare_prior_statistics(house)
+        await async_apply_sensor_statistics(house)
     assert "Could not prepare the prior statistics for area Lounge" in caplog.text
-    assert not house.statistics_seeded()
+    assert not statistics_seeded(house)
     await house.async_close_seed_source()
 
-    await house.async_prepare_prior_statistics()
-    await house.async_apply_sensor_statistics()
+    await async_prepare_prior_statistics(house)
+    await async_apply_sensor_statistics(house)
     await house.transitions.async_seed()
-    assert house.statistics_seeded()
+    assert statistics_seeded(house)
     series = house.prior_statistics.series("Lounge")
     assert series is not None
     assert series.seeded

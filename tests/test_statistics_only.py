@@ -84,12 +84,12 @@ async def test_an_analysis_gives_up_on_the_recorder_once(
     async def sweep(*_args: object) -> None:
         seen.append(data.get(statistics_store._GAVE_UP))
 
-    module = "custom_components.area_occupancy.coordinator"
+    module = "custom_components.area_occupancy.learning.analysis_schedule"
     with (
         patch(f"{module}.run_full_analysis", analysis),
         patch(f"{module}.async_sweep_removed", sweep),
     ):
-        await coordinator.run_analysis()
+        await coordinator.analysis.run()
     assert seen == ([False, True] if error is None else [False])
     assert statistics_store._GAVE_UP not in data
 

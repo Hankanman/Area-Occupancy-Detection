@@ -24,6 +24,7 @@ from homeassistant.util import dt as dt_util
 
 from .const import CONF_VERSION, CONF_VERSION_MINOR, DEVICE_SW_VERSION
 from .data.entity_type import InputType
+from .learning.area_statistics import statistics_seeded
 from .learning.metrics import (
     ACCURACY_MIN_CLASS_SECONDS,
     accuracy_summary,
@@ -356,7 +357,7 @@ def area_snapshot(
 def _storage_section(coordinator: AreaOccupancyCoordinator) -> dict[str, Any]:
     """Where learning is kept, and how far seeding has got (#721)."""
     zones: dict[str, Any] = {}
-    for key in coordinator.zone_members():
+    for key in coordinator.zones.members():
         series = coordinator.zone_statistics.series(key)
         zones[key] = {
             "seeded": series.seeded if series else False,
@@ -366,7 +367,7 @@ def _storage_section(coordinator: AreaOccupancyCoordinator) -> dict[str, Any]:
         "backend": "statistics",
         # Only 2026.12 read the old database: nothing waits for it now.
         "migrated_from_database": True,
-        "all_seeded": coordinator.statistics_seeded(),
+        "all_seeded": statistics_seeded(coordinator),
         "zones": zones,
     }
 

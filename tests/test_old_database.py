@@ -21,6 +21,11 @@ from custom_components.area_occupancy.const import (
     SUBENTRY_TYPE_AREA,
 )
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
+from custom_components.area_occupancy.learning.analysis_schedule import AnalysisSchedule
+from custom_components.area_occupancy.learning.area_statistics import (
+    async_apply_sensor_statistics,
+    halves_seeded,
+)
 from custom_components.area_occupancy.learning.occupancy_statistics import HourTotals
 from custom_components.area_occupancy.learning.old_database import (
     delete_files,
@@ -78,7 +83,7 @@ def mock_data_update_coordinator_debouncer() -> None:
 @pytest.fixture(autouse=True)
 def quiet(recorder_mock: Recorder, enable_custom_integrations: None) -> Iterator[None]:
     """The first analysis runs only when a test asks for it."""
-    with patch.object(AreaOccupancyCoordinator, "run_analysis", new=AsyncMock()):
+    with patch.object(AnalysisSchedule, "run", new=AsyncMock()):
         yield
 
 
@@ -244,7 +249,7 @@ async def test_a_home_on_2026_12_starts_with_what_it_learned(
     assert prior.learned_slots()[0][(1, 9)] == pytest.approx(0.44)
     assert house.get_cached_correlations("Office") == {"binary_sensor.office_door": 0.6}
     assert house.learned_state.created_at(area_id).year == 2026
-    assert house._halves_seeded("Office") == (True, False)  # noqa: SLF001
+    assert halves_seeded(house, "Office") == (True, False)
     assert MESSAGE not in caplog.text
     # Going back to 2026.12 must not import the old file over this.
     saved = hass_storage[key]["data"]
@@ -252,8 +257,8 @@ async def test_a_home_on_2026_12_starts_with_what_it_learned(
     assert saved["areas"][area_id]["prior"]["global_prior"] == pytest.approx(0.27)
     assert _contents(files) == before
 
-    await house.async_apply_sensor_statistics()
-    assert house._halves_seeded("Office") == (True, True)  # noqa: SLF001
+    await async_apply_sensor_statistics(house)
+    assert halves_seeded(house, "Office") == (True, True)
 
 
 @pytest.mark.parametrize("store", ["prior_statistics", "sensor_statistics"])

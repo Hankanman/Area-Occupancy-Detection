@@ -468,7 +468,7 @@ def home(hass: HomeAssistant, coordinator: AreaOccupancyCoordinator) -> dict[str
     when any area is (the "All Areas" device), so it has no threshold of
     its own. Areas left out of All Areas are left out here too.
     """
-    all_areas = coordinator.get_all_areas()
+    all_areas = coordinator.zones.all_areas()
     device = dr.async_get(hass).async_get_device_by_identifier(
         (DOMAIN, ALL_AREAS_IDENTIFIER), coordinator.entry_id
     )

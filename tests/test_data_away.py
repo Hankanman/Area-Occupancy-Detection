@@ -341,7 +341,7 @@ async def test_an_unreadable_away_history_is_noted_and_skipped(
         await coordinator.household.async_refresh_away_spans()
 
     assert coordinator.household.away_spans == []
-    assert "the away-mode history" in coordinator.analysis_problems
+    assert "the away-mode history" in coordinator.analysis.problems
 
 
 @pytest.mark.parametrize("ahead", [timedelta(seconds=10), timedelta(days=30)])

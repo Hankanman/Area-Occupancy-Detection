@@ -7,68 +7,53 @@ from collections.abc import Awaitable, Callable, Mapping
 from datetime import UTC, datetime, timedelta
 import logging
 import math
-from typing import Any, cast
-
-from sqlalchemy.exc import SQLAlchemyError
+from typing import Any
 
 # Home Assistant imports
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import area_registry as ar, device_registry as dr
+from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers.event import async_track_point_in_time
-from homeassistant.helpers.start import async_at_started
-from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 
 # Local imports
-from .area import AllAreas, Area, AreaDeviceHandle, FloorAreas
+from .area import Area, AreaDeviceHandle, Zones
 from .config_helpers import iter_area_subentries
 from .const import (
-    ALL_AREAS_IDENTIFIER,
     CONF_AREA_ID,
     DEFAULT_NAME,
-    DOMAIN,
     OBSERVED_GAP_TOLERANCE_SECONDS,
-    RETIRED_STORES,
     SAVE_INTERVAL,
 )
 from .data.config import IntegrationConfig
 from .data.entity_type import PRESENCE_INPUT_TYPES, InputType
-from .errors import failed, not_ready_after, reason
-from .floor_devices import floor_key, floors_of
+from .errors import failed, not_ready_after
 from .health.monitor import SensorHealthRepairs
 from .input_entity import register_known_sensors
-from .learning.analysis import run_full_analysis
+from .learning.analysis_schedule import AnalysisSchedule
 from .learning.area_accuracy import AreaAccuracy
 from .learning.area_fusion import AreaFusion
 from .learning.area_ground_truth import AreaGroundTruth
+from .learning.area_statistics import nothing_learned
 from .learning.area_transitions import AreaTransitions
-from .learning.house_context import HOUSE_STATISTICS_KEY
 from .learning.household import Household
-from .learning.learned_state import LearnedState, correlation_strength
-from .learning.likelihood_statistics import SensorHours
+from .learning.learned_state import LearnedState
 from .learning.metrics import TickSample
-from .learning.occupancy_statistics import HourlyTotals, HourTotals
-from .learning.old_database import delete_files, old_database_path, seed_copy_files
+from .learning.old_database import async_delete_seed_copies, async_explain_old_database
 from .learning.prior_statistics import (
     KEYED_BY_STATISTICS_KEY,
     KEYED_MARKER,
     ZONE_STORE_KEY_PREFIX,
     PriorStatistics,
     keyed_store_data,
-    zone_statistics_key,
 )
 from .learning.recorder_seed import RecorderSeed
-from .learning.removal import async_statistic_ids, async_sweep_removed
-from .learning.sensor_statistics import (
-    LearnableSensors,
-    SensorStatistics,
-    learnable_sensors,
-)
-from .learning.statistics_store import one_wait
+from .learning.removal import async_remove_retired_stores
+from .learning.sensor_statistics import SensorStatistics, learnable_sensors
+from .orphaned_areas import async_cleanup_orphaned_areas
 from .source_entities import SourceEntities
 from .tracker.door_holds import DoorHolds
 from .tracker.room_trackers import RoomTrackers
@@ -148,23 +133,18 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.areas: dict[str, Area] = {}
         self._area_handles: dict[str, AreaDeviceHandle] = {}
 
-        # All Areas aggregator (lazy initialization)
-        self._all_areas: AllAreas | None = None
-
-        # Floor-based aggregators keyed by floor ID.
-        self._floor_aggregators: dict[str, FloorAreas] = {}
+        # All Areas and each floor, over the areas.
+        self.zones: Zones = Zones(self)
 
         self.source_entities: SourceEntities = SourceEntities(self)
         self._global_decay_timer: CALLBACK_TYPE | None = None
-        self._analysis_timer: CALLBACK_TYPE | None = None
-        #: What the current analysis went on without, for whoever asked for it.
-        self.analysis_problems: list[str] = []
+        # The analysis timer, and whether an analysis is running.
+        self.analysis: AnalysisSchedule = AnalysisSchedule(self)
         self._save_timer: CALLBACK_TYPE | None = None
         self._setup_complete: bool = False
         # Set while what's in memory came from the Stores, so a save can't
         # put a half set up or torn down coordinator over them.
         self._stores_loaded: bool = False
-        self._analysis_running: bool = False
         self._cached_correlations: dict[str, dict[str, float]] = {}
         # Most recent full-analysis duration in milliseconds, written by
         # learning.analysis.run_full_analysis at the end of each pipeline run.
@@ -176,8 +156,6 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # instead of riding through HA's "final writes shutdown stage".
         # Read by learning.analysis.run_full_analysis and its loops.
         self._stop_requested: bool = False
-        # Cancels the startup deferral of the first analysis (#881).
-        self._at_started_remove: CALLBACK_TYPE | None = None
         self._stop_listener_remove: CALLBACK_TYPE | None = None
 
         # Movement between areas (#603): the counts, and who is next to whom.
@@ -287,52 +265,6 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 )
         _LOGGER.debug("Restored learned state for %d area(s)", restored)
 
-    async def _async_delete_seed_copies(self) -> None:
-        """Delete a copy of the old database that 2026.12's upgrade left (#721)."""
-        _, errors = await self.hass.async_add_executor_job(
-            delete_files, seed_copy_files(self.hass)
-        )
-        for err in errors:
-            _LOGGER.warning("Could not delete a leftover seed database: %s", err)
-
-    def _nothing_learned(self) -> bool:
-        """Whether no Store holds what an area learned.
-
-        So for a new install, an upgrade from a release that learned in the
-        old database, or a home whose Stores were lost.
-        """
-        return not self.learned_state.loaded and not any(
-            any(self._halves_seeded(name)) for name in self.areas
-        )
-
-    async def _async_explain_old_database(self) -> None:
-        """Say why learning starts again beside an old database.
-
-        For a home that skipped 2026.12, the only release that read it. A
-        home with statistics didn't, and learns on from them without its
-        Stores; if they can't be read, nothing is said.
-        """
-        path = old_database_path(self.hass)
-        if not await self.hass.async_add_executor_job(path.is_file):
-            return
-        try:
-            # One small read, and no wait: this is part of the start.
-            if await async_statistic_ids(self.hass, settle=False):
-                return
-        except (HomeAssistantError, SQLAlchemyError, OSError, RuntimeError) as err:
-            _LOGGER.debug("Could not look for earlier statistics: %s", err)
-            return
-        _LOGGER.warning(
-            "This version can't read what Area Occupancy Detection learned "
-            "before 2026.12, kept in %s. Learning starts again from the "
-            "history in Home Assistant's recorder; your areas and settings "
-            "are unchanged, and the file is left as it is. To keep the old "
-            "learning instead, restore a backup made before this update, "
-            "install 2026.12.3, leave it running for a few hours, then "
-            "update again",
-            path,
-        )
-
     def seed_source(self) -> RecorderSeed:
         """Where seeds come from, opened on first use."""
         if self._seed_source is None:
@@ -429,59 +361,6 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def get_area_names(self) -> list[str]:
         """Get list of all configured area names."""
         return list(self.areas.keys())
-
-    def get_all_areas(self) -> AllAreas:
-        """Get or create the AllAreas aggregator instance.
-
-        Returns:
-            AllAreas instance for aggregating data across all areas
-        """
-        if self._all_areas is None:
-            self._all_areas = AllAreas(self)
-        return self._all_areas
-
-    def _build_floor_aggregators(self) -> None:
-        """Discover floors from configured areas and create FloorAreas aggregators."""
-        floors = floors_of(
-            self.hass, [area.config.area_id for area in self.areas.values()]
-        )
-        self._floor_aggregators = {
-            floor_id: FloorAreas(self, floor_id, floor_name)
-            for floor_id, floor_name in floors.items()
-        }
-
-        if self._floor_aggregators:
-            _LOGGER.debug(
-                "Built %d floor aggregator(s): %s",
-                len(self._floor_aggregators),
-                ", ".join(f.floor_name for f in self._floor_aggregators.values()),
-            )
-
-    def get_floor_aggregators(self) -> dict[str, FloorAreas]:
-        """Return floor-based aggregators keyed by floor_id."""
-        return self._floor_aggregators
-
-    def zone_members(self) -> dict[str, tuple[AllAreas | FloorAreas, list[str]]]:
-        """Each zone with its member area names, by zone key (#557).
-
-        The key names the zone's statistics and survives renaming it:
-        ``all_areas``, or ``floor_<floor id>`` (``floor_devices.floor_key``).
-        """
-        zones: dict[str, tuple[AllAreas | FloorAreas, list[str]]] = {}
-        all_areas = self.get_all_areas()
-        zones[ALL_AREAS_IDENTIFIER] = (
-            all_areas,
-            [a.area_name for a in all_areas.areas()],
-        )
-        for floor_id, floor in self._floor_aggregators.items():
-            zones[floor_key(floor_id)] = (floor, [a.area_name for a in floor.areas()])
-        return {key: zone for key, zone in zones.items() if zone[1]}
-
-    def zone_statistics_key(self, zone_key: str) -> str:
-        """The statistics key of a zone's series, clear of every area's."""
-        return zone_statistics_key(
-            zone_key, {area.statistics_key for area in self.areas.values()}
-        )
 
     def _prune_learned_state(self) -> None:
         """Forget saved state of areas no longer configured.
@@ -596,7 +475,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # Clean up areas whose HA area was deleted (removes config, device,
             # entities and statistics so the user isn't left with orphans)
             if orphaned_area_ids:
-                await self._cleanup_orphaned_areas(orphaned_area_ids)
+                await async_cleanup_orphaned_areas(self, orphaned_area_ids)
             self._prune_learned_state()
 
             self._validate_areas_configured()
@@ -605,7 +484,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             await self.sensor_health_repairs.async_load()
 
             # Delete the Stores of learning removed since (#745).
-            await self._async_remove_retired_stores()
+            await async_remove_retired_stores(self.hass, self.entry_id)
 
             # Restore the prior statistics' hours in progress (#500)
             # Keyed by each area's id, so a rename keeps them (#892).
@@ -633,8 +512,9 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
 
             # Priors, likelihoods, decay and evidence as they were (#721).
-            await self._async_delete_seed_copies()
-            nothing_learned = self._nothing_learned()
+            await async_delete_seed_copies(self.hass)
+            # Asked before the restore, for the old database's explanation below.
+            learning_starts_again = nothing_learned(self)
             await self._async_restore_learned_state()
             # Reconcile restored entity state with current HA reality: the
             # saved decay and evidence date from before the restart.
@@ -650,7 +530,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._start_decay_timer()
             self._start_save_timer()
             # Analysis timer is async and runs in background
-            await self._start_analysis_timer()
+            await self.analysis.async_start()
 
             # Wire up an early shutdown signal so an in-flight analysis
             # pipeline can bail before HA's "final writes shutdown stage"
@@ -663,9 +543,9 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 )
 
             # Build floor-based aggregators from area floor assignments
-            self._build_floor_aggregators()
+            self.zones.build_floors()
             await self.zone_statistics.async_load(
-                {key: self.zone_statistics_key(key) for key in self.zone_members()}
+                {key: self.zones.statistics_key(key) for key in self.zones.members()}
             )
 
             # Every Store has been read: from here they may be saved. Save now,
@@ -685,8 +565,8 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 _LOGGER.warning("Could not save the learned state: %s", err)
             else:
                 # Once: the next start finds the Store just written.
-                if nothing_learned:
-                    await self._async_explain_old_database()
+                if learning_starts_again:
+                    await async_explain_old_database(self.hass)
 
             # Mark setup as complete before initial refresh to prevent debouncer conflicts
             self._setup_complete = True
@@ -773,7 +653,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         neither, as for the rooms.
         """
         away = self.household.away_entity_on()
-        for key, (_zone, names) in self.zone_members().items():
+        for key, (_zone, names) in self.zones.members().items():
             if any(name not in self.ground_truth.labels for name in names):
                 continue
             occupied = any(self.ground_truth.labels[name] for name in names)
@@ -782,7 +662,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
             self.zone_statistics.observe(
                 key,
-                self.zone_statistics_key(key),
+                self.zones.statistics_key(key),
                 now,
                 occupied=occupied and not away,
                 observed=observed and not away,
@@ -869,142 +749,6 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             max_gap_seconds=OBSERVED_GAP_TOLERANCE_SECONDS,
         )
 
-    async def async_prepare_prior_statistics(self) -> None:
-        """Ready each area's and zone's prior statistics before the priors.
-
-        Reads the running sums back from the recorder after a restart and,
-        the first time, seeds the history so far (#500, #721). Runs after
-        the away spans are refreshed, so the seed leaves out away time.
-        """
-        now = dt_util.utcnow()
-        for area_name, area in self.areas.items():
-
-            async def seed(
-                at: datetime, name: str = area_name
-            ) -> tuple[HourlyTotals, HourTotals]:
-                return await self.seed_source().async_prior(name, at)
-
-            try:
-                await self.prior_statistics.async_prepare(
-                    area_name, area.statistics_key, now, seed
-                )
-            except (HomeAssistantError, SQLAlchemyError, OSError, RuntimeError) as err:
-                _LOGGER.warning(
-                    "Could not prepare the prior statistics for area %s: %s",
-                    area_name,
-                    err,
-                )
-                self.analysis_problems.append(f"the prior statistics for {area_name}")
-        for key, (zone, names) in self.zone_members().items():
-
-            async def zone_seed(
-                at: datetime, members: list[str] = names
-            ) -> tuple[HourlyTotals, HourTotals]:
-                return await self.seed_source().async_zone(members, at)
-
-            try:
-                await self.zone_statistics.async_prepare(
-                    key, self.zone_statistics_key(key), now, zone_seed
-                )
-            except (HomeAssistantError, SQLAlchemyError, OSError, RuntimeError) as err:
-                _LOGGER.warning(
-                    "Could not prepare the zone statistics for %s: %s", key, err
-                )
-                self.analysis_problems.append(f"the statistics for {zone.name}")
-        try:
-            await self.household.context.async_prepare(HOUSE_STATISTICS_KEY)
-        except (HomeAssistantError, OSError, RuntimeError) as err:
-            _LOGGER.warning("Could not prepare the house context statistics: %s", err)
-            self.analysis_problems.append("the house statistics")
-
-    async def async_apply_sensor_statistics(self) -> None:
-        """Put the statistics' likelihoods in use (#500, #721).
-
-        The first run for an area seeds its history once. An area whose
-        statistics aren't ready (the recorder is still starting) keeps the
-        likelihoods it has: the last ones learned, restored at startup.
-        The correlation multipliers the live calculation uses come from the
-        same results (``correlation_strength``).
-        """
-        now = dt_util.utcnow()
-        for area_name, area in self.areas.items():
-            sensors = learnable_sensors(area.entities.entities)
-
-            async def seed(
-                at: datetime, learn: LearnableSensors, name: str = area_name
-            ) -> tuple[dict[datetime, SensorHours], SensorHours]:
-                # Only the sensors being seeded: one added later doesn't
-                # read the rest of the area.
-                return await self.seed_source().async_sensors(
-                    name, learn.binary, learn.numeric, at
-                )
-
-            try:
-                await self.sensor_statistics.async_prepare(
-                    area_name, area.statistics_key, sensors, now, seed
-                )
-                results = await self.sensor_statistics.async_likelihoods(
-                    area_name, area.statistics_key, sensors, now
-                )
-            except (HomeAssistantError, SQLAlchemyError, OSError, RuntimeError) as err:
-                _LOGGER.warning(
-                    "Could not use the sensor statistics for area %s; keeping "
-                    "its last learned likelihoods: %s",
-                    area_name,
-                    err,
-                )
-                self.analysis_problems.append(f"the sensor statistics for {area_name}")
-                continue
-            if results is None:
-                continue
-            correlations: dict[str, float] = {}
-            for entity_id, result in results.items():
-                entity = area.entities.entities.get(entity_id)
-                if entity is None:
-                    continue
-                is_binary = entity_id in sensors.binary
-                if is_binary:
-                    entity.update_binary_likelihoods(result)
-                else:
-                    entity.update_correlation(result)
-                entity.likelihood_source = "statistics"
-                strength = correlation_strength(is_binary, result)
-                if strength is not None:
-                    correlations[entity_id] = strength
-            self.set_correlations(area_name, correlations)
-
-    def _halves_seeded(self, area_name: str) -> tuple[bool, bool]:
-        """Whether an area's prior, and its sensors, have been seeded."""
-        prior = self.prior_statistics.series(area_name)
-        sensors = self.sensor_statistics.area(area_name)
-        return bool(prior and prior.seeded), bool(sensors and sensors.seeded)
-
-    def statistics_seeded(self) -> bool:
-        """Whether every area, zone and the transitions have been seeded."""
-        if not self.areas or not self.transitions.shadow.state.seeded:
-            return False
-        if not all(all(self._halves_seeded(name)) for name in self.areas):
-            return False
-        for key in self.zone_members():
-            zone = self.zone_statistics.series(key)
-            if zone is None or not zone.seeded:
-                return False
-        return True
-
-    async def _async_remove_retired_stores(self) -> None:
-        """Delete the Stores of learning removed in 2026.12.1 (#745).
-
-        A missing file is fine; a failure is
-        logged and tried again at the next start.
-        """
-        for version, prefix in RETIRED_STORES:
-            try:
-                await Store(
-                    self.hass, version, f"{prefix}.{self.entry_id}"
-                ).async_remove()
-            except (HomeAssistantError, OSError) as err:
-                _LOGGER.debug("Could not remove the retired Store %s: %s", prefix, err)
-
     async def async_save_stores(self) -> None:
         """Save every learned state kept in Home Assistant Stores.
 
@@ -1060,9 +804,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if self._stop_listener_remove is not None:
             self._stop_listener_remove()
             self._stop_listener_remove = None
-        if self._at_started_remove is not None:
-            self._at_started_remove()
-            self._at_started_remove = None
+        self.analysis.cancel_first_run()
         self.source_entities.stop()
         self._cancel_timers()
 
@@ -1072,7 +814,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if cancel is not None:
                 cancel()
         self._save_timer = self._global_decay_timer = None
-        self._disarm_analysis()
+        self.analysis.disarm()
 
     async def async_shutdown(self) -> None:
         """Shutdown the coordinator.
@@ -1107,8 +849,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             await area.async_cleanup()
 
         # After the areas, to break the circular references to them.
-        self._all_areas = None
-        self._floor_aggregators.clear()
+        self.zones.clear()
 
         await self.async_close_seed_source()
 
@@ -1118,89 +859,6 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         _LOGGER.info("Coordinator shutdown completed for areas: %s", area_names_str)
         await super().async_shutdown()
-
-    async def _cleanup_orphaned_areas(self, orphaned_area_ids: list[str]) -> None:
-        """Clean up areas whose Home Assistant area was deleted.
-
-        When a user deletes an area from Home Assistant, the AOD config still
-        references it. This method removes the orphaned config entries and
-        cleans up associated devices, entities, and learned history.
-
-        Args:
-            orphaned_area_ids: List of area_ids no longer in the HA registry.
-        """
-        if not orphaned_area_ids:
-            return
-
-        _LOGGER.info(
-            "Cleaning up %d orphaned area(s) (HA area deleted): %s",
-            len(orphaned_area_ids),
-            ", ".join(orphaned_area_ids),
-        )
-
-        device_registry = dr.async_get(self.hass)
-
-        for area_id in orphaned_area_ids:
-            # The area's name and sensors, as last saved (keyed by area id).
-            saved = self.learned_state.areas.get(area_id, {})
-            saved_name = saved.get("name")
-            area_name: str | None = saved_name if isinstance(saved_name, str) else None
-            saved_ids = saved.get("entity_ids")
-            entity_ids = (
-                [e for e in cast("list[object]", saved_ids) if isinstance(e, str)]
-                if isinstance(saved_ids, list)
-                else []
-            )
-
-            # Home Assistant removes the device's entities with it.
-            device = device_registry.async_get_device_by_identifier(
-                (DOMAIN, area_id), self.entry_id
-            )
-            if device:
-                try:
-                    device_registry.async_remove_device(device.id)
-                    _LOGGER.debug("Removed device for orphaned area_id '%s'", area_id)
-                except (ValueError, KeyError, AttributeError) as err:
-                    _LOGGER.warning(
-                        "Failed to remove device for orphaned area_id '%s': %s",
-                        area_id,
-                        err,
-                    )
-
-            self.prior_statistics.remove(area_name or area_id, area_id)
-            # The saved sensors: an orphan is never loaded, so an area of its
-            # name in ``self.areas`` is a different one (#1208).
-            self.sensor_statistics.remove(area_name or area_id, area_id, entity_ids)
-
-            _LOGGER.info(
-                "Cleaned up orphaned area (area_id: %s, name: %s)",
-                area_id,
-                area_name or "unknown",
-            )
-
-        # Drop subentries for areas whose HA area was deleted, so the warning
-        # does not repeat on every reload.
-        orphaned_set = set(orphaned_area_ids)
-        orphaned_subentry_ids = [
-            subentry_id
-            for subentry_id, area_data in iter_area_subentries(self.config_entry)
-            if area_data.get(CONF_AREA_ID) in orphaned_set
-        ]
-
-        if orphaned_subentry_ids:
-            try:
-                for subentry_id in orphaned_subentry_ids:
-                    self.hass.config_entries.async_remove_subentry(
-                        self.config_entry, subentry_id
-                    )
-                _LOGGER.info(
-                    "Removed %d orphaned area(s) from configuration",
-                    len(orphaned_subentry_ids),
-                )
-            except (ValueError, KeyError, AttributeError) as err:
-                _LOGGER.error(
-                    "Failed to update config entry after orphan cleanup: %s", err
-                )
 
     # --- Save Timer Handling ---
     def _start_save_timer(self) -> None:
@@ -1327,139 +985,3 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # analysis timers.
             if not self._stop_requested:
                 self._start_decay_timer()
-
-    # --- Analysis Timer Handling ---
-    async def _start_analysis_timer(self) -> None:
-        """Start the historical data import timer.
-
-        Uses async_at_started to ensure the analysis timer doesn't fire during
-        Home Assistant bootstrap, which could cause startup timeouts.
-
-        Note: No staggering needed with single-instance architecture.
-        """
-        if self._analysis_timer is not None:
-            return
-
-        async def _schedule_first_analysis(_: HomeAssistant) -> None:
-            """Schedule the first analysis after HA is fully started."""
-            self._at_started_remove = None
-            # Unloaded before HA finished starting: arm nothing (#881).
-            if self._stop_requested or self._analysis_timer is not None:
-                return
-
-            # First analysis: 5 minutes after HA is fully started
-            # This ensures we don't block bootstrap
-            next_update = dt_util.utcnow() + timedelta(minutes=5)
-
-            _LOGGER.info(
-                "Home Assistant started - scheduling analysis timer for areas: %s",
-                format_area_names(self),
-            )
-
-            self._arm_analysis(next_update)
-
-        # Use async_at_started to defer analysis until after bootstrap completes
-        # This prevents the analysis from blocking HA startup
-        self._at_started_remove = async_at_started(self.hass, _schedule_first_analysis)
-
-    def _disarm_analysis(self) -> None:
-        """Cancel the waiting analysis, if there is one."""
-        if self._analysis_timer is not None:
-            self._analysis_timer()
-            self._analysis_timer = None
-
-    def _arm_analysis(self, when: datetime) -> None:
-        """Run the analysis at ``when``, in place of any that is waiting."""
-        self._disarm_analysis()
-        self._analysis_timer = async_track_point_in_time(
-            self.hass, self.run_analysis, when
-        )
-
-    async def run_analysis(self, _now: datetime | None = None) -> None:
-        """Run the analysis on its timer, which has nobody to tell if it fails."""
-        _ = await self.async_analyse(_now)
-
-    async def async_analyse(
-        self, _now: datetime | None = None
-    ) -> HomeAssistantError | None:
-        """Analyse every area, and arm the timer for the next time.
-
-        One at a time: a call while another runs only tries again later.
-
-        Args:
-            _now: Optional timestamp for the analysis run (used by timer)
-
-        Returns:
-            Why the analysis didn't complete, or None if it did.
-        """
-        if _now is None:
-            _now = dt_util.utcnow()
-
-        # Don't start a new pipeline if HA is shutting down. The
-        # EVENT_HOMEASSISTANT_STOP listener already cancelled the timer,
-        # but a previously-fired timer's callback can still land here
-        # before the listener runs.
-        if self._stop_requested:
-            return failed("analysis_stopping")
-
-        # Prevent concurrent analysis runs
-        if self._analysis_running:
-            _LOGGER.debug("Analysis already running, skipping this trigger")
-            # Reschedule to try again later
-            next_update = _now + timedelta(minutes=5)
-            self._arm_analysis(next_update)
-            return failed("analysis_running")
-
-        # When the action asked for this run, the timer is still waiting. It
-        # stays until the next one replaces it below: the call can be
-        # cancelled with its automation, and something must run the next (#1178).
-        self._analysis_running = True
-        self.analysis_problems.clear()
-        failure: HomeAssistantError | None = None
-        try:
-            # Run the full analysis chain
-            with one_wait(self.hass):
-                await run_full_analysis(self, _now)
-                if not self._stop_requested:
-                    await self.door_holds.async_learn_clear_times()
-                if not self._stop_requested:
-                    await async_sweep_removed(self)
-        except (HomeAssistantError, OSError, RuntimeError) as err:
-            _LOGGER.error("Failed to run historical analysis: %s", err)
-            failure = (
-                err  # it says which steps failed
-                if isinstance(err, HomeAssistantError)
-                and err.translation_domain == DOMAIN
-                else failed("analysis_failed", error=reason(err))
-            )
-        except Exception as err:
-            # Last-resort safety net — keeps the analysis timer alive
-            _LOGGER.exception("Unexpected analysis error")
-            failure = failed("analysis_failed", error=reason(err))
-        finally:
-            self._analysis_running = False
-
-        # All exceptions are handled above, so this runs on every path.
-        # If shutdown was signalled DURING the await above, the
-        # EVENT_HOMEASSISTANT_STOP listener has already cancelled
-        # the timer slot and set ``_stop_requested``. Re-arming
-        # here would register a fresh callback that immediately
-        # no-ops in the guard at the top of this method — and
-        # would only be cleaned up later by ``async_shutdown``.
-        # Skip the re-arm entirely.
-        if self.stop_requested:
-            return failed("analysis_stopping")
-        # Always reschedule — retry sooner on failure
-        if failure is not None:
-            next_update = _now + timedelta(minutes=15)
-        else:
-            next_update = _now + timedelta(
-                seconds=self.integration_config.analysis_interval
-            )
-        self._arm_analysis(next_update)
-        if failure is None and self.analysis_problems:
-            # Each was logged with its cause. The rest of the analysis is done,
-            # so it isn't tried again sooner.
-            parts = ", ".join(dict.fromkeys(self.analysis_problems))
-            failure = failed("analysis_incomplete", parts=parts)
-        return failure
