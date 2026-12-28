@@ -66,3 +66,131 @@ test("a forced home fetch made while one is out runs once it lands", async () =>
   await first;
   assert.equal(p._home.data, "new");
 });
+
+/** An element the page can put up as a dialog, and the listeners put on it. */
+function dialogs() {
+  const made = [];
+  const previous = globalThis.document;
+  globalThis.document = {
+    createElement: () => {
+      const el = {
+        heard: {},
+        dataset: {},
+        isConnected: false,
+        addEventListener: (type, fn) => (el.heard[type] = fn),
+        remove: () => (el.isConnected = false),
+        open: (...args) => (el.opened = args),
+        focusDialog() {},
+        editingId: () => null,
+        fail: (text) => (el.failed = text),
+      };
+      made.push(el);
+      return el;
+    },
+  };
+  return { made, restore: () => (globalThis.document = previous) };
+}
+
+const focused = [];
+const modalPage = (extra = {}) =>
+  page({
+    _areaName: "Study",
+    _detail: { area_name: "Study", area_id: "study", settings: {} },
+    _appBar: {},
+    _body: { querySelector: (selector) => ({ focus: () => focused.push(selector) }) },
+    _content: { contains: () => false },
+    _tags: { list: [], suggestions: [], activities: [] },
+    _timelineSource: () => ({ detail: { area_id: "study", area_name: "Study" } }),
+    shadowRoot: { activeElement: null, append: (el) => (el.isConnected = true) },
+    _fetchArea() {},
+    _fetchTags() {},
+    ...extra,
+  });
+
+test("Settings keeps the page out of reach, and finds its button again", async (t) => {
+  const { made, restore } = dialogs();
+  t.after(restore);
+  focused.length = 0;
+  const p = modalPage({ _hass: { callService: async () => {} } });
+  p._openSettings();
+  assert.equal(p._appBar.inert, true);
+  await made[0].heard["settings-save"]({ detail: {} });
+  await settle();
+  assert.equal(made[0].isConnected, false);
+  assert.equal(p._appBar.inert, false);
+  assert.deepEqual(focused, ["[data-settings]"]);
+});
+
+test("a late reply to a tag save leaves the next editor alone", async (t) => {
+  const { made, restore } = dialogs();
+  t.after(restore);
+  const replies = [];
+  const p = modalPage({ _hass: { callWS: () => new Promise((resolve, reject) => replies.push({ resolve, reject })) } });
+  p._openTagEditor({});
+  assert.equal(p._appBar.inert, true);
+  made[0].heard["tag-save"]({ detail: {} });
+  made[0].heard["tag-close"]();
+  p._openTagEditor({});
+  replies[0].resolve({});
+  await settle();
+  assert.equal(made[1].isConnected, true);
+  assert.equal(p._appBar.inert, true);
+  made[1].heard["tag-save"]({ detail: {} });
+  made[1].heard["tag-close"]();
+  p._openTagEditor({});
+  replies[1].reject({ message: "Overlaps" });
+  await settle();
+  assert.equal(made[2].failed, undefined);
+});
+
+test("a redraw finds a prompt, a tag, a suggestion or a panel's header again", () => {
+  const element = (attributes, matching = "") => ({
+    dataset: attributes.data ?? {},
+    hasAttribute: (name) => name in attributes,
+    getAttribute: (name) => attributes[name],
+    matches: (selector) => selector === matching,
+    closest: () => null,
+  });
+  const find = (el) => page({ shadowRoot: { activeElement: el }, _content: { contains: () => true } })._focusedControl();
+  for (const attr of ["data-prompt-yes", "data-prompt-edit", "data-tag-id", "data-suggestion"]) {
+    assert.equal(find(element({ [attr]: "1" })), `[${attr}="1"]`);
+  }
+  assert.equal(find(element({ data: { start: "now" } }, ".prompt")), '.prompt[data-start="now"]');
+  assert.equal(find(element({ data: { key: "tracker-facts" } }, "ha-expansion-panel[data-key]")), 'ha-expansion-panel[data-key="tracker-facts"]');
+});
+
+test("ticking a sensor in Auto setup keeps the focus on its box", () => {
+  const got = [];
+  const el = Object.assign(Object.create(Auto.prototype), {
+    _found: { new_areas: [{ area_id: "den", sensors: { motion_sensors: ["binary_sensor.a"] } }] },
+    _ticked: { sensors: {} },
+    _render() {},
+    shadowRoot: { querySelector: (selector) => ({ focus: () => got.push(selector) }) },
+  });
+  el._onChange({ target: { checked: false, dataset: { sensor: "binary_sensor.a", sensorArea: "den" } } });
+  assert.deepEqual(got, ['[data-sensor="binary_sensor.a"][data-sensor-area="den"]']);
+});
+
+test("Still going keeps the tag editor's focus on its box", () => {
+  const el = Object.assign(Object.create(Editor.prototype), { _draft: {}, _render() {} });
+  el._onInput({ target: { dataset: { field: "open" }, checked: true } });
+  assert.equal(el._refocus, '[data-field="open"]');
+});
+
+test("cancelling Auto setup stops what isn't saved yet", async () => {
+  let wanted = true;
+  const calls = [];
+  const p = page({
+    _hass: {
+      callWS: async (m) => {
+        calls.push(m.type);
+        wanted = false; // Cancel, while the first is saved.
+        return {};
+      },
+    },
+    _openSheet: (_tag, _opener, sheet) => (p.save = sheet.save),
+  });
+  p._openAuto();
+  await p.save({ areas: [{ area_id: "a" }, { area_id: "b" }], additions: [{ area_id: "c" }] }, () => wanted);
+  assert.deepEqual(calls, ["area_occupancy/area/create"]);
+});

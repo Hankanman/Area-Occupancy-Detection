@@ -209,6 +209,8 @@ class AutoSetup extends HTMLElement {
       this._ticked.sensors[sensorArea] = kept;
       flip(kept, sensor);
       this._render();
+      // The page is drawn afresh: without the focus back, Escape isn't heard.
+      this.shadowRoot.querySelector(`[data-sensor="${CSS.escape(sensor)}"][data-sensor-area="${CSS.escape(sensorArea)}"]`)?.focus();
     } else if (area) flip(this._ticked.areas, area);
     else if (add) flip(this._ticked.additions, add);
     else if (purpose) this._ticked.purposes[purpose] = el.value;
