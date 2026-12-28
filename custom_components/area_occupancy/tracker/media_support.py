@@ -36,7 +36,8 @@ from datetime import datetime, timedelta
 
 from ..time_utils import to_utc
 from ..utils import rekey
-from .room_tracker import DROPPED_SECONDS, any_reading
+from .history import any_reading
+from .room_tracker import DROPPED_SECONDS
 
 #: Someone seen this long before a player came on counts as being there for it.
 SUPPORT_SECONDS = 600.0

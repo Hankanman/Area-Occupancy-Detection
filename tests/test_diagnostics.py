@@ -12,11 +12,8 @@ from custom_components.area_occupancy.data.entity_type import InputType
 from custom_components.area_occupancy.diagnostics import (
     async_get_config_entry_diagnostics,
 )
-from custom_components.area_occupancy.tracker.room_tracker import (
-    GROUP_OTHER,
-    KIND_PIR,
-    RoomTracker,
-)
+from custom_components.area_occupancy.tracker.model import GROUP_OTHER, KIND_PIR
+from custom_components.area_occupancy.tracker.room_tracker import RoomTracker
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 

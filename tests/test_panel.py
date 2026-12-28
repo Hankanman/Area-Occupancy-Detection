@@ -47,7 +47,12 @@ from custom_components.area_occupancy.panel.page import (
     overview,
     ws_overview,
 )
-from custom_components.area_occupancy.tracker import room_tracker as rt
+from custom_components.area_occupancy.tracker import (
+    fit as rt_fit,
+    model as rt_model,
+    room_tracker as rt,
+    thresholds as rt_thresholds,
+)
 from homeassistant.components import frontend
 from homeassistant.core import HomeAssistant, State
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -148,7 +153,9 @@ def test_tracker_status_reads_the_room_tracker(
     assert data["tracker"] is None
 
     tracker = rt.RoomTracker()
-    tracker.configure(["binary_sensor.motion"], [rt.KIND_PIR], rt.GROUP_OTHER)
+    tracker.configure(
+        ["binary_sensor.motion"], [rt_model.KIND_PIR], rt_model.GROUP_OTHER
+    )
     tracker.state.engaged = True
     coordinator.room_trackers.trackers[name] = tracker
     with (
@@ -160,7 +167,7 @@ def test_tracker_status_reads_the_room_tracker(
     assert data["method"] == "tracker"
     status = data["tracker"]
     assert status["in_use"] is True
-    assert status["clear_threshold"] == rt.CLEAR_DEFAULT
+    assert status["clear_threshold"] == rt_thresholds.CLEAR_DEFAULT
     # Occupied at 40%, under the switch-on level: held by the clear level.
     assert status["on_threshold"] > 0.4
     assert status["holding"] is True
@@ -1694,14 +1701,16 @@ async def test_area_command_sends_the_room_trackers_card(
     client = await _page_client(hass, coordinator, hass_ws_client)
     name = coordinator.get_area_names()[0]
     tracker = rt.RoomTracker()
-    tracker.configure(["binary_sensor.motion"], [rt.KIND_PIR], rt.GROUP_OTHER)
+    tracker.configure(
+        ["binary_sensor.motion"], [rt_model.KIND_PIR], rt_model.GROUP_OTHER
+    )
     tracker.state.stuck_days = 3
     coordinator.room_trackers.trackers[name] = tracker
 
     await client.send_json({"id": 1, "type": f"{DOMAIN}/area", "area_name": name})
     detail = (await client.receive_json())["result"]["tracker_detail"]
 
-    assert detail["channels"] == {"binary_sensor.motion": rt.KIND_PIR}
+    assert detail["channels"] == {"binary_sensor.motion": rt_model.KIND_PIR}
     assert detail["stuck_days"] == 3
-    assert detail["stuck_share"] == rt.STUCK_SHARE
-    assert detail["clear_threshold"] == rt.CLEAR_DEFAULT
+    assert detail["stuck_share"] == rt_fit.STUCK_SHARE
+    assert detail["clear_threshold"] == rt_thresholds.CLEAR_DEFAULT

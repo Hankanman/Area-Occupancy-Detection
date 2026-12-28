@@ -64,7 +64,7 @@ from custom_components.area_occupancy.learning.statistics_store import (
 )
 from custom_components.area_occupancy.learning.transitions import TransitionShadowState
 from custom_components.area_occupancy.tracker.door_hold import DoorHoldState
-from custom_components.area_occupancy.tracker.room_tracker import TrackerState
+from custom_components.area_occupancy.tracker.state import TrackerState
 from homeassistant.components.recorder import Recorder, get_instance
 from homeassistant.components.recorder.statistics import (
     async_add_external_statistics,

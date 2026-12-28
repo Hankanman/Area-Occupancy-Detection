@@ -40,7 +40,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from harness.plugins.aod import occupancy_status as status_entity
 from harness.score import read_states
 
-from custom_components.area_occupancy.tracker import room_tracker as rt
+from custom_components.area_occupancy.tracker import (
+    fit as rt_fit,
+    model as rt_model,
+    thresholds as rt_thresholds,
+)
 from harness_aod.tracker_replay import RoomReplay, replay
 
 DEFAULT_OUTPUT = (
@@ -73,11 +77,11 @@ def fit_defaults(instances: list[Path], iterations: int) -> dict:
         for room in replay(instance):
             if not room.channels:
                 continue
-            start = rt.TrackerParams(
-                rt.initial_transitions(),
-                [rt.initial_emissions() for _ in room.channels],
+            start = rt_model.TrackerParams(
+                rt_model.initial_transitions(),
+                [rt_model.initial_emissions() for _ in room.channels],
             )
-            fitted, smoothed = rt.fit(
+            fitted, smoothed = rt_fit.fit(
                 start,
                 room.steps,
                 _truth_labels(room),
@@ -145,7 +149,7 @@ def _grade(
     p, t = pred[sel], truth[sel]
     accuracy = float((p == t).mean())
     recall = float((p & t).sum() / max(t.sum(), 1))
-    phantom = float((p & (1 - t)).sum()) * rt.STEP_SECONDS / 3600
+    phantom = float((p & (1 - t)).sum()) * rt_model.STEP_SECONDS / 3600
     # A false clear is a minute or more off during a visit after it was
     # detected; the wait for the first detection is a delay, not a clear.
     clears = run = 0
@@ -166,8 +170,8 @@ def _grade(
 def evaluate(instance: Path, defaults: Path, on: float, clear: float) -> None:
     """Grade an instance's rooms, model only (see the module docstring)."""
     if defaults != DEFAULT_OUTPUT:
-        rt._DEFAULTS_FILE = defaults  # noqa: SLF001 -- offline grading only
-        rt._load_defaults.cache_clear()  # noqa: SLF001
+        rt_model._DEFAULTS_FILE = defaults  # noqa: SLF001 -- offline grading only
+        rt_model._load_defaults.cache_clear()  # noqa: SLF001
     recorder = instance / "home-assistant_v2.db"
     totals = {"live": [0.0, 0.0, 0], "tracker": [0.0, 0.0, 0]}
     rooms = replay(instance)
@@ -176,30 +180,30 @@ def evaluate(instance: Path, defaults: Path, on: float, clear: float) -> None:
     for room in rooms:
         if not room.channels:
             continue
-        pir = [i for i, kind in enumerate(room.kinds) if kind == rt.KIND_PIR]
-        labels = rt.empty_labels(
-            room.steps, pir, sleeping=room.group == rt.GROUP_SLEEPING
+        pir = [i for i, kind in enumerate(room.kinds) if kind == rt_model.KIND_PIR]
+        labels = rt_fit.empty_labels(
+            room.steps, pir, sleeping=room.group == rt_model.GROUP_SLEEPING
         )
-        start = rt.default_params(room.group, room.kinds)
-        fitted, _ = rt.fit(
+        start = rt_model.default_params(room.group, room.kinds)
+        fitted, _ = rt_fit.fit(
             start,
             room.steps,
             labels,
-            iterations=rt.FIT_ITERATIONS,
+            iterations=rt_fit.FIT_ITERATIONS,
             prior=start,
-            transition_prior=rt.ADAPT_TRANSITION_PRIOR,
-            emission_prior=rt.ADAPT_EMISSION_PRIOR,
+            transition_prior=rt_fit.ADAPT_TRANSITION_PRIOR,
+            emission_prior=rt_fit.ADAPT_EMISSION_PRIOR,
             kinds=room.kinds,
         )
-        keys = rt.signal_series(room.steps).astype(int) * 2 + room.steps.night.astype(
+        keys = rt_model.signal_series(room.steps).astype(
             int
-        )
-        belief = rt.forward(
+        ) * 2 + room.steps.night.astype(int)
+        belief = rt_model.forward(
             fitted,
-            rt._emission_matrix(fitted, room.steps, None, room.kinds),  # noqa: SLF001
+            rt_model._emission_matrix(fitted, room.steps, None, room.kinds),  # noqa: SLF001
             keys,
         )
-        tracker = _decide(rt.occupied_probability(belief), on, clear)
+        tracker = _decide(rt_model.occupied_probability(belief), on, clear)
         slug = room.name.lower().replace(" ", "_")
         recorded = read_states(recorder, [status_entity(slug)]).get(status_entity(slug))
         if recorded is None:
@@ -211,9 +215,12 @@ def evaluate(instance: Path, defaults: Path, on: float, clear: float) -> None:
         for a, b in recorded[0]:
             # Half-open [a, b), clipped to the replay: the samples at or
             # after a and before b.
-            lo = max(math.ceil((a - room.start).total_seconds() / rt.STEP_SECONDS), 0)
+            lo = max(
+                math.ceil((a - room.start).total_seconds() / rt_model.STEP_SECONDS), 0
+            )
             hi = min(
-                math.ceil((b - room.start).total_seconds() / rt.STEP_SECONDS), total
+                math.ceil((b - room.start).total_seconds() / rt_model.STEP_SECONDS),
+                total,
             )
             if hi > lo:
                 live[lo:hi] = 1
@@ -263,7 +270,7 @@ def main() -> None:
     eval_cmd.add_argument("instance", type=Path)
     eval_cmd.add_argument("--defaults", type=Path, default=DEFAULT_OUTPUT)
     eval_cmd.add_argument("--on", type=float, default=0.5)
-    eval_cmd.add_argument("--clear", type=float, default=rt.CLEAR_DEFAULT)
+    eval_cmd.add_argument("--clear", type=float, default=rt_thresholds.CLEAR_DEFAULT)
     args = parser.parse_args()
     if args.command == "fit":
         result = fit_defaults(args.instances, args.iterations)

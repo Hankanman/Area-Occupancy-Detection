@@ -18,9 +18,10 @@ from homeassistant.util import dt as dt_util
 
 from ..data.entity_type import InputType
 from .backfill import RoomInputs, RoomMedia, Series, replay
+from .fit import run_adapt
 from .media_support import PlayerLook
 from .readings import channel_reading, door_motion_of
-from .room_tracker import RoomTracker, run_adapt
+from .room_tracker import RoomTracker
 
 if TYPE_CHECKING:
     from homeassistant.core import State

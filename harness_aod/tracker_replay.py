@@ -28,7 +28,7 @@ from custom_components.area_occupancy.const import (
     DEFAULT_SLEEP_START,
 )
 from custom_components.area_occupancy.time_utils import is_night
-from custom_components.area_occupancy.tracker import room_tracker as rt
+from custom_components.area_occupancy.tracker import model as rt_model
 
 Span = tuple[datetime, datetime]
 
@@ -42,9 +42,9 @@ class RoomReplay:
 
     Attributes:
         name: The area's name.
-        group: Its purpose group (``rt.GROUP_*``).
+        group: Its purpose group (``rt_model.GROUP_*``).
         channels: Its channel entity ids.
-        kinds: Each channel's kind (``rt.KIND_*``).
+        kinds: Each channel's kind (``rt_model.KIND_*``).
         steps: The steps.
         occupied: ``(T,)`` the truth, 1 while occupied.
         start: When the first step was.
@@ -54,7 +54,7 @@ class RoomReplay:
     group: str
     channels: list[str]
     kinds: list[str]
-    steps: rt.Steps
+    steps: rt_model.Steps
     occupied: np.ndarray
     start: datetime
 
@@ -62,8 +62,8 @@ class RoomReplay:
 def _kind(entity_id: str) -> str:
     """The harness's channel kind from its entity id (the labeller's call live)."""
     if entity_id.startswith("media_player."):
-        return rt.KIND_MEDIA
-    return rt.KIND_PIR if "_motion_" in entity_id else rt.KIND_PRESENCE
+        return rt_model.KIND_MEDIA
+    return rt_model.KIND_PIR if "_motion_" in entity_id else rt_model.KIND_PRESENCE
 
 
 def _areas(config_dir: Path) -> list[dict[str, Any]]:
@@ -117,8 +117,8 @@ def _mark(spans: Iterable[Span], start: datetime, total: int) -> np.ndarray:
     series = np.zeros(total, dtype=np.int8)
     for a, b in spans:
         # Half-open [a, b): the first sample at or after each boundary.
-        lo = max(math.ceil((a - start).total_seconds() / rt.STEP_SECONDS), 0)
-        hi = min(math.ceil((b - start).total_seconds() / rt.STEP_SECONDS), total)
+        lo = max(math.ceil((a - start).total_seconds() / rt_model.STEP_SECONDS), 0)
+        hi = min(math.ceil((b - start).total_seconds() / rt_model.STEP_SECONDS), total)
         if hi > lo:
             series[lo:hi] = 1
     return series
@@ -129,7 +129,7 @@ def replay(config_dir: Path) -> list[RoomReplay]:
     recorder = config_dir / "home-assistant_v2.db"
     truth = read_truth(config_dir / TRUTH_FILE)
     start, end = truth.covered[0][0], truth.covered[-1][1]
-    total = int((end - start).total_seconds() // rt.STEP_SECONDS)
+    total = int((end - start).total_seconds() // rt_model.STEP_SECONDS)
     areas = _areas(config_dir)
     by_slug = {a.get("area_id"): a for a in areas}
     channels_of = {
@@ -157,7 +157,7 @@ def replay(config_dir: Path) -> list[RoomReplay]:
     night = np.zeros(total, dtype=np.int8)
     for t in range(0, total, 6):
         night[t : t + 6] = is_night(
-            start + timedelta(seconds=t * rt.STEP_SECONDS),
+            start + timedelta(seconds=t * rt_model.STEP_SECONDS),
             DEFAULT_SLEEP_START,
             DEFAULT_SLEEP_END,
         )
@@ -192,10 +192,10 @@ def replay(config_dir: Path) -> list[RoomReplay]:
         rooms.append(
             RoomReplay(
                 name=name,
-                group=rt.purpose_group(area.get("purpose")),
+                group=rt_model.purpose_group(area.get("purpose")),
                 channels=ids,
                 kinds=[_kind(e) for e in ids],
-                steps=rt.Steps(
+                steps=rt_model.Steps(
                     on=on,
                     edge=edge,
                     neighbour=neighbour,

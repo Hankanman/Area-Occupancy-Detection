@@ -8,7 +8,7 @@ import sqlite3
 
 from harness.score import TRUTH_FILE, TruthLog
 
-from custom_components.area_occupancy.tracker import room_tracker as rt
+from custom_components.area_occupancy.tracker import model as rt_model
 from harness_aod.tracker_replay import _mark, replay
 
 
@@ -98,21 +98,21 @@ def test_replay_aligns_channels_edges_and_truth(tmp_path: Path) -> None:
     rooms = {room.name: room for room in replay(config_dir)}
     room = rooms["Bathroom"]
     assert room.start == start
-    assert room.group == rt.GROUP_BATHROOM
+    assert room.group == rt_model.GROUP_BATHROOM
     assert room.channels == [motion, media]
-    assert room.kinds == [rt.KIND_PIR, rt.KIND_MEDIA]
+    assert room.kinds == [rt_model.KIND_PIR, rt_model.KIND_MEDIA]
     assert room.steps.on.tolist() == [[0, 1, 1, 0, 0, 0], [1, 0, 0, 0, 0, 0]]
     assert room.steps.edge.tolist() == [0, 0, 1, 0, 1, 0]
     assert room.steps.neighbour.tolist() == [0, 0, 0, 0, 1, 0]
     assert room.steps.observed.tolist() == [1, 1, 1, 0, 1, 1]
     assert room.occupied.tolist() == [0, 1, 1, 0, 0, 0]
-    assert rooms["Hall"].kinds == [rt.KIND_PRESENCE]
+    assert rooms["Hall"].kinds == [rt_model.KIND_PRESENCE]
     assert rooms["Spare"].steps.on.shape == (0, 6)
 
 
 def test_spans_are_half_open_on_the_ten_second_grid() -> None:
     start = datetime(2026, 1, 1, tzinfo=UTC)
-    step = rt.STEP_SECONDS
+    step = rt_model.STEP_SECONDS
 
     def marked(a: float, b: float) -> list[int]:
         span = (start + timedelta(seconds=a), start + timedelta(seconds=b))

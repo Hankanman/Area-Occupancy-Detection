@@ -89,7 +89,7 @@ from .migrations import (
 )
 from .panel.page import async_register_panel, async_unregister_panel
 from .service import async_setup_services
-from .tracker.room_tracker import preload_defaults
+from .tracker.model import preload_defaults
 from .utils import loaded_coordinator
 
 _LOGGER = logging.getLogger(__name__)

@@ -22,7 +22,7 @@ from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from ..const import DOMAIN
 from ..geometry import finite
-from ..tracker.room_tracker import KIND_PRESENCE
+from ..tracker.model import KIND_PRESENCE
 from ..tracker.sensor_kind import sensor_kind
 from ..utils import loaded_coordinator
 from .device_kind import (

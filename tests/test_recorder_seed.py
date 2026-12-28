@@ -38,10 +38,7 @@ from custom_components.area_occupancy.learning.recorder_seed import (
 )
 from custom_components.area_occupancy.learning.transitions import Counts
 from custom_components.area_occupancy.time_utils import to_local
-from custom_components.area_occupancy.tracker.room_tracker import (
-    KIND_PIR,
-    KIND_PRESENCE,
-)
+from custom_components.area_occupancy.tracker.model import KIND_PIR, KIND_PRESENCE
 from homeassistant.components.recorder import Recorder, get_instance
 from homeassistant.components.recorder.db_schema import States, StatesMeta
 from homeassistant.components.recorder.history import get_significant_states
