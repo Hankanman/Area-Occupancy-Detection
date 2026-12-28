@@ -161,6 +161,41 @@ class TestComputeAreaPreview:
         assert motion_id in attributes["active_sensors"]
 
 
+class TestPreviewFollowsTheLiveFigure:
+    """The preview counts what the live figure counts (#1208)."""
+
+    def test_ignored_media_is_left_out(
+        self,
+        hass: HomeAssistant,
+        coordinator: AreaOccupancyCoordinator,
+        default_area: Any,
+    ) -> None:
+        entity_id = "media_player.left_on"
+        factory = EntityFactory(coordinator, area_name=default_area.area_name)
+        default_area.entities.add_entity(
+            factory.create_from_config_spec(entity_id, InputType.MEDIA.value)
+        )
+        hass.states.async_set(entity_id, "playing")
+
+        with patch.object(
+            coordinator.room_trackers, "silent_media", return_value={entity_id}
+        ):
+            state, attributes = compute_area_preview(default_area, {})
+            live = default_area._base_probability()  # noqa: SLF001
+
+        assert entity_id not in attributes["active_sensors"]
+        assert state == f"{live * 100:.1f}"
+
+    def test_the_baseline_in_force_is_used(
+        self, coordinator: AreaOccupancyCoordinator, default_area: Any
+    ) -> None:
+        """Away mode lowers the baseline, which the preview once ignored."""
+        with patch.object(default_area, "area_prior", return_value=0.02):
+            _, attributes = compute_area_preview(default_area, {})
+
+        assert attributes["prior"] == 2.0
+
+
 class TestPreviewContext:
     """Flow-side registration under hass.data."""
 

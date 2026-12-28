@@ -140,10 +140,11 @@ def build_preview_entities(
     """Wrap the area's live entities with the candidate configuration.
 
     Only entities the area already tracks are wrapped, so an entity added in
-    the form but not yet saved does not appear until the area reloads.
+    the form but not yet saved does not appear until the area reloads. Those
+    the live figure is ignoring for now are left out here too.
     """
     wrapped: dict[str, PreviewEntity] = {}
-    for entity_id, entity in area.entities.entities.items():
+    for entity_id, entity in area.counted_entities().items():
         input_type = entity.type.input_type
         # The form's weight fields are the Weights attributes, prefixed.
         weight = float(candidate.get(f"weight_{weight_key(input_type)}", entity.weight))
@@ -170,7 +171,7 @@ def compute_area_preview(
     # ``PreviewEntity`` stands in for ``Entity``: it delegates everything but
     # the weight and likelihoods, which is all the probability maths reads.
     entities = cast("dict[str, Entity]", build_preview_entities(area, candidate))
-    prior = float(area.prior.value)
+    prior = float(area.area_prior())
     correlations = area.coordinator.get_cached_correlations(area.area_name)
 
     threshold_pct = float(candidate.get(CONF_THRESHOLD, area.config.threshold * 100))
@@ -209,7 +210,8 @@ def compute_area_preview(
         "note": (
             "Sensor-only estimate from current sensor states and learned priors "
             "with the values in this form applied. Activity and adjacency "
-            "boosts, Wasp in Box and decay timing are not simulated."
+            "boosts, the room tracker, Wasp in Box and decay timing are not "
+            "simulated."
         ),
     }
     return f"{base * 100:.1f}", attributes

@@ -831,7 +831,7 @@
             },
             "area_motion": {
                 "title": "Détecteurs de mouvement — {area_name}",
-                "description": "Configurez les détecteurs de mouvement et de présence de cette pièce. Au moins un détecteur de mouvement est requis.",
+                "description": "Configurez les détecteurs de mouvement et de présence de cette pièce. Au moins un détecteur de mouvement est requis. Lorsque le suivi de la pièce est actif, l'aperçu à côté du formulaire n'en tient pas compte et peut différer de la valeur en direct.",
                 "data": {
                     "motion_sensors": "Détecteurs de mouvement/présence",
                     "partial_coverage_sensors": "Capteurs couvrant une partie de la pièce",
@@ -853,7 +853,7 @@
             },
             "area_sensors": {
                 "title": "Capteurs complémentaires — {area_name}",
-                "description": "Configurez les portes, fenêtres, lecteurs multimédias, appareils, capteurs environnementaux et capteurs de puissance. Toutes les sections sont facultatives.",
+                "description": "Configurez les portes, fenêtres, lecteurs multimédias, appareils, capteurs environnementaux et capteurs de puissance. Toutes les sections sont facultatives. Lorsque le suivi de la pièce est actif, l'aperçu à côté du formulaire n'en tient pas compte et peut différer de la valeur en direct.",
                 "sections": {
                     "windows_and_doors": {
                         "name": "Fenêtres, portes, serrures et volets",
@@ -1027,7 +1027,7 @@
             },
             "area_behavior": {
                 "title": "Comportement de détection — {area_name}",
-                "description": "Configurez le seuil d'occupation, la décroissance temporelle et Wasp in Box.",
+                "description": "Configurez le seuil d'occupation, la décroissance temporelle et Wasp in Box. Lorsque le suivi de la pièce est actif, l'aperçu à côté du formulaire n'en tient pas compte et peut différer de la valeur en direct.",
                 "data": {
                     "threshold": "Seuil d'occupation (%)",
                     "decay_enabled": "Activer la décroissance temporelle",
@@ -1542,7 +1542,7 @@
                 },
                 "area_motion": {
                     "title": "Détecteurs de mouvement — {area_name}",
-                    "description": "Configurez les détecteurs de mouvement et de présence de cette pièce. Au moins un détecteur de mouvement est requis.",
+                    "description": "Configurez les détecteurs de mouvement et de présence de cette pièce. Au moins un détecteur de mouvement est requis. Lorsque le suivi de la pièce est actif, l'aperçu à côté du formulaire n'en tient pas compte et peut différer de la valeur en direct.",
                     "data": {
                         "motion_sensors": "Détecteurs de mouvement/présence",
                         "partial_coverage_sensors": "Capteurs couvrant une partie de la pièce",
@@ -1564,7 +1564,7 @@
                 },
                 "area_sensors": {
                     "title": "Capteurs complémentaires — {area_name}",
-                    "description": "Configurez les portes, fenêtres, lecteurs multimédias, appareils, capteurs environnementaux et capteurs de puissance. Toutes les sections sont facultatives.",
+                    "description": "Configurez les portes, fenêtres, lecteurs multimédias, appareils, capteurs environnementaux et capteurs de puissance. Toutes les sections sont facultatives. Lorsque le suivi de la pièce est actif, l'aperçu à côté du formulaire n'en tient pas compte et peut différer de la valeur en direct.",
                     "sections": {
                         "windows_and_doors": {
                             "name": "Fenêtres, portes, serrures et volets",
@@ -1738,7 +1738,7 @@
                 },
                 "area_behavior": {
                     "title": "Comportement de détection — {area_name}",
-                    "description": "Configurez le seuil d'occupation, la décroissance temporelle et Wasp in Box.",
+                    "description": "Configurez le seuil d'occupation, la décroissance temporelle et Wasp in Box. Lorsque le suivi de la pièce est actif, l'aperçu à côté du formulaire n'en tient pas compte et peut différer de la valeur en direct.",
                     "data": {
                         "threshold": "Seuil d'occupation (%)",
                         "decay_enabled": "Activer la décroissance temporelle",

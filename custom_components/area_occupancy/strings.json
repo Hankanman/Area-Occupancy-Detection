@@ -831,7 +831,7 @@
             },
             "area_motion": {
                 "title": "Motion Sensors — {area_name}",
-                "description": "Configure motion and presence sensors for this area. At least one motion sensor is required.",
+                "description": "Configure motion and presence sensors for this area. At least one motion sensor is required. Where the area's room tracker is running, the preview beside the form doesn't include it and can differ from the live figure.",
                 "data": {
                     "motion_sensors": "Motion/Presence Sensors",
                     "partial_coverage_sensors": "Sensors covering part of the room",
@@ -853,7 +853,7 @@
             },
             "area_sensors": {
                 "title": "Additional Sensors — {area_name}",
-                "description": "Configure doors, windows, media players, appliances, environmental, and power sensors. All sections are optional.",
+                "description": "Configure doors, windows, media players, appliances, environmental, and power sensors. All sections are optional. Where the area's room tracker is running, the preview beside the form doesn't include it and can differ from the live figure.",
                 "sections": {
                     "windows_and_doors": {
                         "name": "Windows, Doors, Locks & Covers",
@@ -1027,7 +1027,7 @@
             },
             "area_behavior": {
                 "title": "Detection Behavior — {area_name}",
-                "description": "Configure the occupancy threshold, time decay and Wasp in Box.",
+                "description": "Configure the occupancy threshold, time decay and Wasp in Box. Where the area's room tracker is running, the preview beside the form doesn't include it and can differ from the live figure.",
                 "data": {
                     "threshold": "Occupancy Threshold (%)",
                     "decay_enabled": "Enable Time Decay",
@@ -1364,7 +1364,7 @@
                 },
                 "area_motion": {
                     "title": "Motion Sensors — {area_name}",
-                    "description": "Configure motion and presence sensors for this area. At least one motion sensor is required.",
+                    "description": "Configure motion and presence sensors for this area. At least one motion sensor is required. Where the area's room tracker is running, the preview beside the form doesn't include it and can differ from the live figure.",
                     "data": {
                         "motion_sensors": "Motion/Presence Sensors",
                         "partial_coverage_sensors": "Sensors covering part of the room",
@@ -1386,7 +1386,7 @@
                 },
                 "area_sensors": {
                     "title": "Additional Sensors — {area_name}",
-                    "description": "Configure doors, windows, media players, appliances, environmental, and power sensors. All sections are optional.",
+                    "description": "Configure doors, windows, media players, appliances, environmental, and power sensors. All sections are optional. Where the area's room tracker is running, the preview beside the form doesn't include it and can differ from the live figure.",
                     "sections": {
                         "windows_and_doors": {
                             "name": "Windows, Doors, Locks & Covers",
@@ -1560,7 +1560,7 @@
                 },
                 "area_behavior": {
                     "title": "Detection Behavior — {area_name}",
-                    "description": "Configure the occupancy threshold, time decay and Wasp in Box.",
+                    "description": "Configure the occupancy threshold, time decay and Wasp in Box. Where the area's room tracker is running, the preview beside the form doesn't include it and can differ from the live figure.",
                     "data": {
                         "threshold": "Occupancy Threshold (%)",
                         "decay_enabled": "Enable Time Decay",

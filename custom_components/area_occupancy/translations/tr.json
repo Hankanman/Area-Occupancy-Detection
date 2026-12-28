@@ -831,7 +831,7 @@
             },
             "area_motion": {
                 "title": "Hareket Sensörleri — {area_name}",
-                "description": "Bu alan için hareket ve bulunma sensörlerini yapılandırın. En az bir hareket sensörü gereklidir.",
+                "description": "Bu alan için hareket ve bulunma sensörlerini yapılandırın. En az bir hareket sensörü gereklidir. Alanın oda takipçisi çalışıyorsa formun yanındaki önizleme onu hesaba katmaz ve canlı değerden farklı olabilir.",
                 "data": {
                     "motion_sensors": "Hareket/Bulunma Sensörleri",
                     "partial_coverage_sensors": "Odanın bir bölümünü kapsayan sensörler",
@@ -853,7 +853,7 @@
             },
             "area_sensors": {
                 "title": "Ek Sensörler — {area_name}",
-                "description": "Kapı, pencere, medya oynatıcı, ev aleti, çevresel ve güç sensörlerini yapılandırın. Tüm bölümler isteğe bağlıdır.",
+                "description": "Kapı, pencere, medya oynatıcı, ev aleti, çevresel ve güç sensörlerini yapılandırın. Tüm bölümler isteğe bağlıdır. Alanın oda takipçisi çalışıyorsa formun yanındaki önizleme onu hesaba katmaz ve canlı değerden farklı olabilir.",
                 "sections": {
                     "windows_and_doors": {
                         "name": "Pencereler, Kapılar, Kilitler ve Kapaklar",
@@ -1027,7 +1027,7 @@
             },
             "area_behavior": {
                 "title": "Algılama Davranışı — {area_name}",
-                "description": "Doluluk eşiğini, zamanla azalmayı ve Wasp in Box'ı yapılandırın.",
+                "description": "Doluluk eşiğini, zamanla azalmayı ve Wasp in Box'ı yapılandırın. Alanın oda takipçisi çalışıyorsa formun yanındaki önizleme onu hesaba katmaz ve canlı değerden farklı olabilir.",
                 "data": {
                     "threshold": "Doluluk Eşiği (%)",
                     "decay_enabled": "Zamanla Azalmayı Etkinleştir",
@@ -1542,7 +1542,7 @@
                 },
                 "area_motion": {
                     "title": "Hareket Sensörleri — {area_name}",
-                    "description": "Bu alan için hareket ve bulunma sensörlerini yapılandırın. En az bir hareket sensörü gereklidir.",
+                    "description": "Bu alan için hareket ve bulunma sensörlerini yapılandırın. En az bir hareket sensörü gereklidir. Alanın oda takipçisi çalışıyorsa formun yanındaki önizleme onu hesaba katmaz ve canlı değerden farklı olabilir.",
                     "data": {
                         "motion_sensors": "Hareket/Bulunma Sensörleri",
                         "partial_coverage_sensors": "Odanın bir bölümünü kapsayan sensörler",
@@ -1564,7 +1564,7 @@
                 },
                 "area_sensors": {
                     "title": "Ek Sensörler — {area_name}",
-                    "description": "Kapı, pencere, medya oynatıcı, ev aleti, çevresel ve güç sensörlerini yapılandırın. Tüm bölümler isteğe bağlıdır.",
+                    "description": "Kapı, pencere, medya oynatıcı, ev aleti, çevresel ve güç sensörlerini yapılandırın. Tüm bölümler isteğe bağlıdır. Alanın oda takipçisi çalışıyorsa formun yanındaki önizleme onu hesaba katmaz ve canlı değerden farklı olabilir.",
                     "sections": {
                         "windows_and_doors": {
                             "name": "Pencereler, Kapılar, Kilitler ve Kapaklar",
@@ -1738,7 +1738,7 @@
                 },
                 "area_behavior": {
                     "title": "Algılama Davranışı — {area_name}",
-                    "description": "Doluluk eşiğini, zamanla azalmayı ve Wasp in Box'ı yapılandırın.",
+                    "description": "Doluluk eşiğini, zamanla azalmayı ve Wasp in Box'ı yapılandırın. Alanın oda takipçisi çalışıyorsa formun yanındaki önizleme onu hesaba katmaz ve canlı değerden farklı olabilir.",
                     "data": {
                         "threshold": "Doluluk Eşiği (%)",
                         "decay_enabled": "Zamanla Azalmayı Etkinleştir",

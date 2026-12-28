@@ -831,7 +831,7 @@
             },
             "area_motion": {
                 "title": "Bewegungsmelder – {area_name}",
-                "description": "Bewegungs- und Präsenzsensoren für diesen Bereich konfigurieren. Mindestens ein Bewegungsmelder ist erforderlich.",
+                "description": "Bewegungs- und Präsenzsensoren für diesen Bereich konfigurieren. Mindestens ein Bewegungsmelder ist erforderlich. Läuft der Raum-Tracker des Bereichs, berücksichtigt die Vorschau neben dem Formular ihn nicht und kann vom Live-Wert abweichen.",
                 "data": {
                     "motion_sensors": "Bewegungs-/Präsenzsensoren",
                     "partial_coverage_sensors": "Sensoren, die einen Teil des Raums abdecken",
@@ -853,7 +853,7 @@
             },
             "area_sensors": {
                 "title": "Weitere Sensoren – {area_name}",
-                "description": "Türen, Fenster, Mediaplayer, Elektrogeräte, Umwelt- und Leistungssensoren konfigurieren. Alle Abschnitte sind optional.",
+                "description": "Türen, Fenster, Mediaplayer, Elektrogeräte, Umwelt- und Leistungssensoren konfigurieren. Alle Abschnitte sind optional. Läuft der Raum-Tracker des Bereichs, berücksichtigt die Vorschau neben dem Formular ihn nicht und kann vom Live-Wert abweichen.",
                 "sections": {
                     "windows_and_doors": {
                         "name": "Fenster, Türen, Schlösser & Abdeckungen",
@@ -1027,7 +1027,7 @@
             },
             "area_behavior": {
                 "title": "Erkennungsverhalten – {area_name}",
-                "description": "Belegungsschwellenwert, zeitliches Abklingen und Wasp in Box konfigurieren.",
+                "description": "Belegungsschwellenwert, zeitliches Abklingen und Wasp in Box konfigurieren. Läuft der Raum-Tracker des Bereichs, berücksichtigt die Vorschau neben dem Formular ihn nicht und kann vom Live-Wert abweichen.",
                 "data": {
                     "threshold": "Belegungsschwellenwert (%)",
                     "decay_enabled": "Zeitliches Abklingen aktivieren",
@@ -1542,7 +1542,7 @@
                 },
                 "area_motion": {
                     "title": "Bewegungsmelder – {area_name}",
-                    "description": "Bewegungs- und Präsenzsensoren für diesen Bereich konfigurieren. Mindestens ein Bewegungsmelder ist erforderlich.",
+                    "description": "Bewegungs- und Präsenzsensoren für diesen Bereich konfigurieren. Mindestens ein Bewegungsmelder ist erforderlich. Läuft der Raum-Tracker des Bereichs, berücksichtigt die Vorschau neben dem Formular ihn nicht und kann vom Live-Wert abweichen.",
                     "data": {
                         "motion_sensors": "Bewegungs-/Präsenzsensoren",
                         "partial_coverage_sensors": "Sensoren, die einen Teil des Raums abdecken",
@@ -1564,7 +1564,7 @@
                 },
                 "area_sensors": {
                     "title": "Weitere Sensoren – {area_name}",
-                    "description": "Türen, Fenster, Mediaplayer, Elektrogeräte, Umwelt- und Leistungssensoren konfigurieren. Alle Abschnitte sind optional.",
+                    "description": "Türen, Fenster, Mediaplayer, Elektrogeräte, Umwelt- und Leistungssensoren konfigurieren. Alle Abschnitte sind optional. Läuft der Raum-Tracker des Bereichs, berücksichtigt die Vorschau neben dem Formular ihn nicht und kann vom Live-Wert abweichen.",
                     "sections": {
                         "windows_and_doors": {
                             "name": "Fenster, Türen, Schlösser & Abdeckungen",
@@ -1738,7 +1738,7 @@
                 },
                 "area_behavior": {
                     "title": "Erkennungsverhalten – {area_name}",
-                    "description": "Belegungsschwellenwert, zeitliches Abklingen und Wasp in Box konfigurieren.",
+                    "description": "Belegungsschwellenwert, zeitliches Abklingen und Wasp in Box konfigurieren. Läuft der Raum-Tracker des Bereichs, berücksichtigt die Vorschau neben dem Formular ihn nicht und kann vom Live-Wert abweichen.",
                     "data": {
                         "threshold": "Belegungsschwellenwert (%)",
                         "decay_enabled": "Zeitliches Abklingen aktivieren",
