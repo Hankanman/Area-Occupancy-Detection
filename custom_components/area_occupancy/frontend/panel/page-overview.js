@@ -8,7 +8,7 @@ import { factHtml, summaryHtml } from "./overview.js";
 import { peopleHtml, peopleText } from "./people.js";
 import { activityLabel } from "./tags.js";
 import { fetchInto } from "./fetch.js";
-import { GUIDE_BUTTON } from "./placement-edit.js";
+import { GUIDE_BUTTON } from "./bermuda-plan-notes.js";
 import { INSIGHT_REFRESH_MS } from "./page-insights.js";
 
 const HOME = "area_occupancy/home";

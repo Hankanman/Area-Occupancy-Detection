@@ -1,5 +1,5 @@
 /** People, sleep sensors, the sleep window, away mode and carried devices (#712), admins only. */
-import { GUIDE_BUTTON } from "./placement-edit.js";
+import { GUIDE_BUTTON } from "./bermuda-plan-notes.js";
 import { escape, option } from "./html.js";
 import { AodSheet, sheetStyle } from "./sheet-element.js";
 

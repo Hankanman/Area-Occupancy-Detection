@@ -26,7 +26,8 @@ globalThis.document = { hidden: false, addEventListener: (type, f) => (listeners
 
 const panel = "../../custom_components/area_occupancy/frontend/panel";
 const { AWAY_READINGS, findHtml, findSays, matches, newFind, startFind, takeReading } = await import(`${panel}/bermuda-find.js`);
-const { STEPS } = await import(`${panel}/bermuda-guide.js`);
+const { STEPS } = await import(`${panel}/bermuda-steps.js`);
+await import(`${panel}/bermuda-guide.js`);
 
 const heard = (value, signals, more = {}) => ({
   value,

@@ -1,5 +1,5 @@
 // "A tap" in a placed device's bar (#937): automatic, details only, or one of
-// the device's entities to work. Markup only; device-tray.js saves it.
+// the device's entities to work. Markup only; plan-devices.js saves it.
 
 import { shortName } from "./device-dialog.js";
 import { automatic, domainOf, guardedBy, tappable } from "./live-devices.js";

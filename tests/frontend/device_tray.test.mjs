@@ -1,5 +1,6 @@
-// The column beside the plan (frontend/panel/device-tray.js, #936): what each
-// control asks for, what a refresh may draw over, and what the page saves.
+// The column beside the plan (frontend/panel/device-tray.js and plan-
+// devices.js, #936): what each control asks for, what a refresh may draw over,
+// and what the page saves.
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -40,7 +41,7 @@ let Tray;
 globalThis.customElements = { get: () => undefined, define: (_, cls) => (Tray = cls) };
 
 const panel = "../../custom_components/area_occupancy/frontend/panel";
-const { holdFocus, onPlanDevice, planState, syncDevices } = await import(`${panel}/device-tray.js`);
+const { holdFocus, onPlanDevice, planState, syncDevices } = await import(`${panel}/plan-devices.js`);
 
 const SQUARE = [[0, 0], [4, 0], [4, 4], [0, 4]];
 const PIR = { id: "p1", device_id: "d1", floor_id: "g", x: 2, z: 2, y: null, room_id: "r", name: "Hall PIR", kind: "motion", kind_default: true, fov: 110, fov_default: true, reach: 7, reach_default: true, rotation: null };

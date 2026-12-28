@@ -50,7 +50,7 @@ import { moreInfo } from "./live-actions.js";
 import { neighbourStyle } from "./neighbours.js";
 import { NeighbourHistory } from "./neighbour-history.js";
 import "./floor-plan.js";
-import { holdFocus, onPlanDevice, syncDevices } from "./device-tray.js";
+import { holdFocus, onPlanDevice, syncDevices } from "./plan-devices.js";
 import { mountOutline } from "./floor-plan-osm.js";
 import "./config.js";
 import "./setup.js";

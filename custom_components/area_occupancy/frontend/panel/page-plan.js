@@ -6,10 +6,10 @@
 import { alertHtml, escape, loadingHtml } from "./html.js";
 import { plural } from "./format.js";
 import { connectionLost, errorText } from "./errors.js";
-import { GUIDE_BUTTON, guideWanted, receiverNote } from "./placement-edit.js";
+import { GUIDE_BUTTON, guideWanted, receiverNote } from "./bermuda-plan-notes.js";
 import { lost, unsaved } from "./floor-plan-trace.js";
 import { coverageOn, sighted } from "./floor-plan-coverage.js";
-import { DEVICES_SLOT, planState } from "./device-tray.js";
+import { DEVICES_SLOT, planState } from "./plan-devices.js";
 import { partedDoors } from "./opening-edit.js";
 import { drawnBy, isDrawn } from "./plan-geometry.js";
 import { SETUP, SETUP_SAVE } from "./page-sheets.js";

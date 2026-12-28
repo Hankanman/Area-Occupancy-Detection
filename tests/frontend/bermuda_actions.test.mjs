@@ -37,7 +37,8 @@ globalThis.customElements = { get: (tag) => defined.get(tag), define: (tag, type
 
 const panel = "../../custom_components/area_occupancy/frontend/panel";
 const actions = await import(`${panel}/bermuda-actions.js`);
-const { STEPS } = await import(`${panel}/bermuda-guide.js`);
+const { STEPS } = await import(`${panel}/bermuda-steps.js`);
+await import(`${panel}/bermuda-guide.js`);
 
 const OPTIONS = [
   { value: "AA:01", label: "[AA:01] Bulb <1>" },

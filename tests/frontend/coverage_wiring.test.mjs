@@ -28,7 +28,7 @@ globalThis.CSS ??= { escape: (s) => String(s) };
 const panel = "../../custom_components/area_occupancy/frontend/panel";
 await import(`${panel}/area-occupancy-panel.js`);
 await import(`${panel}/floor-plan.js`);
-const { onPlanDevice } = await import(`${panel}/device-tray.js`);
+const { onPlanDevice } = await import(`${panel}/plan-devices.js`);
 const Panel = defined.get("area-occupancy-panel");
 
 const PIR = { id: "p1", floor_id: "g", x: 1, z: 1, kind: "motion" };

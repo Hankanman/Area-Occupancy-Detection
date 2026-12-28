@@ -31,7 +31,8 @@ globalThis.document = { hidden: false, addEventListener() {}, removeEventListene
 const panel = "../../custom_components/area_occupancy/frontend/panel";
 const { firstName, nameField, nameWhenThere, namingSays, namingSeen } = await import(`${panel}/bermuda-names.js`);
 const { foundHtml } = await import(`${panel}/bermuda-list.js`);
-const { STEPS } = await import(`${panel}/bermuda-guide.js`);
+const { STEPS } = await import(`${panel}/bermuda-steps.js`);
+await import(`${panel}/bermuda-guide.js`);
 
 const now = () => Promise.resolve();
 const device = (address, more = {}) => ({ device_id: `id-${address}`, address, name: address, named: false, status: "present", people: [], ticked: false, ...more });
