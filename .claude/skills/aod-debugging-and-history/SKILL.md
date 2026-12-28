@@ -157,7 +157,7 @@ Verified: `custom_components/area_occupancy/data/purpose.py` (`is_purpose_half_l
 
 Fix pattern: issue #467 ("throttle/gate DB writes", the recorder's and the old database's) is the umbrella tracking issue and remains **open** as of 2026-07-06 pending real-world numbers from #486/#488 — don't assume it's fully closed just because those two PRs landed.
 
-Verified: `custom_components/area_occupancy/sensor.py` (7 `set_enabled_default(False)` call sites, identical on `main` and this working tree); `gh pr view 486`/`gh pr view 488` (both `MERGED`, `mergedAt: 2026-07-06`).
+Verified: `custom_components/area_occupancy/sensor.py` (7 `set_enabled_default(False)` call sites then, identical on `main` and this working tree); `gh pr view 486`/`gh pr view 488` (both `MERGED`, `mergedAt: 2026-07-06`).
 
 ### 7. Config flow errors
 
@@ -199,7 +199,7 @@ Re-verification commands by volatile fact category:
 - **Health-check thresholds/exemptions/toggle**: `git show main:custom_components/area_occupancy/health/monitor.py | sed -n '39,120p'`
 - **Config-flow error keys and half-life validation range**: `git show main:custom_components/area_occupancy/config_flow.py | grep -n 'errors\[.*\] = "'` and `grep -n "10 or decay_window > 3600" custom_components/area_occupancy/config_flow.py`
 - **strings.json / translations drift**: `diff <(grep -o '"[a-z_]*":' custom_components/area_occupancy/strings.json) <(grep -o '"[a-z_]*":' custom_components/area_occupancy/translations/en.json)`
-- **Diagnostic-sensor default-disabled list**: `grep -n "set_enabled_default(False)" custom_components/area_occupancy/sensor.py`
+- **Diagnostic-sensor default-disabled list**: `grep -n "_attr_entity_registry_enabled_default = False" custom_components/area_occupancy/sensor.py`
 - **Restart reconciliation**: `grep -n "_reconcile_entity_state" custom_components/area_occupancy/coordinator.py`
 - **Open/merged status of every cited PR/issue** (#440, #481, #483, #486, #488, #491, #493, #454, #386/#379, #439, #444, #445, #446, #463, #465, #466, #467, #468, #472, #473, #474): `gh pr view <n> --json state,mergedAt,baseRefName` / `gh issue view <n> --json state` — as of this sweep (2026-07-06) #440, #481/#493, #483/#491, #454, #486, #488 are all MERGED/closed; #466 and #467 remain OPEN — re-check before describing anything as shipped in a release (the integration version itself hasn't bumped past 2026.5.17 yet).
 - **Integration version / commit**: `git log -1 --oneline` (on `main`; the working tree now tracks `main` directly post-merge — check `git branch --show-current` first if this changes again).
