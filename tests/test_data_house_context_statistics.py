@@ -13,10 +13,11 @@ from custom_components.area_occupancy.learning.house_context import (
     HouseContext,
     house_series,
 )
-from custom_components.area_occupancy.learning.occupancy_statistics import utc
 from custom_components.area_occupancy.learning.statistics_store import async_read_series
 from homeassistant.components.recorder import Recorder
 from homeassistant.core import HomeAssistant
+
+from .times import utc
 
 # The recorder must be set up before ``hass``; see test_data_statistics_store.
 

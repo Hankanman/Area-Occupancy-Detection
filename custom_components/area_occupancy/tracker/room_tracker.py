@@ -76,8 +76,8 @@ from typing import Any, cast
 import numpy as np
 
 from ..const import DECAY_INTERVAL, ROOM_TRACKER_CLEAR_DEFAULT
-from ..learning.likelihood_statistics import rekey
 from ..time_utils import is_night, to_utc
+from ..utils import rekey
 
 #: One step of the tracker: the coordinator's tick.
 STEP_SECONDS = float(DECAY_INTERVAL)

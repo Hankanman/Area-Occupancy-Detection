@@ -25,7 +25,6 @@ from ..const import (
 )
 from ..floor_devices import floor_key
 from ..learning.forecast import forecast_prior
-from ..learning.prior import PRIOR_FACTOR
 
 if TYPE_CHECKING:
     from ..area.area import Area
@@ -114,7 +113,6 @@ def _zone_prior(areas: list[Area], empirical: ZonePriors | None) -> float:
     return forecast_prior(
         empirical.global_prior,
         slot,
-        prior_factor=PRIOR_FACTOR,
         weeks=empirical.data_points.get((clock.day_of_week, clock.time_slot), 0),
     )
 

@@ -49,7 +49,13 @@ from .occupancy_statistics import (
     priors_from_hours,
     seed_cutoff,
 )
-from .statistics_store import HourBook, prior_series, prior_values
+from .statistics_store import (
+    HourBook,
+    clear_series,
+    prior_series,
+    prior_statistic_ids,
+    prior_values,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -400,4 +406,4 @@ class PriorStatistics:
         _ = self._keys.pop(area_name, None)
         self._removed.add(stat_key)
         if recorder_ready(self.hass):
-            statistics_store.clear(self.hass, stat_key)
+            clear_series(self.hass, prior_statistic_ids(stat_key))

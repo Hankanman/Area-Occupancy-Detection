@@ -55,13 +55,11 @@ from custom_components.area_occupancy.learning.away import AwayPriorState
 from custom_components.area_occupancy.learning.fusion import FusionState
 from custom_components.area_occupancy.learning.ground_truth import LabelerState
 from custom_components.area_occupancy.learning.metrics import AccuracyTally
-from custom_components.area_occupancy.learning.occupancy_statistics import utc
 from custom_components.area_occupancy.learning.sensor_statistics import series_for
 from custom_components.area_occupancy.learning.statistics_store import (
     KINDS,
     Series,
     object_id,
-    statistic_id,
     write_series,
 )
 from custom_components.area_occupancy.learning.transitions import TransitionShadowState
@@ -76,6 +74,8 @@ from homeassistant.config_entries import ConfigSubentry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import area_registry as ar, floor_registry as fr
 from homeassistant.helpers.storage import Store
+
+from .times import utc
 
 # ruff: noqa: SLF001
 
@@ -468,7 +468,7 @@ async def test_nothing_a_fully_set_up_area_tracks_is_ever_marked(
         for spec in series_for(area.statistics_key, "Hall", tracked, tracked).values()
     }
     written |= {
-        statistic_id(key, kind)
+        object_id(key, kind)
         for kind in KINDS
         for key in (
             area.statistics_key,

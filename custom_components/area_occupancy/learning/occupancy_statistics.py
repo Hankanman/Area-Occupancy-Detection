@@ -21,14 +21,14 @@ wherever local time is a whole number of half-hours from UTC, which covers
 India, Iran, Newfoundland and central Australia as well as whole-hour
 zones. Where it isn't (Nepal, the Chatham Islands), a half-hour spans two
 local hours and is shared between them equally: close to minute-exact
-slots, though not identical (:func:`half_hour_offsets`).
+slots, though not identical.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 import math
 from typing import NamedTuple
 
@@ -42,7 +42,7 @@ from ..const import (
     TIME_PRIOR_MAX_BOUND,
     TIME_PRIOR_MIN_BOUND,
 )
-from ..time_utils import to_local, to_utc
+from ..time_utils import local_hour_start, to_local, to_utc, utc_from_iso
 
 HOUR = timedelta(hours=1)
 HALF_HOUR = timedelta(minutes=30)
@@ -119,25 +119,33 @@ def clock_went_back(
     return (last_tick - now).total_seconds() > max_gap_seconds
 
 
+def split_at_boundaries(
+    start: datetime, end: datetime, width: timedelta
+) -> Iterator[tuple[datetime, float]]:
+    """``(bucket start, seconds)`` for each UTC ``width`` the period covers.
+
+    ``width`` is a whole part of an hour, or the hour.
+    """
+    current = start
+    while current < end:
+        bucket = hour_start(current)
+        bucket += (current - bucket) // width * width
+        step_end = min(end, bucket + width)
+        yield bucket, (step_end - current).total_seconds()
+        current = step_end
+
+
 def seconds_per_half_hour(spans: Iterable[Span]) -> dict[datetime, float]:
     """How many seconds of ``spans`` fall in each UTC half-hour.
 
     The spans are assumed not to overlap (merge them first).
     """
     totals: dict[datetime, float] = {}
-    for raw_start, raw_end in spans:
-        start = to_utc(raw_start)
-        end = to_utc(raw_end)
-        current = start
-        while current < end:
-            bucket = hour_start(current)
-            if current >= bucket + HALF_HOUR:
-                bucket += HALF_HOUR
-            step_end = min(end, bucket + HALF_HOUR)
-            totals[bucket] = (
-                totals.get(bucket, 0.0) + (step_end - current).total_seconds()
-            )
-            current = step_end
+    for start, end in spans:
+        for bucket, seconds in split_at_boundaries(
+            to_utc(start), to_utc(end), HALF_HOUR
+        ):
+            totals[bucket] = totals.get(bucket, 0.0) + seconds
     return totals
 
 
@@ -176,26 +184,6 @@ def hourly_totals(occupied: Iterable[Span], observed: Iterable[Span]) -> HourlyT
     return {hour: HourTotals(*row) for hour, row in halves.items()}
 
 
-def half_hour_offsets(now: datetime) -> bool:
-    """Whether local time is a whole number of half-hours from UTC, now and half a year ago.
-
-    Only then does each UTC half-hour fall in exactly one local hour, so
-    the weekly slots are exact. Checking
-    half a year back catches either side of a clock change.
-    """
-    return all(
-        (offset := to_local(moment).utcoffset()) is not None
-        and offset.total_seconds() % 1800 == 0
-        for moment in (now, now - timedelta(days=182))
-    )
-
-
-def _local_hour_start(now: datetime) -> datetime:
-    """The start, in UTC, of the local hour ``now`` falls in."""
-    local = to_local(now)
-    return to_utc(local.replace(minute=0, second=0, microsecond=0))
-
-
 @dataclass(frozen=True)
 class PriorsFromHours:
     """What the hourly totals say about an area's prior."""
@@ -216,10 +204,9 @@ def priors_from_hours(
 ) -> PriorsFromHours:
     """The global prior and the weekly time priors.
 
-    Mirrors ``PriorAnalyzer.calculate_and_update_prior`` and
-    ``compute_slot_priors``: the global prior counts every hour in the
-    window and the hour in progress; the weekly slots count completed local
-    hours only, so the present hour can't rewrite its own slot.
+    The global prior counts every hour in the window and the hour in
+    progress; the weekly slots count completed local hours only, so the
+    present hour can't rewrite its own slot.
 
     Args:
         hours: Completed hours' totals.
@@ -234,7 +221,7 @@ def priors_from_hours(
     """
     start = to_utc(window_start)
     current_hour = hour_start(now)
-    slot_cutoff = _local_hour_start(now)
+    slot_cutoff = local_hour_start(now)
     occupied_total = 0.0
     observed_total = 0.0
     slot_occupied: dict[SlotKey, float] = {}
@@ -387,14 +374,9 @@ class HourAccumulator:
         if last is not None and now > last:
             gap = (now - last).total_seconds()
             if gap <= max_gap_seconds:
-                current = last
-                while current < now:
-                    bucket = hour_start(current)
-                    first_half = current < bucket + HALF_HOUR
-                    step_end = min(now, bucket + (HALF_HOUR if first_half else HOUR))
-                    self._roll(bucket, completed)
-                    self._credit((step_end - current).total_seconds(), first_half)
-                    current = step_end
+                for half, seconds in split_at_boundaries(last, now, HALF_HOUR):
+                    self._roll(hour_start(half), completed)
+                    self._credit(seconds, half.minute < 30)
         self._roll(hour_start(now), completed)
         if last is None or now > last:
             self.last_tick = now
@@ -508,10 +490,6 @@ class HourAccumulator:
     def from_dict(cls, data: Mapping[str, object]) -> HourAccumulator:
         """Restore from storage; a malformed payload starts afresh."""
 
-        def when(key: str) -> datetime | None:
-            raw = data.get(key)
-            return to_utc(datetime.fromisoformat(raw)) if isinstance(raw, str) else None
-
         def seconds(key: str) -> float:
             raw = data.get(key)
             value = float(raw) if isinstance(raw, int | float) else 0.0
@@ -519,19 +497,14 @@ class HourAccumulator:
 
         try:
             return cls(
-                hour=when("hour"),
+                hour=utc_from_iso(data.get("hour")),
                 occupied=seconds("occupied"),
                 observed=seconds("observed"),
                 first_occupied=seconds("first_occupied"),
                 first_observed=seconds("first_observed"),
-                last_tick=when("last_tick"),
+                last_tick=utc_from_iso(data.get("last_tick")),
                 last_occupied=data.get("last_occupied") is True,
                 last_observed=data.get("last_observed") is True,
             )
         except ValueError, OverflowError:
             return cls()
-
-
-def utc(year: int, month: int, day: int, hour: int = 0, minute: int = 0) -> datetime:
-    """A UTC datetime, for readable tests and seeding."""
-    return datetime(year, month, day, hour, minute, tzinfo=UTC)

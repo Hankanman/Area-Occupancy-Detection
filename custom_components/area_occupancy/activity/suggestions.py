@@ -23,6 +23,7 @@ from datetime import datetime, timedelta
 import itertools
 from typing import Any, Final
 
+from ..learning.intervals import subtract_intervals
 from ..time_utils import value_at
 from .detection import NON_ACTIVITY_STATES
 from .tags import ACTIVITIES, Tag
@@ -108,7 +109,7 @@ def suggest_tags(
     for a, b, label in runs:
         if label is None:
             continue
-        for piece_a, piece_b in _uncovered(a, b, covered):
+        for piece_a, piece_b in subtract_intervals([(a, b)], covered):
             if piece_b - piece_a < MIN_RUN:
                 continue
             out.append(
@@ -176,24 +177,6 @@ def _absorb_short(runs: list[list[Any]], shortest: timedelta) -> list[list[Any]]
                 runs[k : k + 2] = [[runs[k][0], runs[k + 1][1], runs[k][2]]]
             else:
                 k += 1
-
-
-def _uncovered(
-    a: datetime, b: datetime, covered: list[tuple[datetime, datetime]]
-) -> list[tuple[datetime, datetime]]:
-    pieces: list[tuple[datetime, datetime]] = []
-    at = a
-    for c_start, c_end in covered:
-        if c_end <= at or c_start >= b:
-            continue
-        if c_start > at:
-            pieces.append((at, c_start))
-        at = max(at, c_end)
-        if at >= b:
-            break
-    if at < b:
-        pieces.append((at, b))
-    return pieces
 
 
 def _mean(

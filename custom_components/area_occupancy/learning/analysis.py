@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import calendar
-from collections.abc import Coroutine, Sequence
+from collections.abc import Callable, Coroutine
 from datetime import datetime, timedelta
+from functools import partial
 import logging
 import time
 from typing import TYPE_CHECKING, Any
@@ -17,29 +18,18 @@ from homeassistant.util import dt as dt_util
 from ..const import (
     ACCURACY_WINDOW_HOURS,
     DEFAULT_LOOKBACK_DAYS,
-    MAX_PRIOR,
-    MIN_PRIOR,
     PRIOR_WARMUP_MIN_SPAN_HOURS,
-    TIME_PRIOR_MAX_BOUND,
-    TIME_PRIOR_MIN_BOUND,
 )
-from ..data.entity import entity_signature
 from ..data.types import ZonePriors
 from ..errors import failed
-from ..time_utils import to_local, to_utc
-from .intervals import (
-    intersect_intervals,
-    merge_overlapping_intervals,
-    observed_coverage,
-)
+from ..time_utils import to_local
 from .likelihood_statistics import CORRELATION_FAILURE_ERRORS
 from .prior import DEFAULT_SLOT_MINUTES, Prior
-from .sensor_statistics import get_correlatable_entities_by_area
+from .sensor_statistics import learnable_sensors
 
 if TYPE_CHECKING:
     from ..area.area import Area
     from ..coordinator import AreaOccupancyCoordinator
-    from .metrics import TickSample
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -57,13 +47,13 @@ async def run_full_analysis(
     2. Priors for every area and zone, from the statistics
     3. Likelihoods for every learnable sensor, from the statistics
     4. Transition seeding (once; the counts are learned live each tick)
-    5. Shadow metrics (no feedback into behavior): trust-score
-       calibration + decision stability vs ground truth (#499), and the
-       online-prior diff vs the live prior (#500)
-    6. Pipeline health check (per-area calc anomalies → repair issues)
-    7. Refresh coordinator
-    8. Save the learned state
-    9. Bermuda's distance sensors (off, and wanted → a repair, #1146)
+    5. Accuracy scores against ground truth (shadow, #499) and learned
+       fusion's training (#501), then the per-tick learners' Stores
+    6. Activity models, fitted from the recorder's history
+    7. Pipeline health check (per-area calc anomalies → repair issues)
+    8. Refresh coordinator
+    9. Save the learned state
+    10. Bermuda's distance sensors (off, and wanted → a repair, #1146)
 
     Args:
         coordinator: The coordinator instance containing the areas
@@ -75,32 +65,30 @@ async def run_full_analysis(
     analysis_start_time = time.perf_counter()
     failed_steps: list[str] = []
     cancelled = False
-    total_steps = 10
 
     async def _run_step(
-        step_num: int, step_name: str, coro: Coroutine[Any, Any, object]
+        step_num: int,
+        step_name: str,
+        step: Callable[[], Coroutine[Any, Any, object]],
     ) -> None:
         """Run a single analysis step with timing and error tracking."""
         nonlocal cancelled
-        # Skip remaining steps once HA has signalled shutdown — the inner
-        # awaitable would still create the coroutine object so we close it
-        # to avoid a "coroutine was never awaited" warning. We don't append
+        # Skip remaining steps once HA has signalled shutdown. We don't append
         # to ``failed_steps`` because a clean cancellation isn't a failure
         # the caller should back off on, but we *do* set ``cancelled`` so
-        # the summary path can suppress the misleading "12/12 succeeded"
+        # the summary path can suppress the misleading "10/10 succeeded"
         # log line and skip writing ``_last_analysis_duration_ms`` (which
         # otherwise pollutes the slow-analysis health threshold with a
         # near-zero fast-skip duration).
         if coordinator.stop_requested:
             cancelled = True
-            coro.close()
             _LOGGER.debug(
                 "Step %d: %s skipped — shutdown in progress", step_num, step_name
             )
             return
         start = time.perf_counter()
         try:
-            await coro
+            _ = await step()
             elapsed_ms = (time.perf_counter() - start) * 1000
             _LOGGER.info(
                 "Step %d: %s completed in %.2f ms", step_num, step_name, elapsed_ms
@@ -122,21 +110,12 @@ async def run_full_analysis(
             await area.run_prior_analysis()
         await _recalculate_zone_priors(coordinator)
 
-    async def _learn_likelihoods() -> None:
-        await coordinator.async_apply_sensor_statistics()
-
-    async def _seed_transitions() -> None:
-        await coordinator.transitions.async_seed()
-
     async def _learn_activities() -> None:
         # Lazy: recorder history is only needed here.
         from ..activity.learning import async_fit_area  # noqa: PLC0415
 
         for area in coordinator.areas.values():
             area.activity_model = await async_fit_area(coordinator.hass, area)
-
-    async def _pipeline_health_check() -> None:
-        await _run_pipeline_health_check(coordinator)
 
     async def _distance_sensors_check() -> None:
         # Lazy: it reads the page's Bermuda setup, which reads the coordinator.
@@ -158,20 +137,23 @@ async def run_full_analysis(
         if not coordinator.last_update_success:  # logged, never raised
             coordinator.analysis_problems.append("the refreshed readings")
 
-    async def _save_learned_state() -> None:
-        await coordinator.async_save_learned_state()
+    steps: tuple[tuple[str, Callable[[], Coroutine[Any, Any, object]]], ...] = (
+        ("sensor_health_check", partial(_run_sensor_health_check, coordinator)),
+        ("recalculate_priors", _recalculate_priors),
+        ("learn_likelihoods", coordinator.async_apply_sensor_statistics),
+        ("seed_transitions", coordinator.transitions.async_seed),
+        ("shadow_metrics", partial(_run_shadow_metrics, coordinator)),
+        ("learn_activities", _learn_activities),
+        ("pipeline_health_check", partial(_run_pipeline_health_check, coordinator)),
+        ("refresh_coordinator", _refresh),
+        ("save_learned_state", coordinator.async_save_learned_state),
+        ("distance_sensors_check", _distance_sensors_check),
+    )
+    total_steps = len(steps)
 
     try:
-        await _run_step(1, "sensor_health_check", _run_sensor_health_check(coordinator))
-        await _run_step(2, "recalculate_priors", _recalculate_priors())
-        await _run_step(3, "learn_likelihoods", _learn_likelihoods())
-        await _run_step(4, "seed_transitions", _seed_transitions())
-        await _run_step(5, "shadow_metrics", _run_shadow_metrics(coordinator))
-        await _run_step(6, "learn_activities", _learn_activities())
-        await _run_step(7, "pipeline_health_check", _pipeline_health_check())
-        await _run_step(8, "refresh_coordinator", _refresh())
-        await _run_step(9, "save_learned_state", _save_learned_state())
-        await _run_step(10, "distance_sensors_check", _distance_sensors_check())
+        for step_num, (step_name, step) in enumerate(steps, 1):
+            await _run_step(step_num, step_name, step)
 
     except Exception as err:
         _LOGGER.error("Fatal error during analysis pipeline: %s", err)
@@ -295,38 +277,14 @@ def recheck_thresholds(coordinator: AreaOccupancyCoordinator) -> None:
         )
 
 
-def truth_intervals(
-    samples: Sequence[TickSample], end: datetime
-) -> list[tuple[datetime, datetime]]:
-    """When the live ground-truth label was on, from the recorded ticks.
-
-    Each tick's label holds until the next tick (the last one until
-    ``end``). The live label follows the ground-truth rule
-    (``learning.ground_truth``), so this is the occupied time the prior counts.
-    """
-    spans: list[tuple[datetime, datetime]] = []
-    if not samples:
-        return spans
-    for current, following in zip(samples, [*samples[1:], None], strict=True):
-        if not current.truth:
-            continue
-        stop = following.timestamp if following is not None else end
-        if stop > current.timestamp:
-            spans.append((current.timestamp, stop))
-    return merge_overlapping_intervals(spans)
-
-
 async def _run_shadow_metrics(coordinator: AreaOccupancyCoordinator) -> None:
     """Score each area's probability stream against ground truth (#499).
 
-    Shadow mode: computes calibration + decision-stability metrics from
-    the rolling ticks in ``coordinator.accuracy`` and the motion-confirmed
-    occupied intervals, caches them for diagnostics, and logs a summary.
-    The metrics feed nothing back. The same pass trains learned fusion
-    (#501), whose weights do reach the probability while an area's gate
-    is open.
+    The calibration and decision-stability metrics of the rolling ticks in
+    ``coordinator.accuracy`` are shadow only: cached for diagnostics, added to
+    the daily tallies and logged. The same pass trains learned fusion (#501),
+    whose weights do reach the probability while an area's gate is open.
     """
-    # Lazy import mirrors the transition-learning step's pattern.
     from .metrics import (  # noqa: PLC0415
         ACCURACY_MIN_CLASS_SECONDS,
         compute_accuracy_metrics,
@@ -346,9 +304,8 @@ async def _run_shadow_metrics(coordinator: AreaOccupancyCoordinator) -> None:
         unscored = [
             s for s in buffered if scored_until is None or s.timestamp >= scored_until
         ]
-        intervals = truth_intervals(buffered, now)
         metrics = compute_accuracy_metrics(
-            samples, intervals, min_class_seconds=ACCURACY_MIN_CLASS_SECONDS
+            samples, min_class_seconds=ACCURACY_MIN_CLASS_SECONDS
         )
         coordinator.accuracy.set_metrics(area_name, metrics)
         if len(unscored) >= 2:
@@ -356,53 +313,13 @@ async def _run_shadow_metrics(coordinator: AreaOccupancyCoordinator) -> None:
                 area_name,
                 tally_by_day(
                     unscored,
-                    intervals,
                     lambda ts: to_local(ts).date().isoformat(),
                     score_last=False,
                 ),
                 scored_until=unscored[-1].timestamp,
             )
 
-        # Learned fusion (#501): score the configured against the learned
-        # weights on the window's new ticks, then one gradient pass over
-        # them, against the same ground truth the metrics above scored
-        # with. The anchors and cold-start values are the configured
-        # weights (configured weight x information gain).
-        area = coordinator.areas[area_name]
-        learner = coordinator.fusion.learner_for(area_name)
-        if learner is not None:
-            dropped = learner.sync_entities(
-                {
-                    entity_id: entity_signature(entity)
-                    for entity_id, entity in area.entities.entities.items()
-                }
-            )
-            if dropped:
-                _LOGGER.debug("Fusion for area %s: forgot %s", area_name, dropped)
-        fusion_ticks = [
-            t
-            for t in coordinator.fusion.ticks_for(area_name)
-            if t.timestamp >= window_start
-        ]
-        if fusion_ticks:
-            defaults = {
-                entity_id: entity.configured_weight
-                for entity_id, entity in area.entities.entities.items()
-            }
-            learner = coordinator.fusion.ensure_learner(area_name)
-            # Score first, so each tick is predicted by weights that have
-            # not trained on it yet.
-            learner.score(fusion_ticks, intervals, defaults, area.config.threshold)
-            consumed = learner.update(fusion_ticks, intervals, defaults)
-            _LOGGER.debug(
-                "Fusion for area %s: consumed=%d total_samples=%d tracked_entities=%d",
-                area_name,
-                consumed,
-                learner.state.samples,
-                len(learner.state.weights),
-            )
-        engaged = coordinator.fusion.apply(area_name)
-        _LOGGER.debug("Fusion for area %s: engaged=%s", area_name, engaged)
+        coordinator.fusion.train(area_name, window_start)
         _LOGGER.debug(
             "Accuracy (shadow) for area %s: samples=%d ece=%.4f agreement=%.3f "
             "false_on=%s false_off=%s decision_flips=%d truth_flips=%d",
@@ -437,7 +354,7 @@ async def _run_pipeline_health_check(
     Reads the area's age from the learned-state Store and the prior +
     likelihood state from in-memory area objects, and feeds the inputs to
     ``HealthMonitor.check_pipeline_health``. The monitor
-    merges these with the sensor-scope issues from step 3 and updates the
+    merges these with the sensor-scope issues from step 1 and updates the
     HA repair registry in one pass. Extracted from ``run_full_analysis``
     to keep the orchestrator's complexity inside ruff's threshold.
     """
@@ -448,12 +365,6 @@ async def _run_pipeline_health_check(
         return
 
     now_aware = dt_util.utcnow()
-    # Canonical correlatable set per area — defined by the same helper
-    # the correlation runner uses, so the denominator matches what the
-    # pipeline actually attempts. Filtering by ``analysis_error`` alone
-    # would miss reclassifications and warm-up state.
-    correlatable_by_area = get_correlatable_entities_by_area(coordinator)
-
     for area in coordinator.areas.values():
         created_at = coordinator.learned_state.created_at(area.statistics_key)
         area_age_hours: float | None = (
@@ -462,13 +373,15 @@ async def _run_pipeline_health_check(
             else None
         )
 
-        # Denominator: entities that the correlation runner would attempt.
+        # Denominator: the sensors the likelihood analysis learns. Filtering by
+        # ``analysis_error`` alone would miss reclassifications and warm-up.
         # Numerator: among those, the subset whose last attempt landed in
         # a real failure mode (CORRELATION_FAILURE_ERRORS). ``not_analyzed``
         # is treated as not-yet-attempted and excluded from the failure
         # count — so a brand-new area doesn't fire the issue while priors
         # are still warming up.
-        correlatable_ids = correlatable_by_area.get(area.area_name, {})
+        learnable = learnable_sensors(area.entities.entities)
+        correlatable_ids = {*learnable.binary, *learnable.numeric}
         correlatable_count = len(correlatable_ids)
         failure_count = sum(
             1
@@ -539,180 +452,6 @@ async def start_prior_analysis(
     prior.apply_statistics(result.global_prior, result.time_priors, result.data_points)
     _LOGGER.debug(
         "Prior for area %s from statistics: %.4f", area_name, result.global_prior
-    )
-
-
-def _total_seconds(spans: list[tuple[datetime, datetime]]) -> float:
-    return sum((end - start).total_seconds() for start, end in spans)
-
-
-def _slot_seconds(
-    intervals: list[tuple[datetime, datetime]],
-    start_utc: datetime,
-    end_utc: datetime,
-) -> tuple[dict[tuple[int, int], float], dict[tuple[int, int], set[tuple[int, int]]]]:
-    """Seconds each weekly slot spends inside ``intervals``, and its weeks.
-
-    Slots are local wall-clock hours; overlap arithmetic is in UTC so DST
-    fall-back (a repeated local hour) is walked correctly.
-    """
-    seconds: dict[tuple[int, int], float] = {}
-    weeks: dict[tuple[int, int], set[tuple[int, int]]] = {}
-    for start, end in intervals:
-        start_c = max(to_utc(start), start_utc)
-        end_c = min(to_utc(end), end_utc)
-        current_utc = start_c
-        while current_utc < end_c:
-            current_local = to_local(current_utc)
-            fold = getattr(current_local, "fold", 0)
-            slot_start_local = current_local.replace(
-                minute=0, second=0, microsecond=0, fold=fold
-            )
-            slot_end_utc = to_utc(slot_start_local + timedelta(hours=1))
-            slot_start_utc = to_utc(slot_start_local)
-            if slot_end_utc <= slot_start_utc:
-                break
-            overlap = (
-                min(end_c, slot_end_utc) - max(current_utc, slot_start_utc)
-            ).total_seconds()
-            if overlap > 0:
-                key = (slot_start_local.weekday(), slot_start_local.hour)
-                seconds[key] = seconds.get(key, 0.0) + overlap
-                year, week_number, _ = slot_start_local.isocalendar()
-                weeks.setdefault(key, set()).add((year, week_number))
-            current_utc = slot_end_utc
-    return seconds, weeks
-
-
-def compute_slot_priors(
-    occupied_intervals: list[tuple[datetime, datetime]],
-    period_start: datetime,
-    period_end: datetime,
-    observed: list[tuple[datetime, datetime]] | None = None,
-) -> tuple[dict[tuple[int, int], float], dict[tuple[int, int], int]]:
-    """Time priors for all 168 weekly slots from occupied intervals.
-
-    Pure: shared by every room (``PriorAnalyzer.calculate_time_priors``)
-    and by the aggregate zones, which pass the union of their rooms'
-    intervals (#557), so both follow exactly the same slot arithmetic,
-    local-time bucketing and bounds.
-
-    Args:
-        occupied_intervals: ``(start, end)`` occupied periods, merged.
-        period_start: Start of the data period.
-        period_end: End of the data period.
-        observed: The time that was actually observed (#574). A slot's
-            denominator is its observed time, so an hour when every
-            ground-truth sensor was offline (or the household was away)
-            counts neither as occupied nor as empty. ``None`` treats the
-            whole period as observed.
-
-    Returns:
-        ``(time_priors, data_points)``: slot to bounded prior, and slot to
-        the number of distinct weeks observed.
-    """
-    period_start_utc = to_utc(period_start)
-    period_end_utc = to_utc(period_end)
-    # Completed hours only. The hour in progress is the live present, not
-    # history: counting it let an hour of occupancy (real or a stuck
-    # sensor) rewrite its own slot's prior at the :57 analysis, and the
-    # prior dropped back when the slot rolled over on the hour.
-    end_local = to_local(period_end_utc)
-    hour_start_utc = to_utc(end_local.replace(minute=0, second=0, microsecond=0))
-    period_end_utc = min(period_end_utc, hour_start_utc)
-
-    # Denominators: every slot the period (or its observed part) covered.
-    # A covered slot with zero occupancy is a real learned observation
-    # ("empty on Tuesdays at 04:00") and must be stored, not left unwritten
-    # to read back as a neutral-high default.
-    denominator_intervals = (
-        [(period_start_utc, period_end_utc)] if observed is None else observed
-    )
-    slot_total_seconds, slot_weeks = _slot_seconds(
-        denominator_intervals, period_start_utc, period_end_utc
-    )
-    slot_occupied_seconds, _ = _slot_seconds(
-        occupied_intervals, period_start_utc, period_end_utc
-    )
-
-    time_priors: dict[tuple[int, int], float] = {}
-    data_points: dict[tuple[int, int], int] = {}
-    for slot_key, total_slot_seconds in slot_total_seconds.items():
-        if total_slot_seconds <= 0:
-            continue
-        occupied_seconds = min(
-            slot_occupied_seconds.get(slot_key, 0.0), total_slot_seconds
-        )
-        prior_value = occupied_seconds / total_slot_seconds
-        prior_value = max(TIME_PRIOR_MIN_BOUND, min(TIME_PRIOR_MAX_BOUND, prior_value))
-        time_priors[slot_key] = prior_value
-        data_points[slot_key] = len(slot_weeks.get(slot_key, set()))
-
-    return time_priors, data_points
-
-
-def compute_zone_priors(
-    member_intervals: list[list[tuple[datetime, datetime]]],
-    period_start: datetime,
-    period_end: datetime,
-    member_observed: list[list[tuple[datetime, datetime]]] | None = None,
-    excluded: Sequence[tuple[datetime, datetime]] = (),
-) -> ZonePriors | None:
-    """Priors for an aggregate zone from the union of its rooms' intervals.
-
-    "Anyone in the zone" is occupied whenever any member room is, so the
-    union of their occupied intervals is the zone's own occupied history,
-    and it gets exactly the room arithmetic: global prior over the window,
-    time priors per weekly slot (#557).
-
-    Args:
-        member_intervals: Each member room's occupied intervals.
-        period_start: Start of the observation window.
-        period_end: End of the observation window.
-        member_observed: Each member room's observed spans (#574). ``None``
-            treats the whole window as observed.
-        excluded: Spans to leave out (household away, #584).
-
-    Returns:
-        The zone priors, or None when the window (or its observed part) is
-        shorter than the prior warm-up span.
-    """
-    period_start = to_utc(period_start)
-    period_end = to_utc(period_end)
-    span = (period_end - period_start).total_seconds()
-    if span < PRIOR_WARMUP_MIN_SPAN_HOURS * 3600:
-        return None
-    clamped = [
-        (
-            max(to_utc(start), period_start),
-            min(to_utc(end), period_end),
-        )
-        for intervals in member_intervals
-        for start, end in intervals
-    ]
-    union = merge_overlapping_intervals([(s, e) for s, e in clamped if s < e])
-    observed: list[tuple[datetime, datetime]] | None = None
-    if member_observed is not None:
-        # "Nobody in the zone" is only observed while every room is (#574);
-        # time any room was occupied is observed for the zone regardless.
-        shared = [(period_start, period_end)]
-        for spans in member_observed:
-            shared = intersect_intervals(shared, merge_overlapping_intervals(spans))
-        observed, union = observed_coverage(
-            shared, union, period_start, period_end, excluded
-        )
-        span = _total_seconds(observed)
-        if span < PRIOR_WARMUP_MIN_SPAN_HOURS * 3600:
-            return None
-    occupied = _total_seconds(union)
-    time_priors, data_points = compute_slot_priors(
-        union, period_start, period_end, observed=observed
-    )
-    return ZonePriors(
-        global_prior=max(MIN_PRIOR, min(MAX_PRIOR, occupied / span)),
-        time_priors=time_priors,
-        data_points=data_points,
-        computed_at=period_end,
     )
 
 

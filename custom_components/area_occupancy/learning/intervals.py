@@ -6,12 +6,12 @@ Pure functions only, no reads.
 from __future__ import annotations
 
 import bisect
-from collections.abc import Collection, Iterable, Sequence
+from collections.abc import Collection, Sequence
 from datetime import datetime, timedelta
 import itertools
 from typing import TYPE_CHECKING, Any
 
-from ..const import INVALID_STATES, MAX_INTERVAL_SECONDS
+from ..const import INVALID_STATES
 from ..data.entity_type import DEFAULT_TYPES, InputType
 from ..time_utils import to_utc
 from ..utils import map_binary_state_to_semantic
@@ -26,28 +26,22 @@ Row = tuple[str, datetime, datetime]
 # Rows of one state closer than this are one stretch: a read can split a
 # state at a boundary by a fraction of a second.
 COALESCE_TOLERANCE = timedelta(seconds=1)
+_NO_GAP = timedelta(0)
 
 
 # ─────────────────────────── Active-state resolution ────────────────────────────
 #
-# Issue #520: the stored-interval ("ground truth") path and the live-evidence
-# path must agree on which states count as *occupied*, or the learned prior
-# and the running probability describe different rooms.
+# Issue #520: what is learned from history and what is read live must agree on
+# which states count as *occupied*, or the learned prior and the running
+# probability describe different rooms. A media player parked in ``paused``,
+# a state the area had removed from its active states, once drove the global
+# prior to the 0.99 clamp.
 #
-# They did not. ``build_presence_query`` derived its occupied-state set from
-# ``DEFAULT_TYPES`` while ``Entity.evidence`` reads the area's configured
-# states, so a user who removed ``paused`` from ``CONF_MEDIA_ACTIVE_STATES``
-# still had every ``paused`` stretch counted as occupancy ground truth. A
-# media player parked in ``paused`` for days drove ``global_prior`` to the
-# 0.99 clamp while live evidence correctly read ~0.01.
-#
-# The fix is to resolve active states the way ``EntityType`` does — the area's
-# configured list when non-empty, the type default otherwise — from one shared
-# helper, so the two paths cannot drift apart again.
-# ``resolve_active_states``/``area_active_states_by_type`` answer this from the
-# area config (well-defined even for a type with no entity loaded);
-# ``entity_active_states`` answers it per entity from the live ``Entity``
-# objects, which is what a history read needs when deciding whether a recorded
+# So active states are resolved as ``EntityType`` does: the area's configured
+# list when non-empty, the type default otherwise. ``resolve_active_states``
+# answers from the area config (well-defined even for a type with no entity
+# loaded); ``entity_active_states`` answers per entity from the live
+# ``Entity`` objects, which a history read needs to tell whether a recorded
 # state was active for the entity that reported it.
 
 
@@ -130,40 +124,6 @@ def resolve_active_states(
     return set((defaults and defaults.get("active_states")) or ())
 
 
-def area_active_states_by_type(
-    coordinator: AreaOccupancyCoordinator,
-    area_name: str,
-    input_types: Iterable[InputType],
-) -> dict[InputType, set[str]]:
-    """Map each requested input type to the states counting as active in an area.
-
-    Active states are configured per input type per area (there is no
-    per-entity override — see issue #159), so every entity of a given type in
-    an area resolves to the same set. Resolution keys off the area's *config*
-    rather than its currently-loaded entities, so the answer is well-defined
-    even for a type that has no entity loaded yet.
-
-    Args:
-        coordinator: Coordinator holding the area.
-        area_name: Name of the area whose configuration is read.
-        input_types: Input types to resolve.
-
-    Returns:
-        Mapping of input type to its active states. Types resolving to no
-        states are omitted, as is every type when the area is unknown.
-    """
-    resolved: dict[InputType, set[str]] = {}
-    area = coordinator.areas.get(area_name)
-    if area is None:
-        return resolved
-    sensor_states = getattr(getattr(area, "config", None), "sensor_states", None)
-    for input_type in input_types:
-        states = resolve_active_states(sensor_states, input_type)
-        if states:
-            resolved[input_type] = states
-    return resolved
-
-
 def is_valid_state(state: Any) -> bool:
     """Check if a state is valid."""
     return state not in INVALID_STATES
@@ -176,19 +136,14 @@ def coalesce_state_rows(
     rows: list[Row],
     active_states: frozenset[str] | set[str],
     *,
-    cap_seconds: float | None = MAX_INTERVAL_SECONDS,
+    cap_seconds: float | None,
 ) -> list[Row]:
-    """Merge one entity's overlapping or touching same-state rows.
+    """Merge one entity's touching same-state rows into one row per stretch.
 
-    Every hourly sync re-read the state still running at its watermark and
-    stored it again as a new row overlapping the last one by an hour (#576),
-    so a long stretch became a chain of rows. Summing them counted it once
-    per sync; per-row caps never saw it as long. Merging restores one row per
-    stretch, and an active stretch is then capped at ``cap_seconds`` from its
-    real start.
+    An active stretch is then capped at ``cap_seconds`` from its real start.
 
     Args:
-        rows: ``(state, start, end)`` for one entity, in any order.
+        rows: ``(state, start, end)`` for one entity, none overlapping.
         active_states: States that count as active for the entity.
         cap_seconds: Longest active stretch kept; ``None`` for no limit.
 
@@ -196,10 +151,7 @@ def coalesce_state_rows(
         The merged rows, in start order.
     """
     merged: list[list[Any]] = []
-    # An inverted row has no stretch to keep; dropping it here also heals
-    # the ones a 2026.9.4 sync stored (#588).
-    valid = [r for r in rows if r[2] >= r[1]]
-    for state, start, end in sorted(valid, key=lambda r: (r[1], r[2])):
+    for state, start, end in sorted(rows, key=lambda r: (r[1], r[2])):
         if (
             merged
             and merged[-1][0] == state
@@ -208,11 +160,6 @@ def coalesce_state_rows(
             merged[-1][2] = max(merged[-1][2], end)
         else:
             merged.append([state, start, end])
-    # A sensor is in one state at a time: a row running past the start of
-    # the next (different) state is a provisional end the sync wrote before
-    # it learned of the change, so the change wins.
-    for current, following in itertools.pairwise(merged):
-        current[2] = min(current[2], following[1])
     cap = None if cap_seconds is None else timedelta(seconds=cap_seconds)
     result: list[Row] = []
     for state, start, end in merged:
@@ -227,29 +174,13 @@ def coalesce_state_rows(
 # ─────────────────────────── Span arithmetic ────────────────────────────
 
 
-def merge_overlapping_intervals(intervals: list[Span]) -> list[Span]:
-    """Merge overlapping and adjacent time intervals."""
-    if not intervals:
-        return []
+def merge_intervals(
+    intervals: list[Span], tolerance: timedelta = _NO_GAP
+) -> list[Span]:
+    """Merge overlapping and touching intervals, dropping empty ones.
 
-    sorted_intervals = sorted(intervals, key=lambda x: x[0])
-
-    merged: list[Span] = []
-    for start, end in sorted_intervals:
-        if not merged:
-            merged.append((start, end))
-        else:
-            last_start, last_end = merged[-1]
-            if start <= last_end:
-                merged[-1] = (last_start, max(last_end, end))
-            else:
-                merged.append((start, end))
-
-    return merged
-
-
-def merge_with_tolerance(intervals: list[Span], tolerance: timedelta) -> list[Span]:
-    """Merge intervals, also joining ones separated by at most ``tolerance``."""
+    Intervals separated by at most ``tolerance`` are joined too.
+    """
     merged: list[list[datetime]] = []
     for start, end in sorted(intervals, key=lambda x: x[0]):
         if end <= start:
@@ -380,9 +311,9 @@ def observed_coverage(
             if to_utc(e) > start and to_utc(s) < end
         ]
 
-    removed = merge_with_tolerance(clip(list(excluded)), timedelta(0))
-    occupied_c = merge_with_tolerance(clip(occupied), timedelta(0))
-    coverage = merge_with_tolerance(clip(observed) + occupied_c, timedelta(0))
+    removed = merge_intervals(clip(list(excluded)))
+    occupied_c = merge_intervals(clip(occupied))
+    coverage = merge_intervals(clip(observed) + occupied_c)
     return (
         subtract_intervals(coverage, removed),
         subtract_intervals(occupied_c, removed),

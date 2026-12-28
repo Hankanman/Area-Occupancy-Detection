@@ -37,7 +37,7 @@ from ..const import (
     OBSERVED_GAP_TOLERANCE_SECONDS,
     RETENTION_RAW_NUMERIC_SAMPLES_DAYS,
 )
-from ..data.entity_type import InputType
+from ..data.entity_type import GROUND_TRUTH_INPUT_TYPES, InputType
 from ..health.monitor import stuck_active_threshold
 from ..time_utils import to_utc
 from ..tracker.backfill import media_counts
@@ -53,14 +53,13 @@ from .intervals import (
     is_active_state,
     is_timestamp_in_prepared_intervals,
     is_valid_state,
-    merge_overlapping_intervals,
-    merge_with_tolerance,
+    merge_intervals,
     observed_coverage,
     prepare_occupied_intervals,
     resolve_active_states,
     subtract_intervals,
 )
-from .likelihood_statistics import BinaryHour, NumericHour, SensorHours
+from .likelihood_statistics import BinaryHour, NumericHour, SensorHours, add_sample
 from .occupancy_statistics import (
     HourlyTotals,
     HourTotals,
@@ -84,17 +83,15 @@ SensorSeed = tuple[dict[datetime, SensorHours], SensorHours]
 # History read to learn a motion sensor's clear time (#868).
 CLEAR_TIME_HISTORY_DAYS = 7
 
-# What tells occupancy; everything else is only learned from.
-GROUND_TRUTH_TYPES = (InputType.MOTION, InputType.MEDIA, InputType.SLEEP)
-
-
 # --- Counting spans into hours ---
 
 
-def _completed(hours: HourlyTotals, now: datetime) -> PriorSeed:
+def _completed[T](
+    hours: dict[datetime, T], now: datetime, empty: T
+) -> tuple[dict[datetime, T], T]:
     """The completed hours, and the hour in progress."""
     current_hour = hour_start(now)
-    current = hours.pop(current_hour, HourTotals(0.0, 0.0))
+    current = hours.pop(current_hour, empty)
     return {h: v for h, v in hours.items() if h < current_hour}, current
 
 
@@ -113,7 +110,8 @@ def prior_hours(
     coverage, occupied_in_coverage = observed_coverage(
         list(observed), list(occupied), start, now, away
     )
-    return _completed(hourly_totals(occupied_in_coverage, coverage), now)
+    hours = hourly_totals(occupied_in_coverage, coverage)
+    return _completed(hours, now, HourTotals(0.0, 0.0))
 
 
 def zone_hours(
@@ -123,32 +121,21 @@ def zone_hours(
     start: datetime,
     now: datetime,
 ) -> PriorSeed:
-    """A zone's prior hours, as the old zone prior counted them (#557).
+    """A zone's prior hours (#557).
 
     The zone is occupied whenever any member room is (the union of their
     occupied spans), and watched only while every member is (the
     intersection of their observed spans), plus any occupied time; away
-    time is left out of both. This is ``compute_zone_priors``' arithmetic,
-    turned into hours.
+    time is left out of both.
 
     Returns:
         The completed hours, and the hour in progress.
     """
-    begin = to_utc(start)
-    end = to_utc(now)
-    union = merge_overlapping_intervals(
-        [
-            (max(to_utc(a), begin), min(to_utc(b), end))
-            for spans in member_occupied
-            for a, b in spans
-            if to_utc(b) > begin and to_utc(a) < end
-        ]
-    )
-    shared: list[Span] = [(begin, end)]
+    shared: list[Span] = [(to_utc(start), to_utc(now))]
     for spans in member_observed:
-        shared = intersect_intervals(shared, merge_overlapping_intervals(list(spans)))
-    coverage, occupied = observed_coverage(shared, union, begin, end, away)
-    return _completed(hourly_totals(occupied, coverage), now)
+        shared = intersect_intervals(shared, merge_intervals(list(spans)))
+    union = [span for spans in member_occupied for span in spans]
+    return prior_hours(union, shared, away, start, now)
 
 
 def sensor_hours(
@@ -173,15 +160,15 @@ def sensor_hours(
     Returns:
         The completed hours, and the hour in progress.
     """
-    busy_spans = merge_with_tolerance(list(occupied), timedelta(0))
+    busy_spans = merge_intervals(list(occupied))
     occupied_hours = seconds_per_hour(busy_spans)
     binary_hours: dict[datetime, dict[str, BinaryHour]] = {}
     for entity_id, (active_spans, reported) in binary:
-        active = merge_with_tolerance(list(active_spans), timedelta(0))
+        active = merge_intervals(list(active_spans))
         idle_spans = subtract_intervals(active, busy_spans)
         busy = seconds_per_hour(subtract_intervals(active, idle_spans))
         idle = seconds_per_hour(idle_spans)
-        seen = seconds_per_hour(merge_with_tolerance(list(reported), timedelta(0)))
+        seen = seconds_per_hour(merge_intervals(list(reported)))
         for hour in set(busy) | set(idle) | set(seen):
             binary_hours.setdefault(hour, {})[entity_id] = BinaryHour(
                 busy.get(hour, 0.0), idle.get(hour, 0.0), seen.get(hour, 0.0)
@@ -195,10 +182,7 @@ def sensor_hours(
             row = numeric_hours.setdefault(hour_start(at), {}).setdefault(
                 entity_id, [0.0] * 6
             )
-            offset = 0 if is_timestamp_in_prepared_intervals(at, starts, ends) else 3
-            row[offset] += 1
-            row[offset + 1] += value
-            row[offset + 2] += value * value
+            add_sample(row, value, is_timestamp_in_prepared_intervals(at, starts, ends))
     hours = {
         hour: SensorHours(
             occupied=occupied_hours.get(hour, 0.0),
@@ -209,9 +193,7 @@ def sensor_hours(
         )
         for hour in set(occupied_hours) | set(binary_hours) | set(numeric_hours)
     }
-    current_hour = hour_start(now)
-    current = hours.pop(current_hour, SensorHours(0.0, {}, {}))
-    return {h: v for h, v in hours.items() if h < current_hour}, current
+    return _completed(hours, now, SensorHours(0.0, {}, {}))
 
 
 # --- Recorded states into spans ---
@@ -413,10 +395,6 @@ class RecorderSeed:
         """The area-to-area transition counts, current to now."""
         return await self._async_run(self._transitions, dt_util.utcnow())
 
-    async def async_close(self) -> None:
-        """Forget what was read."""
-        self._areas = {}
-
     # Everything below runs in the recorder's executor.
 
     def _states(self, entity_id: str, end: datetime) -> list[tuple[datetime, str]]:
@@ -482,7 +460,7 @@ class RecorderSeed:
         kinds = {
             entity_id: entity.type.input_type
             for entity_id, entity in list(area.entities.entities.items())
-            if entity.type.input_type in GROUND_TRUTH_TYPES
+            if entity.type.input_type in GROUND_TRUTH_INPUT_TYPES
         }
         _LOGGER.info(
             "Reading recorder history to seed area %s from %d occupancy sensor(s): %s",
@@ -518,7 +496,7 @@ class RecorderSeed:
                 motion[entity_id] = spans
             elif kind is InputType.MEDIA:
                 present += intersect_intervals(
-                    merge_overlapping_intervals(spans), counts.get(entity_id, [])
+                    merge_intervals(spans), counts.get(entity_id, [])
                 )
             else:
                 present += spans
@@ -540,12 +518,12 @@ class RecorderSeed:
             end=now,
             occupied=[
                 (start, min(end, now))
-                for start, end in merge_overlapping_intervals(
+                for start, end in merge_intervals(
                     present + extend_pulses(motion, pulse_ids, timeout)
                 )
             ],
             # Watched while any motion sensor had a state (#574).
-            observed=merge_with_tolerance(
+            observed=merge_intervals(
                 [
                     (start, end)
                     for entity_id in motion

@@ -1,5 +1,6 @@
 """Tests for the shadow-mode accuracy metrics (trust score, #499)."""
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 import json
 
@@ -34,8 +35,23 @@ T0 = datetime(2026, 7, 6, 12, 0, 0, tzinfo=UTC)
 def _samples(spec: list[tuple[float, bool]]) -> list[TickSample]:
     """Build ticks 10s apart from (probability, occupied) pairs."""
     return [
-        TickSample(timestamp=T0 + timedelta(seconds=10 * i), probability=p, occupied=o)
+        TickSample(
+            timestamp=T0 + timedelta(seconds=10 * i),
+            probability=p,
+            occupied=o,
+            truth=False,
+        )
         for i, (p, o) in enumerate(spec)
+    ]
+
+
+def _labelled(
+    samples: list[TickSample], occupied: list[tuple[datetime, datetime]]
+) -> list[TickSample]:
+    """The ticks labelled occupied inside these spans."""
+    return [
+        replace(s, truth=any(a <= s.timestamp < b for a, b in occupied))
+        for s in samples
     ]
 
 
@@ -44,7 +60,7 @@ class TestComputeAccuracyMetrics:
 
     def test_empty_samples_returns_unknowns(self) -> None:
         """No data means rates are None (unknown), not zero."""
-        out = compute_accuracy_metrics([], [])
+        out = compute_accuracy_metrics([])
         assert out.sample_count == 0
         assert out.expected_calibration_error is None
         assert out.agreement is None
@@ -57,7 +73,7 @@ class TestComputeAccuracyMetrics:
         intervals = [(T0, T0 + timedelta(seconds=50))]
         samples = _samples([(0.9, True)] * 5 + [(0.1, False)] * 5)
 
-        out = compute_accuracy_metrics(samples, intervals)
+        out = compute_accuracy_metrics(_labelled(samples, intervals))
 
         assert out.sample_count == 10
         # Bin 0.9: mean 0.9 vs observed 1.0; bin 0.1: mean 0.1 vs 0.0
@@ -75,7 +91,7 @@ class TestComputeAccuracyMetrics:
         # Occupied period predicted empty; empty period predicted occupied
         samples = _samples([(0.1, False)] * 5 + [(0.9, True)] * 5)
 
-        out = compute_accuracy_metrics(samples, intervals)
+        out = compute_accuracy_metrics(_labelled(samples, intervals))
 
         assert out.agreement == 0.0
         assert out.false_on_rate == 1.0
@@ -90,40 +106,22 @@ class TestComputeAccuracyMetrics:
             [(0.6, True), (0.4, False), (0.6, True), (0.4, False), (0.6, True)]
         )
 
-        out = compute_accuracy_metrics(samples, intervals)
+        out = compute_accuracy_metrics(_labelled(samples, intervals))
 
         assert out.decision_transitions == 4
         assert out.truth_transitions == 0
         assert out.false_off_rate == 2 / 5
 
-    def test_interval_boundaries_are_half_open(self) -> None:
-        """A tick exactly at interval end counts as not occupied."""
-        intervals = [(T0, T0 + timedelta(seconds=10))]
-        samples = _samples([(0.5, False), (0.5, False)])  # t=0 inside, t=10 at end
-
-        out = compute_accuracy_metrics(samples, intervals)
-
-        # First tick truth=True (false_off), second truth=False (true_off)
-        assert out.false_off_rate == 1.0
-        assert out.agreement == 0.5
-
     def test_probability_out_of_range_is_clamped_into_bins(self) -> None:
         """Probabilities outside [0,1] land in the edge bins, not crash."""
         out = compute_accuracy_metrics(
-            _samples([(1.2, True), (-0.3, False)]), [(T0, T0 + timedelta(seconds=5))]
+            _labelled(
+                _samples([(1.2, True), (-0.3, False)]),
+                [(T0, T0 + timedelta(seconds=5))],
+            )
         )
         assert out.sample_count == 2
         assert sum(b.count for b in out.bins) == 2
-
-    def test_quiet_tail_counts_as_unoccupied(self) -> None:
-        """Samples after the last interval score as truth=False (#483 lesson)."""
-        intervals = [(T0, T0 + timedelta(seconds=10))]
-        samples = _samples([(0.9, True)] * 6)  # only the first tick is truly occupied
-
-        out = compute_accuracy_metrics(samples, intervals)
-
-        assert out.agreement == 1 / 6
-        assert out.false_on_rate == 1.0
 
     def test_non_uniform_ticks_are_time_weighted_not_sample_weighted(self) -> None:
         """A burst of evidence-triggered ticks must not outweigh a long quiet span.
@@ -135,17 +133,18 @@ class TestComputeAccuracyMetrics:
         """
         intervals = [(T0, T0 + timedelta(seconds=990))]
         samples = [
-            TickSample(timestamp=T0, probability=0.9, occupied=True),
+            TickSample(timestamp=T0, probability=0.9, occupied=True, truth=False),
         ] + [
             TickSample(
                 timestamp=T0 + timedelta(seconds=990 + i),
                 probability=0.9,
                 occupied=True,
+                truth=False,
             )
             for i in range(1, 10)
         ]
 
-        out = compute_accuracy_metrics(samples, intervals)
+        out = compute_accuracy_metrics(_labelled(samples, intervals))
 
         assert out.sample_count == 10
         assert out.agreement > 0.9
@@ -167,13 +166,16 @@ class TestComputeAccuracyMetrics:
         """The final sample (no 'next tick' gap) is weighted like its predecessor."""
         intervals = [(T0, T0 + timedelta(seconds=100))]
         samples = [
-            TickSample(timestamp=T0, probability=0.9, occupied=True),
+            TickSample(timestamp=T0, probability=0.9, occupied=True, truth=False),
             TickSample(
-                timestamp=T0 + timedelta(seconds=50), probability=0.9, occupied=True
+                timestamp=T0 + timedelta(seconds=50),
+                probability=0.9,
+                occupied=True,
+                truth=False,
             ),
         ]
 
-        out = compute_accuracy_metrics(samples, intervals)
+        out = compute_accuracy_metrics(_labelled(samples, intervals))
 
         # Both ticks correct and equally weighted (50s each) -> agreement 1.0
         assert out.agreement == 1.0
@@ -182,11 +184,11 @@ class TestComputeAccuracyMetrics:
         """Zero-gap samples don't divide by zero; each counts equally instead."""
         intervals = [(T0, T0 + timedelta(seconds=10))]
         samples = [
-            TickSample(timestamp=T0, probability=0.9, occupied=True),
-            TickSample(timestamp=T0, probability=0.9, occupied=True),
+            TickSample(timestamp=T0, probability=0.9, occupied=True, truth=False),
+            TickSample(timestamp=T0, probability=0.9, occupied=True, truth=False),
         ]
 
-        out = compute_accuracy_metrics(samples, intervals)
+        out = compute_accuracy_metrics(_labelled(samples, intervals))
 
         assert out.agreement == 1.0
         assert out.sample_count == 2
@@ -199,7 +201,7 @@ class TestDiagnosticsShape:
         """The block serializes and only carries populated bins."""
         intervals = [(T0, T0 + timedelta(seconds=50))]
         out = compute_accuracy_metrics(
-            _samples([(0.9, True)] * 5 + [(0.1, False)] * 5), intervals
+            _labelled(_samples([(0.9, True)] * 5 + [(0.1, False)] * 5), intervals)
         )
 
         block = metrics_to_diagnostics(out)
@@ -240,7 +242,7 @@ class TestShadowWiring:
         metrics = coordinator.accuracy.metrics_for(area_name)
         assert metrics is not None
         assert metrics.sample_count >= 1
-        # With no occupied intervals, truth is always False
+        # No tick was labelled occupied.
         assert metrics.false_off_rate is None
 
     async def test_no_samples_no_metrics(
@@ -264,8 +266,9 @@ class TestShadowWiring:
         coordinator.accuracy.set_metrics(
             area_name,
             compute_accuracy_metrics(
-                _samples([(0.8, True)] * 3),
-                [(T0, T0 + timedelta(seconds=100))],
+                _labelled(
+                    _samples([(0.8, True)] * 3), [(T0, T0 + timedelta(seconds=100))]
+                ),
             ),
         )
 
@@ -419,7 +422,7 @@ class TestSuggestThreshold:
         occupied = [
             (T0 + timedelta(seconds=10 * n), T0 + timedelta(seconds=10 * 2 * n))
         ]
-        metrics = compute_accuracy_metrics(samples, occupied)
+        metrics = compute_accuracy_metrics(_labelled(samples, occupied))
         assert metrics.sample_count >= SUGGEST_THRESHOLD_MIN_SAMPLES
         assert suggest_threshold(metrics) == pytest.approx(0.1)
 
@@ -449,13 +452,16 @@ class TestMinClassSeconds:
                 timestamp=start + timedelta(seconds=10 * i),
                 probability=0.9,
                 occupied=True,
+                truth=False,
             )
             for i in range(726)
         ]
         truth = [(start, start + timedelta(hours=2))]
 
-        guarded = compute_accuracy_metrics(samples, truth, min_class_seconds=3600)
-        unguarded = compute_accuracy_metrics(samples, truth)
+        guarded = compute_accuracy_metrics(
+            _labelled(samples, truth), min_class_seconds=3600
+        )
+        unguarded = compute_accuracy_metrics(_labelled(samples, truth))
 
         assert unguarded.false_on_rate == pytest.approx(1.0)
         assert guarded.false_on_rate is None
@@ -539,9 +545,10 @@ class TestAccuracyHistory:
     def test_batches_split_at_a_shared_tick_neither_overlap_nor_gap(self) -> None:
         samples = _samples([(0.9, True)] * 7)  # ticks 10 s apart over 60 s
         truth = [(T0, T0 + timedelta(hours=1))]
-        first = tally_by_day(samples[:4], truth, lambda _ts: "d", score_last=False)
-        second = tally_by_day(samples[3:], truth, lambda _ts: "d", score_last=False)
-        whole = tally_by_day(samples, truth, lambda _ts: "d", score_last=False)
+        samples = _labelled(samples, truth)
+        first = tally_by_day(samples[:4], lambda _ts: "d", score_last=False)
+        second = tally_by_day(samples[3:], lambda _ts: "d", score_last=False)
+        whole = tally_by_day(samples, lambda _ts: "d", score_last=False)
         first["d"].add(second["d"])
         assert first["d"].true_on == whole["d"].true_on == pytest.approx(60.0)
         assert first["d"].samples == whole["d"].samples == 6
@@ -553,11 +560,12 @@ class TestAccuracyHistory:
                 timestamp=start + timedelta(seconds=10 * i),
                 probability=0.2,
                 occupied=False,
+                truth=False,
             )
             for i in range(5)
         ]
         tallies = tally_by_day(
-            samples, [], lambda ts: ts.date().isoformat(), score_last=False
+            samples, lambda ts: ts.date().isoformat(), score_last=False
         )
         assert tallies["2026-10-06"].true_off == pytest.approx(20.0)
         assert tallies["2026-10-07"].true_off == pytest.approx(20.0)
@@ -625,7 +633,7 @@ class TestFade:
             )
             for i in range(10)
         ]
-        metrics = compute_accuracy_metrics(samples, [])
+        metrics = compute_accuracy_metrics(samples)
         assert metrics.fade_seconds == pytest.approx(60.0)
         assert metrics.false_on_rate == pytest.approx(1.0)
         # Only the 4 non-fading ticks are scored: 40 s, all false-on.
@@ -644,15 +652,15 @@ class TestFade:
             )
             for i in range(4)
         ]
-        metrics = compute_accuracy_metrics(samples, [])
+        metrics = compute_accuracy_metrics(samples)
         assert metrics.fade_seconds == 0.0
         assert metrics.agreement == pytest.approx(1.0)
 
 
 class TestLiveTruth:
-    """Live labels are scored against, and their DB parity reported."""
+    """The ticks' live labels are what they are scored against."""
 
-    def test_label_used_and_parity_measured(self) -> None:
+    def test_label_used(self) -> None:
         start = datetime(2026, 10, 6, 0, tzinfo=UTC)
         samples = [
             TickSample(
@@ -663,12 +671,8 @@ class TestLiveTruth:
             )
             for i in range(10)
         ]
-        intervals = [(start, start + timedelta(seconds=40))]  # First 4 ticks
-
-        metrics = compute_accuracy_metrics(samples, intervals)
+        metrics = compute_accuracy_metrics(samples)
 
         # Scored against the live label: decision on throughout, label on
-        # for 6 of 10 ticks -> agreement 0.6. Parity with the DB: they
-        # differ on ticks 4 and 5 -> 8 of 10 agree (equal weights).
+        # for 6 of 10 ticks -> agreement 0.6.
         assert metrics.agreement == pytest.approx(0.6, abs=0.06)
-        assert metrics.truth_agreement_with_db == pytest.approx(0.8, abs=0.06)

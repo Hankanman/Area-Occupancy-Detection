@@ -1,14 +1,14 @@
 """Shadow-mode accuracy metrics for the trust-score epic (#499).
 
-Pure math over two inputs the coordinator already produces:
+Pure math over what the coordinator already records:
 
 * **Tick samples** — the per-refresh ``(timestamp, probability, occupied)``
   triples the coordinator records for each area, at roughly the 10s
   decay-timer cadence plus extra ticks on evidence-triggered refreshes.
   Every metric below is time-weighted (see ``_tick_weights``) so that
   irregular cadence doesn't bias the result.
-* **Occupied intervals** — the motion-confirmed ground truth the prior
-  learning already uses (``learning.analysis.truth_intervals``).
+* **Ground truth** — each sample carries the live label of its tick
+  (``learning.ground_truth``), the one the prior is learned from.
 
 Two questions get answered per area:
 
@@ -51,10 +51,9 @@ class TickSample:
     timestamp: datetime
     probability: float
     occupied: bool
-    # The live ground-truth label at this tick (learning.ground_truth). When
-    # set it is the truth this sample is scored against; ``None`` falls
-    # back to the occupied intervals passed in.
-    truth: bool | None = None
+    # The live ground-truth label at this tick (learning.ground_truth): the
+    # truth this sample is scored against.
+    truth: bool
     # A sensor is decaying and none is active: the area is fading out after
     # its motion timeout. With the label off, such a tick is the configured
     # hold, neither right nor wrong, and is left unscored.
@@ -95,20 +94,8 @@ class AccuracyMetrics:
     # Seconds of each truth class needed before a rate (or a threshold
     # trading the two off) is reported; set by compute_accuracy_metrics.
     min_class_seconds: float = 0.0
-    # Time-weighted share of labelled ticks where the live ground truth
-    # matched the occupied intervals it is checked against (None without live labels).
-    truth_agreement_with_db: float | None = None
     # Seconds left unscored because the area was fading with the label off.
     fade_seconds: float = 0.0
-
-
-def _is_occupied_at(ts: datetime, intervals: list[tuple[datetime, datetime]]) -> bool:
-    """Return whether ``ts`` falls inside any occupied interval.
-
-    Intervals are half-open ``[start, end)`` so a tick landing exactly on
-    an interval boundary is attributed to only one side.
-    """
-    return any(start <= ts < end for start, end in intervals)
 
 
 def _tick_weights(samples: list[TickSample]) -> list[float]:
@@ -159,9 +146,6 @@ class AccuracyTally:
     fade: float = 0.0
     decision_transitions: int = 0
     truth_transitions: int = 0
-    # Seconds with a live label, and those where it matched the intervals.
-    labelled: float = 0.0
-    labelled_agree: float = 0.0
     # Per probability band: ticks, seconds, Σ probability·seconds, and the
     # seconds the label was occupied.
     bin_count: list[int] = field(default_factory=lambda: [0] * DEFAULT_CALIBRATION_BINS)
@@ -184,8 +168,6 @@ class AccuracyTally:
         "fade",
         "decision_transitions",
         "truth_transitions",
-        "labelled",
-        "labelled_agree",
     )
     _BINS = ("bin_count", "bin_weight", "bin_prob", "bin_hit")
 
@@ -237,7 +219,6 @@ class AccuracyTally:
 
 def tally_by_day(
     samples: list[TickSample],
-    occupied_intervals: list[tuple[datetime, datetime]],
     day_of: Callable[[datetime], str],
     *,
     score_last: bool = True,
@@ -251,9 +232,6 @@ def tally_by_day(
 
     Args:
         samples: Tick observations ordered oldest-first.
-        occupied_intervals: The occupied ``(start, end)`` spans:
-            the truth for ticks without a live label, and the parity check
-            for ticks with one.
         day_of: The day a tick belongs to (the caller's local date).
         score_last: Score the last tick too, with the preceding gap as its
             weight, for a one-off window.
@@ -271,15 +249,7 @@ def tally_by_day(
         day = day_of(sample.timestamp)
         tally = tallies.setdefault(day, AccuracyTally())
         tally.samples += 1
-        interval_truth = _is_occupied_at(sample.timestamp, occupied_intervals)
-        if sample.truth is None:
-            truth = interval_truth
-        else:
-            truth = sample.truth
-            # Agreement of the live label with the intervals.
-            tally.labelled += weight
-            if truth == interval_truth:
-                tally.labelled_agree += weight
+        truth = sample.truth
 
         # Flip counting: events, not time.
         if day in prev:
@@ -357,8 +327,6 @@ def metrics_from_tally(
     total_weight = sum(tally.bin_weight)
     if not tally.samples:
         return out
-    if tally.labelled:
-        out.truth_agreement_with_db = tally.labelled_agree / tally.labelled
     if not total_weight:
         return out
 
@@ -395,19 +363,13 @@ def metrics_from_tally(
 
 def compute_accuracy_metrics(
     samples: list[TickSample],
-    occupied_intervals: list[tuple[datetime, datetime]],
     *,
     min_class_seconds: float = 0.0,
 ) -> AccuracyMetrics:
     """Score an area's probability stream against ground truth.
 
     Args:
-        samples: Tick observations ordered oldest-first. Samples outside
-            the intervals' coverage are still scored (truth = not
-            occupied), matching how the prior denominator treats quiet
-            time (#483 lesson: unobserved-quiet counts).
-        occupied_intervals: Motion-confirmed ``(start, end)`` ground
-            truth, same source the prior learning uses.
+        samples: Tick observations ordered oldest-first.
         min_class_seconds: Seconds of empty (occupied) time below which
             the false-on (false-off) rate is left unreported.
 
@@ -416,7 +378,7 @@ def compute_accuracy_metrics(
         fields stay ``None`` (unknown, not zero).
     """
     tally = AccuracyTally()
-    for day_tally in tally_by_day(samples, occupied_intervals, lambda _ts: "").values():
+    for day_tally in tally_by_day(samples, lambda _ts: "").values():
         tally.add(day_tally)
     return metrics_from_tally(
         tally,
@@ -552,7 +514,6 @@ def accuracy_summary(metrics: AccuracyMetrics) -> dict[str, Any]:
         "false_on_rate": metrics.false_on_rate,
         "false_off_rate": metrics.false_off_rate,
         "suggested_threshold": suggest_threshold(metrics),
-        "truth_agreement_with_db": metrics.truth_agreement_with_db,
         "fade_seconds": round(metrics.fade_seconds),
     }
 
@@ -573,7 +534,6 @@ def metrics_to_diagnostics(metrics: AccuracyMetrics) -> dict[str, Any]:
         "fade_seconds": round(metrics.fade_seconds),
         "expected_calibration_error": metrics.expected_calibration_error,
         "suggested_threshold": suggest_threshold(metrics),
-        "truth_agreement_with_db": metrics.truth_agreement_with_db,
         "agreement": metrics.agreement,
         "false_on_rate": metrics.false_on_rate,
         "false_off_rate": metrics.false_off_rate,

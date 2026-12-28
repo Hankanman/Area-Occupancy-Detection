@@ -14,10 +14,6 @@ from custom_components.area_occupancy.const import (
 )
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.data.types import ZonePriors
-from custom_components.area_occupancy.learning.analysis import (
-    compute_slot_priors,
-    compute_zone_priors,
-)
 from custom_components.area_occupancy.learning.forecast import (
     build_aggregate_time_priors,
     build_area_time_priors,
@@ -27,41 +23,42 @@ from custom_components.area_occupancy.learning.forecast import (
     shrink_slot_prior,
     slots_ahead_of,
 )
-from custom_components.area_occupancy.learning.prior import (
-    DEFAULT_SLOT_MINUTES,
-    PRIOR_FACTOR,
+from custom_components.area_occupancy.learning.occupancy_statistics import (
+    hourly_totals,
+    priors_from_hours,
 )
+from custom_components.area_occupancy.learning.prior import DEFAULT_SLOT_MINUTES
+from custom_components.area_occupancy.learning.recorder_seed import zone_hours
 from custom_components.area_occupancy.time_utils import to_local
 from custom_components.area_occupancy.utils import combine_priors
 
 # ruff: noqa: SLF001
 
 
+def _zone(member_occupied, start, end):
+    """A zone's priors, its rooms watched throughout."""
+    observed = [[(start, end)] for _ in member_occupied]
+    hours, current = zone_hours(member_occupied, observed, [], start, end)
+    return priors_from_hours(hours, start, end, current)
+
+
 def test_forecast_prior_without_global_returns_clamped_slot():
     """With no learned global prior, the slot's own value (clamped) is used."""
-    assert forecast_prior(None, 0.6, prior_factor=PRIOR_FACTOR) == pytest.approx(
+    assert forecast_prior(None, 0.6) == pytest.approx(
         max(MIN_PRIOR, min(MAX_PRIOR, 0.6))
     )
 
 
 def test_forecast_prior_combines_global_and_slot():
     """A learned global prior is combined with the slot's time prior."""
-    expected = max(MIN_PRIOR, min(MAX_PRIOR, combine_priors(0.5, 0.6) * PRIOR_FACTOR))
-    assert forecast_prior(0.5, 0.6, prior_factor=PRIOR_FACTOR) == pytest.approx(
-        expected
-    )
+    expected = max(MIN_PRIOR, min(MAX_PRIOR, combine_priors(0.5, 0.6)))
+    assert forecast_prior(0.5, 0.6) == pytest.approx(expected)
 
 
 def test_forecast_prior_within_bounds():
     """The forecast is always clamped to [MIN_PRIOR, MAX_PRIOR]."""
-    result = forecast_prior(0.99, 0.9, prior_factor=PRIOR_FACTOR)
+    result = forecast_prior(0.99, 0.9)
     assert MIN_PRIOR <= result <= MAX_PRIOR
-
-
-def test_forecast_prior_respects_prior_factor():
-    """prior_factor scales the combined value before clamping."""
-    # factor 0 → adjusted 0 → clamped up to MIN_PRIOR
-    assert forecast_prior(0.5, 0.5, prior_factor=0.0) == pytest.approx(MIN_PRIOR)
 
 
 def test_build_area_time_priors_structure(coordinator: AreaOccupancyCoordinator):
@@ -83,9 +80,7 @@ def test_build_area_time_priors_structure(coordinator: AreaOccupancyCoordinator)
     # The baseline is the evidence-free series, so it is the seeded slot's
     # forecast whatever the clock says (``slots`` blends in live evidence for
     # the slots just ahead of now).
-    assert data["slots_baseline"]["2,10"] == round(
-        forecast_prior(0.5, 0.6, prior_factor=PRIOR_FACTOR, weeks=1), 4
-    )
+    assert data["slots_baseline"]["2,10"] == round(forecast_prior(0.5, 0.6, weeks=1), 4)
 
 
 def _member(
@@ -123,7 +118,6 @@ def _aggregate(members, **kwargs):
         DEFAULT_SLOT_MINUTES,
         "all_areas",
         "All Areas",
-        prior_factor=PRIOR_FACTOR,
         **kwargs,
     )
 
@@ -255,7 +249,6 @@ def test_build_aggregate_time_priors_rejects_nonpositive_slot_minutes(
             slot_minutes,
             "all_areas",
             "All Areas",
-            prior_factor=PRIOR_FACTOR,
         )
 
 
@@ -274,7 +267,7 @@ class TestComputeZonePriors:
         Union 3 h over 48 h = 0.0625; the mean of the rooms (2/48 each) was
         0.0417, and so would be either room alone.
         """
-        zone = compute_zone_priors(
+        zone = _zone(
             [
                 [(self._hour(10), self._hour(12))],
                 [(self._hour(11), self._hour(13))],
@@ -283,7 +276,6 @@ class TestComputeZonePriors:
             self.END,
         )
 
-        assert zone is not None
         assert zone.global_prior == pytest.approx(3 / 48)
         # Each of the three hours is fully occupied once in the window, so
         # each clamps to the time-prior ceiling; every other slot is empty.
@@ -292,14 +284,13 @@ class TestComputeZonePriors:
 
     def test_too_short_a_window_is_skipped(self) -> None:
         """Below the prior warm-up span there is nothing trustworthy to report."""
-        assert (
-            compute_zone_priors(
-                [[(self._hour(1), self._hour(2))]],
-                self.START,
-                self._hour(PRIOR_WARMUP_MIN_SPAN_HOURS - 1),
-            )
-            is None
+        zone = _zone(
+            [[(self._hour(1), self._hour(2))]],
+            self.START,
+            self._hour(PRIOR_WARMUP_MIN_SPAN_HOURS - 1),
         )
+
+        assert zone.global_prior is None
 
 
 def test_zone_prior_reads_the_empirical_priors(coordinator: AreaOccupancyCoordinator):
@@ -454,7 +445,8 @@ class TestSparseSlotPriors:
         busy = (start + timedelta(hours=36), now)
         slot_12 = (to_local(busy[0]).weekday(), to_local(busy[0]).hour)
 
-        priors, points = compute_slot_priors([busy], start, now)
+        result = priors_from_hours(hourly_totals([busy], [(start, now)]), start, now)
+        priors, points = result.time_priors, result.data_points
 
         assert slot_12 not in priors
         assert slot_12 not in points

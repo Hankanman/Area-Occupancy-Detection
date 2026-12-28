@@ -11,7 +11,7 @@ import pytest
 
 from custom_components.area_occupancy.data.entity_type import CorrelationType
 from custom_components.area_occupancy.learning.intervals import (
-    merge_with_tolerance,
+    merge_intervals,
     subtract_intervals,
 )
 from custom_components.area_occupancy.learning.likelihood_statistics import (
@@ -26,8 +26,9 @@ from custom_components.area_occupancy.learning.likelihood_statistics import (
 from custom_components.area_occupancy.learning.occupancy_statistics import (
     hour_start,
     seconds_per_hour,
-    utc,
 )
+
+from .times import utc
 
 NOW = utc(2026, 11, 29, 14, 37)
 DAYS = 30
@@ -76,7 +77,7 @@ def _spans(rng: random.Random, start: datetime, count: int, longest_min: int) ->
         raw.append(
             (s, min(NOW, s + timedelta(seconds=rng.uniform(60, longest_min * 60))))
         )
-    return merge_with_tolerance(raw, timedelta(0))
+    return merge_intervals(raw)
 
 
 def _intersect(a: Spans, b: Spans) -> Spans:

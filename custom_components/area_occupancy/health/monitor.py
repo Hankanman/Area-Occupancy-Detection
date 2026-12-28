@@ -37,7 +37,7 @@ from ..const import (
 )
 from ..data.entity_type import BINARY_INPUT_TYPES, InputType
 from ..data.purpose import AreaPurpose
-from ..learning.likelihood_statistics import rekey
+from ..utils import rekey
 from .feedback import own_source
 
 if TYPE_CHECKING:
