@@ -19,6 +19,8 @@ from homeassistant.const import (
     STATE_PAUSED,
     STATE_PLAYING,
     STATE_STANDBY,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
     Platform,
 )
 
@@ -374,6 +376,11 @@ RETENTION_RAW_NUMERIC_SAMPLES_DAYS: Final = (
 DB_NAME: Final = "area_occupancy.db"
 # The throwaway copy of it that 2026.12's upgrade made; deleted at startup.
 SEED_DB_NAME: Final = "area_occupancy.seed.db"
+
+# A sensor state that is no reading, live or recorded (None aside).
+UNREADABLE_STATES: Final = frozenset(
+    {STATE_UNKNOWN, STATE_UNAVAILABLE, "", "NaN", "nan"}
+)
 
 # States to exclude from intervals
 INVALID_STATES: Final = {"unknown", "unavailable", None, "", "NaN"}

@@ -8,16 +8,13 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from typing import TYPE_CHECKING, Any
 
-from ..const import INVALID_STATES
+from ..const import UNREADABLE_STATES
 from ..data.entity_type import InputType
 from .room_tracker import any_reading
 
 if TYPE_CHECKING:
     from ..area import Area
     from ..data.entity import Entity
-
-#: Recorded states that read as unreadable, as ``Entity.state`` treats them.
-_UNREADABLE_STATES = frozenset(INVALID_STATES | {"nan"})
 
 _DOOR_OPEN_STATES = frozenset({"on", "open"})
 _DOOR_CLOSED_STATES = frozenset({"off", "closed"})
@@ -29,7 +26,7 @@ _ROOM_PRESENCE_DEVICE_CLASSES = frozenset({"presence", "occupancy"})
 
 def channel_reading(entity: Any, state: Any) -> bool | None:
     """Read a room-tracker channel, treating unavailable media as off."""
-    if state is None or state in _UNREADABLE_STATES:
+    if state is None or state in UNREADABLE_STATES:
         return False if entity.type.input_type == InputType.MEDIA else None
     return entity.evidence_for(state) is True
 

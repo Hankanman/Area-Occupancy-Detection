@@ -32,10 +32,10 @@ import math
 from typing import TYPE_CHECKING, Final
 
 from homeassistant.components.recorder import get_instance, history
-from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant, State
 from homeassistant.util import dt as dt_util
 
+from ..const import UNREADABLE_STATES
 from ..data.entity_type import InputType
 from ..time_utils import value_at
 from .detection import ACTIVITY_DEFINITIONS, ActivityId, activity_fits_purpose
@@ -47,7 +47,6 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 
 _MINUTE: Final = timedelta(minutes=1)
-_NO_OBSERVATION: Final = frozenset({STATE_UNAVAILABLE, STATE_UNKNOWN, ""})
 # Tags older than this aren't learned from: the household changes.
 LEARN_DAYS: Final = 60
 # At most this many tagged minutes per area per fit (about three weeks of
@@ -274,7 +273,7 @@ def samples_from_history(
     ``history``: each entity's ``(when, state)``, oldest first, including the
     state in force at the earliest tag's start. ``evidence_for``: each
     entity's own reading of a state as active or not. Tags are clipped to
-    start no earlier than ``since``. An unavailable or unknown state is no
+    start no earlier than ``since``. An unreadable state is no
     observation, as it is live, not a sensor seen inactive.
     """
     samples: list[Sample] = []
@@ -296,7 +295,7 @@ def samples_from_history(
                 if reader is None:
                     continue
                 state = value_at(states, at)
-                if state is None or state in _NO_OBSERVATION:
+                if state is None or state in UNREADABLE_STATES:
                     continue
                 active = reader(state)
                 if active is not None:

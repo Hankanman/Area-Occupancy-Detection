@@ -20,7 +20,11 @@ from homeassistant.core import CoreState, HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
-from ..const import DEFAULT_BUTTON_PULSE_DURATION, SLEEP_PRESENCE_HALF_LIFE
+from ..const import (
+    DEFAULT_BUTTON_PULSE_DURATION,
+    SLEEP_PRESENCE_HALF_LIFE,
+    UNREADABLE_STATES,
+)
 from ..learning.fusion import blend_weight
 from ..time_utils import to_utc
 from ..utils import map_binary_state_to_semantic
@@ -463,14 +467,7 @@ class Entity:
         state_value: str | float | bool | None = self._raw_state()
 
         # Check if state is valid
-        if state_value in [
-            "unknown",
-            "unavailable",
-            None,
-            "",
-            "NaN",
-            "nan",
-        ]:
+        if state_value is None or state_value in UNREADABLE_STATES:
             return None
         return state_value
 
