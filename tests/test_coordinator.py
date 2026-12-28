@@ -1277,7 +1277,6 @@ class TestAreaOccupancyCoordinator:
             temperature=[],
             door=[],
             window=[],
-            _parent_config=area.config,
         )
 
         with (
@@ -1453,7 +1452,7 @@ class TestAreaOccupancyCoordinator:
             assert coordinator._global_decay_timer is None
             assert coordinator._analysis_timer is None
             stores.assert_awaited_once()
-            # async_cleanup is called for each area, which calls entities.cleanup() and purpose.cleanup()
+            # async_cleanup is called for each area, which calls entities.cleanup()
             mock_cleanup.assert_called_once()
 
     # New tests for performance optimization features

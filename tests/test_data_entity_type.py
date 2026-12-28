@@ -1,7 +1,6 @@
 """Tests for data.entity_type module."""
 
 from dataclasses import fields
-import logging
 
 import pytest
 
@@ -317,38 +316,12 @@ class TestEntityType:
         )
         assert entity_type.active_range == active_range
 
-    def test_missing_input_type_fallback(self, caplog) -> None:
-        """Test fallback behavior when InputType is missing from DEFAULT_TYPES."""
-        # Create a temporary InputType that doesn't exist in DEFAULT_TYPES
-        # We'll need to temporarily remove one from DEFAULT_TYPES for testing
-        # Since we can't easily create new enum values, we'll test the fallback
-        # by temporarily modifying DEFAULT_TYPES
-
-        # Temporarily remove a type (we'll use CO2 as it's not critical)
-        test_type = InputType.CO2
-        original_value = DEFAULT_TYPES.pop(test_type, None)
-
-        try:
-            with caplog.at_level(logging.WARNING):
-                entity_type = EntityType(test_type)
-
-            # Should log a warning
-            assert any(
-                "missing from DEFAULT_TYPES" in record.message
-                and str(test_type) in record.message
-                for record in caplog.records
-            )
-
-            # Should fallback to UNKNOWN defaults
-            assert entity_type.weight == DEFAULT_TYPES[InputType.UNKNOWN]["weight"]
-            assert (
-                entity_type.active_states
-                == DEFAULT_TYPES[InputType.UNKNOWN]["active_states"]
-            )
-        finally:
-            # Restore original DEFAULT_TYPES
-            if original_value is not None:
-                DEFAULT_TYPES[test_type] = original_value
+    def test_every_input_type_has_complete_defaults(self) -> None:
+        """EntityType reads DEFAULT_TYPES with no fallback, so it must be whole."""
+        for input_type in InputType:
+            defaults = DEFAULT_TYPES[input_type]
+            assert bool(defaults["active_states"]) != bool(defaults["active_range"])
+            assert defaults["strength_multiplier"] > 0
 
     def test_lock_default_type_is_well_formed(self) -> None:
         """Test that InputType.LOCK has a valid DEFAULT_TYPES entry.
@@ -379,24 +352,3 @@ class TestEntityType:
         entity_type = EntityType(InputType.MOTION, strength_multiplier=4.0)
         # Default for MOTION is 3.0, but override should take precedence
         assert entity_type.strength_multiplier == 4.0
-
-    def test_missing_unknown_fallback(self, caplog) -> None:
-        """Test ultimate fallback when UNKNOWN is also missing from DEFAULT_TYPES."""
-        # Save original values
-        original_unknown = DEFAULT_TYPES.pop(InputType.UNKNOWN, None)
-        test_type = InputType.CO2
-        original_co2 = DEFAULT_TYPES.pop(test_type, None)
-
-        try:
-            with caplog.at_level(logging.WARNING):
-                entity_type = EntityType(test_type)
-
-            # Should still work with ultimate fallback
-            assert entity_type.weight == 0.5  # Ultimate fallback value
-            assert entity_type.active_states == [STATE_ON]  # Ultimate fallback
-        finally:
-            # Restore original values
-            if original_unknown is not None:
-                DEFAULT_TYPES[InputType.UNKNOWN] = original_unknown
-            if original_co2 is not None:
-                DEFAULT_TYPES[test_type] = original_co2

@@ -69,17 +69,16 @@ from ..config_helpers import (
     DECAY_HALF_LIFE_MIN,
     THRESHOLD_MAX,
     THRESHOLD_MIN,
+    closed_door_hold,
 )
 from ..const import (
     ACCURACY_SUMMARY_DAYS,
     ALL_AREAS_IDENTIFIER,
-    CONF_CLOSED_DOOR_HOLD,
     CONF_DECAY_ENABLED,
     CONF_DECAY_HALF_LIFE,
     CONF_MIN_PRIOR_OVERRIDE,
     CONF_PURPOSE,
     CONF_THRESHOLD,
-    CONF_WASP_ENABLED,
     DEFAULT_DECAY_ENABLED,
     DEFAULT_DECAY_HALF_LIFE,
     DEFAULT_MIN_PRIOR_OVERRIDE,
@@ -555,9 +554,7 @@ def _area_settings(area: Area) -> dict[str, Any] | None:
         "min_prior_override": data.get(
             CONF_MIN_PRIOR_OVERRIDE, DEFAULT_MIN_PRIOR_OVERRIDE
         ),
-        "closed_door_hold": bool(
-            data.get(CONF_CLOSED_DOOR_HOLD, data.get(CONF_WASP_ENABLED, False))
-        ),
+        "closed_door_hold": closed_door_hold(data),
         "purpose_half_life": get_default_decay_half_life(purpose),
         "limits": {
             "threshold": [THRESHOLD_MIN, THRESHOLD_MAX],

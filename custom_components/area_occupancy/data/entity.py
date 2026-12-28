@@ -23,7 +23,7 @@ from homeassistant.util import dt as dt_util
 from ..const import (
     DEFAULT_BUTTON_PULSE_DURATION,
     SLEEP_PRESENCE_HALF_LIFE,
-    get_sensor_type_mapping,
+    UNREADABLE_STATES,
 )
 from ..learning.fusion import blend_weight
 from ..time_utils import to_utc
@@ -202,11 +202,6 @@ class Entity:
             else dt_util.utcnow()
         )
 
-        # Store the static probability values in protected attributes
-        # These are used as fallbacks when Gaussian calculation is not available
-        self._prob_given_true = self.prob_given_true
-        self._prob_given_false = self.prob_given_false
-
     @property
     def active_since(self) -> datetime | None:
         """When an active sensor entered the state it is in now.
@@ -299,17 +294,9 @@ class Entity:
             mean_occupied = self.learned_gaussian_params.mean_occupied
             mean_unoccupied = self.learned_gaussian_params.mean_unoccupied
 
-            # Check for NaN/inf in mean values
-            if math.isnan(mean_occupied) or math.isinf(mean_occupied):
+            if not (math.isfinite(mean_occupied) and math.isfinite(mean_unoccupied)):
                 _LOGGER.warning(
-                    "Invalid mean_occupied value (NaN/inf) for %s, using EntityType defaults",
-                    self.entity_id,
-                )
-                return (self.type.prob_given_true, self.type.prob_given_false)
-
-            if math.isnan(mean_unoccupied) or math.isinf(mean_unoccupied):
-                _LOGGER.warning(
-                    "Invalid mean_unoccupied value (NaN/inf) for %s, using EntityType defaults",
+                    "Invalid learned mean (NaN/inf) for %s, using EntityType defaults",
                     self.entity_id,
                 )
                 return (self.type.prob_given_true, self.type.prob_given_false)
@@ -321,7 +308,7 @@ class Entity:
                     # State is not a valid number (e.g., "unknown", "unavailable")
                     val = float(self.state)
                     # Validate state value for NaN/inf
-                    if math.isnan(val) or math.isinf(val):
+                    if not math.isfinite(val):
                         _LOGGER.warning(
                             "Invalid state value (NaN/inf) for %s, using mean of means",
                             self.entity_id,
@@ -353,17 +340,9 @@ class Entity:
                     std_unoccupied,
                 )
 
-                # Validate calculated densities for NaN/inf
-                if math.isnan(p_true) or math.isinf(p_true):
+                if not (math.isfinite(p_true) and math.isfinite(p_false)):
                     _LOGGER.warning(
-                        "Invalid p_true density (NaN/inf) for %s, using EntityType defaults",
-                        self.entity_id,
-                    )
-                    return (self.type.prob_given_true, self.type.prob_given_false)
-
-                if math.isnan(p_false) or math.isinf(p_false):
-                    _LOGGER.warning(
-                        "Invalid p_false density (NaN/inf) for %s, using EntityType defaults",
+                        "Invalid density (NaN/inf) for %s, using EntityType defaults",
                         self.entity_id,
                     )
                     return (self.type.prob_given_true, self.type.prob_given_false)
@@ -378,24 +357,24 @@ class Entity:
         # Fallback: Use EntityType defaults (not stored prob_given_true/false)
         return (self.type.prob_given_true, self.type.prob_given_false)
 
-    @property
-    def is_continuous_likelihood(self) -> bool:
-        """Check if entity uses continuous likelihood calculation."""
-        return self.learned_gaussian_params is not None
+    def _state_obj(self) -> Any:
+        """What the state provider or Home Assistant holds for this sensor."""
+        if self.state_provider:
+            return self.state_provider(self.entity_id)
+        if self.hass is None:
+            return None
+        return self.hass.states.get(self.entity_id)
+
+    def _attributes(self) -> Any:
+        """The state's attributes, or None without a state."""
+        state = self._state_obj()
+        return getattr(state, "attributes", None) if state else None
 
     @property
     def name(self) -> str | None:
         """Get the entity name from Home Assistant state or state provider."""
-        if self.state_provider:
-            state_obj = self.state_provider(self.entity_id)
-            if state_obj and hasattr(state_obj, "name"):
-                name: str | None = state_obj.name
-                return name
-            return None
-        if self.hass is None:
-            return None
-        ha_state = self.hass.states.get(self.entity_id)
-        return ha_state.name if ha_state else None
+        state = self._state_obj()
+        return getattr(state, "name", None) if state else None
 
     @property
     def state_changed_at(self) -> datetime | None:
@@ -403,31 +382,14 @@ class Entity:
 
         Attribute updates, such as a media player's volume, leave it alone.
         """
-        state = (
-            self.state_provider(self.entity_id)
-            if self.state_provider
-            else self.hass.states.get(self.entity_id)
-            if self.hass is not None
-            else None
-        )
-        changed = getattr(state, "last_changed", None)
+        changed = getattr(self._state_obj(), "last_changed", None)
         return changed if isinstance(changed, datetime) else None
 
     @property
     def ha_device_class(self) -> str | None:
         """Get the entity device_class from HA attributes."""
-        if self.state_provider:
-            state_obj = self.state_provider(self.entity_id)
-            if state_obj and hasattr(state_obj, "attributes"):
-                device_class: str | None = state_obj.attributes.get("device_class")
-                return device_class
-            return None
-        if self.hass is None:
-            return None
-        ha_state = self.hass.states.get(self.entity_id)
-        if ha_state is None:
-            return None
-        return ha_state.attributes.get("device_class")
+        attrs = self._attributes()
+        return attrs.get("device_class") if attrs else None
 
     @property
     def media_is_tv_source(self) -> bool:
@@ -443,15 +405,7 @@ class Entity:
         radio preset, etc.), so it can be trusted on its own without
         needing to cross-check a separate TV entity's state.
         """
-        if self.state_provider:
-            state_obj = self.state_provider(self.entity_id)
-            attrs = getattr(state_obj, "attributes", None) if state_obj else None
-        elif self.hass is not None:
-            ha_state = self.hass.states.get(self.entity_id)
-            attrs = ha_state.attributes if ha_state is not None else None
-        else:
-            attrs = None
-
+        attrs = self._attributes()
         if not attrs:
             return False
 
@@ -473,14 +427,7 @@ class Entity:
         say nothing either way (an app, a URL, a game, a playlist of
         unknown content) give None.
         """
-        if self.state_provider:
-            state_obj = self.state_provider(self.entity_id)
-            attrs = getattr(state_obj, "attributes", None) if state_obj else None
-        elif self.hass is not None:
-            ha_state = self.hass.states.get(self.entity_id)
-            attrs = ha_state.attributes if ha_state is not None else None
-        else:
-            attrs = None
+        attrs = self._attributes()
         if not attrs:
             return None
         content_type = str(attrs.get("media_content_type") or "").strip().lower()
@@ -510,16 +457,9 @@ class Entity:
 
         ``None`` when the entity does not exist.
         """
-        if self.state_provider:
-            state_obj = self.state_provider(self.entity_id)
-            if state_obj is None:
-                return None
-            # Handle both object with .state attribute and direct value
-            return state_obj.state if hasattr(state_obj, "state") else state_obj
-        if self.hass is None:
-            return None
-        ha_state = self.hass.states.get(self.entity_id)
-        return ha_state.state if ha_state is not None else None
+        # A state provider may return the bare value.
+        state = self._state_obj()
+        return getattr(state, "state", state)
 
     @property
     def state(self) -> str | float | bool | None:
@@ -527,14 +467,7 @@ class Entity:
         state_value: str | float | bool | None = self._raw_state()
 
         # Check if state is valid
-        if state_value in [
-            "unknown",
-            "unavailable",
-            None,
-            "",
-            "NaN",
-            "nan",
-        ]:
+        if state_value is None or state_value in UNREADABLE_STATES:
             return None
         return state_value
 
@@ -1127,24 +1060,18 @@ class EntityFactory:
         """
         specs = {}
 
-        # Process each sensor type using the mapping
-        for sensor_type, input_type in get_sensor_type_mapping().items():
-            # Skip sleep — handled separately below (a virtual sensor)
-            if sensor_type == "sleep":
-                continue
-
-            sensor_list = getattr(self.config.sensors, sensor_type, [])
-
-            for entity_id in sensor_list:
+        # ``Sensors`` names its lists by InputType value; the types without
+        # one (sleep and carried devices) are added below. Sorted, which fixes
+        # the order attribute lists show the sensors in.
+        for input_type in sorted(InputType):
+            for entity_id in getattr(self.config.sensors, input_type.value, []):
                 specs[entity_id] = input_type.value
 
-        # Add sleep presence sensor if registered for this area
-        sleep_sensors = self.config.sensors.get_sleep_sensors(self.coordinator)
-        for entity_id in sleep_sensors:
-            specs[entity_id] = InputType.SLEEP.value
-
-        # AOD's own carried-devices sensor, once it has registered (#1075).
+        # AOD's own sleep presence and carried-devices (#1075) sensors, once
+        # they have registered.
         area = self.coordinator.areas.get(self.area_name)
+        if sleep := getattr(area, "sleep_entity_id", None):
+            specs[sleep] = InputType.SLEEP.value
         if carried := getattr(area, "carried_entity_id", None):
             specs[carried] = InputType.CARRIED_DEVICES.value
 
@@ -1331,15 +1258,15 @@ class EntityManager:
         _LOGGER.debug("Refreshed entities from config for area: %s", self.area_name)
 
     async def cleanup(self) -> None:
-        """Clean up resources and recreate from config.
+        """Drop the entities and their state, then recreate them from config.
 
-        This method clears all entity references to release memory
-        and prevent leaks when areas are removed or reconfigured.
+        Runs on unload and shutdown; a settings edit uses
+        :meth:`refresh_from_config`.
         """
         _LOGGER.debug("Cleaning up EntityManager for area: %s", self.area_name)
         # Clear all entity references to release memory
         # This ensures entities and their internal state (decay, etc.) are released
         self._entities.clear()
-        # Recreate entities from config (needed for reconfiguration scenarios)
+        # Left as configured, for anything that still asks during shutdown.
         self._entities = self._factory.create_all_from_config()
         _LOGGER.debug("EntityManager cleanup completed for area: %s", self.area_name)

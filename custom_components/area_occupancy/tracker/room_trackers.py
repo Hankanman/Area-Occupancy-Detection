@@ -26,12 +26,12 @@ from ..const import (
 )
 from ..data.entity_type import InputType
 from ..data.media_support import MediaSupport, PlayerLook, WayIn
+from ..time_utils import is_night
 from .readings import channel_on, door_motion_of, doors_of, raw_activity, read_doors
 from .room_tracker import (
     KIND_MEDIA,
     RoomTracker,
     TrackerState,
-    is_night,
     purpose_group,
     run_adapt,
 )

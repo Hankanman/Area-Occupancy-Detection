@@ -19,7 +19,6 @@ from custom_components.area_occupancy.const import (
 )
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.data.entity_type import DEFAULT_TYPES, InputType
-from custom_components.area_occupancy.data.purpose import AreaPurpose
 
 
 # ruff: noqa: SLF001
@@ -209,19 +208,18 @@ class TestAreaMethods:
             )
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("removed", [True, False], ids=["removed", "unloaded"])
     async def test_async_cleanup_keeps_repairs_on_unload(
-        self, default_area: Area, removed: bool
+        self, default_area: Area
     ) -> None:
-        """Only removing the area deletes its pipeline repairs (#683)."""
+        """An unload keeps the area's pipeline repairs (#683)."""
         monitor = default_area.health_monitor
         with (
             patch.object(monitor, "cleanup") as mock_monitor_cleanup,
             patch.object(default_area.entities, "cleanup", new_callable=AsyncMock),
         ):
-            await default_area.async_cleanup(removed=removed)
+            await default_area.async_cleanup()
 
-        mock_monitor_cleanup.assert_called_once_with(delete_repairs=removed)
+        mock_monitor_cleanup.assert_called_once_with(delete_repairs=False)
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
@@ -238,7 +236,6 @@ class TestAreaMethods:
             patch.object(
                 default_area.entities, "cleanup", new_callable=AsyncMock
             ) as mock_entities_cleanup,
-            patch.object(default_area.purpose, "cleanup") as mock_purpose_cleanup,
         ):
             # Only mock prior.clear_cache if prior is not None
             if not prior_is_none:
@@ -250,13 +247,11 @@ class TestAreaMethods:
                     # Verify all cleanup methods were called
                     mock_clear_cache.assert_called_once()
                     mock_entities_cleanup.assert_called_once()
-                    mock_purpose_cleanup.assert_called_once()
             else:
                 await default_area.async_cleanup()
 
-                # Verify entities and purpose cleanup were called
+                # Verify entities cleanup was called
                 mock_entities_cleanup.assert_called_once()
-                mock_purpose_cleanup.assert_called_once()
 
                 # Prior cleanup should not be called since _prior is None
                 # (no exception should be raised)
@@ -448,8 +443,6 @@ class TestTwoPhaseActivityBoost:
 
     def test_probability_no_boost_when_idle(self, default_area: Area) -> None:
         """probability() should equal _base_probability() when no activity detected."""
-        # Set up area as a garage (no activity definitions target it)
-        default_area.purpose._purpose = AreaPurpose.GARAGE
         default_area.prior.global_prior = 0.3
         default_area.prior._cached_time_prior = None
 
@@ -477,8 +470,7 @@ class TestTwoPhaseActivityBoost:
         self, default_area: Area
     ) -> None:
         """probability() should be higher than _base_probability() when activity detected."""
-        # Set up as SOCIAL area with TV active → should detect WATCHING_TV
-        default_area.purpose._purpose = AreaPurpose.SOCIAL
+        # TV active in a Living Room area → should detect WATCHING_TV
         default_area.prior.global_prior = 0.5
         default_area.prior._cached_time_prior = None
         default_area.config.threshold = 0.3

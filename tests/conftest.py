@@ -66,7 +66,6 @@ from custom_components.area_occupancy.const import (
     DEFAULT_WEIGHT_WINDOW,
     DEFAULT_WINDOW_ACTIVE_STATE,
     DOMAIN,
-    HA_RECORDER_DAYS,
     SUBENTRY_TYPE_AREA,
 )
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
@@ -81,7 +80,11 @@ from custom_components.area_occupancy.data.config import (
 from custom_components.area_occupancy.data.decay import Decay as DecayClass
 from custom_components.area_occupancy.data.entity import Entity, EntityManager
 from custom_components.area_occupancy.data.entity_type import EntityType, InputType
-from custom_components.area_occupancy.data.purpose import AreaPurpose, Purpose
+from custom_components.area_occupancy.data.purpose import (
+    AreaPurpose,
+    Purpose,
+    get_purpose,
+)
 from custom_components.area_occupancy.flow.options import AreaOccupancyOptionsFlow
 from custom_components.area_occupancy.learning.prior import Prior as PriorClass
 from homeassistant.config_entries import (
@@ -417,7 +420,7 @@ def mock_entity_type() -> EntityType:
 @pytest.fixture
 def mock_purpose_manager() -> Purpose:
     """Create a real Purpose for testing."""
-    return Purpose(AreaPurpose.SOCIAL)
+    return get_purpose(AreaPurpose.SOCIAL)
 
 
 class MockAsyncContextManager:
@@ -745,7 +748,6 @@ def create_test_area(
             temperature=[],
             door=[],
             window=[],
-            _parent_config=area.config,
         )
 
     # Apply any other config overrides
@@ -1197,11 +1199,7 @@ def mock_config() -> Mock:
     config.decay = DecayConfig(half_life=300, enabled=True)
 
     # Create wasp configuration
-    config.wasp_in_box = WaspInBox(enabled=False, max_duration=600)
-
-    # Add properties that might be accessed
-    config.start_time = dt_util.utcnow() - timedelta(days=HA_RECORDER_DAYS)
-    config.end_time = dt_util.utcnow()
+    config.wasp_in_box = WaspInBox(max_duration=600)
 
     # Add methods that might be called
     config.update_config = AsyncMock()

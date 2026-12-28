@@ -152,6 +152,15 @@ def test_samples_from_history_reads_each_minute() -> None:
     assert all(s.activities == ("reading",) for s in samples)
 
 
+def test_samples_skip_a_nan_reading() -> None:
+    """A recorded NaN is no reading, as live, not a sensor seen inactive."""
+    tag = Tag("t", T0, T0 + timedelta(minutes=2), True, ["reading"])
+    history = {"sensor.power": [(T0, "NaN"), (T0 + timedelta(minutes=1), "nan")]}
+    readers = {"sensor.power": lambda s: float(s) >= 1.0}
+    samples = samples_from_history([tag], history, readers, T0 + timedelta(days=1))
+    assert [dict(s.evidence) for s in samples] == [{}, {}]
+
+
 def test_samples_skip_outages_and_clip_to_the_window() -> None:
     tag = Tag("t", T0, T0 + timedelta(minutes=4), True, ["reading"])
     history = {

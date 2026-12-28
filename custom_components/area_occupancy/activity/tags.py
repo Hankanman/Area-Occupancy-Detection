@@ -32,6 +32,7 @@ from homeassistant.util import dt as dt_util
 from ..const import DOMAIN, TAGS_STORE_KEY, TAGS_STORE_VERSION
 from ..data.purpose import AreaPurpose
 from ..learning.intervals import subtract_intervals
+from ..time_utils import value_at
 
 # Per area; past this the oldest tags are dropped, accepted suggestions first.
 MAX_TAGS_PER_AREA: Final = 1000
@@ -387,6 +388,81 @@ def tag_store(hass: HomeAssistant) -> TagStore:
     return store
 
 
+def _check_values(
+    start: datetime,
+    end: datetime | None,
+    acts: list[str],
+    note: str,
+    now: datetime,
+) -> None:
+    """Raise :class:`TagError` for values no tag may hold, whatever is stored."""
+    unknown = [a for a in acts if a not in ACTIVITIES]
+    if unknown:
+        raise TagError(
+            "invalid_activity", "unknown_activity", activity=", ".join(unknown)
+        )
+    if len(acts) > MAX_ACTIVITIES:
+        raise TagError("invalid_activity", "too_many_activities", max=MAX_ACTIVITIES)
+    if end is not None and end < start:
+        raise TagError("invalid_period", "end_before_start")
+    if max(start, end or start) > now + MAX_FUTURE:
+        raise TagError("invalid_period", "in_future")
+    if (end or now) - start > MAX_TAG_DURATION:
+        raise TagError("invalid_period", "too_long", days=MAX_TAG_DURATION.days)
+    if len(note) > MAX_NOTE_LENGTH:
+        raise TagError("invalid_note", "note_too_long", max=MAX_NOTE_LENGTH)
+
+
+def _find_clash(
+    tags: list[Tag], pieces: list[Tag], tag: Tag, now: datetime
+) -> Tag | None:
+    """The stored tag in the way of saving ``tag`` as ``pieces``, if any."""
+    clash = next((t for t in tags for p in pieces if _overlaps(t, p, now)), None)
+    if clash is None and tag.end is None:
+        # An open tag runs until the area's next tag: none may follow it.
+        clash = next((t for t in tags if t.start >= tag.start), None)
+    if clash is None:
+        # Nor may a tag run past the start of an open one it can't close; one
+        # ending at or before it is earlier history.
+        clash = next(
+            (
+                t
+                for t in tags
+                if t.end is None
+                and t.start >= tag.start
+                and (tag.end is None or tag.end > t.start)
+            ),
+            None,
+        )
+    return clash
+
+
+def _over_cap(
+    kept: list[Tag], saving: list[Tag], tag: Tag, now: datetime
+) -> set[int] | None:
+    """The ``id()`` of each tag in ``kept`` to drop to stay within the cap.
+
+    The oldest go, but accepted suggestions before any the household wrote:
+    they only repeat what AOD said (#1066). None if one to go is part of this
+    save, so it is refused rather than reported saved and dropped (#887).
+    """
+    new = {id(t) for t in saving}
+    going = sorted(
+        kept,
+        key=lambda t: (
+            t.source != SOURCE_ACCEPTED or id(t) in new or _overlaps(t, tag, now)
+        ),
+    )
+    dropped = {id(t) for t in going[: max(len(kept) - MAX_TAGS_PER_AREA, 0)]}
+    # A combine also saves stretches it shares with older tags; they are
+    # inside the new tag's span, so check every dropped tag there too.
+    if any(id(t) in dropped for t in saving) or any(
+        id(t) in dropped and _overlaps(t, tag, now) for t in kept
+    ):
+        return None
+    return dropped
+
+
 class TagStore:
     """Every area's tags, loaded once and saved on each change."""
 
@@ -485,26 +561,8 @@ class TagStore:
         now = dt_util.utcnow()
         start, end = _parse(start), _parse(end) if end is not None else None
         acts = list(dict.fromkeys(activities))
-        unknown = [a for a in acts if a not in ACTIVITIES]
-        if unknown:
-            raise TagError(
-                "invalid_activity",
-                "unknown_activity",
-                activity=", ".join(unknown),
-            )
-        if len(acts) > MAX_ACTIVITIES:
-            raise TagError(
-                "invalid_activity", "too_many_activities", max=MAX_ACTIVITIES
-            )
-        if end is not None and end < start:
-            raise TagError("invalid_period", "end_before_start")
-        if max(start, end or start) > now + MAX_FUTURE:
-            raise TagError("invalid_period", "in_future")
-        if (end or now) - start > MAX_TAG_DURATION:
-            raise TagError("invalid_period", "too_long", days=MAX_TAG_DURATION.days)
         note = note.strip()
-        if len(note) > MAX_NOTE_LENGTH:
-            raise TagError("invalid_note", "note_too_long", max=MAX_NOTE_LENGTH)
+        _check_values(start, end, acts, note, now)
 
         async with self._lock:
             areas = await self._load()
@@ -566,25 +624,7 @@ class TagStore:
                     undo_closing()
                     raise error
                 tags, pieces, saved = _make_room(tags, tag, overlap, now)
-            clash = next(
-                (t for t in tags for p in pieces if _overlaps(t, p, now)), None
-            )
-            if clash is None and tag.end is None:
-                # An open tag runs until the area's next tag: none may follow it.
-                clash = next((t for t in tags if t.start >= tag.start), None)
-            if clash is None:
-                # Nor may a tag run past the start of an open one it can't
-                # close; one ending at or before it is earlier history.
-                clash = next(
-                    (
-                        t
-                        for t in tags
-                        if t.end is None
-                        and t.start >= tag.start
-                        and (tag.end is None or tag.end > t.start)
-                    ),
-                    None,
-                )
+            clash = _find_clash(tags, pieces, tag, now)
             if clash is not None:
                 undo_closing()
                 raise TagError(
@@ -593,26 +633,8 @@ class TagStore:
                     start=clash.start.isoformat(),
                 )
             kept = sorted([*tags, *pieces], key=lambda t: t.start)
-            # At the cap the oldest go, but accepted suggestions before any the
-            # household wrote: they only repeat what AOD said (#1066). If one
-            # to go is the tag being saved, say so rather than report it saved
-            # and drop it (#887).
-            new = {id(t) for t in (*pieces, saved)}
-            going = sorted(
-                kept,
-                key=lambda t: (
-                    t.source != SOURCE_ACCEPTED
-                    or id(t) in new
-                    or _overlaps(t, tag, now)
-                ),
-            )
-            dropped = {id(t) for t in going[: max(len(kept) - MAX_TAGS_PER_AREA, 0)]}
-            # A combine also saves stretches it shares with older tags; they
-            # sit in ``tags``, inside the new tag's span, so check every
-            # dropped tag there too.
-            if any(id(t) in dropped for t in (*pieces, saved)) or any(
-                id(t) in dropped and _overlaps(t, tag, now) for t in kept
-            ):
+            dropped = _over_cap(kept, [*pieces, saved], tag, now)
+            if dropped is None:
                 undo_closing()
                 raise TagError(
                     "full",
@@ -686,7 +708,7 @@ def score_tags(
     for tag in tags:
         end = min(tag.ends(now), now)
         if tag.start == end:
-            state = _state_at(states, tag.start)
+            state = value_at(states, tag.start)
             if state is None:
                 continue
             moments += 1
@@ -759,23 +781,12 @@ def score_tags_by_source(
     return result
 
 
-def _state_at(
-    states: list[tuple[datetime, bool | None]], when: datetime
-) -> bool | None:
-    current: bool | None = None
-    for at, state in states:
-        if at > when:
-            break
-        current = state
-    return current
-
-
 def _segments(
     states: list[tuple[datetime, bool | None]], start: datetime, end: datetime
 ) -> list[tuple[datetime, datetime, bool | None]]:
     """``start``..``end`` cut where the state changes, with each piece's state."""
     pieces: list[tuple[datetime, datetime, bool | None]] = []
-    current = _state_at(states, start)
+    current = value_at(states, start)
     at = start
     for when, state in states:
         if when <= start:

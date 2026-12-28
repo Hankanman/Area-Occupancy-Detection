@@ -47,7 +47,7 @@ from .const import (
 )
 from .entity import AreaOccupancyCoordinatorEntity, aggregate_sources, areas_to_set_up
 from .input_entity import SLEEP_INPUT, AreaInput, AreaInputEntity
-from .tracker.room_tracker import in_sleep_window
+from .time_utils import in_sleep_window
 
 if TYPE_CHECKING:
     from .area import Area

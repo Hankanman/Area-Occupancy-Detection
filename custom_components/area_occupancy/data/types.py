@@ -17,18 +17,6 @@ class GaussianParams:
 
 
 @dataclass(frozen=True)
-class EnvironmentalData:
-    """Captured environmental sensor readings at a point in time."""
-
-    timestamp: datetime
-    temperature: float | None = None
-    humidity: float | None = None
-    pressure: float | None = None
-    co2: float | None = None
-    voc: float | None = None
-
-
-@dataclass(frozen=True)
 class ZonePriors:
     """Empirical priors for an aggregate zone ("All Areas" or a floor) (#557).
 

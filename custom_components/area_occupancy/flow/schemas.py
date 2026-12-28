@@ -35,6 +35,7 @@ from ..config_helpers import (
     WEIGHT_MAX,
     WEIGHT_MIN,
     WEIGHT_STEP,
+    closed_door_hold,
     seconds_to_duration,
 )
 from ..const import (
@@ -606,14 +607,11 @@ def create_sensors_step_schema(
 def closed_door_hold_default(area: dict[str, Any]) -> bool:
     """The closed-door hold's form default for an area (#558).
 
-    An area saved before the setting existed follows its Wasp in Box
-    setting, as the loader does. A new area defaults it on for the
-    bathroom purpose, the room most often with one way in.
+    A stored setting reads as the loader reads it. A new area defaults it on
+    for the bathroom purpose, the room most often with one way in.
     """
-    if CONF_CLOSED_DOOR_HOLD in area:
-        return bool(area[CONF_CLOSED_DOOR_HOLD])
-    if CONF_WASP_ENABLED in area:
-        return bool(area[CONF_WASP_ENABLED])
+    if CONF_CLOSED_DOOR_HOLD in area or CONF_WASP_ENABLED in area:
+        return closed_door_hold(area)
     return area.get(CONF_PURPOSE) == AreaPurpose.BATHROOM
 
 

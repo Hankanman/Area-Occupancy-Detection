@@ -1104,7 +1104,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         except (HomeAssistantError, OSError, RuntimeError) as err:
             _LOGGER.warning("Failed to save sensor health Ignore choices: %s", err)
         for area in list(self.areas.values()):
-            await area.async_cleanup(removed=False)
+            await area.async_cleanup()
 
         # After the areas, to break the circular references to them.
         self._all_areas = None

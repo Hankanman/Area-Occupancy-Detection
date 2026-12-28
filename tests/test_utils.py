@@ -87,7 +87,6 @@ def _create_mock_entity(
     weight: float = 1.0,
     is_decaying: bool = False,
     decay_factor: float = 1.0,
-    is_continuous: bool = False,
     input_type: InputType = InputType.MOTION,
     effective_weight: float | None = None,
 ) -> Mock:
@@ -100,7 +99,6 @@ def _create_mock_entity(
         weight: Entity weight
         is_decaying: Whether entity is decaying
         decay_factor: Decay factor (0.0 to 1.0)
-        is_continuous: Whether entity uses continuous likelihood
         input_type: The type of input (motion, temperature, etc.)
         effective_weight: Effective weight (defaults to weight if not specified)
 
@@ -120,7 +118,6 @@ def _create_mock_entity(
     entity.effective_weight = (
         effective_weight if effective_weight is not None else weight
     )
-    entity.is_continuous_likelihood = is_continuous
     entity.type = Mock()
     entity.type.input_type = input_type
     entity.type.strength_multiplier = DEFAULT_TYPES.get(input_type, {}).get(

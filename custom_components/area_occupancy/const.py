@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Final, TypedDict
+from typing import Final, TypedDict
 
 from homeassistant.components.lock import LockState
 from homeassistant.const import (
@@ -18,6 +18,8 @@ from homeassistant.const import (
     STATE_PAUSED,
     STATE_PLAYING,
     STATE_STANDBY,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
     Platform,
 )
 
@@ -371,6 +373,11 @@ DB_NAME: Final = "area_occupancy.db"
 # The throwaway copy of it that 2026.12's upgrade made; deleted at startup.
 SEED_DB_NAME: Final = "area_occupancy.seed.db"
 
+# A sensor state that is no reading, live or recorded (None aside).
+UNREADABLE_STATES: Final = frozenset(
+    {STATE_UNKNOWN, STATE_UNAVAILABLE, "", "NaN", "nan"}
+)
+
 # States to exclude from intervals
 INVALID_STATES: Final = {"unknown", "unavailable", None, "", "NaN"}
 
@@ -712,52 +719,6 @@ def get_state_options(platform_type: str) -> PlatformStates:
         "custom": CUSTOM_STATES,
     }
     return platform_map.get(platform_type, CUSTOM_STATES)
-
-
-def get_default_state(platform_type: str) -> str:
-    """Get the default state for a given platform type."""
-    states = get_state_options(platform_type)
-    return states["default"]
-
-
-# Sensor type string -> InputType mapping (alphabetized).
-# Lazy-loaded to avoid circular imports with data.entity_type.
-_sensor_type_mapping: dict[str, Any] | None = None
-
-
-def get_sensor_type_mapping() -> dict[str, Any]:
-    """Get sensor type mapping, building lazily to avoid circular imports."""
-    global _sensor_type_mapping  # noqa: PLW0603
-    if _sensor_type_mapping is None:
-        from .data.entity_type import InputType  # noqa: PLC0415
-
-        _sensor_type_mapping = {
-            "air_quality": InputType.AIR_QUALITY,
-            "appliance": InputType.APPLIANCE,
-            "button": InputType.BUTTON,
-            "co": InputType.CO,
-            "co2": InputType.CO2,
-            "cover": InputType.COVER,
-            "custom_binary": InputType.CUSTOM_BINARY,
-            "custom_numeric": InputType.CUSTOM_NUMERIC,
-            "door": InputType.DOOR,
-            "humidity": InputType.HUMIDITY,
-            "illuminance": InputType.ILLUMINANCE,
-            "lock": InputType.LOCK,
-            "media": InputType.MEDIA,
-            "motion": InputType.MOTION,
-            "pm10": InputType.PM10,
-            "pm25": InputType.PM25,
-            "power": InputType.POWER,
-            "pressure": InputType.PRESSURE,
-            "sleep": InputType.SLEEP,
-            "sound_pressure": InputType.SOUND_PRESSURE,
-            "temperature": InputType.TEMPERATURE,
-            "voc": InputType.VOC,
-            "wifi_clients": InputType.WIFI_CLIENTS,
-            "window": InputType.WINDOW,
-        }
-    return _sensor_type_mapping
 
 
 # Fields that use DurationSelector and need conversion.

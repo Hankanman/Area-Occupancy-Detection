@@ -22,7 +22,6 @@ rules (see :meth:`Area._probability_from_base`).
 
 from __future__ import annotations
 
-from bisect import bisect_right
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
@@ -33,21 +32,22 @@ import math
 from typing import TYPE_CHECKING, Final
 
 from homeassistant.components.recorder import get_instance, history
-from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant, State
 from homeassistant.util import dt as dt_util
 
+from ..const import UNREADABLE_STATES
 from ..data.entity_type import InputType
+from ..time_utils import value_at
 from .detection import ACTIVITY_DEFINITIONS, ActivityId, activity_fits_purpose
 from .tags import SOURCE_ACCEPTED, SOURCE_CORRECTED, SOURCE_MANUAL, Tag, tag_store
 
 if TYPE_CHECKING:
     from ..area.area import Area
+    from ..data.purpose import AreaPurpose
 
 _LOGGER = logging.getLogger(__name__)
 
 _MINUTE: Final = timedelta(minutes=1)
-_NO_OBSERVATION: Final = frozenset({STATE_UNAVAILABLE, STATE_UNKNOWN, ""})
 # Tags older than this aren't learned from: the household changes.
 LEARN_DAYS: Final = 60
 # At most this many tagged minutes per area per fit (about three weeks of
@@ -274,7 +274,7 @@ def samples_from_history(
     ``history``: each entity's ``(when, state)``, oldest first, including the
     state in force at the earliest tag's start. ``evidence_for``: each
     entity's own reading of a state as active or not. Tags are clipped to
-    start no earlier than ``since``. An unavailable or unknown state is no
+    start no earlier than ``since``. An unreadable state is no
     observation, as it is live, not a sensor seen inactive.
     """
     samples: list[Sample] = []
@@ -293,11 +293,10 @@ def samples_from_history(
             evidence: dict[str, bool] = {}
             for entity_id, states in history.items():
                 reader = evidence_for.get(entity_id)
-                i = bisect_right(states, at, key=lambda p: p[0])
-                if reader is None or not i:
+                if reader is None:
                     continue
-                state = states[i - 1][1]
-                if state in _NO_OBSERVATION:
+                state = value_at(states, at)
+                if state is None or state in UNREADABLE_STATES:
                     continue
                 active = reader(state)
                 if active is not None:
@@ -367,10 +366,15 @@ async def async_fit_area(hass: HomeAssistant, area: Area) -> ActivityModel | Non
     _LOGGER.debug("Activity model for %s: %s", area.area_name, model.summary())
     if not model.ready:
         return None
-    purpose = area.purpose.purpose
-    allowed = [a for a in model.ready if activity_fits_purpose(ActivityId(a), purpose)]
-    await hass.async_add_executor_job(model.prepare, allowed)
+    await hass.async_add_executor_job(
+        model.prepare, allowed_for(model.ready, area.purpose.purpose)
+    )
     return model
+
+
+def allowed_for(ready: Iterable[str], purpose: AreaPurpose) -> list[str]:
+    """The ready activities that can happen in a room of this purpose."""
+    return [a for a in ready if activity_fits_purpose(ActivityId(a), purpose)]
 
 
 def leave_one_day_out(

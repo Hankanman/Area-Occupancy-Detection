@@ -8,9 +8,11 @@ The FloorAreas class provides the same aggregation scoped to a single HA floor.
 
 from __future__ import annotations
 
+from abc import ABC, abstractmethod
 from collections.abc import Callable
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, final, override
 
+from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 
 from ..const import (
@@ -22,11 +24,24 @@ from ..const import (
     MIN_PROBABILITY,
 )
 from ..floor_devices import floor_key
+from ..learning.forecast import forecast_prior
 
 if TYPE_CHECKING:
     from ..area.area import Area
     from ..coordinator import AreaOccupancyCoordinator
     from ..data.types import ZonePriors
+
+
+def area_device_info(identifier: str, name: str) -> DeviceInfo:
+    """Device info for a room, floor or "All Areas" device."""
+    return DeviceInfo(
+        identifiers={(DOMAIN, identifier)},
+        name=name,
+        manufacturer=DEVICE_MANUFACTURER,
+        model=DEVICE_MODEL,
+        sw_version=DEVICE_SW_VERSION,
+        entry_type=DeviceEntryType.SERVICE,
+    )
 
 
 def _avg(
@@ -89,10 +104,6 @@ def _zone_prior(areas: list[Area], empirical: ZonePriors | None) -> float:
     Returns:
         The zone prior.
     """
-    # Imported here: learning.forecast reaches back into the area package at
-    # import time.
-    from ..learning.forecast import forecast_prior  # noqa: PLC0415
-
     if empirical is None or not areas:
         return _max(areas, lambda a: a.area_prior(), MIN_PROBABILITY)
     clock = areas[0].prior
@@ -106,7 +117,70 @@ def _zone_prior(areas: list[Area], empirical: ZonePriors | None) -> float:
     )
 
 
-class AllAreas:
+class _Zone(ABC):
+    """What every group of areas shares; a subclass says which areas."""
+
+    #: What people call this zone.
+    name: str
+    #: Its device identifier.
+    identifier: str
+
+    def __init__(self, coordinator: AreaOccupancyCoordinator) -> None:
+        """Initialize the aggregator.
+
+        Args:
+            coordinator: The coordinator instance managing all areas
+        """
+        self.coordinator = coordinator
+        # Set by the analysis (step 7) from the union of the members'
+        # occupied history (#557); None until the first run.
+        self.empirical: ZonePriors | None = None
+
+    @abstractmethod
+    def areas(self) -> list[Area]:
+        """Return the list of areas included in this aggregation."""
+
+    def device_info(self) -> DeviceInfo:
+        """Return device info for the zone's device."""
+        return area_device_info(self.identifier, self.name)
+
+    def probability(self) -> float:
+        """Probability anyone is in the zone: its highest area (#557).
+
+        From each area's latest refresh (``Area.tick_probability``): this
+        is only read to show a refresh's result.
+        """
+        return _max(self.areas(), lambda a: a.tick_probability(), MIN_PROBABILITY)
+
+    def occupied(self) -> bool:
+        """Check if ANY area in the zone is occupied (as of its latest refresh)."""
+        return any(area.tick_occupied() for area in self.areas())
+
+    def area_prior(self) -> float:
+        """Prior that anyone is in the zone (#557)."""
+        return _zone_prior(self.areas(), self.empirical)
+
+    def decay(self) -> float:
+        """Calculate average decay across the zone's areas."""
+        return _avg(self.areas(), lambda a: a.decay(), 1.0, 0.0, 1.0)
+
+    def presence_probability(self) -> float:
+        """Calculate average presence probability across the zone's areas."""
+        return _avg(
+            self.areas(),
+            lambda a: a.presence_probability(),
+            MIN_PROBABILITY,
+            MIN_PROBABILITY,
+            1.0,
+        )
+
+    def environmental_confidence(self) -> float:
+        """Calculate average environmental confidence across the zone's areas."""
+        return _avg(self.areas(), lambda a: a.environmental_confidence(), 0.5, 0.0, 1.0)
+
+
+@final
+class AllAreas(_Zone):
     """Aggregates occupancy data from all areas.
 
     Provides simple aggregation methods for the "All Areas" device:
@@ -118,91 +192,21 @@ class AllAreas:
     Areas with ``config.exclude_from_all_areas`` set to ``True`` are excluded.
     """
 
-    #: What people call this zone.
-    name: str = "All Areas"
+    name = "All Areas"
+    identifier = ALL_AREAS_IDENTIFIER
 
-    def __init__(self, coordinator: AreaOccupancyCoordinator) -> None:
-        """Initialize the AllAreas aggregator.
-
-        Args:
-            coordinator: The coordinator instance managing all areas
-        """
-        self.coordinator = coordinator
-        # Set by the analysis (step 7) from the union of the members'
-        # occupied history (#557); None until the first run.
-        self.empirical: ZonePriors | None = None
-
-    def _included_areas(self) -> list[Area]:
-        """Return areas that are not excluded from All Areas aggregation."""
+    @override
+    def areas(self) -> list[Area]:
+        """Return the areas not excluded from All Areas aggregation."""
         return [
             area
             for area in self.coordinator.areas.values()
             if not area.config.exclude_from_all_areas
         ]
 
-    def areas(self) -> list[Area]:
-        """Return the list of areas included in this aggregation."""
-        return self._included_areas()
 
-    def device_info(self) -> DeviceInfo:
-        """Return device info for the "All Areas" device.
-
-        Returns:
-            DeviceInfo for the aggregated "All Areas" device
-        """
-        return DeviceInfo(
-            identifiers={(DOMAIN, ALL_AREAS_IDENTIFIER)},
-            name="All Areas",
-            manufacturer=DEVICE_MANUFACTURER,
-            model=DEVICE_MODEL,
-            sw_version=DEVICE_SW_VERSION,
-            entry_type=DeviceEntryType.SERVICE,
-        )
-
-    def probability(self) -> float:
-        """Probability anyone is in an included area: the highest one (#557).
-
-        From each area's latest refresh (``Area.tick_probability``): this
-        is only read to show a refresh's result.
-        """
-        return _max(
-            self._included_areas(), lambda a: a.tick_probability(), MIN_PROBABILITY
-        )
-
-    def occupied(self) -> bool:
-        """Check if ANY included area is occupied (as of its latest refresh)."""
-        return any(area.tick_occupied() for area in self._included_areas())
-
-    def area_prior(self) -> float:
-        """Prior that anyone is in an included area (#557)."""
-        return _zone_prior(self._included_areas(), self.empirical)
-
-    def decay(self) -> float:
-        """Calculate average decay across included areas."""
-        return _avg(self._included_areas(), lambda a: a.decay(), 1.0, 0.0, 1.0)
-
-    def presence_probability(self) -> float:
-        """Calculate average presence probability across included areas."""
-        return _avg(
-            self._included_areas(),
-            lambda a: a.presence_probability(),
-            MIN_PROBABILITY,
-            MIN_PROBABILITY,
-            1.0,
-        )
-
-    def environmental_confidence(self) -> float:
-        """Calculate average environmental confidence across included areas."""
-        return _avg(
-            self._included_areas(),
-            lambda a: a.environmental_confidence(),
-            0.5,
-            0.0,
-            1.0,
-        )
-
-
-class FloorAreas:
+@final
+class FloorAreas(_Zone):
     """Aggregates occupancy data for areas on a single floor.
 
     Provides the same aggregation methods as AllAreas, but scoped to areas
@@ -224,18 +228,15 @@ class FloorAreas:
             floor_id: Home Assistant floor ID
             floor_name: Human-readable floor name
         """
-        self.coordinator = coordinator
+        super().__init__(coordinator)
         self.floor_id = floor_id
         self.floor_name = floor_name
-        self.name: str = floor_name
-        # Set by the analysis (step 7) from the union of the floor's rooms'
-        # occupied history (#557); None until the first run.
-        self.empirical: ZonePriors | None = None
+        self.name = floor_name
+        self.identifier = floor_key(floor_id)
 
-    def _floor_areas(self) -> list[Area]:
-        """Return areas that belong to this floor."""
-        from homeassistant.helpers import area_registry as ar  # noqa: PLC0415
-
+    @override
+    def areas(self) -> list[Area]:
+        """Return the list of areas on this floor."""
         area_reg = ar.async_get(self.coordinator.hass)
         result: list[Area] = []
         for area in self.coordinator.areas.values():
@@ -244,55 +245,3 @@ class FloorAreas:
                 if area_entry and area_entry.floor_id == self.floor_id:
                     result.append(area)
         return result
-
-    def areas(self) -> list[Area]:
-        """Return the list of areas on this floor."""
-        return self._floor_areas()
-
-    def device_info(self) -> DeviceInfo:
-        """Return device info for this floor's device."""
-        return DeviceInfo(
-            identifiers={(DOMAIN, floor_key(self.floor_id))},
-            name=self.floor_name,
-            manufacturer=DEVICE_MANUFACTURER,
-            model=DEVICE_MODEL,
-            sw_version=DEVICE_SW_VERSION,
-            entry_type=DeviceEntryType.SERVICE,
-        )
-
-    def probability(self) -> float:
-        """Probability anyone is on this floor: its highest room (#557).
-
-        From each area's latest refresh, like ``AllAreas.probability``.
-        """
-        return _max(
-            self._floor_areas(), lambda a: a.tick_probability(), MIN_PROBABILITY
-        )
-
-    def occupied(self) -> bool:
-        """Check if ANY area on this floor is occupied (as of its latest refresh)."""
-        return any(area.tick_occupied() for area in self._floor_areas())
-
-    def area_prior(self) -> float:
-        """Prior that anyone is on this floor (#557)."""
-        return _zone_prior(self._floor_areas(), self.empirical)
-
-    def decay(self) -> float:
-        """Calculate average decay across floor areas."""
-        return _avg(self._floor_areas(), lambda a: a.decay(), 1.0, 0.0, 1.0)
-
-    def presence_probability(self) -> float:
-        """Calculate average presence probability across floor areas."""
-        return _avg(
-            self._floor_areas(),
-            lambda a: a.presence_probability(),
-            MIN_PROBABILITY,
-            MIN_PROBABILITY,
-            1.0,
-        )
-
-    def environmental_confidence(self) -> float:
-        """Calculate average environmental confidence across floor areas."""
-        return _avg(
-            self._floor_areas(), lambda a: a.environmental_confidence(), 0.5, 0.0, 1.0
-        )

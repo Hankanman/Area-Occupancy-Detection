@@ -3,15 +3,18 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
 import logging
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.const import STATE_ON
 from homeassistant.helpers import area_registry as ar
-from homeassistant.util import dt as dt_util
 
-from ..config_helpers import find_area_subentry_id, iter_area_subentries
+from ..config_helpers import (
+    WEIGHT_KEYS,
+    closed_door_hold,
+    find_area_subentry_id,
+    iter_area_subentries,
+)
 from ..const import (
     ANALYSIS_INTERVAL,
     CONF_ADJACENT_AREAS,
@@ -22,7 +25,6 @@ from ..const import (
     CONF_AWAY_MODE_ENTITY,
     CONF_BUTTON_PULSE_DURATION,
     CONF_BUTTON_SENSORS,
-    CONF_CLOSED_DOOR_HOLD,
     CONF_CO2_SENSORS,
     CONF_CO_SENSORS,
     CONF_COVER_ACTIVE_STATES,
@@ -69,21 +71,7 @@ from ..const import (
     CONF_TEMPERATURE_SENSORS,
     CONF_THRESHOLD,
     CONF_VOC_SENSORS,
-    CONF_WASP_ENABLED,
     CONF_WASP_MAX_DURATION,
-    CONF_WEIGHT_APPLIANCE,
-    CONF_WEIGHT_BUTTON,
-    CONF_WEIGHT_COVER,
-    CONF_WEIGHT_CUSTOM_BINARY,
-    CONF_WEIGHT_CUSTOM_NUMERIC,
-    CONF_WEIGHT_DOOR,
-    CONF_WEIGHT_ENVIRONMENTAL,
-    CONF_WEIGHT_LOCK,
-    CONF_WEIGHT_MEDIA,
-    CONF_WEIGHT_MOTION,
-    CONF_WEIGHT_POWER,
-    CONF_WEIGHT_WIFI_CLIENTS,
-    CONF_WEIGHT_WINDOW,
     CONF_WHOLE_ROOM_SENSORS,
     CONF_WIFI_CLIENTS_SENSORS,
     CONF_WINDOW_ACTIVE_STATE,
@@ -127,7 +115,6 @@ from ..const import (
     DEFAULT_WEIGHT_WIFI_CLIENTS,
     DEFAULT_WEIGHT_WINDOW,
     DEFAULT_WINDOW_ACTIVE_STATE,
-    HA_RECORDER_DAYS,
 )
 from ..errors import failed, reason
 from .purpose import get_default_decay_half_life
@@ -156,8 +143,7 @@ class IntegrationConfig:
     """Integration-level configuration for Area Occupancy Detection.
 
     This class manages global settings that apply to the entire integration,
-    such as coordinator timing intervals and future
-    cross-area coordination features.
+    such as coordinator timing intervals.
 
     This is separate from AreaConfig, which handles per-area occupancy
     detection settings like sensors, weights, and thresholds.
@@ -184,14 +170,6 @@ class IntegrationConfig:
         # Timing and performance settings
         self.analysis_interval = ANALYSIS_INTERVAL
         self.decay_interval = DECAY_INTERVAL
-
-        # Global Settings
-        # self.sleep_start and self.sleep_end are now properties
-
-        # Future: Cross-area coordination settings
-        # self.person_tracking_enabled = False
-        # self.area_transition_detection = False
-        # self.global_occupancy_threshold = 0.5
 
     @property
     def sleep_start(self) -> str:
@@ -343,33 +321,6 @@ class Sensors:
     lock: list[str] = field(default_factory=list)
     window: list[str] = field(default_factory=list)
     cover: list[str] = field(default_factory=list)
-    _parent_config: AreaConfig | None = field(default=None, repr=False, compare=False)
-
-    def get_sleep_sensors(self, coordinator: AreaOccupancyCoordinator) -> list[str]:
-        """Get sleep presence sensors assigned to this area.
-
-        Args:
-            coordinator: The coordinator instance
-
-        Returns:
-            list[str]: List of sleep sensor entity_ids for this area
-        """
-        sleep_sensors: list[str] = []
-        if (
-            self._parent_config
-            and hasattr(self._parent_config, "area_name")
-            and self._parent_config.area_name
-            and self._parent_config.area_name in coordinator.areas
-        ):
-            area_data = coordinator.areas[self._parent_config.area_name]
-            sleep_id = getattr(area_data, "sleep_entity_id", None)
-            if sleep_id is not None:
-                sleep_sensors.append(sleep_id)
-                _LOGGER.debug(
-                    "Adding sleep sensor %s to sleep sensors list",
-                    sleep_id,
-                )
-        return sleep_sensors
 
 
 @dataclass
@@ -426,7 +377,6 @@ class WaspInBox:
     motion (0: no limit) before it fades.
     """
 
-    enabled: bool = False
     max_duration: int = DEFAULT_WASP_MAX_DURATION
 
 
@@ -559,7 +509,6 @@ class AreaConfig:
             lock=data.get(CONF_LOCK_SENSORS, []),
             window=data.get(CONF_WINDOW_SENSORS, []),
             cover=data.get(CONF_COVER_SENSORS, []),
-            _parent_config=self,
         )
 
         self.sensor_states = SensorStates(
@@ -579,27 +528,10 @@ class AreaConfig:
         )
 
         self.weights = Weights(
-            motion=data.get(CONF_WEIGHT_MOTION, DEFAULT_WEIGHT_MOTION),
-            media=data.get(CONF_WEIGHT_MEDIA, DEFAULT_WEIGHT_MEDIA),
-            appliance=data.get(CONF_WEIGHT_APPLIANCE, DEFAULT_WEIGHT_APPLIANCE),
-            door=data.get(CONF_WEIGHT_DOOR, DEFAULT_WEIGHT_DOOR),
-            lock=data.get(CONF_WEIGHT_LOCK, DEFAULT_WEIGHT_LOCK),
-            window=data.get(CONF_WEIGHT_WINDOW, DEFAULT_WEIGHT_WINDOW),
-            cover=data.get(CONF_WEIGHT_COVER, DEFAULT_WEIGHT_COVER),
-            environmental=data.get(
-                CONF_WEIGHT_ENVIRONMENTAL, DEFAULT_WEIGHT_ENVIRONMENTAL
-            ),
-            power=data.get(CONF_WEIGHT_POWER, DEFAULT_WEIGHT_POWER),
-            wifi_clients=data.get(
-                CONF_WEIGHT_WIFI_CLIENTS, DEFAULT_WEIGHT_WIFI_CLIENTS
-            ),
-            custom_binary=data.get(
-                CONF_WEIGHT_CUSTOM_BINARY, DEFAULT_WEIGHT_CUSTOM_BINARY
-            ),
-            custom_numeric=data.get(
-                CONF_WEIGHT_CUSTOM_NUMERIC, DEFAULT_WEIGHT_CUSTOM_NUMERIC
-            ),
-            button=data.get(CONF_WEIGHT_BUTTON, DEFAULT_WEIGHT_BUTTON),
+            **{
+                key.removeprefix("weight_"): data.get(key, default)
+                for key, default in WEIGHT_KEYS
+            }
         )
 
         # Generic per-InputType active_range override hook (see
@@ -629,14 +561,9 @@ class AreaConfig:
             enabled=bool(data.get(CONF_DECAY_ENABLED, DEFAULT_DECAY_ENABLED)),
         )
 
-        # Wasp in Box 2.0 (#705): the closed-door hold is Wasp in Box. An
-        # area saved before v21 without the hold set follows wasp_enabled,
-        # as the v21 migration writes it.
-        self.closed_door_hold: bool = bool(
-            data.get(CONF_CLOSED_DOOR_HOLD, data.get(CONF_WASP_ENABLED, False))
-        )
+        # Wasp in Box 2.0 (#705): the closed-door hold is Wasp in Box.
+        self.closed_door_hold: bool = closed_door_hold(data)
         self.wasp_in_box = WaspInBox(
-            enabled=self.closed_door_hold,
             max_duration=int(
                 data.get(CONF_WASP_MAX_DURATION, DEFAULT_WASP_MAX_DURATION)
             ),
@@ -649,45 +576,6 @@ class AreaConfig:
         self.exclude_from_all_areas = bool(
             data.get(CONF_EXCLUDE_FROM_ALL_AREAS, DEFAULT_EXCLUDE_FROM_ALL_AREAS)
         )
-
-    @property
-    def start_time(self) -> datetime:
-        """Return the start time of the history period (always 10 days ago)."""
-        return dt_util.utcnow() - timedelta(days=HA_RECORDER_DAYS)
-
-    @property
-    def end_time(self) -> datetime:
-        """Return the end time of the history period (now)."""
-        return dt_util.utcnow()
-
-    @property
-    def entity_ids(self) -> list[str]:
-        """Return the entity ids of the sensors."""
-        return [
-            *self.sensors.motion,
-            *self.sensors.media,
-            *self.sensors.appliance,
-            *self.sensors.button,
-            *self.sensors.door,
-            *self.sensors.lock,
-            *self.sensors.window,
-            *self.sensors.cover,
-            *self.sensors.illuminance,
-            *self.sensors.humidity,
-            *self.sensors.temperature,
-            *self.sensors.co2,
-            *self.sensors.co,
-            *self.sensors.sound_pressure,
-            *self.sensors.pressure,
-            *self.sensors.air_quality,
-            *self.sensors.voc,
-            *self.sensors.pm25,
-            *self.sensors.pm10,
-            *self.sensors.power,
-            *self.sensors.wifi_clients,
-            *self.sensors.custom_binary,
-            *self.sensors.custom_numeric,
-        ]
 
     def _find_area_subentry(
         self, config_entry: AreaOccupancyConfigEntry, area_name: str | None
@@ -745,10 +633,6 @@ class AreaConfig:
             self.area_id,
         )
         self._load_config({})
-
-    def get(self, key: str, default: Any = None) -> Any:
-        """Get a config value by key."""
-        return getattr(self, key, default)
 
     async def update_config(self, options: dict[str, Any]) -> None:
         """Update this area's configuration and persist it to its subentry.

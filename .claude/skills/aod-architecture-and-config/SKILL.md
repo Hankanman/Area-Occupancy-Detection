@@ -357,9 +357,10 @@ Issue #439 (2026-04-17): a user's custom half-life appeared to save but reverted
 def is_purpose_half_life(value: float, purpose: str | None = None) -> bool:
     if value == 0:
         return True
-    if purpose is None:
+    try:
+        return PURPOSE_DEFINITIONS[AreaPurpose(purpose)].half_life == value
+    except ValueError, KeyError:  # no purpose, or an unknown one
         return False
-    return PURPOSE_DEFINITIONS[AreaPurpose(purpose)].half_life == value
 ```
 
 This is called from `config_flow.py::_apply_purpose_based_decay_default` (`config_flow.py:1545-1565`) at save time: **if the user's entered value equals the selected purpose's own default (or is empty), normalise to 0** so the value stays purpose-driven across a later purpose change; any other custom value is preserved untouched. **Rule for anyone touching this code: always pass the currently-selected purpose, never compare against all purposes' defaults.**

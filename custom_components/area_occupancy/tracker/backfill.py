@@ -29,7 +29,7 @@ from itertools import pairwise
 from typing import Generic, TypeVar
 
 from ..data.media_support import PAUSED_SECONDS, MediaSupport, PlayerLook, WayIn
-from ..time_utils import to_utc
+from ..time_utils import is_night, to_utc
 from .readings import read_doors
 from .room_tracker import (
     DROPPED_SECONDS,
@@ -37,7 +37,6 @@ from .room_tracker import (
     STEP_SECONDS,
     RoomTracker,
     any_reading,
-    is_night,
     step_grid_from,
 )
 

@@ -2,7 +2,7 @@
 
 from enum import StrEnum
 import logging
-from typing import NotRequired, TypedDict
+from typing import TypedDict
 
 from homeassistant.components.lock import LockState
 from homeassistant.const import (
@@ -123,26 +123,7 @@ class EntityType:
         ):
             raise ValueError(f"Invalid active range for {input_type}: {active_range}")
 
-        # Get defaults from DEFAULT_TYPES with safe fallback
-        default_type: _TypeDefaults | None = DEFAULT_TYPES.get(input_type)
-        if default_type is None:
-            _LOGGER.warning(
-                "InputType %s is missing from DEFAULT_TYPES, falling back to UNKNOWN. "
-                "Please update DEFAULT_TYPES to include this input type.",
-                input_type,
-            )
-            default_type = DEFAULT_TYPES.get(InputType.UNKNOWN)
-            if default_type is None:
-                # Ultimate fallback if UNKNOWN is also missing (should never happen)
-                default_type = {
-                    "weight": 0.5,
-                    "prob_given_true": 0.5,
-                    "prob_given_false": 0.05,
-                    "active_states": [STATE_ON],
-                    "active_range": None,
-                    "strength_multiplier": 2.0,
-                }
-        defaults = default_type
+        defaults = DEFAULT_TYPES[input_type]
 
         # Start with defaults, then override with explicit params if provided
         self.weight = weight if weight is not None else defaults["weight"]
@@ -175,22 +156,11 @@ class EntityType:
             self.active_states = defaults["active_states"]
             self.active_range = defaults["active_range"]
 
-        # Validate that we have exactly one of active_states or active_range
-        has_active_states = (
-            self.active_states is not None and len(self.active_states) > 0
-        )
-        has_active_range = self.active_range is not None
-
-        if not has_active_states and not has_active_range:
-            raise ValueError("Either active_states or active_range must be provided")
-        if has_active_states and has_active_range:
-            raise ValueError("Cannot provide both active_states and active_range")
-
         # Set strength multiplier (per-type scaling in logit space)
         self.strength_multiplier = (
             strength_multiplier
             if strength_multiplier is not None
-            else defaults.get("strength_multiplier", 2.0)
+            else defaults["strength_multiplier"]
         )
 
 
@@ -282,7 +252,7 @@ class _TypeDefaults(TypedDict):
     prob_given_false: float
     active_states: list[str] | None
     active_range: tuple[float, float] | None
-    strength_multiplier: NotRequired[float]
+    strength_multiplier: float
 
 
 DEFAULT_TYPES: dict[InputType, _TypeDefaults] = {
