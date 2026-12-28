@@ -23,8 +23,8 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from ..const import DOMAIN, MIN_CORRELATION_SAMPLES
+from ..data.entity import GaussianParams
 from ..data.entity_type import InputType
-from ..data.types import GaussianParams
 from ..time_utils import to_utc
 
 if TYPE_CHECKING:

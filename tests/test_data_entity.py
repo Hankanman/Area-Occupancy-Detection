@@ -20,11 +20,11 @@ from custom_components.area_occupancy.data.entity import (
     Entity,
     EntityFactory,
     EntityManager,
+    GaussianParams,
     SleepOverrideProvider,
 )
 from custom_components.area_occupancy.data.entity_type import EntityType, InputType
 from custom_components.area_occupancy.data.purpose import AreaPurpose
-from custom_components.area_occupancy.data.types import GaussianParams
 from homeassistant.components.lock import LockState
 from homeassistant.const import (
     ATTR_RESTORED,

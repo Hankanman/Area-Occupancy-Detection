@@ -19,10 +19,9 @@ from custom_components.area_occupancy.const import (
 )
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.data.decay import Decay as DecayClass
-from custom_components.area_occupancy.data.entity import Entity
+from custom_components.area_occupancy.data.entity import Entity, GaussianParams
 from custom_components.area_occupancy.data.entity_type import EntityType, InputType
 from custom_components.area_occupancy.data.purpose import get_default_decay_half_life
-from custom_components.area_occupancy.data.types import GaussianParams
 from custom_components.area_occupancy.learning.prior import DEFAULT_SLOT_MINUTES
 from custom_components.area_occupancy.service import (
     SET_AREA_OPTION_SCHEMA,

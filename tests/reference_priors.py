@@ -10,7 +10,7 @@ from custom_components.area_occupancy.const import (
     TIME_PRIOR_MAX_BOUND,
     TIME_PRIOR_MIN_BOUND,
 )
-from custom_components.area_occupancy.data.types import ZonePriors
+from custom_components.area_occupancy.learning.analysis import ZonePriors
 from custom_components.area_occupancy.learning.intervals import (
     intersect_intervals,
     merge_intervals,

@@ -13,7 +13,7 @@ from custom_components.area_occupancy.const import (
     TIME_PRIOR_MIN_BOUND,
 )
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
-from custom_components.area_occupancy.data.types import ZonePriors
+from custom_components.area_occupancy.learning.analysis import ZonePriors
 from custom_components.area_occupancy.learning.forecast import (
     build_aggregate_time_priors,
     build_area_time_priors,
