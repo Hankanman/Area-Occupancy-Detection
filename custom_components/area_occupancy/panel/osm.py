@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import Any, Final, cast
 
-import voluptuous as vol
+import probatio as vol
 
 from homeassistant.components import websocket_api
 

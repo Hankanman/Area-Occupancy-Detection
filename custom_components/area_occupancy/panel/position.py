@@ -16,7 +16,7 @@ import logging
 import math
 from typing import Any
 
-import voluptuous as vol
+import probatio as vol
 
 from homeassistant.auth.permissions.const import POLICY_READ
 from homeassistant.components import websocket_api
@@ -241,7 +241,7 @@ async def async_positions(
 
 
 _POSITIONS_SCHEMA: VolDictType = {
-    vol.Required("type"): f"{DOMAIN}/floor_plan/positions"  # type: ignore[dict-item]  # pyright: ignore[reportAssignmentType]
+    vol.Required("type"): f"{DOMAIN}/floor_plan/positions"
 }
 
 
