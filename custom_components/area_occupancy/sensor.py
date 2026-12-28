@@ -29,7 +29,7 @@ from .utils import format_float, format_percentage
 if TYPE_CHECKING:
     from .area import Area
     from .coordinator import AreaOccupancyConfigEntry, AreaOccupancyCoordinator
-    from .data.prior import Prior
+    from .learning.prior import Prior
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -69,6 +69,7 @@ class AreaOccupancySensorBase(AreaOccupancyCoordinatorEntity, SensorEntity):
         return self._all_areas if self._all_areas is not None else self._get_area()
 
 
+@final
 class PriorsSensor(AreaOccupancySensorBase):
     """The learned prior, in whole percent.
 
@@ -148,6 +149,7 @@ class PriorsSensor(AreaOccupancySensorBase):
             return {}
 
 
+@final
 class ProbabilitySensor(AreaOccupancySensorBase):
     """Probability sensor for current area occupancy."""
 
@@ -202,6 +204,7 @@ class ProbabilitySensor(AreaOccupancySensorBase):
         }
 
 
+@final
 class EvidenceSensor(AreaOccupancySensorBase):
     """Sensor for all evidence."""
 
@@ -279,6 +282,7 @@ class EvidenceSensor(AreaOccupancySensorBase):
             return {}
 
 
+@final
 class DecaySensor(AreaOccupancySensorBase):
     """Decay status sensor for area occupancy."""
 
@@ -330,6 +334,7 @@ class DecaySensor(AreaOccupancySensorBase):
             return {}
 
 
+@final
 class PresenceProbabilitySensor(AreaOccupancySensorBase):
     """Presence probability sensor showing probability from strong binary indicators."""
 
@@ -350,6 +355,7 @@ class PresenceProbabilitySensor(AreaOccupancySensorBase):
         return self._percent(source.presence_probability())
 
 
+@final
 class EnvironmentalConfidenceSensor(AreaOccupancySensorBase):
     """Environmental confidence sensor showing support from environmental sensors."""
 
@@ -375,6 +381,7 @@ class EnvironmentalConfidenceSensor(AreaOccupancySensorBase):
         return self._percent(source.environmental_confidence())
 
 
+@final
 class DetectedActivitySensor(AreaOccupancySensorBase):
     """Enum sensor reporting the detected activity in an area."""
 
@@ -415,6 +422,7 @@ class DetectedActivitySensor(AreaOccupancySensorBase):
             return {}
 
 
+@final
 class ActivityConfidenceSensor(AreaOccupancySensorBase):
     """Percentage sensor reporting confidence in the detected activity."""
 
@@ -435,6 +443,7 @@ class ActivityConfidenceSensor(AreaOccupancySensorBase):
         return self._percent(area.detected_activity().confidence)
 
 
+@final
 class SensorHealthSensor(AreaOccupancySensorBase):
     """Diagnostic sensor reporting sensor health issues for an area."""
 
@@ -490,6 +499,7 @@ class SensorHealthSensor(AreaOccupancySensorBase):
             return {}
 
 
+@final
 class AccuracySensor(AreaOccupancySensorBase):
     """Diagnostic sensor exposing the shadow accuracy metrics (#499 phase 2).
 

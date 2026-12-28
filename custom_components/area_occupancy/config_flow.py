@@ -8,7 +8,7 @@ validation of all inputs to ensure a valid configuration.
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, final, override
 
 from homeassistant.config_entries import (
     ConfigFlow,
@@ -37,6 +37,7 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 
 
+@final
 class AreaOccupancyConfigFlow(ConfigFlow, AreaListSteps, domain=DOMAIN):
     """Handle a config flow for Area Occupancy Detection.
 
@@ -70,6 +71,7 @@ class AreaOccupancyConfigFlow(ConfigFlow, AreaListSteps, domain=DOMAIN):
         self._reset_wizard_state()
         return await self.async_step_user()
 
+    @override
     async def _async_root_step(self) -> ConfigFlowResult:
         """Return to the set-up menu."""
         return await self.async_step_user()

@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from datetime import datetime, timedelta
 import logging
-from typing import TYPE_CHECKING, Any, override
+from typing import TYPE_CHECKING, Any, final, override
 
 from homeassistant.components.binary_sensor import (
     BinarySensorDeviceClass,
@@ -68,6 +68,7 @@ DOOR_OPEN = STATE_ON
 DOOR_CLOSED = STATE_OFF
 
 
+@final
 class Occupancy(AreaOccupancyCoordinatorEntity, RestoreEntity, BinarySensorEntity):
     """Binary sensor for the occupancy status.
 
@@ -190,6 +191,7 @@ class Occupancy(AreaOccupancyCoordinatorEntity, RestoreEntity, BinarySensorEntit
         }
 
 
+@final
 class WaspInBoxSensor(AreaOccupancyCoordinatorEntity, BinarySensorEntity):
     """Wasp in Box: on while the area's closed-door hold is on (#705).
 
@@ -251,6 +253,7 @@ class WaspInBoxSensor(AreaOccupancyCoordinatorEntity, BinarySensorEntity):
         }
 
 
+@final
 class SleepPresenceSensor(AreaInputEntity, RestoreEntity, BinarySensorEntity):
     """Sleep Presence binary sensor implementation.
 

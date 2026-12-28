@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from typing import final
 
 from homeassistant.components.number import NumberEntity, NumberMode
 from homeassistant.const import PERCENTAGE, EntityCategory
@@ -28,6 +29,7 @@ PARALLEL_UPDATES = 1
 NAME_THRESHOLD_NUMBER = "Occupancy Threshold"
 
 
+@final
 class Threshold(AreaOccupancyCoordinatorEntity, NumberEntity):
     """Number entity for adjusting occupancy threshold."""
 

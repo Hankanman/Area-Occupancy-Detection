@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from typing import Any, cast
+from typing import Any, cast, final, override
 
 import probatio as vol
 
@@ -51,6 +51,7 @@ from .schemas import create_global_settings_schema
 _LOGGER = logging.getLogger(__name__)
 
 
+@final
 class AreaOccupancyOptionsFlow(PreviewFlowMixin, OptionsFlow, AreaListSteps):
     """Handle options flow for global settings, area management, and people management."""
 
@@ -62,11 +63,12 @@ class AreaOccupancyOptionsFlow(PreviewFlowMixin, OptionsFlow, AreaListSteps):
         self._person_being_edited: int | None = None  # Index into people list
         self._person_to_remove: int | None = None  # Index into people list for removal
 
-    _area_menu_extras = ("reset_learning_confirm",)
+    _area_menu_extras: tuple[str, ...] = ("reset_learning_confirm",)
 
     def _preview_entry_id(self) -> str:
         return self.config_entry.entry_id
 
+    @override
     async def _async_root_step(self) -> ConfigFlowResult:
         """Return to the options menu."""
         return await self.async_step_init()
@@ -75,6 +77,7 @@ class AreaOccupancyOptionsFlow(PreviewFlowMixin, OptionsFlow, AreaListSteps):
         """Get each configured area's data from its config subentry."""
         return [data for _, data in iter_area_subentries(self.config_entry)]
 
+    @override
     def _get_wizard_areas(self) -> list[dict[str, Any]]:
         """Get areas list for duplicate checking."""
         return self._get_areas_from_config()
@@ -250,7 +253,7 @@ class AreaOccupancyOptionsFlow(PreviewFlowMixin, OptionsFlow, AreaListSteps):
         """Store the people and reload, which rebuilds the Sleeping sensors."""
         options = {**self.config_entry.options, CONF_PEOPLE: people}
         result = self.async_create_entry(title="", data=options)
-        self.hass.async_create_task(
+        _ = self.hass.async_create_task(
             self.hass.config_entries.async_reload(self.config_entry.entry_id)
         )
         return result

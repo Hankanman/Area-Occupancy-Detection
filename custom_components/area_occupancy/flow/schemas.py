@@ -179,13 +179,17 @@ ENVIRONMENTAL_SENSOR_KEYS: tuple[str, ...] = (
 )
 
 
-_WEIGHT = NumberSelector(
-    NumberSelectorConfig(
-        min=WEIGHT_MIN,
-        max=WEIGHT_MAX,
-        step=WEIGHT_STEP,
-        mode=NumberSelectorMode.SLIDER,
-    )
+# Cast: Home Assistant's selector classes are only partly typed.
+_WEIGHT = cast(
+    "object",
+    NumberSelector(
+        NumberSelectorConfig(
+            min=WEIGHT_MIN,
+            max=WEIGHT_MAX,
+            step=WEIGHT_STEP,
+            mode=NumberSelectorMode.SLIDER,
+        )
+    ),
 )
 
 # The environmental pickers that list what ``get_include_entities`` found, by
@@ -198,7 +202,7 @@ _ENVIRONMENTAL_CANDIDATES: dict[str, str] = {
     CONF_PM25_SENSORS: "pm25",
     CONF_PM10_SENSORS: "pm10",
 }
-_ENVIRONMENTAL_CLASSES: dict[str, SensorDeviceClass | list[SensorDeviceClass]] = {
+_ENVIRONMENTAL_CLASSES: dict[str, str | list[str]] = {
     CONF_ILLUMINANCE_SENSORS: SensorDeviceClass.ILLUMINANCE,
     CONF_CO2_SENSORS: SensorDeviceClass.CO2,
     CONF_CO_SENSORS: SensorDeviceClass.CO,
@@ -210,33 +214,40 @@ _ENVIRONMENTAL_CLASSES: dict[str, SensorDeviceClass | list[SensorDeviceClass]] =
 }
 
 
-def _entities(include_entities: list[str]) -> EntitySelector:
+def _entities(include_entities: list[str]) -> object:
     """A picker of several of these entities."""
-    return EntitySelector(
-        EntitySelectorConfig(include_entities=include_entities, multiple=True)
+    return cast(
+        "object",
+        EntitySelector(
+            EntitySelectorConfig(include_entities=include_entities, multiple=True)
+        ),
     )
 
 
-def _sensors(
-    device_class: SensorDeviceClass | list[SensorDeviceClass],
-) -> EntitySelector:
+def _sensors(device_class: str | list[str]) -> object:
     """A picker of several sensors of a device class."""
-    return EntitySelector(
-        EntitySelectorConfig(
-            domain=Platform.SENSOR, device_class=device_class, multiple=True
-        )
+    return cast(
+        "object",
+        EntitySelector(
+            EntitySelectorConfig(
+                domain=Platform.SENSOR, device_class=device_class, multiple=True
+            )
+        ),
     )
 
 
-def _states(state_type: str, *, multiple: bool = False) -> SelectSelector:
+def _states(state_type: str, *, multiple: bool = False) -> object:
     """A picker of active states, which also takes a typed one."""
-    return SelectSelector(
-        SelectSelectorConfig(
-            options=get_state_select_options(state_type),
-            multiple=multiple,
-            mode=SelectSelectorMode.DROPDOWN,
-            custom_value=True,
-        )
+    return cast(
+        "object",
+        SelectSelector(
+            SelectSelectorConfig(
+                options=get_state_select_options(state_type),
+                multiple=multiple,
+                mode=SelectSelectorMode.DROPDOWN,
+                custom_value=True,
+            )
+        ),
     )
 
 
@@ -279,7 +290,7 @@ def _create_windows_and_doors_section_schema(
 
 
 def _create_media_section_schema(
-    include_entities: dict[str, list[str]],
+    _include_entities: dict[str, list[str]],
 ) -> vol.Schema:
     """Create schema for the media section."""
     return vol.Schema(
@@ -341,7 +352,7 @@ def _create_environmental_section_schema(
 
 
 def _create_power_section_schema(
-    include_entities: dict[str, list[str]],
+    _include_entities: dict[str, list[str]],
 ) -> vol.Schema:
     """Create schema for the power section."""
     return vol.Schema(

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, cast
+from typing import Any, cast, final, override
 
 from homeassistant.config_entries import ConfigSubentryFlow, SubentryFlowResult
 
@@ -13,6 +13,7 @@ from .descriptions import build_area_description_placeholders
 from .preview import PreviewFlowMixin
 
 
+@final
 class AreaSubentryFlowHandler(PreviewFlowMixin, ConfigSubentryFlow, BaseOccupancyFlow):
     """Add or reconfigure one area as a config subentry.
 
@@ -31,6 +32,7 @@ class AreaSubentryFlowHandler(PreviewFlowMixin, ConfigSubentryFlow, BaseOccupanc
     def _preview_entry_id(self) -> str:
         return self._get_entry().entry_id
 
+    @override
     def _get_wizard_areas(self) -> list[dict[str, Any]]:
         """Every configured area, for duplicate and adjacency checks."""
         return [data for _, data in iter_area_subentries(self._get_entry())]

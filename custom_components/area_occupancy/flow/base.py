@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, override
 
 import probatio as vol
 
@@ -756,6 +756,9 @@ class AreaListSteps(BaseOccupancyFlow):
     An area's own (subentry) flow has no list; Home Assistant draws it.
     """
 
+    _area_being_edited: str | None
+    _area_to_remove: str | None = None
+
     #: Menu options a flow adds to an area's menu, before removing it.
     _area_menu_extras: tuple[str, ...] = ()
 
@@ -791,6 +794,7 @@ class AreaListSteps(BaseOccupancyFlow):
 
         return self._show_areas(errors)
 
+    @override
     async def async_step_area_action(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
@@ -822,6 +826,7 @@ class AreaListSteps(BaseOccupancyFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Edit the selected area."""
+        del user_input  # A menu choice: there is nothing to read.
         self._prepare_area_action_edit()
         return await self._start_wizard()
 
@@ -829,6 +834,7 @@ class AreaListSteps(BaseOccupancyFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Initiate area removal."""
+        del user_input  # A menu choice: there is nothing to read.
         self._prepare_area_action_remove()
         return await self.async_step_remove_area()
 
@@ -836,6 +842,7 @@ class AreaListSteps(BaseOccupancyFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Cancel area action and return to main menu."""
+        del user_input  # A menu choice: there is nothing to read.
         self._prepare_area_action_cancel()
         return await self._async_root_step()
 
@@ -843,6 +850,7 @@ class AreaListSteps(BaseOccupancyFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Confirm removal of an area via menu."""
+        del user_input  # A menu choice: there is nothing to read.
         if not self._area_to_remove:
             return await self._async_root_step()
 
@@ -856,5 +864,6 @@ class AreaListSteps(BaseOccupancyFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Cancel area removal."""
+        del user_input  # A menu choice: there is nothing to read.
         self._area_to_remove = None
         return await self._async_root_step()
