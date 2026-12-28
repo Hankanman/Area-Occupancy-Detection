@@ -2295,7 +2295,7 @@ class TestEntityFactory:
         """WIFI_CLIENTS must use weights.wifi_clients, not the environmental weight.
 
         Unlike TEMPERATURE/CO2/etc. (which all share config_weight via
-        _WEIGHT_KEY_FOR_INPUT_TYPE mapping to "environmental"), WIFI_CLIENTS is
+        weight_key mapping them to "environmental"), WIFI_CLIENTS is
         a presence-channel type and is NOT in that map, so it should resolve
         its own weight key.
         """

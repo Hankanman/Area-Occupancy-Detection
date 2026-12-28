@@ -75,6 +75,8 @@ holds, so you can see the whole area at a glance and open only the page you want
 
 The sensor, motion and behaviour pages show a **live preview**: the probability the area would
 read right now with the values you are editing, and whether that crosses the threshold.
+Where the area's room tracker is running, the preview does not include it and can differ from the
+live figure.
 
 ![Detection behaviour with its live preview](../images/config_area_behaviour.png)
 

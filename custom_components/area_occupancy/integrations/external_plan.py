@@ -135,7 +135,7 @@ def _with_outdoor_rooms(floor: dict[str, Any]) -> dict[str, Any]:
     outdoor = [
         {
             "id": item.get("id"),
-            "name": item.get("name") or str(item.get("type", "")).capitalize(),
+            "name": item.get("name") or str(item.get("type") or "").capitalize(),
             "area_id": item["area_id"],
             "points": item.get("points"),
             "outdoor": True,

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import contextlib
 import logging
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
@@ -45,7 +44,11 @@ from ..const import (
     DEFAULT_MOTION_PROB_GIVEN_TRUE,
     SUBENTRY_TYPE_AREA,
 )
-from .descriptions import build_area_description_placeholders, resolve_area_id_to_name
+from .descriptions import (
+    area_display_name,
+    build_area_description_placeholders,
+    resolve_area_id_to_name,
+)
 from .schemas import (
     SENSOR_GROUPS,
     create_basics_step_schema,
@@ -259,10 +262,7 @@ class BaseOccupancyFlow(_FlowBase):
             if other_area_id == editing_area_id or other_area_id in seen:
                 continue
             seen.add(other_area_id)
-            label = other_area_id
-            if self.hass:
-                with contextlib.suppress(ValueError):
-                    label = resolve_area_id_to_name(self.hass, other_area_id)
+            label = area_display_name(self.hass, other_area_id)
             options.append(SelectOptionDict(value=other_area_id, label=label))
         options.sort(key=lambda opt: opt["label"].lower())
         return options
@@ -281,10 +281,7 @@ class BaseOccupancyFlow(_FlowBase):
     def _get_wizard_placeholders(self) -> dict[str, str]:
         """Get description placeholders showing the area being configured."""
         area_id = self._area_config_draft.get(CONF_AREA_ID, "")
-        area_name = "New Area"
-        if area_id:
-            with contextlib.suppress(ValueError):
-                area_name = resolve_area_id_to_name(self.hass, area_id)
+        area_name = area_display_name(self.hass, area_id) if area_id else "New Area"
         return {"area_name": area_name}
 
     # ── Persisting an area ───────────────────────────────────────────
@@ -327,10 +324,7 @@ class BaseOccupancyFlow(_FlowBase):
 
     def _area_title(self, area_id: str) -> str:
         """Human-readable subentry title for an area id."""
-        if self.hass:
-            with contextlib.suppress(ValueError):
-                return resolve_area_id_to_name(self.hass, area_id)
-        return str(area_id)
+        return area_display_name(self.hass, area_id)
 
     def _reset_wizard_state(self) -> None:
         """Clear the per-edit wizard state after a save."""
@@ -560,11 +554,9 @@ class BaseOccupancyFlow(_FlowBase):
 
         # Build description placeholders
         if self._area_being_edited and self._area_config_draft.get(CONF_AREA_ID):
-            area_name = self._area_config_draft.get(CONF_AREA_ID, "")
-            with contextlib.suppress(ValueError):
-                area_name = resolve_area_id_to_name(
-                    self.hass, self._area_config_draft[CONF_AREA_ID]
-                )
+            area_name = area_display_name(
+                self.hass, self._area_config_draft[CONF_AREA_ID]
+            )
             placeholders = {"mode": "Editing", "area_name": area_name}
         else:
             placeholders = {"mode": "Adding", "area_name": "New Area"}

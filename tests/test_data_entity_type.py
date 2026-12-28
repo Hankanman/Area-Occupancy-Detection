@@ -1,13 +1,17 @@
 """Tests for data.entity_type module."""
 
+from dataclasses import fields
 import logging
 
 import pytest
 
+from custom_components.area_occupancy.config_helpers import WEIGHT_KEYS
+from custom_components.area_occupancy.data.config import Weights
 from custom_components.area_occupancy.data.entity_type import (
     DEFAULT_TYPES,
     EntityType,
     InputType,
+    weight_key,
 )
 from homeassistant.components.lock import LockState
 from homeassistant.const import STATE_ON
@@ -23,6 +27,20 @@ class TestInputType:
     def test_input_type_values(self, input_type, expected_value) -> None:
         """Test that InputType has expected values."""
         assert input_type.value == expected_value
+
+
+@pytest.mark.parametrize(
+    "input_type",
+    sorted(
+        set(InputType) - {InputType.SLEEP, InputType.CARRIED_DEVICES, InputType.UNKNOWN}
+    ),
+)
+def test_every_weighted_input_type_has_a_weight_key(input_type: InputType) -> None:
+    """A new input type needs a weight, in the config and in the form (#1208)."""
+    key = weight_key(input_type)
+
+    assert key in {field.name for field in fields(Weights)}
+    assert f"weight_{key}" in dict(WEIGHT_KEYS)
 
 
 class TestEntityType:

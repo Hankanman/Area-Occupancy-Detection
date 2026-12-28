@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import contextlib
 import logging
 from typing import Any, cast
 
@@ -58,10 +57,10 @@ from ..const import (
 from . import preview
 from .base import AREA_EDIT_SPOKES, BaseOccupancyFlow, handle_step_error
 from .descriptions import (
+    area_display_name,
     build_area_description_placeholders,
     create_area_selector_schema,
     find_area_by_sanitized_id,
-    resolve_area_id_to_name,
 )
 from .schemas import create_global_settings_schema
 
@@ -452,9 +451,7 @@ class AreaOccupancyOptionsFlow(OptionsFlow, BaseOccupancyFlow):
             person_entity = person.get(CONF_PERSON_ENTITY, "unknown")
             sleep_area = person.get(CONF_PERSON_SLEEP_AREA, "unknown")
 
-            area_name = sleep_area
-            with contextlib.suppress(ValueError):
-                area_name = resolve_area_id_to_name(self.hass, sleep_area)
+            area_name = area_display_name(self.hass, sleep_area)
 
             person_name = self._get_person_display_name(person_entity)
             threshold = person.get(

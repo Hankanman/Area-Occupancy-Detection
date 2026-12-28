@@ -264,6 +264,16 @@ NUMERIC_INPUT_TYPES: set[InputType] = ENVIRONMENTAL_INPUT_TYPES | {
 }
 
 
+def weight_key(input_type: InputType) -> str:
+    """The ``Weights`` attribute that weights an input type.
+
+    The environmental sensor sub-types share one weight.
+    """
+    if input_type in ENVIRONMENTAL_INPUT_TYPES:
+        return "environmental"
+    return input_type.value
+
+
 class _TypeDefaults(TypedDict):
     """The default settings of one input type."""
 

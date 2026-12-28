@@ -35,21 +35,9 @@ from ..const import (
     CONF_MOTION_PROB_GIVEN_FALSE,
     CONF_MOTION_PROB_GIVEN_TRUE,
     CONF_THRESHOLD,
-    CONF_WEIGHT_APPLIANCE,
-    CONF_WEIGHT_COVER,
-    CONF_WEIGHT_CUSTOM_BINARY,
-    CONF_WEIGHT_CUSTOM_NUMERIC,
-    CONF_WEIGHT_DOOR,
-    CONF_WEIGHT_ENVIRONMENTAL,
-    CONF_WEIGHT_LOCK,
-    CONF_WEIGHT_MEDIA,
-    CONF_WEIGHT_MOTION,
-    CONF_WEIGHT_POWER,
-    CONF_WEIGHT_WIFI_CLIENTS,
-    CONF_WEIGHT_WINDOW,
     DOMAIN,
 )
-from ..data.entity_type import InputType
+from ..data.entity_type import InputType, weight_key
 from ..learning.fusion import blend_weight
 from ..utils import combined_probability, environmental_confidence, presence_probability
 
@@ -67,37 +55,6 @@ _LOGGER = logging.getLogger(__name__)
 # subscribes to ``<name>/start_preview``.
 PREVIEW_COMPONENT = DOMAIN
 PREVIEW_DATA_KEY = f"{DOMAIN}_flow_previews"
-
-_ENVIRONMENTAL_TYPES = {
-    InputType.TEMPERATURE,
-    InputType.HUMIDITY,
-    InputType.ILLUMINANCE,
-    InputType.CO2,
-    InputType.CO,
-    InputType.SOUND_PRESSURE,
-    InputType.PRESSURE,
-    InputType.AIR_QUALITY,
-    InputType.VOC,
-    InputType.PM25,
-    InputType.PM10,
-    InputType.ENVIRONMENTAL,
-}
-
-# Which candidate-config key carries the weight for each input type.
-_WEIGHT_KEY_FOR_INPUT_TYPE: dict[InputType, str] = {
-    InputType.MOTION: CONF_WEIGHT_MOTION,
-    InputType.MEDIA: CONF_WEIGHT_MEDIA,
-    InputType.APPLIANCE: CONF_WEIGHT_APPLIANCE,
-    InputType.DOOR: CONF_WEIGHT_DOOR,
-    InputType.LOCK: CONF_WEIGHT_LOCK,
-    InputType.WINDOW: CONF_WEIGHT_WINDOW,
-    InputType.COVER: CONF_WEIGHT_COVER,
-    InputType.POWER: CONF_WEIGHT_POWER,
-    InputType.WIFI_CLIENTS: CONF_WEIGHT_WIFI_CLIENTS,
-    InputType.CUSTOM_BINARY: CONF_WEIGHT_CUSTOM_BINARY,
-    InputType.CUSTOM_NUMERIC: CONF_WEIGHT_CUSTOM_NUMERIC,
-    **dict.fromkeys(_ENVIRONMENTAL_TYPES, CONF_WEIGHT_ENVIRONMENTAL),
-}
 
 
 class PreviewEntity:
@@ -183,15 +140,14 @@ def build_preview_entities(
     """Wrap the area's live entities with the candidate configuration.
 
     Only entities the area already tracks are wrapped, so an entity added in
-    the form but not yet saved does not appear until the area reloads.
+    the form but not yet saved does not appear until the area reloads. Those
+    the live figure is ignoring for now are left out here too.
     """
     wrapped: dict[str, PreviewEntity] = {}
-    for entity_id, entity in area.entities.entities.items():
+    for entity_id, entity in area.counted_entities().items():
         input_type = entity.type.input_type
-        weight = float(entity.weight)
-        weight_key = _WEIGHT_KEY_FOR_INPUT_TYPE.get(input_type)
-        if weight_key is not None and weight_key in candidate:
-            weight = float(candidate[weight_key])
+        # The form's weight fields are the Weights attributes, prefixed.
+        weight = float(candidate.get(f"weight_{weight_key(input_type)}", entity.weight))
 
         pgt, pgf = float(entity.prob_given_true), float(entity.prob_given_false)
         if input_type == InputType.MOTION:
@@ -215,10 +171,10 @@ def compute_area_preview(
     # ``PreviewEntity`` stands in for ``Entity``: it delegates everything but
     # the weight and likelihoods, which is all the probability maths reads.
     entities = cast("dict[str, Entity]", build_preview_entities(area, candidate))
-    prior = float(area.prior.value)
+    threshold_pct = float(candidate.get(CONF_THRESHOLD, area.config.threshold * 100))
+    prior = float(area.area_prior(threshold_pct / 100.0))
     correlations = area.coordinator.get_cached_correlations(area.area_name)
 
-    threshold_pct = float(candidate.get(CONF_THRESHOLD, area.config.threshold * 100))
     presence = presence_probability(
         entities,
         prior=prior,
@@ -254,7 +210,8 @@ def compute_area_preview(
         "note": (
             "Sensor-only estimate from current sensor states and learned priors "
             "with the values in this form applied. Activity and adjacency "
-            "boosts, Wasp in Box and decay timing are not simulated."
+            "boosts, the room tracker, Wasp in Box and decay timing are not "
+            "simulated."
         ),
     }
     return f"{base * 100:.1f}", attributes

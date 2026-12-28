@@ -91,6 +91,7 @@ from custom_components.area_occupancy.flow.preview import (
     PREVIEW_DATA_KEY,
 )
 from custom_components.area_occupancy.flow.schemas import (
+    ENVIRONMENTAL_SENSOR_KEYS,
     SENSOR_GROUPS,
     create_basics_step_schema,
     create_behavior_step_schema,
@@ -369,6 +370,27 @@ class TestHelperFunctions:
         assert "living_room" not in summary  # Area ID should not be in summary
         assert "60" in summary  # Threshold should be included
         assert "3" in summary  # Total sensors count
+
+    def test_area_summary_counts_every_kind_of_sensor(self):
+        """Covers, buttons, readings, power and the rest once went uncounted."""
+        keys = (
+            "motion_sensors",
+            "media_devices",
+            "door_sensors",
+            "lock_sensors",
+            "window_sensors",
+            "cover_sensors",
+            "appliances",
+            "button_sensors",
+            *ENVIRONMENTAL_SENSOR_KEYS,
+            "power_sensors",
+            "wifi_clients_sensors",
+            "custom_binary_sensors",
+            "custom_numeric_sensors",
+        )
+        area = {key: [f"sensor.{key}"] for key in keys}
+
+        assert f"{len(keys)} sensors" in _get_area_summary_info(area)
 
     @pytest.mark.parametrize(
         "areas",

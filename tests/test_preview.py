@@ -18,7 +18,10 @@ from custom_components.area_occupancy.const import (
 )
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.data.entity import EntityFactory
-from custom_components.area_occupancy.data.entity_type import InputType
+from custom_components.area_occupancy.data.entity_type import (
+    ENVIRONMENTAL_INPUT_TYPES,
+    InputType,
+)
 from custom_components.area_occupancy.flow.options import AreaOccupancyOptionsFlow
 from custom_components.area_occupancy.flow.preview import (
     PREVIEW_COMPONENT,
@@ -156,6 +159,56 @@ class TestComputeAreaPreview:
 
         assert float(active_state) > float(idle_state)
         assert motion_id in attributes["active_sensors"]
+
+
+class TestPreviewFollowsTheLiveFigure:
+    """The preview counts what the live figure counts (#1208)."""
+
+    def test_ignored_media_is_left_out(
+        self,
+        hass: HomeAssistant,
+        coordinator: AreaOccupancyCoordinator,
+        default_area: Any,
+    ) -> None:
+        entity_id = "media_player.left_on"
+        factory = EntityFactory(coordinator, area_name=default_area.area_name)
+        default_area.entities.add_entity(
+            factory.create_from_config_spec(entity_id, InputType.MEDIA.value)
+        )
+        hass.states.async_set(entity_id, "playing")
+
+        with patch.object(
+            coordinator.room_trackers, "silent_media", return_value={entity_id}
+        ):
+            state, attributes = compute_area_preview(default_area, {})
+            live = default_area._base_probability()  # noqa: SLF001
+
+        assert entity_id not in attributes["active_sensors"]
+        assert state == f"{live * 100:.1f}"
+
+    def test_the_baseline_in_force_is_used(
+        self, coordinator: AreaOccupancyCoordinator, default_area: Any
+    ) -> None:
+        """Away mode lowers the baseline, which the preview once ignored."""
+        with patch.object(default_area, "area_prior", return_value=0.02):
+            _, attributes = compute_area_preview(default_area, {})
+
+        assert attributes["prior"] == 2.0
+
+    def test_a_raised_baseline_stops_short_of_the_forms_threshold(
+        self, coordinator: AreaOccupancyCoordinator, default_area: Any
+    ) -> None:
+        """Not of the saved one: saving the form would lower it."""
+        with (
+            patch.object(type(default_area.prior), "value", 0.1),
+            patch.object(coordinator.household.context, "factor_for", return_value=1.0),
+        ):
+            default_area.config.threshold = 0.5
+            _, saved = compute_area_preview(default_area, {})
+            _, edited = compute_area_preview(default_area, {CONF_THRESHOLD: 20})
+
+        assert saved["prior"] == pytest.approx(23.2, abs=0.1)
+        assert edited["prior"] < 20
 
 
 class TestPreviewContext:
@@ -362,6 +415,30 @@ class TestWsStartPreview:
                 hass, connection, self._msg("flow-3", decay_half_life={"minutes": "x"})
             )
         assert connection.errors and connection.errors[0][1] == "invalid_input"
+
+
+@pytest.mark.parametrize(
+    "input_type",
+    sorted(
+        set(InputType) - {InputType.SLEEP, InputType.CARRIED_DEVICES, InputType.UNKNOWN}
+    ),
+)
+def test_every_weight_in_the_form_reaches_the_preview(
+    coordinator: AreaOccupancyCoordinator,
+    input_type: InputType,
+    default_area: Any,
+) -> None:
+    """Including the Button weight, which the preview once ignored (#1208)."""
+    entity_id = f"sensor.weighted_{input_type.value}"
+    factory = EntityFactory(coordinator, area_name=default_area.area_name)
+    default_area.entities.add_entity(
+        factory.create_from_config_spec(entity_id, input_type.value)
+    )
+    family = "environmental" if input_type in ENVIRONMENTAL_INPUT_TYPES else input_type
+
+    entities = build_preview_entities(default_area, {f"weight_{family}": 0.123})
+
+    assert entities[entity_id].weight == 0.123
 
 
 class TestCustomSensorPreview:

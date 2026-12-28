@@ -808,7 +808,7 @@ async def _own_plan(
 
 # Corners in metres (x right, z down), in order round the room.
 _OUTLINE: Final = vol.All(
-    [vol.All([vol.Coerce(float)], vol.Length(min=2, max=2))],
+    [vol.All([NUMBER], vol.Length(min=2, max=2))],
     vol.Length(min=3, max=MAX_ROOM_POINTS),
 )
 
@@ -1050,10 +1050,8 @@ _FLOOR_PLAN_OPENING_SCHEMA: VolDictType = {
         # The wall, from the outline's corner of this number to the next.
         vol.Optional("edge"): vol.All(int, vol.Range(min=0, max=MAX_ROOM_POINTS)),
         # Its middle, in metres along the wall.
-        vol.Optional("offset"): vol.All(vol.Coerce(float), finite),
-        vol.Optional("width"): vol.All(
-            vol.Coerce(float), finite, vol.Range(max=MAX_OPENING)
-        ),
+        vol.Optional("offset"): NUMBER,
+        vol.Optional("width"): vol.All(NUMBER, vol.Range(max=MAX_OPENING)),
         vol.Optional("type"): vol.In(OPENING_TYPES),
         vol.Optional("hinge"): vol.In(("left", "right")),
         vol.Optional("swing"): vol.In(("in", "out")),

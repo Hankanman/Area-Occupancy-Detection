@@ -30,6 +30,7 @@ from .entity_type import (
     CorrelationType,
     EntityType,
     InputType,
+    weight_key,
 )
 from .purpose import AreaPurpose, get_default_decay_half_life
 from .types import GaussianParams
@@ -116,24 +117,6 @@ class SleepOverrideProvider:
 
         self._was_degraded = False
         return state.state == STATE_ON
-
-
-# Environmental sensor sub-types share a single configurable weight
-# ("environmental") rather than having individual weight fields. This map
-# translates each sub-type's InputType to the Weights attribute name.
-_WEIGHT_KEY_FOR_INPUT_TYPE: dict[InputType, str] = {
-    InputType.TEMPERATURE: "environmental",
-    InputType.HUMIDITY: "environmental",
-    InputType.ILLUMINANCE: "environmental",
-    InputType.CO2: "environmental",
-    InputType.CO: "environmental",
-    InputType.SOUND_PRESSURE: "environmental",
-    InputType.PRESSURE: "environmental",
-    InputType.AIR_QUALITY: "environmental",
-    InputType.VOC: "environmental",
-    InputType.PM25: "environmental",
-    InputType.PM10: "environmental",
-}
 
 
 @dataclass
@@ -1007,12 +990,7 @@ class EntityFactory:
 
         weights = getattr(self.config, "weights", None)
         if weights:
-            # Look up weight by input type, falling back to the shared
-            # "environmental" weight for environmental sensor sub-types
-            weight_key = _WEIGHT_KEY_FOR_INPUT_TYPE.get(
-                input_type_enum, input_type_enum.value
-            )
-            weight_attr = getattr(weights, weight_key, None)
+            weight_attr = getattr(weights, weight_key(input_type_enum), None)
             if weight_attr is not None:
                 weight = weight_attr
 
