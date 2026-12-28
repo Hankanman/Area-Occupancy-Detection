@@ -48,7 +48,7 @@ See [Time Prior Flow](../technical/time-prior-flow.md) for complete implementati
 
 To learn from history, the system needs to know when the room was _actually_ occupied. It uses the room's **motion sensors, media players and sleep sensors** as the "Ground Truth": the room counts as occupied while any of them is active.
 
-- **A media player needs someone there**: In a room with a motion or presence sensor, a player counts only once that sensor has seen someone, as it does [live](room-tracker.md#media-players). A TV that wakes on a timer in an empty room isn't learned as time you spent there. In a room without one, or while its sensors can't be read, a player always counts. Time learned before 2027.1.1 isn't recounted: it fades out over the 60 days.
+- **A media player needs someone there**: In a room with a motion or presence sensor, a player counts only once that sensor has seen someone, as it does [live](room-tracker.md#media-players). A TV that wakes on a timer in an empty room isn't learned as time you spent there. In a room without one, or once its sensors have been unreadable for ten minutes, a player always counts. Time learned before 2027.1.1 isn't recounted: it fades out over the 60 days.
 - **Why these?**: They are the most direct indicators of someone being there (moving, watching, sleeping). Other inputs, such as doors or humidity, are learned against this truth rather than defining it.
 - **Motion Timeout**: For PIR-style sensors, the area's Motion Timeout (default 90 seconds) after each detection counts as occupied time (see "PIR Pulses Are Bridged" above). Every learner uses the same rule, so priors, likelihoods and transitions all agree on when the room was occupied.
 
