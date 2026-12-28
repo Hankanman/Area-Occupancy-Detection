@@ -313,10 +313,7 @@ class AreaOccupancyOptionsFlow(OptionsFlow, BaseOccupancyFlow):
         the area_action menu so the user can continue editing.
         """
         # Lazy import to avoid pulling service.py into the config-flow load path.
-        from ..service import (  # noqa: PLC0415
-            _find_area_by_area_id,  # pyright: ignore[reportPrivateUsage]
-            async_purge_area_data,
-        )
+        from ..service import async_purge_area_data  # noqa: PLC0415
 
         area_id = self._area_to_reset
         if not area_id:
@@ -331,8 +328,8 @@ class AreaOccupancyOptionsFlow(OptionsFlow, BaseOccupancyFlow):
             self._area_to_reset = None
             return self.async_abort(reason="reset_learning_failed")
 
-        area_name, area = _find_area_by_area_id(coordinator, area_id)
-        if area_name is None or area is None:
+        area = coordinator.area_by_id(area_id)
+        if area is None:
             _LOGGER.warning(
                 "Reset learning aborted: no configured area found for area_id '%s'",
                 area_id,
@@ -340,6 +337,7 @@ class AreaOccupancyOptionsFlow(OptionsFlow, BaseOccupancyFlow):
             self._area_to_reset = None
             return self.async_abort(reason="reset_learning_failed")
 
+        area_name = area.area_name
         _LOGGER.info(
             "Resetting learned history for area '%s' (area_id=%s) via options flow",
             area_name,
@@ -347,7 +345,7 @@ class AreaOccupancyOptionsFlow(OptionsFlow, BaseOccupancyFlow):
         )
 
         try:
-            await async_purge_area_data(self.hass, coordinator, area_name, area)
+            _ = await async_purge_area_data(coordinator, area_name, area)
         except HomeAssistantError:
             _LOGGER.exception(
                 "Reset learning failed for area '%s' (area_id=%s)", area_name, area_id
