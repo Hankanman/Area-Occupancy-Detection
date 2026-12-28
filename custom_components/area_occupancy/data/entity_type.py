@@ -265,7 +265,7 @@ DEFAULT_TYPES: dict[InputType, _TypeDefaults] = {
         "strength_multiplier": 3.0,
     },
     InputType.MEDIA: {
-        "weight": 0.85,
+        "weight": 0.7,
         "prob_given_true": 0.65,
         "prob_given_false": 0.02,
         "active_states": [STATE_PLAYING, STATE_PAUSED],

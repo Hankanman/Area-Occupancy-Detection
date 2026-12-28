@@ -396,8 +396,12 @@ class PriorStatistics:
         )
         if self._series.get(area_name) is not series:
             return None  # Removed or purged meanwhile.
-        # Anything it still hasn't got is counted from here.
-        hours = {**series.pending, **hours}
+        # Anything it still hasn't got is counted from here, as is an hour it
+        # has only part of (``statistics_store.fuller``).
+        for hour, totals in series.pending.items():
+            hours[hour] = max(
+                hours.get(hour, totals), totals, key=lambda counted: counted.observed
+            )
         return priors_from_hours(hours, window_start, now, current)
 
     def remove(self, area_name: str, stat_key: str) -> None:

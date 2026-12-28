@@ -2,7 +2,7 @@
 
 import asyncio
 from datetime import datetime, timedelta
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from pytest_homeassistant.components.recorder.common import async_wait_recording_done
@@ -199,6 +199,33 @@ async def test_hours_wait_until_ready_then_flush(
     hours = await async_read_hours(hass, "lounge", later.replace(minute=0))
     # 17:37 to 18:00: all in the second half-hour.
     assert hours[later.replace(minute=0)] == pytest.approx((0.0, 23 * 60, 0.0, 0.0))
+
+
+async def test_an_hour_the_recorder_has_part_of_is_counted_in_full(
+    recorder_mock: Recorder, hass: HomeAssistant
+) -> None:
+    """The fuller record is used, as it is for the likelihoods (#1227)."""
+    stats, _ = await _seeded(hass)
+    before = await stats.async_priors("Lounge", "lounge", NOW, DAYS)
+    hour = NOW.replace(minute=0) - timedelta(hours=2)
+    series = stats.series("Lounge")
+    assert before is not None
+    assert series is not None
+
+    # Less than the recorder holds: the recorder's stands.
+    series.pending[hour] = HourTotals(1.0, 1.0)
+    assert await stats.async_priors("Lounge", "lounge", NOW, DAYS) == before
+
+    # The recorder was given only part of this hour.
+    part = {hour: HourTotals(0.0, 600.0)}
+    full = {hour: HourTotals(3600.0, 3600.0, 1800.0, 1800.0)}
+    read = "custom_components.area_occupancy.learning.statistics_store.async_read_hours"
+    series.pending = dict(full)
+    with patch(read, AsyncMock(return_value=dict(part))):
+        mixed = await stats.async_priors("Lounge", "lounge", NOW, DAYS)
+    with patch(read, AsyncMock(return_value=dict(full))):
+        whole = await stats.async_priors("Lounge", "lounge", NOW, DAYS)
+    assert mixed == whole
 
 
 # The analysis's time, and the area's turn: the same hour, the hour turning

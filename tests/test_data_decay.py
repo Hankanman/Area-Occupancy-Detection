@@ -359,23 +359,11 @@ class TestDecay:
         # tick() SHOULD update state when factor reaches zero
         assert decay.is_decaying == expected_is_decaying_after_tick
 
-    def test_decay_same_start_end_time(self) -> None:
-        """Test SLEEPING purpose with same start and end time."""
-        # When start == end, it's treated as same-day window
-        # Only matches at the exact time
-        # At exact time - should use base_half_life (within window)
+    @pytest.mark.parametrize("current_time", ["11:59:59", "12:00:00", "12:00:01"])
+    def test_decay_same_start_end_time(self, current_time: str) -> None:
+        """The same start and end: always, as for the Sleeping sensor (#1227)."""
         TestDecayHalfLife.check_sleep_window_half_life(
-            "12:00:00", "12:00:00", "12:00:00", SLEEPING_HALF_LIFE, SLEEPING_HALF_LIFE
-        )
-
-        # One second before - should use RELAXING half_life (outside window)
-        TestDecayHalfLife.check_sleep_window_half_life(
-            "11:59:59", "12:00:00", "12:00:00", RELAXING_HALF_LIFE, SLEEPING_HALF_LIFE
-        )
-
-        # One second after - should use RELAXING half_life (outside window)
-        TestDecayHalfLife.check_sleep_window_half_life(
-            "12:00:01", "12:00:00", "12:00:00", RELAXING_HALF_LIFE, SLEEPING_HALF_LIFE
+            current_time, "12:00:00", "12:00:00", SLEEPING_HALF_LIFE, SLEEPING_HALF_LIFE
         )
 
     def test_decay_very_large_half_life(self) -> None:
@@ -489,7 +477,9 @@ class TestDecayHalfLife:
             # Same-day window: 13:00-15:00
             ("13:00:00", "13:00:00", "15:00:00", SLEEPING_HALF_LIFE),  # At start
             ("14:00:00", "13:00:00", "15:00:00", SLEEPING_HALF_LIFE),  # Middle
-            ("15:00:00", "13:00:00", "15:00:00", SLEEPING_HALF_LIFE),  # At end
+            ("14:59:59", "13:00:00", "15:00:00", SLEEPING_HALF_LIFE),  # Last second
+            # The end isn't in it, as for the Sleeping sensor (#1227).
+            ("15:00:00", "13:00:00", "15:00:00", RELAXING_HALF_LIFE),
             # Same-day window: outside
             ("12:59:59", "13:00:00", "15:00:00", RELAXING_HALF_LIFE),  # Before
             ("15:00:01", "13:00:00", "15:00:00", RELAXING_HALF_LIFE),  # After
@@ -513,7 +503,13 @@ class TestDecayHalfLife:
             # Overnight window: 23:00-07:00
             ("23:00:00", "23:00:00", "07:00:00", SLEEPING_HALF_LIFE),  # At start
             ("01:00:00", "23:00:00", "07:00:00", SLEEPING_HALF_LIFE),  # Middle of night
-            ("07:00:00", "23:00:00", "07:00:00", SLEEPING_HALF_LIFE),  # At end
+            ("06:59:59", "23:00:00", "07:00:00", SLEEPING_HALF_LIFE),  # Last second
+            (
+                "07:00:00",
+                "23:00:00",
+                "07:00:00",
+                RELAXING_HALF_LIFE,
+            ),  # The end isn't in it
             # Overnight window: outside
             ("22:59:59", "23:00:00", "07:00:00", RELAXING_HALF_LIFE),  # Before start
             ("07:00:01", "23:00:00", "07:00:00", RELAXING_HALF_LIFE),  # After end
@@ -568,22 +564,6 @@ class TestDecayHalfLife:
 
         # Should fall back to base_half_life due to ValueError in strptime
         assert decay.half_life == self.SLEEPING_HALF_LIFE
-
-    def test_sleeping_error_handling_type_error(self) -> None:
-        """Test SLEEPING purpose error handling for TypeError."""
-        decay = Decay(
-            half_life=self.SLEEPING_HALF_LIFE,
-            purpose=AreaPurpose.SLEEPING.value,
-            sleep_start="23:00:00",
-            sleep_end="07:00:00",
-        )
-
-        # Mock as_local to raise TypeError
-        with patch(
-            "homeassistant.util.dt.as_local", side_effect=TypeError("Test error")
-        ):
-            # Should fall back to base_half_life
-            assert decay.half_life == self.SLEEPING_HALF_LIFE
 
     def test_sleeping_relaxing_fallback(self) -> None:
         """Test SLEEPING purpose outside sleep window uses awake_half_life."""

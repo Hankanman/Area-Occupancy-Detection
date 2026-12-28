@@ -13,13 +13,15 @@ from datetime import datetime, timedelta
 from functools import cache, partial
 from typing import TYPE_CHECKING, Any, Self, cast
 
-from homeassistant.const import STATE_PAUSED
+from homeassistant.const import STATE_ON, STATE_PAUSED
 from homeassistant.util import dt as dt_util
 
 from ..data.entity_type import InputType
-from .backfill import RoomInputs, RoomMedia, Series, replay
+from ..learning.away import Home, anyone_home
+from .backfill import RoomInputs, RoomMedia, Series, away_series, replay
 from .fit import run_adapt
 from .media_support import PlayerLook
+from .model import KIND_MEDIA
 from .readings import channel_reading, door_motion_of
 from .room_tracker import RoomTracker
 
@@ -136,6 +138,26 @@ def room_media(
     )
 
 
+def home_series(
+    changes: Changes, people: Sequence[str], away_entity: str | None
+) -> Series[Home]:
+    """What the phones and the away-mode entity said, over time (#584)."""
+    states = {
+        entity_id: Series[str].from_changes(changes[entity_id])
+        for entity_id in [*people, *([away_entity] if away_entity else [])]
+    }
+    return Series[Home].from_changes(
+        (
+            at,
+            anyone_home(
+                [states[person].at(at) for person in people],
+                away_entity is not None and states[away_entity].at(at) == STATE_ON,
+            ),
+        )
+        for at in {at for series in states.values() for at in series.times}
+    )
+
+
 async def async_backfill_room_tracker(
     coordinator: AreaOccupancyCoordinator, area_name: str, days: float
 ) -> dict[str, Any]:
@@ -185,13 +207,23 @@ async def async_backfill_room_tracker(
         )
         if name in coordinator.areas
     }
+    # Only a player is held off while everyone is out (#831).
+    house = (
+        {name: Room.of(other) for name, other in coordinator.areas.items()}
+        if KIND_MEDIA in kinds
+        else {}
+    )
+    people = coordinator.hass.states.async_entity_ids("person") if house else []
+    away_entity = coordinator.integration_config.away_mode_entity if house else None
     partial_override = trackers.partial_override(area)
     doors = room.ids(InputType.DOOR)
     # Every motion sensor, weighted or not, decides whether a step was
     # seen, as it does live.
     motion = room.ids(InputType.MOTION)
     wanted = sorted(
-        {*channels, *doors, *motion}
+        {*channels, *doors, *motion, *people}
+        | ({away_entity} if away_entity else set())
+        | {eid for other in house.values() for eid in other.ids(InputType.MOTION)}
         | {
             entity_id
             for neighbour in neighbours.values()
@@ -242,6 +274,16 @@ async def async_backfill_room_tracker(
                 for name, neighbour in neighbours.items()
             },
             partial_override=partial_override,
+            away=away_series(
+                home_series(changes, people, away_entity),
+                {
+                    name: [
+                        _active(other, eid, changes)
+                        for eid in other.ids(InputType.MOTION)
+                    ]
+                    for name, other in house.items()
+                },
+            ),
         )
         tracker = replay(
             inputs, start, end, sleep_start=sleep_start, sleep_end=sleep_end
