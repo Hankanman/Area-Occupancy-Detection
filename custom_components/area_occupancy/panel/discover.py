@@ -20,11 +20,7 @@ from homeassistant.components.websocket_api import (
     websocket_command,  # pyright: ignore[reportUnknownVariableType]
 )
 from homeassistant.config_entries import ConfigSubentry
-from homeassistant.helpers import (
-    area_registry as ar,
-    device_registry as dr,
-    entity_registry as er,
-)
+from homeassistant.helpers import area_registry as ar, entity_registry as er
 
 from ..config_helpers import (
     apply_purpose_based_decay_default,
@@ -104,8 +100,10 @@ def _slug(text: str) -> str:
 
 
 def _entity_areas(hass: HomeAssistant) -> dict[str, str | None]:
-    """Each usable entity's Home Assistant area (its own, else its device's)."""
-    devices = dr.async_get(hass)
+    """Each usable entity's Home Assistant area (its own, else its device's).
+
+    A child device without an area of its own is in its parent's.
+    """
     result: dict[str, str | None] = {}
     for entry in er.async_get(hass).entities.values():
         # Magic Areas' sensors repeat the room's own, and perhaps AOD's (#925).
@@ -113,11 +111,7 @@ def _entity_areas(hass: HomeAssistant) -> dict[str, str | None]:
             continue
         if own_source(hass, entry.entity_id):
             continue
-        area_id = entry.area_id
-        if area_id is None and entry.device_id:
-            device = devices.async_get(entry.device_id)
-            area_id = device.area_id if device else None
-        result[entry.entity_id] = area_id
+        result[entry.entity_id] = er.async_get_effective_area_id(hass, entry)
     return result
 
 

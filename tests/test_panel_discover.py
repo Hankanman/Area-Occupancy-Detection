@@ -3,6 +3,8 @@
 from typing import Any
 from unittest.mock import patch
 
+from pytest_homeassistant.common import MockConfigEntry
+
 from custom_components.area_occupancy.config_helpers import iter_area_subentries
 from custom_components.area_occupancy.const import DOMAIN
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
@@ -85,8 +87,6 @@ def test_a_device_in_the_room_counts(
 ) -> None:
     load(hass, coordinator)
     area = ar.async_get(hass).async_create("Pantry")
-    from pytest_homeassistant.common import MockConfigEntry  # noqa: PLC0415
-
     entry = MockConfigEntry(domain="test")
     entry.add_to_hass(hass)
     device = dr.async_get(hass).async_get_or_create(
@@ -97,6 +97,32 @@ def test_a_device_in_the_room_counts(
         hass, "binary_sensor", "pantry_pir", device=device.id, device_class="motion"
     )
     room = next(r for r in discover(hass)["new_areas"] if r["area_id"] == area.id)
+    assert room["sensors"]["motion_sensors"] == [motion]
+
+
+def test_a_child_device_is_in_its_parents_room(
+    hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
+) -> None:
+    load(hass, coordinator)
+    area = ar.async_get(hass).async_create("Scullery")
+    owner = MockConfigEntry(domain="test")
+    owner.add_to_hass(hass)
+    devices = dr.async_get(hass)
+    parent = devices.async_get_or_create(
+        config_entry_id=owner.entry_id, identifiers={("test", "multi")}
+    )
+    devices.async_update_device(parent.id, area_id=area.id)
+    child = devices.async_get_or_create_child(
+        config_entry_id=owner.entry_id,
+        identifiers={("test", "multi_zone")},
+        parent_device_id=parent.id,
+    )
+    motion = _entity(
+        hass, "binary_sensor", "zone_pir", device=child.id, device_class="motion"
+    )
+
+    room = next(r for r in discover(hass)["new_areas"] if r["area_id"] == area.id)
+
     assert room["sensors"]["motion_sensors"] == [motion]
 
 
