@@ -6,8 +6,9 @@
 // A floor here is {id, ha (its Home Assistant floor), name, icon, level,
 // areas (area ids, for who's on it)}, listed top floor first.
 
-import { escape } from "./floor-plan-shared.js";
+import { escape } from "./html.js";
 import { HOME_FLOOR } from "./room-edit.js";
+import { NO_FLOOR } from "./floor-layout.js";
 
 export const STORE = "area-occupancy-floor";
 /** A card narrower than this has the switcher above the plan. */
@@ -36,7 +37,7 @@ function remember(floor) {
 }
 
 /** Where areas on no floor go: the sketch's group, or the drawn plan's. */
-const noFloor = (f) => f.id === "__no_floor__" || (!f.ha && HOME_FLOOR.test(f.id));
+const noFloor = (f) => f.id === NO_FLOOR || (!f.ha && HOME_FLOOR.test(f.id));
 
 /**
  * The ground floor: the lowest at level 0 or above, else the lowest. A floor

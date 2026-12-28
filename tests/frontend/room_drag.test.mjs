@@ -12,7 +12,8 @@ const press = (key) => {
   for (const fn of [...keys]) fn({ key, preventDefault: () => seen.push("prevented"), stopPropagation: () => seen.push("stopped") });
   return seen;
 };
-const { keptFloors, outlineLayer: layer, outlineTarget } = await import("../../custom_components/area_occupancy/frontend/panel/floor-plan-outline.js");
+const { keptFloors } = await import("../../custom_components/area_occupancy/frontend/panel/floor-plan-editing.js");
+const { outlineLayer: layer, outlineTarget } = await import("../../custom_components/area_occupancy/frontend/panel/floor-plan-outline.js");
 const { drawnEvent } = await import("../../custom_components/area_occupancy/frontend/panel/floor-plan-drawn.js");
 
 const square = (x, z) => [[x, z], [x + 3, z], [x + 3, z + 3], [x, z + 3]];

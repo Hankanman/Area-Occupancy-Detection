@@ -25,3 +25,20 @@ export function errorText(err) {
   if (code !== undefined && code !== null) return String(code);
   return err instanceof Error ? err.toString() : "Unknown error";
 }
+
+/**
+ * `hass.callWS`, tried again while the integration is not loaded: a save that
+ * reloads it leaves it so for a moment. Give up once no longer `wanted` (a
+ * cancelled save must not go through).
+ */
+export async function callWhenLoaded(hass, message, wanted = () => true, wait = 1500) {
+  for (let tries = 0; ; tries++) {
+    try {
+      return await hass.callWS(message);
+    } catch (err) {
+      if (err?.code !== "not_loaded" || tries >= 10) throw err;
+      await new Promise((resolve) => setTimeout(resolve, wait));
+      if (!wanted()) throw err;
+    }
+  }
+}

@@ -5,8 +5,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 const panel = "../../custom_components/area_occupancy/frontend/panel";
-const { filterDevices, freeSpots, groupDevices, kindInfo, mainEntity, mm, parseNumber, usualHeight } = await import(`${panel}/placement-edit.js`);
-const { contains, edgeDistance } = await import(`${panel}/plan-geometry.js`);
+const { filterDevices, freeSpots, groupDevices, kindInfo, mainEntity, usualHeight } = await import(`${panel}/placement-edit.js`);
+const { parseNumber } = await import(`${panel}/format.js`);
+const { contains, edgeDistance, mm } = await import(`${panel}/plan-geometry.js`);
 const { isDrawn } = await import(`${panel}/plan-geometry.js`);
 
 const SQUARE = [[0, 0], [4, 0], [4, 4], [0, 4]];

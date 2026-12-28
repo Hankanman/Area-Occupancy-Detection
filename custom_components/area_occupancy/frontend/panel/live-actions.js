@@ -18,3 +18,19 @@ export const notify = (el, hass, entityId, err) =>
   el.dispatchEvent(
     new CustomEvent("hass-notification", { detail: { message: refusal(hass, entityId, err) }, bubbles: true, composed: true })
   );
+
+/** A device's page in Home Assistant. */
+export const devicePage = (id) => `/config/devices/device/${encodeURIComponent(id)}`;
+
+/**
+ * A press on an `a[data-navigate]`: go there as Home Assistant does, with no
+ * reload. True when the event was one.
+ */
+export function followLink(event) {
+  const link = event.target.closest?.("a[data-navigate]");
+  if (!link) return false;
+  event.preventDefault();
+  history.pushState(null, "", link.getAttribute("href"));
+  globalThis.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
+  return true;
+}

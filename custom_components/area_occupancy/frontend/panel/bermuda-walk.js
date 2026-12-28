@@ -3,7 +3,8 @@
  * rooms it has given on this walk. Read from the device's "Area" sensor as the
  * page passes states on; nothing is subscribed to or stored.
  */
-import { escape } from "./setup.js";
+import { escape } from "./html.js";
+import { walkDuration } from "./format.js";
 
 /** Visits kept on screen. */
 const SHOWN = 8;
@@ -29,24 +30,17 @@ export function follow(walk, state, now) {
   return true;
 }
 
-export const duration = (ms) => {
-  const s = Math.max(0, Math.floor(ms / 1000));
-  if (s < 60) return `${s} s`;
-  if (s < 3600) return `${Math.floor(s / 60)} min ${s % 60} s`;
-  return `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min`;
-};
-
 /** What changes while walking: the room, how long, and what came before. */
 export function walkNow(walk, data, ctx, now) {
   const visits = walk.visits.slice(0, SHOWN).map((v) => {
     const brief = v.ms < data.settle_seconds * 1000;
-    return `<li><span>${escape(ctx.area(v.area))}</span><span class="hint">${duration(v.ms)}${brief ? " · brief" : ""}</span></li>`;
+    return `<li><span>${escape(ctx.area(v.area))}</span><span class="hint">${walkDuration(v.ms)}${brief ? " · brief" : ""}</span></li>`;
   });
   const seen = new Set([walk.area, ...walk.visits.map((v) => v.area)]);
   const left = [...new Set(data.receivers.map((r) => r.area_id).filter((id) => id && !seen.has(id)))].map(ctx.area);
   return {
     room: walk.area ? ctx.area(walk.area) : CANT_TELL,
-    time: walk.area ? `for ${duration(now - walk.since)}` : "",
+    time: walk.area ? `for ${walkDuration(now - walk.since)}` : "",
     log:
       (visits.length
         ? `<ul class="rows">${visits.join("")}</ul>` +

@@ -1,11 +1,7 @@
 /** Changing an area's settings from the page (#712), admins only. */
+import { escape } from "./html.js";
+import { AodSheet, sheetBaseStyle } from "./sheet-element.js";
 import { sheet } from "./styles.js";
-
-const escape = (value) =>
-  String(value ?? "").replace(
-    /[&<>"']/g,
-    (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]
-  );
 
 /**
  * The keys the form changed, as `set_area_option` takes them. Untouched
@@ -15,20 +11,8 @@ export const changedSettings = (before, after) =>
   Object.fromEntries(Object.entries(after).filter(([key, value]) => before[key] !== value));
 
 const css = `
-:host { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center; }
-.backdrop { position: absolute; inset: 0; background: rgb(0 0 0 / .32); }
-.sheet {
-  position: relative; box-sizing: border-box;
-  width: min(480px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow: auto;
-  padding: var(--ha-space-6, 24px);
-  background: var(--card-background-color, #fff);
-  color: var(--primary-text-color, #141414);
-  border-radius: var(--ha-border-radius-lg, 12px);
-  box-shadow: 0 8px 32px rgb(0 0 0 / .3);
-  font-family: var(--ha-font-family-body, Roboto, sans-serif);
-  font-size: var(--ha-font-size-m, 14px);
-}
-h2 { margin: 0 0 var(--ha-space-4, 16px); font-size: var(--ha-font-size-xl, 20px); font-weight: var(--ha-font-weight-normal, 400); }
+.sheet { width: min(480px, calc(100vw - 32px)); overflow: auto; padding: var(--ha-space-6, 24px); }
+h2 { margin: 0 0 var(--ha-space-4, 16px); }
 .field { display: block; margin-block-end: var(--ha-space-4, 16px); }
 .field > span { display: block; font-weight: var(--ha-font-weight-medium, 500); margin-block-end: var(--ha-space-1, 4px); }
 .hint { display: block; color: var(--secondary-text-color, #5e5e5e); font-size: var(--ha-font-size-s, 12px); }
@@ -41,21 +25,15 @@ input[type="number"] {
   border-radius: var(--ha-border-radius-sm, 4px);
 }
 input:focus-visible { outline: 2px solid var(--primary-color, #009ac7); outline-offset: 1px; }
-.actions { display: flex; justify-content: flex-end; gap: var(--ha-space-2, 8px); }
+.actions { justify-content: flex-end; }
 .error { color: var(--error-color, #db4437); }
 `;
 const style = sheet(css);
 
 /** A sheet over the page with one area's tunables. */
-class AreaSettings extends HTMLElement {
+class AreaSettings extends AodSheet {
   constructor() {
-    super();
-    this.attachShadow({ mode: "open" });
-    this.shadowRoot.adoptedStyleSheets = [style];
-    this.shadowRoot.addEventListener("click", (e) => this._onClick(e));
-    this.addEventListener("keydown", (e) => {
-      if (e.key === "Escape") this._emit("settings-close");
-    });
+    super([sheetBaseStyle, style], "settings-close");
   }
 
   /** Open for `areaName` with its stored `settings` (from the area detail). */
@@ -92,14 +70,6 @@ class AreaSettings extends HTMLElement {
     this.shadowRoot.querySelector("input").focus();
   }
 
-  /** Show why a save failed, and allow another try. */
-  fail(message) {
-    this._busy = false;
-    const error = this.shadowRoot.querySelector(".error");
-    error.textContent = message;
-    error.hidden = false;
-  }
-
   _values() {
     const inputs = this.shadowRoot.querySelectorAll("input");
     return Object.fromEntries(
@@ -119,9 +89,6 @@ class AreaSettings extends HTMLElement {
     return this._emit("settings-save", changes);
   }
 
-  _emit(type, detail) {
-    this.dispatchEvent(new CustomEvent(type, { detail, bubbles: true, composed: true }));
-  }
 }
 
 if (!customElements.get("aod-area-settings")) {

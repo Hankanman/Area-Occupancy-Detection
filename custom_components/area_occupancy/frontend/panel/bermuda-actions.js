@@ -1,12 +1,14 @@
 /**
- * The two things the Bermuda guide changes elsewhere (#1109), both as the
- * signed-in admin, through Home Assistant's own API: Bermuda's device choice,
- * by its options flow, and turning on its distance sensors, in the entity
- * registry. Bermuda's entry and storage are never written directly.
+ * What the Bermuda guide changes elsewhere (#1109), as the signed-in admin,
+ * through Home Assistant's own API: Bermuda's device choice, by its options
+ * flow, and turning on its distance sensors, in the entity registry (device
+ * names are bermuda-names.js). Bermuda's entry and storage are never written
+ * directly.
  */
-import { noneHtml } from "./bermuda-list.js";
+import { matches, noneHtml } from "./bermuda-list.js";
+import { plural } from "./format.js";
 import { errorText } from "./errors.js";
-import { escape } from "./setup.js";
+import { escape } from "./html.js";
 
 const FLOWS = "config/config_entries/options/flow";
 const FIELD = "configured_devices";
@@ -104,9 +106,6 @@ export function chooserHtml(chooser, ticks, filter, list, help, sort = "") {
     <p class="hint">${escape(help)}</p>`;
 }
 
-/** Whether a choice's label fits what was typed. */
-export const matches = (label, filter) => label.toLowerCase().includes(filter.trim().toLowerCase());
-
 /** The off sensors this page may turn on: Bermuda's own default, nobody's choice. */
 export const enableable = (data) =>
   data.distances.devices.flatMap((d) => d.off.filter((s) => s.disabled_by === "integration"));
@@ -135,14 +134,12 @@ export async function enableSensors(hass, listed, now) {
   return result;
 }
 
-const count = (n) => `${n} ${n === 1 ? "sensor" : "sensors"}`;
-
 /** What happened, in words. */
 export function enabledText({ on, failed, delay }) {
   const parts = [];
   if (on) {
     parts.push(
-      `Turned on ${count(on)}. ${delay ? `Home Assistant reloads Bermuda in about ${delay} seconds: wait, then press Check again.` : "Press Check again in a minute."}`
+      `Turned on ${plural(on, "sensor")}. ${delay ? `Home Assistant reloads Bermuda in about ${delay} seconds: wait, then press Check again.` : "Press Check again in a minute."}`
     );
   }
   if (failed.length) parts.push(`Couldn't turn on: ${failed.join(", ")}. Try again, or open the device's page.`);

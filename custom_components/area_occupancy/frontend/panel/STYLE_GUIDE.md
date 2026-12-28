@@ -36,9 +36,11 @@ class AreaOccupancyPanel extends HTMLElement {
 | `appBarStyle` | tabs inside the app bar's sub-row, the way Developer tools styles them |
 | `layoutStyle` | `.content`, `.cards`, `.section`, `.card-header`, `details.help`, `.visually-hidden`, narrow variant |
 | `occupancyStyle` | `.meter`, `.summary`, `.probability-value`, `ha-label.status`, `.drivers`, `.secondary`, `.caption`, `.empty`, `.loading` |
+| `areaStyle` | the heatmap, learned sensor figures and area facts |
+| `insightStyle` | data tables, on the accuracy and health tabs |
 | `fallbackStyle` | a plain look for HA elements while (or if) they are not defined |
-| `panelStyles` | all five, in cascade order |
-| `sheet(cssText)` | builds a `CSSStyleSheet`; each sheet's text is also exported as `hostCss`, `appBarCss`, `layoutCss`, `occupancyCss`, `fallbackCss` |
+| `panelStyles` | all seven, in cascade order |
+| `sheet(cssText)` | builds a `CSSStyleSheet`; each sheet's text is also exported as `hostCss`, `appBarCss`, `layoutCss`, `occupancyCss`, `areaCss`, `insightCss`, `fallbackCss` |
 
 ## HA elements we rely on
 
@@ -138,9 +140,7 @@ the gap in the companion app. Register the panel with
 - The page tabs take the `title` slot: the sidebar already names the page, so
   a title row would only cost height. `.page-tabs` fits them to the bar.
 - Tabs follow Developer tools: the indicator and active text use
-  `--app-header-text-color`, inactive tabs are dimmed, no track line. For
-  deep links, wrap the label in `<a href="/area-occupancy/learning">`; the
-  link then fills the tab. Keyboard focus and arrow-key movement come from
+  `--app-header-text-color`, inactive tabs are dimmed, no track line. Keyboard focus and arrow-key movement come from
   `ha-tab-group`.
 - `.content` uses the full width of the page: 16px below the app bar (HA's
   settings pages use 28px, which read as dead space under our tabs), 20px

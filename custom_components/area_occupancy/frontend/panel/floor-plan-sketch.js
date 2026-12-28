@@ -2,26 +2,15 @@
 // floor-layout.js places, and swapping, resizing and measuring them. The
 // element holds the state (el._layouts, el._selected, ...).
 
-import { GAP, PX_PER_M, box, centre, escape, roomState } from "./floor-plan-shared.js";
-import { MARGIN } from "./floor-plan-drawn.js";
+import { escape } from "./html.js";
+import { GAP, PX_PER_M, box, centre, roomState, MARGIN, stateLegend } from "./floor-plan-shared.js";
 import { floorView, floorsUpdate, focusedTab, hideElsewhere } from "./floor-plan-floors.js";
 import { paint } from "./floor-plan-frame.js";
 import { layoutTiles } from "./floor-plan-labels.js";
-import {
-  DOOR_WIDTH,
-  MIN_ROOM_SIDE,
-  apart,
-  kinds,
-  layoutHome,
-  moveWall,
-  resizeRoom,
-  sharedWall,
-  sketchDoor,
-  swapRooms,
-  walls,
-} from "./floor-layout.js";
+import { DOOR_WIDTH, MIN_ROOM_SIDE, apart, kinds, layoutHome, moveWall, resizeRoom, sharedWall, sketchDoor, swapRooms, walls, floorsOf, NO_FLOOR } from "./floor-layout.js";
+import { ARROWS } from "./plan-geometry.js";
+import { parseNumber, percent } from "./format.js";
 
-const NO_FLOOR = "__no_floor__";
 // Narrower than this (px), a room shows its name without the icon.
 const SLIM_PX = 120;
 
@@ -182,11 +171,7 @@ export function renderSketch(el) {
       ? "Arranged by hand; sizes are typical, not measured"
       : "Sizes are typical for each kind of room, not measured";
   const key = `<div class="legend">
-        <span><i class="tile s-active" style="position:static;width:14px;height:10px;padding:0"></i>Someone moving</span>
-        <span><i class="tile s-still" style="position:static;width:14px;height:10px;padding:0"></i>Someone still, or occupied</span>
-        <span><i class="tile" style="position:static;width:14px;height:10px;padding:0"></i>Empty</span>
-        <span><i class="tile s-phantom" style="position:static;width:14px;height:10px;padding:0"></i>Motion it doesn't trust</span>
-        <span><i class="k-hold"></i>Staying occupied</span>
+        ${stateLegend}
         <span><i class="k-wall"></i>Wall</span>
         <span><i class="k-door"></i>Door</span>
         ${anyOutdoor ? `<span><i class="k-out"></i>Outdoors</span><span><i class="k-shed"></i>Outbuilding</span>` : ""}
@@ -217,14 +202,14 @@ export function updateSketch(el) {
     const on = Number(live?.method === "tracker" ? live?.tracker?.on_threshold : live?.threshold) || 0;
     const clear = live?.method === "tracker" ? Number(live?.tracker?.clear_threshold) : null;
     tile.querySelector(".state").textContent = state.label;
-    tile.querySelector(".pct").textContent = live ? `${Math.round(p * 100)}%` : "";
+    tile.querySelector(".pct").textContent = live ? `${percent(p)}%` : "";
     tile.querySelector(".fill").style.inlineSize = `${Math.min(100, Math.max(0, p * 100))}%`;
     tile.querySelector(".mark.on").style.insetInlineStart = `${on * 100}%`;
     const clearMark = tile.querySelector(".mark.clear");
     clearMark.hidden = clear == null;
     if (clear != null) clearMark.style.insetInlineStart = `${clear * 100}%`;
     const name = tile.dataset.areaName;
-    tile.setAttribute("aria-label", `${name}: ${state.label}${live ? `, ${Math.round(p * 100)}%` : ""}`);
+    tile.setAttribute("aria-label", `${name}: ${state.label}${live ? `, ${percent(p)}%` : ""}`);
   }
   // The words have changed width, perhaps.
   layoutTiles(el);
@@ -235,7 +220,7 @@ export function sketchClick(el, event) {
   const action = event.target.closest?.("[data-edit-action]")?.dataset.editAction;
   if (action) {
     if (action === "apply") applyMeasurements(el);
-    else if (action === "estimate") setMeasured(el, el._selected, false);
+    else if (action === "estimate") setEstimated(el, el._selected);
     else if (action === "close") select(el, null);
     return true;
   }
@@ -268,8 +253,7 @@ export function sketchKey(el, event) {
     }
     return;
   }
-  const moves = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
-  const move = moves[event.key];
+  const move = ARROWS[event.key];
   if (!move) return;
   event.preventDefault();
   // Right-to-left: left and right swap on screen.
@@ -366,18 +350,6 @@ export function sketchPointerDown(el, event) {
   tile.addEventListener("pointercancel", up);
   tile.addEventListener("lostpointercapture", up);
   el._cancelDrag = () => up({ type: "pointercancel" });
-}
-
-/** The areas by floor, as the sketch lays them out. */
-export function floorsOf(plan) {
-  const groups = new Map();
-  for (const f of plan.floors) groups.set(f.floor_id, { ...f, rooms: [] });
-  for (const r of plan.areas) {
-    const id = r.floor_id && groups.has(r.floor_id) ? r.floor_id : NO_FLOOR;
-    if (!groups.has(id)) groups.set(id, { floor_id: NO_FLOOR, name: plan.floors.length ? "No floor" : "", icon: null, level: null, rooms: [] });
-    groups.get(id).rooms.push(r);
-  }
-  return [...groups.values()].filter((g) => g.rooms.length);
 }
 
 /** The layout, worked out again only when the rooms or what was saved change. */
@@ -575,7 +547,7 @@ function applyMeasurements(el) {
   const raw = (name) => String(el.shadowRoot.querySelector(`.editor input[name="${name}"]`)?.value ?? "");
   // Kept so a refusal's redraw shows what was typed, not the room's size.
   el._draft = { id, width: raw("width"), depth: raw("depth") };
-  const [width, depth] = [el._draft.width, el._draft.depth].map((v) => (v.trim() ? Number(v.replace(",", ".")) : NaN));
+  const [width, depth] = [el._draft.width, el._draft.depth].map((v) => parseNumber(v) ?? NaN);
   if (!(width >= MIN_ROOM_SIDE && depth >= MIN_ROOM_SIDE && width <= 50 && depth <= 50)) {
     el._note = `Measurements go from ${MIN_ROOM_SIDE.toFixed(1)} m to 50 m.`;
     el._render();
@@ -593,11 +565,10 @@ function applyMeasurements(el) {
   commit(el, floor, result.rects, measured);
 }
 
-/** Mark a room measured or estimated, without changing its size. */
-function setMeasured(el, id, value) {
+/** Mark a room estimated again, without changing its size. */
+function setEstimated(el, id) {
   if (!id) return;
   const measured = measuredRooms(el);
-  if (value) measured.add(id);
-  else measured.delete(id);
+  measured.delete(id);
   commit(el, el._floorOf.get(id), el._layouts.get(el._floorOf.get(id)), measured);
 }
