@@ -31,3 +31,18 @@ export function focusWhenDrawn(control, options) {
   if (control?.updateComplete) control.updateComplete.then(focus);
   else if (control) focus();
 }
+
+/**
+ * A card header's help: what is useful to know, but not every time. A native
+ * disclosure, so keyboard and touch both open it, and `open` keeps it open
+ * across refreshes. `inner` is our own HTML.
+ */
+export const helpHtml = (key, about, inner, open) =>
+  `<details class="help" data-key="help-${key}"${open?.has(`help-${key}`) ? " open" : ""}>
+    <summary aria-label="About ${about}" title="About ${about}"><ha-icon icon="mdi:help-circle-outline"></ha-icon></summary>
+    <div class="help-text">${inner}</div>
+  </details>`;
+
+/** A card header with help at its end; `extra` sits before the help. */
+export const headerHtml = (title, help, extra = "") =>
+  `<div class="card-header"><h2 class="card-title">${escape(title)}</h2><span class="header-end">${extra}${help}</span></div>`;

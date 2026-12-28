@@ -2,7 +2,7 @@
 // plain words, names without their room, "usually" only for a learned hour, and
 // no titles the tabs already say.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import test from "node:test";
 
 globalThis.CSSStyleSheet ??= class {
@@ -246,10 +246,11 @@ test("editing the plan warns there is no undo", () => {
 });
 
 test("every heading closes as the level it opened", () => {
-  const source = readFileSync(
-    new URL("../../custom_components/area_occupancy/frontend/panel/area-occupancy-panel.js", import.meta.url),
-    "utf8"
-  );
+  const folder = new URL("../../custom_components/area_occupancy/frontend/panel/", import.meta.url);
+  const source = readdirSync(folder)
+    .filter((file) => file === "area-occupancy-panel.js" || file.startsWith("page-"))
+    .map((file) => readFileSync(new URL(file, folder), "utf8"))
+    .join("\n");
   const headings = [...source.matchAll(/<h([1-6])\b[^`]*?<\/h([1-6])>/g)];
   assert.ok(headings.length > 10);
   for (const [text, open, close] of headings) assert.equal(open, close, text);
