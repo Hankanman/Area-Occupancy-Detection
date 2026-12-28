@@ -781,6 +781,41 @@ class TestSleepPresenceSensor:
         with patch.object(type(area), "occupied_without_sleep", return_value=True):
             assert sensor._evaluate_sleep_state() is None
 
+    @pytest.mark.parametrize(
+        ("reading", "was", "held"),
+        [
+            ("on", True, True),
+            ("on", False, False),
+            ("on", None, False),
+            ("unavailable", True, True),
+            ("unavailable", None, True),  # stays unknown while nothing changes
+            ("unavailable", False, False),
+        ],
+    )
+    def test_which_states_hold_the_room(
+        self,
+        hass: HomeAssistant,
+        coordinator: AreaOccupancyCoordinator,
+        reading: str,
+        was: bool | None,
+        held: bool,
+    ) -> None:
+        person = PersonConfig(
+            person_entity="person.test",
+            sleep_sensors=["binary_sensor.in_bed"],
+            sleep_area_id="bedroom",
+        )
+        sensor = self._make_sensor(hass, coordinator, person)
+        self._asleep_outside_window(hass, sensor)
+        hass.states.async_set("binary_sensor.in_bed", reading)
+        coordinator.data = {coordinator.get_area_names()[0]: {}}
+        sensor._attr_is_on = was
+        with patch.object(
+            type(sensor._get_area()), "occupied_without_sleep", return_value=True
+        ) as occupied:
+            sensor._evaluate_sleep_state()
+        occupied.assert_called_once_with(held=held)
+
     def test_going_unreadable_and_back_is_written(
         self, hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
     ) -> None:

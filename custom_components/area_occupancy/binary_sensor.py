@@ -421,7 +421,11 @@ class SleepPresenceSensor(AreaOccupancyEntity, RestoreEntity, BinarySensorEntity
             # its reading isn't the room's yet: keep the restored state.
             return self._attr_is_on if asleep else None
         area = self._get_area()
-        if area is None or not area.occupied_without_sleep(held=bool(self._attr_is_on)):
+        # Unknown holds itself as on does, or it would turn to off at the next
+        # refresh with nothing changed.
+        was = self._attr_is_on
+        held = was is True or (was is None and asleep is None)
+        if area is None or not area.occupied_without_sleep(held=held):
             return False
         return asleep
 
