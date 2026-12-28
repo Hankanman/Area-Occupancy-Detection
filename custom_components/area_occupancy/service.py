@@ -23,6 +23,7 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.util import dt as dt_util
 
 from .activity.prompts import MAX_PROMPTS
+from .activity.recorded import async_area_prompts, tagged_areas
 from .activity.tags import ACTIVITIES, MAX_ACTIVITIES, MAX_NOTE_LENGTH, tag_store
 from .config_helpers import (
     apply_purpose_based_decay_default,
@@ -55,7 +56,6 @@ from .learning.forecast_hours import floor_hour, hourly_forecast, next_hour
 from .learning.house_context import HOUSE_STATISTICS_KEY, house_series
 from .learning.prior import DEFAULT_SLOT_MINUTES, PRIOR_FACTOR
 from .learning.training_export import Point, RawArea, RawSensor, build_export
-from .panel.page import async_area_prompts, tagged_areas
 from .time_utils import to_local
 from .tracker.recorder_backfill import async_backfill_room_tracker
 from .utils import get_coordinator

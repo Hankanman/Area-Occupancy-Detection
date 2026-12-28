@@ -1565,11 +1565,11 @@ async def test_accuracy_is_scored_against_the_households_tags(
     recorder = Mock(async_add_executor_job=hass.async_add_executor_job)
     with (
         patch(
-            "custom_components.area_occupancy.panel.page.get_instance",
+            "custom_components.area_occupancy.activity.recorded.get_instance",
             return_value=recorder,
         ),
         patch(
-            "custom_components.area_occupancy.panel.page.history.state_changes_during_period",
+            "custom_components.area_occupancy.activity.recorded.history.state_changes_during_period",
             return_value=recorded,
         ),
     ):
@@ -1582,7 +1582,7 @@ async def test_accuracy_is_scored_against_the_households_tags(
     assert [r["checked_by_you"] for r in rows[1:]] == [None] * (len(areas) - 1)
 
     with patch(
-        "custom_components.area_occupancy.panel.page.get_instance",
+        "custom_components.area_occupancy.activity.recorded.get_instance",
         side_effect=RuntimeError("no recorder"),
     ):
         await client.send_json({"id": 2, "type": f"{DOMAIN}/accuracy"})
@@ -1658,11 +1658,11 @@ async def test_suggestions_from_a_compact_history(
 
     with (
         patch(
-            "custom_components.area_occupancy.panel.page.get_instance",
+            "custom_components.area_occupancy.activity.recorded.get_instance",
             return_value=recorder,
         ),
         patch(
-            "custom_components.area_occupancy.panel.page.history.get_significant_states",
+            "custom_components.area_occupancy.activity.recorded.history.get_significant_states",
             return_value=history_by_id,
         ) as read,
     ):
