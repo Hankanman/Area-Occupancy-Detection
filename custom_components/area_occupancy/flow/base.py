@@ -35,6 +35,7 @@ from ..const import (
     CONF_MOTION_PROB_GIVEN_TRUE,
     CONF_MOTION_SENSORS,
     CONF_MOTION_TIMEOUT,
+    CONF_OPTION_PREFIX_AREA,
     CONF_PARTIAL_COVERAGE_SENSORS,
     CONF_PURPOSE,
     CONF_THRESHOLD,
@@ -47,6 +48,7 @@ from ..const import (
 from .descriptions import (
     area_display_name,
     build_area_description_placeholders,
+    create_area_selector_schema,
     resolve_area_id_to_name,
 )
 from .schemas import (
@@ -81,10 +83,7 @@ def handle_step_error(err: Exception) -> str:
     Returns:
         Error message string for display to user
     """
-    if isinstance(err, HomeAssistantError):
-        _LOGGER.error("Validation error: %s", err)
-        return str(err)
-    if isinstance(err, vol.Invalid):
+    if isinstance(err, (HomeAssistantError, vol.Invalid)):
         _LOGGER.error("Validation error: %s", err)
         return str(err)
     # ValueError, KeyError, TypeError
@@ -141,9 +140,10 @@ class BaseOccupancyFlow(_FlowBase):
     and options flow. It ensures consistent validation across both flows.
     """
 
-    # The area being added or edited, and how far that has got.
+    # The area being added or edited, and how far that has got. Each flow
+    # starts them off with ``_reset_wizard_state``.
     _area_being_edited: str | None
-    _area_to_remove: str | None
+    _area_to_remove: str | None = None
     _area_config_draft: dict[str, Any]
     _area_edit_section: str | None
     _sensor_group_being_edited: str | None
@@ -160,7 +160,6 @@ class BaseOccupancyFlow(_FlowBase):
         flattened_input: dict[str, Any],
         areas: list[dict[str, Any]],
         area_id_being_edited: str | None = None,
-        hass: HomeAssistant | None = None,
     ) -> dict[str, str]:
         """Validate that area ID is not a duplicate.
 
@@ -168,7 +167,6 @@ class BaseOccupancyFlow(_FlowBase):
             flattened_input: The flattened input configuration
             areas: List of existing area configurations
             area_id_being_edited: Optional area ID being edited (to exclude from duplicate check)
-            hass: Home Assistant instance (for resolving area names in error messages)
 
         Returns:
             Dictionary mapping field keys to error translation keys
@@ -277,6 +275,11 @@ class BaseOccupancyFlow(_FlowBase):
             self._area_config_draft = area.copy() if area else {}
         else:
             self._area_config_draft = {}
+
+    async def _start_wizard(self) -> ConfigFlowResult:
+        """Walk every wizard page, from the first."""
+        self._init_area_wizard()
+        return await self.async_step_area_basics()
 
     def _get_wizard_placeholders(self) -> dict[str, str]:
         """Get description placeholders showing the area being configured."""
@@ -517,7 +520,7 @@ class BaseOccupancyFlow(_FlowBase):
                 areas = self._get_wizard_areas()
                 errors.update(
                     self._validate_duplicate_area_id(
-                        user_input, areas, self._area_being_edited, self.hass
+                        user_input, areas, self._area_being_edited
                     )
                 )
 
@@ -547,10 +550,7 @@ class BaseOccupancyFlow(_FlowBase):
                 {CONF_AREA_ID, CONF_PURPOSE, CONF_ADJACENT_AREAS},
             )
         )
-        if suggested:
-            data_schema = self.add_suggested_values_to_schema(base_schema, suggested)
-        else:
-            data_schema = base_schema
+        data_schema = self.add_suggested_values_to_schema(base_schema, suggested)
 
         # Build description placeholders
         if self._area_being_edited and self._area_config_draft.get(CONF_AREA_ID):
@@ -623,16 +623,12 @@ class BaseOccupancyFlow(_FlowBase):
             CONF_MOTION_PROB_GIVEN_TRUE,
             CONF_MOTION_PROB_GIVEN_FALSE,
         }
-        if user_input is not None:
-            data_schema = self.add_suggested_values_to_schema(base_schema, user_input)
-        else:
-            suggested = draft_to_suggested(self._area_config_draft, motion_keys)
-            if suggested:
-                data_schema = self.add_suggested_values_to_schema(
-                    base_schema, suggested
-                )
-            else:
-                data_schema = base_schema
+        suggested = (
+            user_input
+            if user_input is not None
+            else draft_to_suggested(self._area_config_draft, motion_keys)
+        )
+        data_schema = self.add_suggested_values_to_schema(base_schema, suggested)
 
         self._publish_preview_context()
         form: ConfigFlowResult = self.async_show_form(
@@ -679,18 +675,11 @@ class BaseOccupancyFlow(_FlowBase):
 
         # For edit mode with sections, need nested suggested values
         if user_input is not None:
-            data_schema = self.add_suggested_values_to_schema(base_schema, user_input)
-        elif self._area_config_draft:
+            suggested = user_input
+        else:
             nested = nest_config_for_sections(self._area_config_draft)
             suggested = {k: v for k, v in nested.items() if k in groups}
-            if suggested:
-                data_schema = self.add_suggested_values_to_schema(
-                    base_schema, suggested
-                )
-            else:
-                data_schema = base_schema
-        else:
-            data_schema = base_schema
+        data_schema = self.add_suggested_values_to_schema(base_schema, suggested)
 
         self._publish_preview_context()
         form: ConfigFlowResult = self.async_show_form(
@@ -740,21 +729,14 @@ class BaseOccupancyFlow(_FlowBase):
             CONF_EXCLUDE_FROM_ALL_AREAS,
         }
         if user_input is not None:
-            data_schema = self.add_suggested_values_to_schema(base_schema, user_input)
-        elif self._area_config_draft:
+            suggested = user_input
+        else:
             suggested = draft_to_suggested(self._area_config_draft, behavior_keys)
             # Build nested wasp section suggested values
             nested = nest_config_for_sections(self._area_config_draft)
             if "wasp_in_box" in nested:
                 suggested["wasp_in_box"] = nested["wasp_in_box"]
-            if suggested:
-                data_schema = self.add_suggested_values_to_schema(
-                    base_schema, suggested
-                )
-            else:
-                data_schema = base_schema
-        else:
-            data_schema = base_schema
+        data_schema = self.add_suggested_values_to_schema(base_schema, suggested)
 
         self._publish_preview_context()
         form: ConfigFlowResult = self.async_show_form(
@@ -766,3 +748,113 @@ class BaseOccupancyFlow(_FlowBase):
             last_step=True,
         )
         return form
+
+
+class AreaListSteps(BaseOccupancyFlow):
+    """The list of areas and each one's menu: the config and options flows.
+
+    An area's own (subentry) flow has no list; Home Assistant draws it.
+    """
+
+    #: Menu options a flow adds to an area's menu, before removing it.
+    _area_menu_extras: tuple[str, ...] = ()
+
+    async def _async_root_step(self) -> ConfigFlowResult:
+        """The flow's top menu. Overridden by subclasses."""
+        raise NotImplementedError
+
+    def _show_areas(self, errors: dict[str, str]) -> ConfigFlowResult:
+        """The areas there are, with what's wrong if anything is."""
+        form: ConfigFlowResult = self.async_show_form(
+            step_id="manage_areas",
+            data_schema=create_area_selector_schema(
+                self._get_wizard_areas(), hass=self.hass
+            ),
+            errors=errors,
+        )
+        return form
+
+    async def async_step_manage_areas(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Show list of areas to manage."""
+        errors: dict[str, str] = {}
+
+        if user_input is not None:
+            selected_option = user_input.get("selected_option", "")
+            if selected_option.startswith(CONF_OPTION_PREFIX_AREA):
+                area_id = selected_option.removeprefix(CONF_OPTION_PREFIX_AREA)
+                if find_area_by_id(self._get_wizard_areas(), area_id):
+                    self._area_being_edited = area_id
+                    return await self.async_step_area_action()
+                errors["base"] = "area_not_found"
+
+        return self._show_areas(errors)
+
+    async def async_step_area_action(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Handle action selection for a specific area via menu."""
+        area_id = self._area_being_edited
+        if not area_id:
+            return await self._async_root_step()
+
+        area_config = find_area_by_id(self._get_wizard_areas(), area_id)
+        if not area_config:
+            return await self._async_root_step()
+
+        menu: ConfigFlowResult = self.async_show_menu(
+            step_id="area_action",
+            menu_options=[
+                *AREA_EDIT_SPOKES,
+                "edit_area",
+                *self._area_menu_extras,
+                "remove_area_confirm",
+                "cancel_area_action",
+            ],
+            description_placeholders=build_area_description_placeholders(
+                area_config, area_id, self.hass
+            ),
+        )
+        return menu
+
+    async def async_step_edit_area(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Edit the selected area."""
+        self._prepare_area_action_edit()
+        return await self._start_wizard()
+
+    async def async_step_remove_area_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Initiate area removal."""
+        self._prepare_area_action_remove()
+        return await self.async_step_remove_area()
+
+    async def async_step_cancel_area_action(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Cancel area action and return to main menu."""
+        self._prepare_area_action_cancel()
+        return await self._async_root_step()
+
+    async def async_step_remove_area(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Confirm removal of an area via menu."""
+        if not self._area_to_remove:
+            return await self._async_root_step()
+
+        menu: ConfigFlowResult = self.async_show_menu(
+            step_id="remove_area",
+            menu_options=["confirm_remove_area", "cancel_remove_area"],
+        )
+        return menu
+
+    async def async_step_cancel_remove_area(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Cancel area removal."""
+        self._area_to_remove = None
+        return await self._async_root_step()

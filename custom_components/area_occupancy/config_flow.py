@@ -19,21 +19,15 @@ from homeassistant.config_entries import (
 from homeassistant.core import callback
 from homeassistant.data_entry_flow import AbortFlow
 
-from .config_helpers import find_area_by_id, remove_area_from_list, update_area_in_list
+from .config_helpers import remove_area_from_list, update_area_in_list
 from .const import (
     CONF_ACTION_ADD_AREA,
     CONF_AREA_ID,
-    CONF_OPTION_PREFIX_AREA,
     CONF_VERSION,
     DOMAIN,
     SUBENTRY_TYPE_AREA,
 )
-from .flow.base import AREA_EDIT_SPOKES, BaseOccupancyFlow
-from .flow.descriptions import (
-    build_area_description_placeholders,
-    create_area_selector_schema,
-    find_area_by_sanitized_id,
-)
+from .flow.base import AreaListSteps
 from .flow.options import AreaOccupancyOptionsFlow
 from .flow.subentry import AreaSubentryFlowHandler
 
@@ -43,7 +37,7 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 
 
-class AreaOccupancyConfigFlow(ConfigFlow, BaseOccupancyFlow, domain=DOMAIN):
+class AreaOccupancyConfigFlow(ConfigFlow, AreaListSteps, domain=DOMAIN):
     """Handle a config flow for Area Occupancy Detection.
 
     This class handles the initial configuration flow when the integration is first set up.
@@ -62,11 +56,7 @@ class AreaOccupancyConfigFlow(ConfigFlow, BaseOccupancyFlow, domain=DOMAIN):
         self._areas: list[
             dict[str, Any]
         ] = []  # Store areas being configured during initial setup
-        self._area_being_edited: str | None = None  # Store area ID (not name)
-        self._area_to_remove: str | None = None  # Store area ID (not name)
-        self._area_config_draft: dict[str, Any] = {}
-        self._area_edit_section: str | None = None
-        self._sensor_group_being_edited: str | None = None
+        self._reset_wizard_state()
 
     def _get_wizard_areas(self) -> list[dict[str, Any]]:
         """Get areas list for duplicate checking."""
@@ -77,10 +67,11 @@ class AreaOccupancyConfigFlow(ConfigFlow, BaseOccupancyFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         """Handle wizard completion: update areas list and return to menu."""
         self._areas = update_area_in_list(self._areas, config, self._area_being_edited)
-        self._area_being_edited = None
-        self._area_config_draft = {}
-        self._area_edit_section = None
-        self._sensor_group_being_edited = None
+        self._reset_wizard_state()
+        return await self.async_step_user()
+
+    async def _async_root_step(self) -> ConfigFlowResult:
+        """Return to the set-up menu."""
         return await self.async_step_user()
 
     @classmethod
@@ -125,34 +116,6 @@ class AreaOccupancyConfigFlow(ConfigFlow, BaseOccupancyFlow, domain=DOMAIN):
             menu_options=menu_options,
         )
 
-    async def async_step_manage_areas(
-        self, user_input: dict[str, Any] | None = None
-    ) -> ConfigFlowResult:
-        """Show list of areas to manage during initial setup."""
-        errors: dict[str, str] = {}
-
-        if user_input is not None:
-            selected_option = user_input.get("selected_option", "")
-            if selected_option.startswith(CONF_OPTION_PREFIX_AREA):
-                # User selected an area - extract area ID and go to action step
-                sanitized_id = selected_option.replace(CONF_OPTION_PREFIX_AREA, "", 1)
-                # Find the actual area by matching sanitized IDs
-                area = find_area_by_sanitized_id(self._areas, sanitized_id)
-                if area:
-                    self._area_being_edited = area.get(CONF_AREA_ID)
-                    return await self.async_step_area_action()
-                errors["base"] = "area_not_found"
-
-        return self._show_areas(errors)
-
-    def _show_areas(self, errors: dict[str, str]) -> ConfigFlowResult:
-        """The areas set up so far, with what's wrong if anything is."""
-        return self.async_show_form(
-            step_id="manage_areas",
-            data_schema=create_area_selector_schema(self._areas, hass=self.hass),
-            errors=errors,
-        )
-
     async def async_step_add_area(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
@@ -178,17 +141,7 @@ class AreaOccupancyConfigFlow(ConfigFlow, BaseOccupancyFlow, domain=DOMAIN):
             # Store in new multi-area format
             # Use a fixed title for the integration entry
             await self.async_set_unique_id(DOMAIN)
-            try:
-                self._abort_if_unique_id_configured()
-            except AbortFlow as err:
-                # Guide user to use Options Flow instead
-                raise AbortFlow(
-                    "already_configured",
-                    description_placeholders={
-                        "title": "Area Occupancy Detection",
-                        "hint": "To add more areas, please use the Options Flow from Settings > Devices & Services > Area Occupancy Detection > Configure.",
-                    },
-                ) from err
+            self._abort_if_unique_id_configured()
 
             # Each area becomes a config subentry so the integration page
             # lists them natively with their own reconfigure and delete.
@@ -215,69 +168,7 @@ class AreaOccupancyConfigFlow(ConfigFlow, BaseOccupancyFlow, domain=DOMAIN):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Initialize the area config wizard."""
-        self._init_area_wizard()
-        return await self.async_step_area_basics()
-
-    async def async_step_area_action(
-        self, user_input: dict[str, Any] | None = None
-    ) -> ConfigFlowResult:
-        """Handle action selection for a specific area via menu."""
-        area_id = self._area_being_edited
-        if not area_id:
-            return await self.async_step_user()
-
-        area_config = find_area_by_id(self._areas, area_id)
-        if not area_config:
-            return await self.async_step_user()
-
-        description_placeholders = build_area_description_placeholders(
-            area_config, area_id, self.hass
-        )
-
-        return self.async_show_menu(
-            step_id="area_action",
-            menu_options=[
-                *AREA_EDIT_SPOKES,
-                "edit_area",
-                "remove_area_confirm",
-                "cancel_area_action",
-            ],
-            description_placeholders=description_placeholders,
-        )
-
-    async def async_step_edit_area(
-        self, user_input: dict[str, Any] | None = None
-    ) -> ConfigFlowResult:
-        """Edit the selected area."""
-        self._prepare_area_action_edit()
-        return await self.async_step_area_config()
-
-    async def async_step_remove_area_confirm(
-        self, user_input: dict[str, Any] | None = None
-    ) -> ConfigFlowResult:
-        """Initiate area removal."""
-        self._prepare_area_action_remove()
-        return await self.async_step_remove_area()
-
-    async def async_step_cancel_area_action(
-        self, user_input: dict[str, Any] | None = None
-    ) -> ConfigFlowResult:
-        """Cancel area action and return to main menu."""
-        self._prepare_area_action_cancel()
-        return await self.async_step_user()
-
-    async def async_step_remove_area(
-        self, user_input: dict[str, Any] | None = None
-    ) -> ConfigFlowResult:
-        """Confirm removal of an area during initial setup via menu."""
-        area_id = self._area_to_remove
-        if not area_id:
-            return await self.async_step_user()
-
-        return self.async_show_menu(
-            step_id="remove_area",
-            menu_options=["confirm_remove_area", "cancel_remove_area"],
-        )
+        return await self._start_wizard()
 
     async def async_step_confirm_remove_area(
         self, user_input: dict[str, Any] | None = None
@@ -292,13 +183,6 @@ class AreaOccupancyConfigFlow(ConfigFlow, BaseOccupancyFlow, domain=DOMAIN):
             return self.async_abort(reason="cannot_remove_last_area")
 
         self._areas = updated_areas
-        self._area_to_remove = None
-        return await self.async_step_user()
-
-    async def async_step_cancel_remove_area(
-        self, user_input: dict[str, Any] | None = None
-    ) -> ConfigFlowResult:
-        """Cancel area removal."""
         self._area_to_remove = None
         return await self.async_step_user()
 
