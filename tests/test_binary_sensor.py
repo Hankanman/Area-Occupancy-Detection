@@ -390,7 +390,7 @@ class TestOccupancyEntityEdgeCases:
         coordinator: AreaOccupancyCoordinator,
     ) -> None:
         """Test All Areas occupancy sensor behavior."""
-        all_areas = coordinator.get_all_areas()
+        all_areas = coordinator.zones.all_areas()
         entity = Occupancy(all_areas=all_areas)
 
         # Should have correct unique_id

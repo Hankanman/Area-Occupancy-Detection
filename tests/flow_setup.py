@@ -24,7 +24,7 @@ from custom_components.area_occupancy.const import (
     DOMAIN,
     SUBENTRY_TYPE_AREA,
 )
-from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
+from custom_components.area_occupancy.learning.analysis_schedule import AnalysisSchedule
 from homeassistant.components.recorder import Recorder
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
@@ -86,7 +86,7 @@ def home(
     for room in ROOMS:
         ar.async_get(hass).async_create(room.title())
         add_entity(hass, f"binary_sensor.{room}_motion", "off", "motion")
-    with patch.object(AreaOccupancyCoordinator, "run_analysis", new=AsyncMock()):
+    with patch.object(AnalysisSchedule, "run", new=AsyncMock()):
         yield hass
 
 

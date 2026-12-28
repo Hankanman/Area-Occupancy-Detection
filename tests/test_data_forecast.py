@@ -300,7 +300,7 @@ def test_zone_prior_reads_the_empirical_priors(coordinator: AreaOccupancyCoordin
     """
     area_name = coordinator.get_area_names()[0]
     area = coordinator.get_area(area_name)
-    all_areas = coordinator.get_all_areas()
+    all_areas = coordinator.zones.all_areas()
     slot = (area.prior.day_of_week, area.prior.time_slot)
     all_areas.empirical = ZonePriors(
         global_prior=0.4,

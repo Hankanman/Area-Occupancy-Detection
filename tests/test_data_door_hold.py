@@ -1239,15 +1239,21 @@ class TestClearTimeWiring:
         self, coordinator: AreaOccupancyCoordinator
     ) -> None:
         with (
-            patch("custom_components.area_occupancy.coordinator.run_full_analysis"),
-            patch("custom_components.area_occupancy.coordinator.async_sweep_removed"),
-            patch("custom_components.area_occupancy.coordinator.one_wait"),
             patch(
-                "custom_components.area_occupancy.coordinator.async_track_point_in_time"
+                "custom_components.area_occupancy.learning.analysis_schedule.run_full_analysis"
+            ),
+            patch(
+                "custom_components.area_occupancy.learning.analysis_schedule.async_sweep_removed"
+            ),
+            patch(
+                "custom_components.area_occupancy.learning.analysis_schedule.one_wait"
+            ),
+            patch(
+                "custom_components.area_occupancy.learning.analysis_schedule.async_track_point_in_time"
             ),
             patch.object(coordinator.door_holds, "async_learn_clear_times") as learn,
         ):
-            await coordinator.run_analysis(T0)
+            await coordinator.analysis.run(T0)
         learn.assert_awaited_once()
 
     async def test_the_timer_ticks_while_a_pir_is_being_timed(

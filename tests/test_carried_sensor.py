@@ -19,10 +19,7 @@ from custom_components.area_occupancy.const import (
     DOMAIN,
     SUBENTRY_TYPE_AREA,
 )
-from custom_components.area_occupancy.coordinator import (
-    _STANDING_STATE_INPUT_TYPES,
-    AreaOccupancyCoordinator,
-)
+from custom_components.area_occupancy.coordinator import _STANDING_STATE_INPUT_TYPES
 from custom_components.area_occupancy.data.entity import entity_signature
 from custom_components.area_occupancy.data.entity_type import (
     DEFAULT_TYPES,
@@ -32,6 +29,7 @@ from custom_components.area_occupancy.data.entity_type import (
 from custom_components.area_occupancy.diagnostics import (
     async_get_config_entry_diagnostics,
 )
+from custom_components.area_occupancy.learning.analysis_schedule import AnalysisSchedule
 from custom_components.area_occupancy.learning.fusion import FusionLearner, FusionState
 from custom_components.area_occupancy.panel.page import overview
 from custom_components.area_occupancy.tracker.door_hold import (
@@ -82,7 +80,7 @@ def mock_data_update_coordinator_debouncer() -> None:
 
 @pytest.fixture(autouse=True)
 def no_analysis() -> Any:
-    with patch.object(AreaOccupancyCoordinator, "run_analysis", new=AsyncMock()):
+    with patch.object(AnalysisSchedule, "run", new=AsyncMock()):
         yield
 
 

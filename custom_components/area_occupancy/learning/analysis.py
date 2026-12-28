@@ -23,6 +23,10 @@ from ..const import (
 )
 from ..errors import failed
 from ..time_utils import to_local
+from .area_statistics import (
+    async_apply_sensor_statistics,
+    async_prepare_prior_statistics,
+)
 from .likelihood_statistics import CORRELATION_FAILURE_ERRORS
 from .prior import DEFAULT_SLOT_MINUTES, Prior
 from .sensor_statistics import learnable_sensors
@@ -128,7 +132,7 @@ async def run_full_analysis(
 
     async def _recalculate_priors() -> None:
         await coordinator.household.async_refresh_away_spans()
-        await coordinator.async_prepare_prior_statistics()
+        await async_prepare_prior_statistics(coordinator)
         for area in coordinator.areas.values():
             await area.run_prior_analysis()
         await _recalculate_zone_priors(coordinator)
@@ -158,12 +162,12 @@ async def run_full_analysis(
         finally:
             await coordinator.async_refresh()
         if not coordinator.last_update_success:  # logged, never raised
-            coordinator.analysis_problems.append("the refreshed readings")
+            coordinator.analysis.problems.append("the refreshed readings")
 
     steps: tuple[tuple[str, Callable[[], Coroutine[Any, Any, object]]], ...] = (
         ("sensor_health_check", partial(_run_sensor_health_check, coordinator)),
         ("recalculate_priors", _recalculate_priors),
-        ("learn_likelihoods", coordinator.async_apply_sensor_statistics),
+        ("learn_likelihoods", partial(async_apply_sensor_statistics, coordinator)),
         ("seed_transitions", coordinator.transitions.async_seed),
         ("shadow_metrics", partial(_run_shadow_metrics, coordinator)),
         ("learn_activities", _learn_activities),
@@ -460,7 +464,7 @@ async def start_prior_analysis(
             area_name,
             err,
         )
-        coordinator.analysis_problems.append(f"the prior statistics for {area_name}")
+        coordinator.analysis.problems.append(f"the prior statistics for {area_name}")
         return
     if result is None:
         return
@@ -490,14 +494,14 @@ async def _recalculate_zone_priors(
     prior goes back to the max-of-rooms fallback. A failure never fails the step.
     """
     now = dt_util.utcnow()
-    for key, (zone, names) in coordinator.zone_members().items():
+    for key, (zone, names) in coordinator.zones.members().items():
         try:
             result = await coordinator.zone_statistics.async_priors(
-                key, coordinator.zone_statistics_key(key), now, days
+                key, coordinator.zones.statistics_key(key), now, days
             )
         except (HomeAssistantError, SQLAlchemyError, OSError, RuntimeError) as err:
             _LOGGER.warning("Zone prior calculation failed for %s: %s", names, err)
-            coordinator.analysis_problems.append(f"the statistics for {zone.name}")
+            coordinator.analysis.problems.append(f"the statistics for {zone.name}")
             continue
         if result is None:
             continue

@@ -24,6 +24,7 @@ from custom_components.area_occupancy.const import (
     SUBENTRY_TYPE_AREA,
 )
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
+from custom_components.area_occupancy.learning.analysis_schedule import AnalysisSchedule
 from custom_components.area_occupancy.learning.away import AwayPrior, AwayPriorState
 from custom_components.area_occupancy.learning.fusion import FusionLearner, FusionState
 from custom_components.area_occupancy.learning.ground_truth import (
@@ -96,7 +97,7 @@ CELL = cell_key("home", 0, 0)
 @pytest.fixture
 def no_analysis() -> Any:
     """The first analysis would relearn over the planted values."""
-    with patch.object(AreaOccupancyCoordinator, "run_analysis", new=AsyncMock()):
+    with patch.object(AnalysisSchedule, "run", new=AsyncMock()):
         yield
 
 
@@ -345,7 +346,7 @@ async def test_a_crash_while_carrying_over_loses_nothing(
             patch.object(coordinator.source_entities, "async_track", new=AsyncMock()),
             patch.object(coordinator, "_start_decay_timer"),
             patch.object(coordinator, "_start_save_timer"),
-            patch.object(coordinator, "_start_analysis_timer", new=AsyncMock()),
+            patch.object(coordinator.analysis, "async_start", new=AsyncMock()),
         ):
             await coordinator.setup()
         return coordinator

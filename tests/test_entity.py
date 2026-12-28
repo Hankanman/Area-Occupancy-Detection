@@ -67,6 +67,6 @@ def test_the_unique_id_is_the_entry_the_area_and_the_name(
     assert PriorsSensor(area_handle=handle).unique_id == (
         f"{coordinator.entry_id}_{area.config.area_id}_prior_probability"
     )
-    assert PriorsSensor(all_areas=coordinator.get_all_areas()).unique_id == (
+    assert PriorsSensor(all_areas=coordinator.zones.all_areas()).unique_id == (
         f"{coordinator.entry_id}_all_areas_prior_probability"
     )

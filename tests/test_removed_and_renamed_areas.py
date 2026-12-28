@@ -51,6 +51,7 @@ from custom_components.area_occupancy.const import (
 )
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.learning import removal
+from custom_components.area_occupancy.learning.area_statistics import statistics_seeded
 from custom_components.area_occupancy.learning.away import AwayPriorState
 from custom_components.area_occupancy.learning.fusion import FusionState
 from custom_components.area_occupancy.learning.ground_truth import LabelerState
@@ -223,10 +224,10 @@ def _hall_config(house: dict[str, str], *doors: str) -> dict[str, Any]:
 async def _analyse(coordinator: AreaOccupancyCoordinator) -> None:
     """Run an analysis as far as the sweep that follows it."""
     with patch(
-        "custom_components.area_occupancy.coordinator.run_full_analysis",
+        "custom_components.area_occupancy.learning.analysis_schedule.run_full_analysis",
         new=AsyncMock(),
     ):
-        await coordinator.run_analysis()
+        await coordinator.analysis.run()
     coordinator._cancel_timers_and_listeners()
     coordinator._stop_requested = False
 
@@ -452,7 +453,7 @@ async def test_nothing_a_fully_set_up_area_tracks_is_ever_marked(
     )
     coordinator = AreaOccupancyCoordinator(hass, entry)
     coordinator._load_areas_from_config()
-    coordinator._build_floor_aggregators()
+    coordinator.zones.build_floors()
     area = coordinator.areas["Hall"]
     # What AOD's own sleep presence sensor adds when it's created.
     area.sleep_entity_id = "binary_sensor.hall_sleeping"
@@ -472,8 +473,8 @@ async def test_nothing_a_fully_set_up_area_tracks_is_ever_marked(
         for kind in KINDS
         for key in (
             area.statistics_key,
-            coordinator.zone_statistics_key("all_areas"),
-            coordinator.zone_statistics_key(f"floor_{house['up']}"),
+            coordinator.zones.statistics_key("all_areas"),
+            coordinator.zones.statistics_key(f"floor_{house['up']}"),
         )
     }
     _write(hass, *written)
@@ -534,14 +535,14 @@ async def test_no_sweep_after_an_analysis_stopped_by_shutdown(
 
     with (
         patch(
-            "custom_components.area_occupancy.coordinator.run_full_analysis",
+            "custom_components.area_occupancy.learning.analysis_schedule.run_full_analysis",
             new=stopped,
         ),
         patch(
-            "custom_components.area_occupancy.coordinator.async_sweep_removed"
+            "custom_components.area_occupancy.learning.analysis_schedule.async_sweep_removed"
         ) as sweep,
     ):
-        await coordinator.run_analysis()
+        await coordinator.analysis.run()
 
     sweep.assert_not_called()
 
@@ -645,7 +646,7 @@ def test_nothing_is_seeded_without_areas(hass: HomeAssistant) -> None:
     coordinator = AreaOccupancyCoordinator(hass, _entry(hass, []))
     coordinator.transitions.shadow.state.seeded = True
 
-    assert not coordinator.statistics_seeded()
+    assert not statistics_seeded(coordinator)
 
 
 async def test_old_sightings_do_not_count(
@@ -732,7 +733,7 @@ async def _start(
         patch.object(coordinator.source_entities, "async_track", new=AsyncMock()),
         patch.object(coordinator, "_start_decay_timer"),
         patch.object(coordinator, "_start_save_timer"),
-        patch.object(coordinator, "_start_analysis_timer", new=AsyncMock()),
+        patch.object(coordinator.analysis, "async_start", new=AsyncMock()),
         patch.object(coordinator, "async_refresh", new=AsyncMock()),
     ):
         await coordinator.setup()

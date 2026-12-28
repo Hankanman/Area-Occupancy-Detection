@@ -112,5 +112,5 @@ def aggregate_sources(
     coordinator: AreaOccupancyCoordinator,
 ) -> list[AllAreas | FloorAreas]:
     """What has aggregate entities: All Areas, if there is an area, and the floors."""
-    all_areas = [coordinator.get_all_areas()] if coordinator.get_area_names() else []
-    return [*all_areas, *coordinator.get_floor_aggregators().values()]
+    all_areas = [coordinator.zones.all_areas()] if coordinator.get_area_names() else []
+    return [*all_areas, *coordinator.zones.floors().values()]

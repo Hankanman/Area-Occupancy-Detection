@@ -59,7 +59,7 @@ def async_remove_old_floors(
     coordinator: AreaOccupancyCoordinator,
 ) -> None:
     """Remove the devices of floors that have no configured area now."""
-    wanted = {floor_key(floor_id) for floor_id in coordinator.get_floor_aggregators()}
+    wanted = {floor_key(floor_id) for floor_id in coordinator.zones.floors()}
     # An area's device is named by its area id, which can begin the same way.
     wanted |= set(coordinator.area_ids().values())
     devices = dr.async_get(hass)
@@ -107,7 +107,7 @@ def async_watch_floors(
     def _changed() -> bool:
         built = {
             floor_id: floor.floor_name
-            for floor_id, floor in coordinator.get_floor_aggregators().items()
+            for floor_id, floor in coordinator.zones.floors().items()
         }
         area_ids = [area.config.area_id for area in coordinator.areas.values()]
         known = ar.async_get(hass).areas

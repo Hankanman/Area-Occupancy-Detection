@@ -24,12 +24,13 @@ from typing import TYPE_CHECKING, Any, Final, cast
 from homeassistant.components.recorder import get_instance
 from homeassistant.components.recorder.statistics import get_metadata
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from ..config_helpers import iter_area_subentries
-from ..const import ALL_AREAS_IDENTIFIER, CONF_AREA_ID, DOMAIN
+from ..const import ALL_AREAS_IDENTIFIER, CONF_AREA_ID, DOMAIN, RETIRED_STORES
 from ..floor_devices import floor_key
 from .house_context import HOUSE_STATISTICS_KEY, house_statistic_ids
 from .prior_statistics import recorder_ready, zone_statistics_keys
@@ -118,10 +119,23 @@ def tracked_statistic_ids(coordinator: AreaOccupancyCoordinator) -> set[str]:
         key = area.statistics_key
         tracked.update(prior_statistic_ids(key))
         tracked.update(sensor_statistic_ids(key, list(area.entities.entities)))
-    for zone in coordinator.zone_members():
-        key = coordinator.zone_statistics_key(zone)
+    for zone in coordinator.zones.members():
+        key = coordinator.zones.statistics_key(zone)
         tracked.update(prior_statistic_ids(key))
     return tracked
+
+
+async def async_remove_retired_stores(hass: HomeAssistant, entry_id: str) -> None:
+    """Delete the Stores of learning removed in 2026.12.1 (#745).
+
+    A missing file is fine; a failure is
+    logged and tried again at the next start.
+    """
+    for version, prefix in RETIRED_STORES:
+        try:
+            await Store(hass, version, f"{prefix}.{entry_id}").async_remove()
+        except (HomeAssistantError, OSError) as err:
+            _LOGGER.debug("Could not remove the retired Store %s: %s", prefix, err)
 
 
 async def async_statistic_ids(hass: HomeAssistant, *, settle: bool = True) -> set[str]:

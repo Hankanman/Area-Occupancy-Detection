@@ -307,7 +307,7 @@ async def _run_analysis(hass: HomeAssistant, call: ServiceCall) -> dict[str, Any
 
     _LOGGER.info("Running analysis for all areas")
     analysis_start_time = time.perf_counter()
-    if failure := await coordinator.async_analyse():
+    if failure := await coordinator.analysis.async_analyse():
         raise failure
     analysis_time_ms = (time.perf_counter() - analysis_start_time) * 1000
 
@@ -703,7 +703,7 @@ async def _get_time_priors(hass: HomeAssistant, call: ServiceCall) -> dict[str, 
 
         # Aggregate zones: "All Areas" + one per floor, from the union of
         # their rooms' history (#557). These reuse the per-area caches warmed just above.
-        all_areas_zone = coordinator.get_all_areas()
+        all_areas_zone = coordinator.zones.all_areas()
         all_areas = build_aggregate_time_priors(
             all_areas_zone.areas(),
             DEFAULT_SLOT_MINUTES,
@@ -713,7 +713,7 @@ async def _get_time_priors(hass: HomeAssistant, call: ServiceCall) -> dict[str, 
         )
         if all_areas is not None:
             data["All Areas"] = all_areas
-        for floor_id, floor_agg in coordinator.get_floor_aggregators().items():
+        for floor_id, floor_agg in coordinator.zones.floors().items():
             floor_data = build_aggregate_time_priors(
                 floor_agg.areas(),
                 DEFAULT_SLOT_MINUTES,

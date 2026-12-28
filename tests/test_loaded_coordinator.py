@@ -15,6 +15,7 @@ from custom_components.area_occupancy.const import (
     SUBENTRY_TYPE_AREA,
 )
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
+from custom_components.area_occupancy.learning.analysis_schedule import AnalysisSchedule
 from custom_components.area_occupancy.panel.page import PANEL_URL_PATH
 from custom_components.area_occupancy.utils import loaded_coordinator
 from homeassistant.components import frontend
@@ -62,7 +63,7 @@ def mock_data_update_coordinator_debouncer() -> None:
 @pytest.fixture(autouse=True)
 def quiet(recorder_mock: Recorder, enable_custom_integrations: None) -> Iterator[None]:
     """The first analysis runs only when a test asks for it."""
-    with patch.object(AreaOccupancyCoordinator, "run_analysis", new=AsyncMock()):
+    with patch.object(AnalysisSchedule, "run", new=AsyncMock()):
         yield
 
 

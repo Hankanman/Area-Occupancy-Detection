@@ -72,9 +72,9 @@ Every probability value is clamped through `clamp_probability()` (`utils.py::cla
 | Analysis | 3600s (1h) | `ANALYSIS_INTERVAL` (`const.py:343`) | Expensive (statistics reads, prior/likelihood recompute) — hourly balances freshness against load. First run is deliberately deferred via `homeassistant.helpers.start.async_at_started` plus an additional 5-minute delay, specifically so it never competes with HA's own startup. |
 | Save | 600s (10min) | `SAVE_INTERVAL` (`const.py:344`) | Periodic persistence so a crash between saves loses at most 10 minutes of learned state, without writing to disk continuously. |
 
-All three timers check `self._stop_requested` **both before doing work and before rearming** (`coordinator.py::_handle_decay_timer` / `_handle_save_timer` / analysis equivalent), and `EVENT_HOMEASSISTANT_STOP` synchronously cancels all three registered timer handles. This exists to close a race where a timer that had already fired (but not yet run its callback body) could otherwise still kick off executor work after shutdown began — read the inline comments in `_handle_decay_timer`/`_handle_save_timer` before touching this logic; they document why the check appears twice, not once.
+All three timers check `self._stop_requested` **both before doing work and before rearming** (`coordinator.py::_handle_decay_timer` / `_handle_save_timer`; `learning/analysis_schedule.py::AnalysisSchedule`), and `EVENT_HOMEASSISTANT_STOP` synchronously cancels all three registered timer handles. This exists to close a race where a timer that had already fired (but not yet run its callback body) could otherwise still kick off executor work after shutdown began — read the inline comments in `_handle_decay_timer`/`_handle_save_timer` before touching this logic; they document why the check appears twice, not once.
 
-Analysis timer retry-on-failure backoff is **15 minutes**, not the normal hourly cadence (`coordinator.py`, analysis timer handler: `if _failed: next_update = _now + timedelta(minutes=15)`), so a transient failure (e.g. a recorder purge collision) doesn't wait a full hour to retry.
+Analysis timer retry-on-failure backoff is **15 minutes**, not the normal hourly cadence (`learning/analysis_schedule.py::async_analyse`: `if failure is not None: next_update = _now + timedelta(minutes=15)`), so a transient failure (e.g. a recorder purge collision) doesn't wait a full hour to retry.
 
 ### The hourly analysis pipeline — exact order (10 steps)
 
@@ -119,7 +119,7 @@ Each step is wrapped by an internal `_run_step()` helper that times it independe
 | `learning/transitions.py`, `learning/adjacency.py` | Live transition counts, and the snapshot of neighbours |
 | `learning/learned_state.py` | The Store that restores priors, likelihoods, decay and evidence at startup |
 | `learning/recorder_seed.py` | Seeds a new series from the recorder's history |
-| `learning/old_database.py` | The paths of the pre-2026.12 `area_occupancy.db`: never read, deleted only with the last config entry |
+| `learning/old_database.py` | The pre-2026.12 `area_occupancy.db`: never read, deleted only with the last config entry; explained to a home that starts again beside it |
 
 Read `docs/docs/technical/learning-storage.md` before changing any of these.
 
@@ -171,7 +171,7 @@ Re-verification commands, by volatile fact:
 | `occupied()` uses raw float | `grep -n "def occupied" -A3 custom_components/area_occupancy/area/area.py` |
 | Analysis pipeline steps | `grep -n "total_steps\|_run_step(" custom_components/area_occupancy/learning/analysis.py` |
 | Timer intervals | `grep -n "DECAY_INTERVAL\|ANALYSIS_INTERVAL\|SAVE_INTERVAL" custom_components/area_occupancy/const.py` |
-| Analysis retry backoff | `grep -n "minutes=15" custom_components/area_occupancy/coordinator.py` |
+| Analysis retry backoff | `grep -n "minutes=15" custom_components/area_occupancy/learning/analysis_schedule.py` |
 | DOOR active_states gotcha | `grep -n "InputType.DOOR" -A6 custom_components/area_occupancy/data/entity_type.py` |
 | Which Stores exist | `grep -rn "STORE_KEY\|Store(" custom_components/area_occupancy --include='*.py'` |
 | Decay-modifier clamp / lagged-probability read (both current on `main`) | `grep -n modifier_factor custom_components/area_occupancy/data/decay.py; grep -n lagged custom_components/area_occupancy/coordinator.py` |

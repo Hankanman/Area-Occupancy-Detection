@@ -25,6 +25,13 @@ from custom_components.area_occupancy.coordinator import (
 )
 from custom_components.area_occupancy.data.config import Sensors
 from custom_components.area_occupancy.data.entity_type import InputType
+from custom_components.area_occupancy.learning.area_statistics import (
+    async_apply_sensor_statistics,
+)
+from custom_components.area_occupancy.learning.removal import (
+    async_remove_retired_stores,
+)
+from custom_components.area_occupancy.orphaned_areas import async_cleanup_orphaned_areas
 from custom_components.area_occupancy.tracker.door_hold import DoorHold
 from custom_components.area_occupancy.tracker.readings import (
     channel_reading,
@@ -69,7 +76,7 @@ class TestAreaOccupancyCoordinator:
         self, coordinator: AreaOccupancyCoordinator
     ) -> None:
         """Test device_info properly handles ALL_AREAS_IDENTIFIER."""
-        device_info = coordinator.get_all_areas().device_info()
+        device_info = coordinator.zones.all_areas().device_info()
 
         assert device_info.manufacturer == DEVICE_MANUFACTURER
         assert device_info.model == DEVICE_MODEL
@@ -169,7 +176,7 @@ class TestAreaOccupancyCoordinator:
 
         with (
             patch.object(area.entities, "cleanup", new=AsyncMock()),
-            patch.object(coordinator, "run_analysis", new=AsyncMock()),
+            patch.object(coordinator.analysis, "run", new=AsyncMock()),
             patch.object(coordinator.source_entities, "async_track", new=AsyncMock()),
             patch.object(
                 coordinator,
@@ -177,10 +184,10 @@ class TestAreaOccupancyCoordinator:
                 side_effect=lambda: setattr(coordinator, "_global_decay_timer", Mock()),
             ),
             patch.object(
-                coordinator,
-                "_start_analysis_timer",
+                coordinator.analysis,
+                "async_start",
                 new=AsyncMock(
-                    side_effect=lambda: setattr(coordinator, "_analysis_timer", Mock())
+                    side_effect=lambda: setattr(coordinator.analysis, "_timer", Mock())
                 ),
             ),
             patch.object(coordinator, "async_refresh", new=AsyncMock()),
@@ -203,13 +210,13 @@ class TestAreaOccupancyCoordinator:
                 side_effect=lambda: setattr(coordinator, "_global_decay_timer", Mock()),
             ),
             patch.object(
-                coordinator,
-                "_start_analysis_timer",
+                coordinator.analysis,
+                "async_start",
                 new=AsyncMock(
-                    side_effect=lambda: setattr(coordinator, "_analysis_timer", Mock())
+                    side_effect=lambda: setattr(coordinator.analysis, "_timer", Mock())
                 ),
             ),
-            patch.object(coordinator, "run_analysis", new=AsyncMock()),
+            patch.object(coordinator.analysis, "run", new=AsyncMock()),
             patch.object(area.entities, "get_entity") as mock_get_entity,
         ):
             mock_entity_type = Mock()
@@ -328,13 +335,13 @@ class TestAreaOccupancyCoordinator:
                 side_effect=lambda: setattr(coordinator, "_global_decay_timer", Mock()),
             ),
             patch.object(
-                coordinator,
-                "_start_analysis_timer",
+                coordinator.analysis,
+                "async_start",
                 new=AsyncMock(
-                    side_effect=lambda: setattr(coordinator, "_analysis_timer", Mock())
+                    side_effect=lambda: setattr(coordinator.analysis, "_timer", Mock())
                 ),
             ),
-            patch.object(coordinator, "run_analysis", new=AsyncMock()),
+            patch.object(coordinator.analysis, "run", new=AsyncMock()),
             patch(
                 "homeassistant.helpers.update_coordinator.DataUpdateCoordinator.async_shutdown",
                 new=AsyncMock(),
@@ -388,13 +395,13 @@ class TestAreaOccupancyCoordinator:
                 "_global_decay_timer",
                 "_start_decay_timer",
             ),
-            ("analysis", "normal", True, "_analysis_timer", "_start_analysis_timer"),
+            ("analysis", "normal", True, "_timer", "async_start"),
             (
                 "analysis",
                 "existing_timer",
                 False,
-                "_analysis_timer",
-                "_start_analysis_timer",
+                "_timer",
+                "async_start",
             ),
         ],
     )
@@ -412,14 +419,17 @@ class TestAreaOccupancyCoordinator:
         coordinator = AreaOccupancyCoordinator(hass, mock_realistic_config_entry)
 
         # Set up initial state based on condition
+        analysis = timer_type == "analysis"
+        owner = coordinator.analysis if analysis else coordinator
+        module = "learning.analysis_schedule" if analysis else "coordinator"
         if condition == "existing_timer":
-            setattr(coordinator, timer_attr_name, Mock())
+            setattr(owner, timer_attr_name, Mock())
 
         with patch(
-            "custom_components.area_occupancy.coordinator.async_track_point_in_time",
+            f"custom_components.area_occupancy.{module}.async_track_point_in_time",
             return_value=Mock() if should_call_track else None,
         ) as mock_track:
-            start_method = getattr(coordinator, start_method_name)
+            start_method = getattr(owner, start_method_name)
             if timer_type == "analysis":
                 await start_method()
             else:
@@ -427,7 +437,7 @@ class TestAreaOccupancyCoordinator:
 
             if should_call_track:
                 mock_track.assert_called_once()
-                assert getattr(coordinator, timer_attr_name) is not None
+                assert getattr(owner, timer_attr_name) is not None
             else:
                 mock_track.assert_not_called()
 
@@ -609,7 +619,7 @@ class TestAreaOccupancyCoordinator:
     ) -> None:
         """Test run_analysis method."""
         coordinator = AreaOccupancyCoordinator(hass, mock_realistic_config_entry)
-        coordinator._analysis_timer = Mock()
+        coordinator.analysis._timer = Mock()
         coordinator._is_master = True  # Enable pruning (master-only)
 
         # Set up an area for the test using helper
@@ -619,8 +629,9 @@ class TestAreaOccupancyCoordinator:
 
         with (
             patch.object(area, "run_prior_analysis", new=AsyncMock()) as mock_prior,
-            patch.object(
-                coordinator, "async_apply_sensor_statistics", new=AsyncMock()
+            patch(
+                "custom_components.area_occupancy.learning.analysis.async_apply_sensor_statistics",
+                new=AsyncMock(),
             ) as mock_likelihoods,
             patch.object(
                 coordinator.transitions, "async_seed", new=AsyncMock()
@@ -633,12 +644,12 @@ class TestAreaOccupancyCoordinator:
                 coordinator, "async_close_seed_source", new=AsyncMock()
             ) as mock_close,
             patch(
-                "custom_components.area_occupancy.coordinator.async_track_point_in_time",
+                "custom_components.area_occupancy.learning.analysis_schedule.async_track_point_in_time",
                 return_value=None,
             ),
         ):
-            await coordinator.run_analysis()
-            assert coordinator._analysis_timer is None
+            await coordinator.analysis.run()
+            assert coordinator.analysis._timer is None
             mock_prior.assert_called_once()
             mock_likelihoods.assert_awaited_once()
             mock_transitions.assert_awaited_once()
@@ -651,28 +662,27 @@ class TestAreaOccupancyCoordinator:
     ) -> None:
         """Test run_analysis method with error handling."""
         coordinator = AreaOccupancyCoordinator(hass, mock_realistic_config_entry)
-        coordinator._analysis_timer = Mock()
+        coordinator.analysis._timer = Mock()
 
         with (
-            patch.object(
-                coordinator,
-                "async_prepare_prior_statistics",
+            patch(
+                "custom_components.area_occupancy.learning.analysis.async_prepare_prior_statistics",
                 side_effect=HomeAssistantError("Recorder failed"),
             ),
             patch(
-                "custom_components.area_occupancy.coordinator.async_track_point_in_time",
+                "custom_components.area_occupancy.learning.analysis_schedule.async_track_point_in_time",
                 return_value=None,
             ),
         ):
-            await coordinator.run_analysis()
-            assert coordinator._analysis_timer is None
+            await coordinator.analysis.run()
+            assert coordinator.analysis._timer is None
 
     async def test_run_analysis_with_custom_time(
         self, hass: HomeAssistant, mock_realistic_config_entry: Mock
     ) -> None:
         """Test run_analysis method with custom time parameter."""
         coordinator = AreaOccupancyCoordinator(hass, mock_realistic_config_entry)
-        coordinator._analysis_timer = Mock()
+        coordinator.analysis._timer = Mock()
         custom_time = dt_util.utcnow()
 
         # Set up an area for the test using helper
@@ -684,22 +694,22 @@ class TestAreaOccupancyCoordinator:
             patch.object(area, "run_prior_analysis", new=AsyncMock()),
             patch.object(coordinator, "async_refresh", new=AsyncMock()),
             patch(
-                "custom_components.area_occupancy.coordinator.async_track_point_in_time",
+                "custom_components.area_occupancy.learning.analysis_schedule.async_track_point_in_time",
                 return_value=None,
             ),
         ):
-            await coordinator.run_analysis(custom_time)
-            assert coordinator._analysis_timer is None
+            await coordinator.analysis.run(custom_time)
+            assert coordinator.analysis._timer is None
 
     async def test_run_analysis_concurrent_guard(
         self, hass: HomeAssistant, mock_realistic_config_entry: Mock
     ) -> None:
         """Test that concurrent analysis runs are prevented."""
         coordinator = AreaOccupancyCoordinator(hass, mock_realistic_config_entry)
-        coordinator._analysis_timer = Mock()
+        coordinator.analysis._timer = Mock()
 
         # Simulate analysis already running
-        coordinator._analysis_running = True
+        coordinator.analysis._running = True
 
         with (
             patch(
@@ -707,11 +717,11 @@ class TestAreaOccupancyCoordinator:
                 new=AsyncMock(),
             ) as mock_full_analysis,
             patch(
-                "custom_components.area_occupancy.coordinator.async_track_point_in_time",
+                "custom_components.area_occupancy.learning.analysis_schedule.async_track_point_in_time",
                 return_value=Mock(),
             ) as mock_track_time,
         ):
-            await coordinator.run_analysis()
+            await coordinator.analysis.run()
 
             # Analysis should NOT have run because _analysis_running was True
             mock_full_analysis.assert_not_called()
@@ -720,7 +730,7 @@ class TestAreaOccupancyCoordinator:
             mock_track_time.assert_called_once()
 
             # Flag should still be True (the concurrent call didn't change it)
-            assert coordinator._analysis_running is True
+            assert coordinator.analysis._running is True
 
     @pytest.mark.parametrize("overlapping", [False, True])
     async def test_one_analysis_waits_however_often_it_is_run(
@@ -737,20 +747,20 @@ class TestAreaOccupancyCoordinator:
 
         async def _analyse(*_args: Any) -> None:
             if overlapping:
-                await coordinator.run_analysis()
+                await coordinator.analysis.run()
 
         with (
             patch(
-                "custom_components.area_occupancy.coordinator.async_track_point_in_time",
+                "custom_components.area_occupancy.learning.analysis_schedule.async_track_point_in_time",
                 side_effect=_track,
             ),
             patch(
-                "custom_components.area_occupancy.coordinator.run_full_analysis",
+                "custom_components.area_occupancy.learning.analysis_schedule.run_full_analysis",
                 side_effect=_analyse,
             ),
         ):
             for _ in range(3):
-                await coordinator.run_analysis()
+                await coordinator.analysis.run()
 
         assert len(waiting) == 1
 
@@ -760,69 +770,69 @@ class TestAreaOccupancyCoordinator:
         """An automation that is stopped cancels the action it is waiting for."""
         coordinator = AreaOccupancyCoordinator(hass, mock_realistic_config_entry)
         waiting = Mock()
-        coordinator._analysis_timer = waiting
+        coordinator.analysis._timer = waiting
         with (
             patch(
-                "custom_components.area_occupancy.coordinator.run_full_analysis",
+                "custom_components.area_occupancy.learning.analysis_schedule.run_full_analysis",
                 side_effect=asyncio.CancelledError,
             ),
             pytest.raises(asyncio.CancelledError),
         ):
-            await coordinator.run_analysis()
+            await coordinator.analysis.run()
 
         waiting.assert_not_called()
-        assert coordinator._analysis_timer is waiting
-        assert coordinator._analysis_running is False
+        assert coordinator.analysis._timer is waiting
+        assert coordinator.analysis._running is False
 
     async def test_run_analysis_flag_reset_on_completion(
         self, hass: HomeAssistant, mock_realistic_config_entry: Mock
     ) -> None:
         """Test that _analysis_running flag is reset after analysis completes."""
         coordinator = AreaOccupancyCoordinator(hass, mock_realistic_config_entry)
-        coordinator._analysis_timer = Mock()
+        coordinator.analysis._timer = Mock()
 
         # Flag should start as False
-        assert coordinator._analysis_running is False
+        assert coordinator.analysis._running is False
 
         with (
             patch(
-                "custom_components.area_occupancy.coordinator.run_full_analysis",
+                "custom_components.area_occupancy.learning.analysis_schedule.run_full_analysis",
                 new=AsyncMock(),
             ),
             patch(
-                "custom_components.area_occupancy.coordinator.async_track_point_in_time",
+                "custom_components.area_occupancy.learning.analysis_schedule.async_track_point_in_time",
                 return_value=None,
             ),
         ):
-            await coordinator.run_analysis()
+            await coordinator.analysis.run()
 
             # Flag should be reset to False after completion
-            assert coordinator._analysis_running is False
+            assert coordinator.analysis._running is False
 
     async def test_run_analysis_flag_reset_on_error(
         self, hass: HomeAssistant, mock_realistic_config_entry: Mock
     ) -> None:
         """Test that _analysis_running flag is reset even if analysis fails."""
         coordinator = AreaOccupancyCoordinator(hass, mock_realistic_config_entry)
-        coordinator._analysis_timer = Mock()
+        coordinator.analysis._timer = Mock()
 
         # Flag should start as False
-        assert coordinator._analysis_running is False
+        assert coordinator.analysis._running is False
 
         with (
             patch(
-                "custom_components.area_occupancy.coordinator.run_full_analysis",
+                "custom_components.area_occupancy.learning.analysis_schedule.run_full_analysis",
                 side_effect=HomeAssistantError("Analysis failed"),
             ),
             patch(
-                "custom_components.area_occupancy.coordinator.async_track_point_in_time",
+                "custom_components.area_occupancy.learning.analysis_schedule.async_track_point_in_time",
                 return_value=Mock(),
             ),
         ):
-            await coordinator.run_analysis()
+            await coordinator.analysis.run()
 
             # Flag should be reset to False even after error (via finally block)
-            assert coordinator._analysis_running is False
+            assert coordinator.analysis._running is False
 
     async def test_stop_requested_default_false(
         self, hass: HomeAssistant, mock_realistic_config_entry: Mock
@@ -855,7 +865,7 @@ class TestAreaOccupancyCoordinator:
         analysis_cancel = Mock()
         decay_cancel = Mock()
         save_cancel = Mock()
-        coordinator._analysis_timer = analysis_cancel
+        coordinator.analysis._timer = analysis_cancel
         coordinator._global_decay_timer = decay_cancel
         coordinator._save_timer = save_cancel
 
@@ -869,7 +879,7 @@ class TestAreaOccupancyCoordinator:
         analysis_cancel.assert_called_once()
         decay_cancel.assert_called_once()
         save_cancel.assert_called_once()
-        assert coordinator._analysis_timer is None
+        assert coordinator.analysis._timer is None
         assert coordinator._global_decay_timer is None
         assert coordinator._save_timer is None
 
@@ -954,7 +964,7 @@ class TestAreaOccupancyCoordinator:
                 {"Kitchen": {"k": 1}}
             )
 
-        await coordinator._async_remove_retired_stores()
+        await async_remove_retired_stores(hass, coordinator.entry_id)
 
         for version, prefix in RETIRED_STORES:
             store = Store(hass, version, f"{prefix}.{coordinator.entry_id}")
@@ -1043,15 +1053,15 @@ class TestAreaOccupancyCoordinator:
         coordinator._stop_requested = True
 
         with patch(
-            "custom_components.area_occupancy.coordinator.run_full_analysis",
+            "custom_components.area_occupancy.learning.analysis_schedule.run_full_analysis",
             new=AsyncMock(),
         ) as mock_full_analysis:
-            await coordinator.run_analysis()
+            await coordinator.analysis.run()
 
         mock_full_analysis.assert_not_called()
         # No reschedule either — the timer reference must stay None so
         # async_shutdown isn't asked to cancel a stale callback.
-        assert coordinator._analysis_timer is None
+        assert coordinator.analysis._timer is None
 
     async def test_run_analysis_does_not_rearm_timer_if_stop_during_run(
         self, hass: HomeAssistant, mock_realistic_config_entry: Mock
@@ -1075,18 +1085,18 @@ class TestAreaOccupancyCoordinator:
 
         with (
             patch(
-                "custom_components.area_occupancy.coordinator.run_full_analysis",
+                "custom_components.area_occupancy.learning.analysis_schedule.run_full_analysis",
                 side_effect=_fake_pipeline,
             ),
             patch(
-                "custom_components.area_occupancy.coordinator.async_track_point_in_time",
+                "custom_components.area_occupancy.learning.analysis_schedule.async_track_point_in_time",
                 return_value=Mock(),
             ) as mock_track_time,
         ):
-            await coordinator.run_analysis()
+            await coordinator.analysis.run()
 
         mock_track_time.assert_not_called()
-        assert coordinator._analysis_timer is None
+        assert coordinator.analysis._timer is None
 
     async def test_run_analysis_concurrent_guard_does_not_rearm_when_stopped(
         self, hass: HomeAssistant, mock_realistic_config_entry: Mock
@@ -1095,19 +1105,19 @@ class TestAreaOccupancyCoordinator:
 
         If a timer callback fires WHILE another analysis is in-flight
         AND shutdown has been signalled, the existing
-        ``self._analysis_running`` short-path used to schedule a
+        ``analysis._running`` short-path used to schedule a
         five-minute retry. With shutdown active that retry is just a
         leak. Same reasoning as the main finally guard.
         """
         coordinator = AreaOccupancyCoordinator(hass, mock_realistic_config_entry)
-        coordinator._analysis_running = True
+        coordinator.analysis._running = True
         coordinator._stop_requested = True
 
         with patch(
-            "custom_components.area_occupancy.coordinator.async_track_point_in_time",
+            "custom_components.area_occupancy.learning.analysis_schedule.async_track_point_in_time",
             return_value=Mock(),
         ) as mock_track_time:
-            await coordinator.run_analysis()
+            await coordinator.analysis.run()
 
         mock_track_time.assert_not_called()
 
@@ -1210,10 +1220,10 @@ class TestAreaOccupancyCoordinator:
                 side_effect=lambda: setattr(coordinator, "_global_decay_timer", Mock()),
             ),
             patch.object(
-                coordinator,
-                "_start_analysis_timer",
+                coordinator.analysis,
+                "async_start",
                 new=AsyncMock(
-                    side_effect=lambda: setattr(coordinator, "_analysis_timer", Mock())
+                    side_effect=lambda: setattr(coordinator.analysis, "_timer", Mock())
                 ),
             ) as mock_start_timer,
             patch.object(coordinator, "async_refresh", new=AsyncMock()),
@@ -1230,7 +1240,7 @@ class TestAreaOccupancyCoordinator:
 
         with (
             patch.object(
-                coordinator, "run_analysis", new=AsyncMock()
+                coordinator.analysis, "run", new=AsyncMock()
             ) as mock_run_analysis,
             patch.object(coordinator.source_entities, "async_track", new=AsyncMock()),
             patch.object(
@@ -1239,10 +1249,10 @@ class TestAreaOccupancyCoordinator:
                 side_effect=lambda: setattr(coordinator, "_global_decay_timer", Mock()),
             ),
             patch.object(
-                coordinator,
-                "_start_analysis_timer",
+                coordinator.analysis,
+                "async_start",
                 new=AsyncMock(
-                    side_effect=lambda: setattr(coordinator, "_analysis_timer", Mock())
+                    side_effect=lambda: setattr(coordinator.analysis, "_timer", Mock())
                 ),
             ),
             patch.object(coordinator, "async_refresh", new=AsyncMock()),
@@ -1287,14 +1297,14 @@ class TestAreaOccupancyCoordinator:
                 side_effect=lambda: setattr(coordinator, "_global_decay_timer", Mock()),
             ),
             patch.object(
-                coordinator,
-                "_start_analysis_timer",
+                coordinator.analysis,
+                "async_start",
                 new=AsyncMock(
-                    side_effect=lambda: setattr(coordinator, "_analysis_timer", Mock())
+                    side_effect=lambda: setattr(coordinator.analysis, "_timer", Mock())
                 ),
             ),
             patch.object(coordinator, "async_refresh", new=AsyncMock()),
-            patch.object(coordinator, "run_analysis", new=AsyncMock()) as mock_run,
+            patch.object(coordinator.analysis, "run", new=AsyncMock()) as mock_run,
         ):
             await coordinator.setup()
             mock_run.assert_not_called()
@@ -1322,10 +1332,10 @@ class TestAreaOccupancyCoordinator:
                 side_effect=lambda: setattr(coordinator, "_global_decay_timer", Mock()),
             ),
             patch.object(
-                coordinator,
-                "_start_analysis_timer",
+                coordinator.analysis,
+                "async_start",
                 new=AsyncMock(
-                    side_effect=lambda: setattr(coordinator, "_analysis_timer", Mock())
+                    side_effect=lambda: setattr(coordinator.analysis, "_timer", Mock())
                 ),
             ),
             patch.object(coordinator, "async_refresh", new=AsyncMock()),
@@ -1347,19 +1357,19 @@ class TestAreaOccupancyCoordinator:
                 side_effect=lambda: setattr(coordinator, "_global_decay_timer", Mock()),
             ),
             patch.object(
-                coordinator,
-                "_start_analysis_timer",
+                coordinator.analysis,
+                "async_start",
                 new=AsyncMock(
-                    side_effect=lambda: setattr(coordinator, "_analysis_timer", Mock())
+                    side_effect=lambda: setattr(coordinator.analysis, "_timer", Mock())
                 ),
             ),
             patch(
-                "custom_components.area_occupancy.coordinator.async_track_point_in_time",
+                "custom_components.area_occupancy.learning.analysis_schedule.async_track_point_in_time",
                 return_value=None,
             ),
             patch.object(
-                coordinator,
-                "run_analysis",
+                coordinator.analysis,
+                "run",
                 side_effect=HomeAssistantError("Analysis failed"),
             ),
         ):
@@ -1418,7 +1428,7 @@ class TestAreaOccupancyCoordinator:
             patch.object(coordinator.source_entities, "async_track", new=AsyncMock()),
             patch.object(coordinator, "_start_decay_timer"),
             patch.object(coordinator, "_start_save_timer"),
-            patch.object(coordinator, "_start_analysis_timer", new=AsyncMock()),
+            patch.object(coordinator.analysis, "async_start", new=AsyncMock()),
         ):
             await coordinator.setup()
 
@@ -1436,7 +1446,7 @@ class TestAreaOccupancyCoordinator:
 
         # Set up all timers
         coordinator._global_decay_timer = Mock()
-        coordinator._analysis_timer = Mock()
+        coordinator.analysis._timer = Mock()
         coordinator._save_timer = Mock()  # Set save timer to trigger final save
 
         with (
@@ -1450,7 +1460,7 @@ class TestAreaOccupancyCoordinator:
             await coordinator.async_shutdown()
 
             assert coordinator._global_decay_timer is None
-            assert coordinator._analysis_timer is None
+            assert coordinator.analysis._timer is None
             stores.assert_awaited_once()
             # async_cleanup is called for each area, which calls entities.cleanup()
             mock_cleanup.assert_called_once()
@@ -1595,15 +1605,15 @@ class TestAreaOccupancyCoordinator:
     ) -> None:
         """Test get_all_areas() lazy initialization."""
         # Initially _all_areas should be None
-        assert coordinator._all_areas is None
+        assert coordinator.zones._all_areas is None
 
         # First call should create instance
-        all_areas1 = coordinator.get_all_areas()
+        all_areas1 = coordinator.zones.all_areas()
         assert all_areas1 is not None
-        assert coordinator._all_areas is all_areas1
+        assert coordinator.zones._all_areas is all_areas1
 
         # Second call should return same instance
-        all_areas2 = coordinator.get_all_areas()
+        all_areas2 = coordinator.zones.all_areas()
         assert all_areas2 is all_areas1, "get_all_areas() should return same instance"
 
     @pytest.mark.parametrize(
@@ -1644,14 +1654,13 @@ class TestRunAnalysisStepFailures:
         self, hass: HomeAssistant, mock_realistic_config_entry: Mock
     ) -> None:
         coordinator = AreaOccupancyCoordinator(hass, mock_realistic_config_entry)
-        coordinator._analysis_timer = Mock()
+        coordinator.analysis._timer = Mock()
         area = create_test_area(coordinator, area_name="Test Area")
         coordinator.get_area = Mock(return_value=area)
 
         with (
-            patch.object(
-                coordinator,
-                "async_prepare_prior_statistics",
+            patch(
+                "custom_components.area_occupancy.learning.analysis.async_prepare_prior_statistics",
                 side_effect=RuntimeError("recorder failed"),
             ),
             patch.object(coordinator, "async_refresh", new=AsyncMock()) as refresh,
@@ -1659,15 +1668,15 @@ class TestRunAnalysisStepFailures:
                 coordinator, "async_save_learned_state", new=AsyncMock()
             ) as save,
             patch(
-                "custom_components.area_occupancy.coordinator.async_track_point_in_time",
+                "custom_components.area_occupancy.learning.analysis_schedule.async_track_point_in_time",
                 return_value=None,
             ),
         ):
-            await coordinator.run_analysis()
+            await coordinator.analysis.run()
 
         refresh.assert_awaited_once()
         save.assert_awaited_once()
-        assert coordinator._analysis_timer is None
+        assert coordinator.analysis._timer is None
 
 
 class TestCoordinatorTimerCallbacks:
@@ -1780,7 +1789,7 @@ class TestCoordinatorOrphanedAreaCleanup:
             coordinator.config_entry.subentries = make_area_subentries(areas_list)
 
             try:
-                await coordinator._cleanup_orphaned_areas([orphaned_area_id])
+                await async_cleanup_orphaned_areas(coordinator, [orphaned_area_id])
                 await hass.async_block_till_done()
 
                 assert device_registry.async_get(device.id) is None
@@ -1810,7 +1819,7 @@ class TestCoordinatorOrphanedAreaCleanup:
         }
 
         with patch.object(coordinator.sensor_statistics, "remove") as sensor_remove:
-            await coordinator._cleanup_orphaned_areas(["deleted_ha_area_id"])
+            await async_cleanup_orphaned_areas(coordinator, ["deleted_ha_area_id"])
 
         sensor_remove.assert_called_once_with(
             area_name, "deleted_ha_area_id", ["binary_sensor.old_door"]
@@ -1830,7 +1839,7 @@ class TestCoordinatorOrphanedAreaCleanup:
         mock_update_entry = Mock()
         with (
             patch(
-                "custom_components.area_occupancy.coordinator.dr.async_get",
+                "custom_components.area_occupancy.orphaned_areas.dr.async_get",
                 return_value=mock_device_registry,
             ),
             patch.object(coordinator.prior_statistics, "remove") as prior_remove,
@@ -1848,7 +1857,7 @@ class TestCoordinatorOrphanedAreaCleanup:
             coordinator.config_entry.subentries = make_area_subentries(areas_list)
 
             try:
-                await coordinator._cleanup_orphaned_areas([orphaned_area_id])
+                await async_cleanup_orphaned_areas(coordinator, [orphaned_area_id])
 
                 # Its prior statistics go by area id even without a name
                 prior_remove.assert_called_once_with(orphaned_area_id, orphaned_area_id)
@@ -1865,7 +1874,7 @@ class TestCoordinatorOrphanedAreaCleanup:
         """Test _cleanup_orphaned_areas does nothing with empty list."""
         mock_update_entry = Mock()
         with patch.object(hass.config_entries, "async_update_entry", mock_update_entry):
-            await coordinator._cleanup_orphaned_areas([])
+            await async_cleanup_orphaned_areas(coordinator, [])
             # No config updates should happen
             mock_update_entry.assert_not_called()
 
@@ -2064,7 +2073,7 @@ class TestApplySensorStatistics:
                 AsyncMock(return_value=results),
             ),
         ):
-            await coordinator.async_apply_sensor_statistics()
+            await async_apply_sensor_statistics(coordinator)
 
         assert binary.prob_given_true == pytest.approx(0.7)
         assert binary.prob_given_false == pytest.approx(0.1)
@@ -2097,7 +2106,7 @@ class TestApplySensorStatistics:
                 coordinator.sensor_statistics, "async_likelihoods", likelihoods
             ),
         ):
-            await coordinator.async_apply_sensor_statistics()
+            await async_apply_sensor_statistics(coordinator)
         after = {
             e.entity_id: (e.prob_given_true, e.prob_given_false)
             for e in area.entities.entities.values()
@@ -2227,7 +2236,7 @@ class TestLifecycleLeaks:
             coordinator.source_entities.listeners["all"] = listener
 
         async def _analysis() -> None:
-            coordinator._analysis_timer = analysis
+            coordinator.analysis._timer = analysis
 
         with (
             patch.object(coordinator.source_entities, "async_track", new=_track),
@@ -2241,10 +2250,10 @@ class TestLifecycleLeaks:
                 "_start_save_timer",
                 side_effect=lambda: setattr(coordinator, "_save_timer", save),
             ),
-            patch.object(coordinator, "_start_analysis_timer", new=_analysis),
+            patch.object(coordinator.analysis, "async_start", new=_analysis),
             patch.object(
-                coordinator,
-                "_build_floor_aggregators",
+                coordinator.zones,
+                "build_floors",
                 side_effect=RuntimeError("floor registry"),
             ),
             pytest.raises(ConfigEntryNotReady),
@@ -2255,7 +2264,7 @@ class TestLifecycleLeaks:
             cancel.assert_called_once()
         assert coordinator._global_decay_timer is None
         assert coordinator._save_timer is None
-        assert coordinator._analysis_timer is None
+        assert coordinator.analysis._timer is None
         assert not coordinator.source_entities.listeners
         assert coordinator._stop_requested
 
@@ -2270,20 +2279,20 @@ class TestLifecycleLeaks:
             return remove
 
         with patch(
-            "custom_components.area_occupancy.coordinator.async_at_started",
+            "custom_components.area_occupancy.learning.analysis_schedule.async_at_started",
             side_effect=_at_started,
         ):
-            await coordinator._start_analysis_timer()
+            await coordinator.analysis.async_start()
         coordinator._cancel_timers_and_listeners()
         remove.assert_called_once()
 
         # Even if the callback was already queued, it arms nothing now.
         with patch(
-            "custom_components.area_occupancy.coordinator.async_track_point_in_time"
+            "custom_components.area_occupancy.learning.analysis_schedule.async_track_point_in_time"
         ) as track:
             await deferred[0](hass)
         track.assert_not_called()
-        assert coordinator._analysis_timer is None
+        assert coordinator.analysis._timer is None
 
     async def test_shutdown_cancels_listeners_before_the_final_save(
         self, hass: HomeAssistant, coordinator: AreaOccupancyCoordinator

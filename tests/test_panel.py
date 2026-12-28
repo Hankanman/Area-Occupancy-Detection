@@ -436,14 +436,14 @@ def test_home_finds_the_all_areas_entities_and_lists_its_areas(
     assert data["probability_entity_id"] is None
     assert data["occupancy_entity_id"] is None
     assert [a["area_name"] for a in data["areas"]] == [
-        a.area_name for a in coordinator.get_all_areas().areas()
+        a.area_name for a in coordinator.zones.all_areas().areas()
     ]
     assert all(0.0 <= a["threshold"] <= 1.0 for a in data["areas"])
 
     # The All Areas device belongs to the coordinator's own entry.
     device = dr.async_get(hass).async_get_or_create(
         config_entry_id=coordinator.entry_id,
-        identifiers=coordinator.get_all_areas().device_info().identifiers,
+        identifiers=coordinator.zones.all_areas().device_info().identifiers,
     )
     registry = er.async_get(hass)
     probability = registry.async_get_or_create(
