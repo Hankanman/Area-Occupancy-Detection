@@ -35,21 +35,9 @@ from ..const import (
     CONF_MOTION_PROB_GIVEN_FALSE,
     CONF_MOTION_PROB_GIVEN_TRUE,
     CONF_THRESHOLD,
-    CONF_WEIGHT_APPLIANCE,
-    CONF_WEIGHT_COVER,
-    CONF_WEIGHT_CUSTOM_BINARY,
-    CONF_WEIGHT_CUSTOM_NUMERIC,
-    CONF_WEIGHT_DOOR,
-    CONF_WEIGHT_ENVIRONMENTAL,
-    CONF_WEIGHT_LOCK,
-    CONF_WEIGHT_MEDIA,
-    CONF_WEIGHT_MOTION,
-    CONF_WEIGHT_POWER,
-    CONF_WEIGHT_WIFI_CLIENTS,
-    CONF_WEIGHT_WINDOW,
     DOMAIN,
 )
-from ..data.entity_type import InputType
+from ..data.entity_type import InputType, weight_key
 from ..learning.fusion import blend_weight
 from ..utils import combined_probability, environmental_confidence, presence_probability
 
@@ -67,37 +55,6 @@ _LOGGER = logging.getLogger(__name__)
 # subscribes to ``<name>/start_preview``.
 PREVIEW_COMPONENT = DOMAIN
 PREVIEW_DATA_KEY = f"{DOMAIN}_flow_previews"
-
-_ENVIRONMENTAL_TYPES = {
-    InputType.TEMPERATURE,
-    InputType.HUMIDITY,
-    InputType.ILLUMINANCE,
-    InputType.CO2,
-    InputType.CO,
-    InputType.SOUND_PRESSURE,
-    InputType.PRESSURE,
-    InputType.AIR_QUALITY,
-    InputType.VOC,
-    InputType.PM25,
-    InputType.PM10,
-    InputType.ENVIRONMENTAL,
-}
-
-# Which candidate-config key carries the weight for each input type.
-_WEIGHT_KEY_FOR_INPUT_TYPE: dict[InputType, str] = {
-    InputType.MOTION: CONF_WEIGHT_MOTION,
-    InputType.MEDIA: CONF_WEIGHT_MEDIA,
-    InputType.APPLIANCE: CONF_WEIGHT_APPLIANCE,
-    InputType.DOOR: CONF_WEIGHT_DOOR,
-    InputType.LOCK: CONF_WEIGHT_LOCK,
-    InputType.WINDOW: CONF_WEIGHT_WINDOW,
-    InputType.COVER: CONF_WEIGHT_COVER,
-    InputType.POWER: CONF_WEIGHT_POWER,
-    InputType.WIFI_CLIENTS: CONF_WEIGHT_WIFI_CLIENTS,
-    InputType.CUSTOM_BINARY: CONF_WEIGHT_CUSTOM_BINARY,
-    InputType.CUSTOM_NUMERIC: CONF_WEIGHT_CUSTOM_NUMERIC,
-    **dict.fromkeys(_ENVIRONMENTAL_TYPES, CONF_WEIGHT_ENVIRONMENTAL),
-}
 
 
 class PreviewEntity:
@@ -188,10 +145,8 @@ def build_preview_entities(
     wrapped: dict[str, PreviewEntity] = {}
     for entity_id, entity in area.entities.entities.items():
         input_type = entity.type.input_type
-        weight = float(entity.weight)
-        weight_key = _WEIGHT_KEY_FOR_INPUT_TYPE.get(input_type)
-        if weight_key is not None and weight_key in candidate:
-            weight = float(candidate[weight_key])
+        # The form's weight fields are the Weights attributes, prefixed.
+        weight = float(candidate.get(f"weight_{weight_key(input_type)}", entity.weight))
 
         pgt, pgf = float(entity.prob_given_true), float(entity.prob_given_false)
         if input_type == InputType.MOTION:

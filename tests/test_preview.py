@@ -18,7 +18,10 @@ from custom_components.area_occupancy.const import (
 )
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.data.entity import EntityFactory
-from custom_components.area_occupancy.data.entity_type import InputType
+from custom_components.area_occupancy.data.entity_type import (
+    ENVIRONMENTAL_INPUT_TYPES,
+    InputType,
+)
 from custom_components.area_occupancy.flow.options import AreaOccupancyOptionsFlow
 from custom_components.area_occupancy.flow.preview import (
     PREVIEW_COMPONENT,
@@ -362,6 +365,30 @@ class TestWsStartPreview:
                 hass, connection, self._msg("flow-3", decay_half_life={"minutes": "x"})
             )
         assert connection.errors and connection.errors[0][1] == "invalid_input"
+
+
+@pytest.mark.parametrize(
+    "input_type",
+    sorted(
+        set(InputType) - {InputType.SLEEP, InputType.CARRIED_DEVICES, InputType.UNKNOWN}
+    ),
+)
+def test_every_weight_in_the_form_reaches_the_preview(
+    coordinator: AreaOccupancyCoordinator,
+    input_type: InputType,
+    default_area: Any,
+) -> None:
+    """Including the Button weight, which the preview once ignored (#1208)."""
+    entity_id = f"sensor.weighted_{input_type.value}"
+    factory = EntityFactory(coordinator, area_name=default_area.area_name)
+    default_area.entities.add_entity(
+        factory.create_from_config_spec(entity_id, input_type.value)
+    )
+    family = "environmental" if input_type in ENVIRONMENTAL_INPUT_TYPES else input_type
+
+    entities = build_preview_entities(default_area, {f"weight_{family}": 0.123})
+
+    assert entities[entity_id].weight == 0.123
 
 
 class TestCustomSensorPreview:
