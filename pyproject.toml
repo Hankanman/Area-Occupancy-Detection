@@ -36,8 +36,8 @@ dependencies = [
   # there because scripts/harness boots with --skip-pip: without them in the
   # venv the frontend fails, Home Assistant drops into recovery mode, and
   # recovery mode loads no custom integrations at all.
-  "homeassistant==2026.12.2",
-  "home-assistant-frontend==20261125.5",
+  "homeassistant==2026.12.3",
+  "home-assistant-frontend==20261125.7",
   "rf-protocols==4.3.0",
   "infrared-protocols==10.9.0",
   "gTTS==2.5.4",
@@ -61,10 +61,10 @@ dev = [
   # own (YEAR.MONTH.PATCH) and says nothing about Home Assistant, but each
   # release pins homeassistant exactly, so moving this pin moves the
   # homeassistant and pytest-homeassistant pins with it.
-  "ha-harness==2026.12.0",
+  "ha-harness==2026.12.2",
 ]
 test = [
-  "pytest-homeassistant==2026.12.2",
+  "pytest-homeassistant==2026.12.3",
   "pytest-cov",
 ]
 shots = [
