@@ -27,6 +27,11 @@ if TYPE_CHECKING:
 _PROMPTS_WINDOW: Final = timedelta(hours=24)
 
 
+def on_off(state: str) -> bool | None:
+    """A binary state as on, off or unknown."""
+    return True if state == "on" else False if state == "off" else None
+
+
 async def checked_by_you(hass: HomeAssistant, area: Area) -> dict[str, Any] | None:
     """The area's last month scored against its tags (#773), or None.
 
@@ -56,10 +61,7 @@ async def checked_by_you(hass: HomeAssistant, area: Area) -> dict[str, Any] | No
         )
     )
     states = [
-        (
-            dt_util.as_utc(s.last_changed),
-            True if s.state == "on" else False if s.state == "off" else None,
-        )
+        (dt_util.as_utc(s.last_changed), on_off(s.state))
         for s in changes.get(entity_id, [])
     ]
     return score_tags_by_source(tags, states, now)
@@ -120,10 +122,7 @@ async def async_suggestions(
         except ValueError:
             return None
 
-    occupied = sorted(
-        series(occ_id, lambda v: True if v == "on" else False if v == "off" else None),
-        key=lambda p: p[0],
-    )
+    occupied = sorted(series(occ_id, on_off), key=lambda p: p[0])
     activity = sorted(
         series(by_key.get("detected_activity"), lambda v: v), key=lambda p: p[0]
     )

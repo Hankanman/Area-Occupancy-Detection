@@ -23,7 +23,7 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.util import dt as dt_util
 
 from .activity.prompts import MAX_PROMPTS
-from .activity.recorded import async_area_prompts, tagged_areas
+from .activity.recorded import async_area_prompts, on_off, tagged_areas
 from .activity.tags import ACTIVITIES, MAX_ACTIVITIES, MAX_NOTE_LENGTH, tag_store
 from .config_helpers import (
     apply_purpose_based_decay_default,
@@ -565,11 +565,6 @@ async def _backfill_room_tracker(
     return {"days": days, "areas": results}
 
 
-def _on_off(state: str) -> bool | None:
-    """A binary state as on, off or unknown."""
-    return True if state == "on" else False if state == "off" else None
-
-
 # States that say nothing about the sensor: an outage, not quiet time (#883).
 _UNREADABLE = frozenset({"unknown", "unavailable", "", "none", "nan"})
 
@@ -663,7 +658,7 @@ async def _export_training_data(
         ]
         occupied = _state_points(
             rows.get(area.occupancy_entity_id or "", []),
-            _on_off,
+            on_off,
         )
         counts = coordinator.household.context.counts_for(name)
         raw_areas.append(
