@@ -8,11 +8,10 @@ replaying them through the same :meth:`RoomTracker.observe` the coordinator
 calls on each tick.
 
 The replay sees raw states only: a sensor AOD flagged as stuck on counted as
-off live, but reads as active here. Nor is the away hold-off applied: a media
-player left playing while the household was away read off live (#831), but
-counts here. Unreadable sensors stay unknown and unreadable media players read
-as off, both as live. A player counts by the live rule (``media_support``,
-#1106).
+off live, but reads as active here. Unreadable sensors stay unknown and
+unreadable media players read as off, both as live. Media players count by
+the live rule (``media_support``, #1106) and are held off while the household
+reads away (#831, #1227).
 
 :func:`replay` is pure (no Home Assistant) and runs in an executor;
 ``recorder_backfill`` reads the recorder and turns each state into the
@@ -28,10 +27,11 @@ from datetime import datetime, timedelta
 from itertools import pairwise
 from typing import Generic, TypeVar
 
+from ..learning.away import HouseholdAway, anyone_home
 from ..time_utils import is_night, to_utc
 from .history import any_reading, step_grid_from
 from .media_support import PAUSED_SECONDS, MediaSupport, PlayerLook, WayIn
-from .model import KIND_PIR, STEP_SECONDS
+from .model import KIND_MEDIA, KIND_PIR, STEP_SECONDS
 from .readings import read_doors
 from .room_tracker import DROPPED_SECONDS, RoomTracker
 
@@ -239,6 +239,72 @@ def media_counts(
 
 
 @dataclass
+class HouseAway:
+    """Who is home, and the house's motion that ends away (#831, #1227).
+
+    Attributes:
+        people: Each ``person`` entity's raw state.
+        away_entity: The away-mode entity's active flag (True when on), or
+            None if none is configured.
+        motion: Per area, its motion sensors' active flags, so people moving
+            about in two areas end "away" as they do live.
+    """
+
+    people: list[Series[str]] = field(default_factory=list)
+    away_entity: Series[bool] | None = None
+    motion: dict[str, list[Series[bool | None]]] = field(default_factory=dict)
+
+
+class _AwayReplay:
+    """Walks the household's away state as :class:`Household` does live."""
+
+    def __init__(self, away: HouseAway) -> None:
+        self._people: list[_Cursor[str]] = [_Cursor(s) for s in away.people]
+        self._away_entity: _Cursor[bool] | None = (
+            _Cursor(away.away_entity) if away.away_entity is not None else None
+        )
+        self._motion: dict[str, list[_Cursor[bool | None]]] = {
+            area: [_Cursor(s) for s in series_list]
+            for area, series_list in away.motion.items()
+        }
+        self._changes: list[datetime] = sorted(
+            {
+                at
+                for series_list in away.motion.values()
+                for series in series_list
+                for at, value in zip(series.times, series.values, strict=True)
+                if value is True
+            }
+        )
+        self._next: int = 0
+        self._override: HouseholdAway = HouseholdAway()
+
+    def away(self, now: datetime) -> bool:
+        """Whether the house reads away at ``now``."""
+        if not self._people and self._away_entity is None:
+            return False
+        self._see_changes(now)
+        self._see(now)
+        home = anyone_home(
+            (cursor.advance(now) for cursor in self._people),
+            self._away_entity is not None and bool(self._away_entity.advance(now)),
+        )
+        return self._override.away(home, now)
+
+    def _see_changes(self, until: datetime) -> None:
+        """See each motion onset before ``until``."""
+        while self._next < len(self._changes) and self._changes[self._next] < until:
+            self._see(self._changes[self._next])
+            self._next += 1
+
+    def _see(self, at: datetime) -> None:
+        """Record any area with active motion at ``at``."""
+        for area, cursors in self._motion.items():
+            if any(cursor.advance(at) is True for cursor in cursors):
+                self._override.saw_motion(area, at)
+
+
+@dataclass
 class RoomInputs:
     """What one room's replay needs, read from the recorder.
 
@@ -267,6 +333,8 @@ class RoomInputs:
     #: The room's own media players, and each adjacent room's (#1106).
     media: RoomMedia = field(default_factory=RoomMedia)
     neighbour_media: dict[str, RoomMedia] = field(default_factory=dict)
+    #: Household presence and motion, for away hold-off on media (#831, #1227).
+    away: HouseAway = field(default_factory=HouseAway)
 
 
 def replay(
@@ -325,6 +393,12 @@ def replay(
         for entity_id, kind in zip(inputs.channels, inputs.kinds, strict=False)
         if kind == KIND_PIR
     }
+    media_channels = {
+        entity_id
+        for entity_id, kind in zip(inputs.channels, inputs.kinds, strict=False)
+        if kind == KIND_MEDIA
+    }
+    away_replay = _AwayReplay(inputs.away) if media_channels else None
 
     # A look at ``now`` falls in the step centred on it (``History.slot_of``
     # rounds), so the step runs from half a step before to half after.
@@ -350,6 +424,14 @@ def replay(
         for entity_id, says in media.look(now, half).items():
             if entity_id in values:
                 values[entity_id] = says
+        away = away_replay is not None and away_replay.away(now)
+        held_off: set[str] = (
+            {entity_id for entity_id in media_channels if values.get(entity_id)}
+            if away
+            else set()
+        )
+        for entity_id in held_off:
+            values[entity_id] = False
         door_states = [cursor.advance(now) for cursor in doors]
         open_now = (
             read_doors(
@@ -379,6 +461,7 @@ def replay(
             night=is_night(now, sleep_start, sleep_end),
             observed=observed,
             has_doors=bool(inputs.doors),
+            masked=bool(held_off),
             whole_step=True,
         )
         now += step

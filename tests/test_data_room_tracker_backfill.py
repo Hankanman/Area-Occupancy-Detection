@@ -22,7 +22,12 @@ from custom_components.area_occupancy.tracker import (
     model as rt_model,
     room_tracker as rt,
 )
-from custom_components.area_occupancy.tracker.backfill import RoomInputs, Series, replay
+from custom_components.area_occupancy.tracker.backfill import (
+    HouseAway,
+    RoomInputs,
+    Series,
+    replay,
+)
 from custom_components.area_occupancy.tracker.readings import read_doors
 from custom_components.area_occupancy.tracker.recorder_backfill import (
     async_backfill_room_tracker,
@@ -574,6 +579,42 @@ class TestRecorderBackfill:
 
         assert result["backfilled"] is False
 
+    async def test_backfill_holds_off_media_while_away(
+        self, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        """Recorder backfill holds off a TV playing while everyone is away (#1227)."""
+        area_name = coordinator.get_area_names()[0]
+        area = coordinator.get_area(area_name)
+        channels, kinds, _ = coordinator.room_trackers.inputs(area_name, area)
+        assert rt_model.KIND_MEDIA in kinds
+        media_id = channels[kinds.index(rt_model.KIND_MEDIA)]
+        motion_ids = [
+            eid
+            for eid, kind in zip(channels, kinds, strict=True)
+            if kind != rt_model.KIND_MEDIA
+        ]
+        coordinator.hass.states.async_set("person.alice", "not_home")
+        coordinator.hass.async_add_executor_job = AsyncMock(
+            side_effect=lambda fn, *args: fn(*args)
+        )
+        coordinator.room_trackers.async_save = AsyncMock()
+        start = dt_util.utcnow() - timedelta(days=2, minutes=1)
+        recorded: dict[str, list[tuple[datetime, str]]] = {
+            **{eid: [(start, "off")] for eid in motion_ids},
+            media_id: [(start, "playing")],
+            "person.alice": [(start, "not_home")],
+        }
+        recorder_patch, instance_patch = _recorder(recorded)
+        with recorder_patch, instance_patch:
+            result = await async_backfill_room_tracker(coordinator, area_name, 1)
+
+        assert result["backfilled"] is True
+        tracker = coordinator.room_trackers.tracker_for(area_name)
+        assert tracker is not None
+        media_idx = tracker.state.channels.index(media_id)
+        on = tracker.state.history.steps(len(tracker.state.channels), None, None).on
+        assert not np.any(on[media_idx] == 1)
+
 
 class TestBackfillService:
     """The ``backfill_room_tracker`` service."""
@@ -827,3 +868,96 @@ def test_a_replayed_hallway_has_the_live_arrivals() -> None:
     assert edges.tolist() == live.state.history.steps(1, None, None).edge.tolist()
     # The living room coming on, then the two crossings while it is on.
     assert np.flatnonzero(edges).size == 3
+
+
+def test_replay_holds_off_media_while_away() -> None:
+    """A TV left on while everyone is away is held off in replay as live (#831, #1227)."""
+    end = T0 + timedelta(hours=1)
+    # Away from minute 5 to 45, TV playing the whole hour.
+    person = Series.from_changes(
+        [
+            (T0, "home"),
+            (T0 + timedelta(minutes=5), "not_home"),
+            (T0 + timedelta(minutes=45), "home"),
+        ]
+    )
+    pir = Series.from_changes([(T0, False)])
+    tv = Series.from_changes([(T0, True)])
+
+    rebuilt = replay(
+        RoomInputs(
+            channels=[PIR, MEDIA],
+            kinds=[rt_model.KIND_PIR, rt_model.KIND_MEDIA],
+            group=rt_model.GROUP_OTHER,
+            channel_on={PIR: pir, MEDIA: tv},
+            motion=[pir],
+            away=HouseAway(people=[person]),
+        ),
+        T0,
+        end,
+        sleep_start=None,
+        sleep_end=None,
+    )
+
+    live = rt.RoomTracker()
+    live.configure(
+        [PIR, MEDIA], [rt_model.KIND_PIR, rt_model.KIND_MEDIA], rt_model.GROUP_OTHER
+    )
+    now = rt_history.step_grid_from(T0)
+    while now <= end:
+        away = person.at(now) == "not_home"
+        live.observe(
+            now,
+            channel_on={PIR: False, MEDIA: not away},
+            doors_open=False,
+            neighbour_present={},
+            night=False,
+            has_doors=False,
+            masked=away,
+        )
+        now += STEP
+
+    assert rebuilt.state.history.runs == live.state.history.runs
+    assert rebuilt.belief == pytest.approx(live.belief)
+
+
+def test_replay_away_overridden_by_motion_in_two_areas() -> None:
+    """People moving in two areas end away in replay, so media counts again (#1227)."""
+    end = T0 + timedelta(minutes=30)
+    pir = Series.from_changes(
+        [
+            (T0, False),
+            (T0 + timedelta(minutes=10), True),
+            (T0 + timedelta(minutes=10, seconds=20), False),
+        ]
+    )
+    hall = Series.from_changes(
+        [
+            (T0, False),
+            (T0 + timedelta(minutes=9), True),
+            (T0 + timedelta(minutes=9, seconds=20), False),
+        ]
+    )
+    tv = Series.from_changes([(T0, True)])
+    rebuilt = replay(
+        RoomInputs(
+            channels=[PIR, MEDIA],
+            kinds=[rt_model.KIND_PIR, rt_model.KIND_MEDIA],
+            group=rt_model.GROUP_OTHER,
+            channel_on={PIR: pir, MEDIA: tv},
+            motion=[pir],
+            away=HouseAway(
+                away_entity=Series.from_changes([(T0, True)]),
+                motion={"Lounge": [pir], "Hall": [hall]},
+            ),
+        ),
+        T0,
+        end,
+        sleep_start=None,
+        sleep_end=None,
+    )
+    on = rebuilt.state.history.steps(2, None, None).on
+    # Held off before the two-area walk-through (first ~9 min = ~54 steps).
+    assert not np.any(on[1, :50] == 1)
+    # Counted again once people moved through Hall -> Lounge.
+    assert np.any(on[1, 65:] == 1)

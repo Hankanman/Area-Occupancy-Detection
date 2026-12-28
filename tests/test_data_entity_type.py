@@ -5,6 +5,7 @@ from dataclasses import fields
 import pytest
 
 from custom_components.area_occupancy.config_helpers import WEIGHT_KEYS
+from custom_components.area_occupancy.const import DEFAULT_WEIGHT_MEDIA
 from custom_components.area_occupancy.data.config import Weights
 from custom_components.area_occupancy.data.entity_type import (
     DEFAULT_TYPES,
@@ -352,3 +353,8 @@ class TestEntityType:
         entity_type = EntityType(InputType.MOTION, strength_multiplier=4.0)
         # Default for MOTION is 3.0, but override should take precedence
         assert entity_type.strength_multiplier == 4.0
+
+    def test_media_default_weight_matches_config_default(self) -> None:
+        """Media's built-in type default matches the settings default (#1227)."""
+        assert DEFAULT_TYPES[InputType.MEDIA]["weight"] == DEFAULT_WEIGHT_MEDIA
+        assert EntityType(InputType.MEDIA).weight == DEFAULT_WEIGHT_MEDIA

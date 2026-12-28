@@ -8,7 +8,7 @@ import logging
 
 from homeassistant.util import dt as dt_util
 
-from ..time_utils import parse_time, to_local, to_utc
+from ..time_utils import in_sleep_window, to_utc
 from .purpose import Purpose, get_purpose
 
 _LOGGER = logging.getLogger(__name__)
@@ -209,26 +209,7 @@ class Decay:
             return self._base_half_life
 
         try:
-            # Parse sleep times
-            now = to_local(dt_util.utcnow())
-            start_time = parse_time(self.sleep_start)
-            end_time = parse_time(self.sleep_end)
-            if start_time is None or end_time is None:
-                raise ValueError("Unreadable sleep window")  # noqa: TRY301 logged below
-
-            current_time = now.time()
-
-            # Not ``is_night``: here the end second is inside, and a window
-            # whose ends are equal is that one instant.
-            is_sleeping = False
-            if start_time <= end_time:
-                # Same day window (e.g., 13:00 to 15:00)
-                is_sleeping = start_time <= current_time <= end_time
-            else:
-                # Overnight window (e.g., 23:00 to 07:00)
-                is_sleeping = current_time >= start_time or current_time <= end_time
-
-            if is_sleeping:
+            if in_sleep_window(dt_util.utcnow(), self.sleep_start, self.sleep_end):
                 # Use the configured half-life (should be high for sleeping)
                 return self._base_half_life
         except ValueError, TypeError:

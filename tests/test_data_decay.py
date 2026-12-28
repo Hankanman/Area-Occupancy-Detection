@@ -360,23 +360,15 @@ class TestDecay:
         assert decay.is_decaying == expected_is_decaying_after_tick
 
     def test_decay_same_start_end_time(self) -> None:
-        """Test SLEEPING purpose with same start and end time."""
-        # When start == end, it's treated as same-day window
-        # Only matches at the exact time
-        # At exact time - should use base_half_life (within window)
-        TestDecayHalfLife.check_sleep_window_half_life(
-            "12:00:00", "12:00:00", "12:00:00", SLEEPING_HALF_LIFE, SLEEPING_HALF_LIFE
-        )
-
-        # One second before - should use RELAXING half_life (outside window)
-        TestDecayHalfLife.check_sleep_window_half_life(
-            "11:59:59", "12:00:00", "12:00:00", RELAXING_HALF_LIFE, SLEEPING_HALF_LIFE
-        )
-
-        # One second after - should use RELAXING half_life (outside window)
-        TestDecayHalfLife.check_sleep_window_half_life(
-            "12:00:01", "12:00:00", "12:00:00", RELAXING_HALF_LIFE, SLEEPING_HALF_LIFE
-        )
+        """Test SLEEPING purpose with same start and end time means always."""
+        for current_time in ("12:00:00", "11:59:59", "12:00:01"):
+            TestDecayHalfLife.check_sleep_window_half_life(
+                current_time,
+                "12:00:00",
+                "12:00:00",
+                SLEEPING_HALF_LIFE,
+                SLEEPING_HALF_LIFE,
+            )
 
     def test_decay_very_large_half_life(self) -> None:
         """Test decay_factor with very large half_life values."""
@@ -486,12 +478,13 @@ class TestDecayHalfLife:
     @pytest.mark.parametrize(
         ("current_time", "sleep_start", "sleep_end", "expected_half_life"),
         [
-            # Same-day window: 13:00-15:00
+            # Same-day window: 13:00-15:00 (end excluded)
             ("13:00:00", "13:00:00", "15:00:00", SLEEPING_HALF_LIFE),  # At start
             ("14:00:00", "13:00:00", "15:00:00", SLEEPING_HALF_LIFE),  # Middle
-            ("15:00:00", "13:00:00", "15:00:00", SLEEPING_HALF_LIFE),  # At end
+            ("14:59:59", "13:00:00", "15:00:00", SLEEPING_HALF_LIFE),  # Before end
             # Same-day window: outside
             ("12:59:59", "13:00:00", "15:00:00", RELAXING_HALF_LIFE),  # Before
+            ("15:00:00", "13:00:00", "15:00:00", RELAXING_HALF_LIFE),  # At end
             ("15:00:01", "13:00:00", "15:00:00", RELAXING_HALF_LIFE),  # After
         ],
     )
@@ -510,12 +503,13 @@ class TestDecayHalfLife:
     @pytest.mark.parametrize(
         ("current_time", "sleep_start", "sleep_end", "expected_half_life"),
         [
-            # Overnight window: 23:00-07:00
+            # Overnight window: 23:00-07:00 (end excluded)
             ("23:00:00", "23:00:00", "07:00:00", SLEEPING_HALF_LIFE),  # At start
             ("01:00:00", "23:00:00", "07:00:00", SLEEPING_HALF_LIFE),  # Middle of night
-            ("07:00:00", "23:00:00", "07:00:00", SLEEPING_HALF_LIFE),  # At end
+            ("06:59:59", "23:00:00", "07:00:00", SLEEPING_HALF_LIFE),  # Before end
             # Overnight window: outside
             ("22:59:59", "23:00:00", "07:00:00", RELAXING_HALF_LIFE),  # Before start
+            ("07:00:00", "23:00:00", "07:00:00", RELAXING_HALF_LIFE),  # At end
             ("07:00:01", "23:00:00", "07:00:00", RELAXING_HALF_LIFE),  # After end
             ("12:00:00", "23:00:00", "07:00:00", RELAXING_HALF_LIFE),  # Middle of day
         ],

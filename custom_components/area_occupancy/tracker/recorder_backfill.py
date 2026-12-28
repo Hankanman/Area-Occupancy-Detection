@@ -13,13 +13,14 @@ from datetime import datetime, timedelta
 from functools import cache, partial
 from typing import TYPE_CHECKING, Any, Self, cast
 
-from homeassistant.const import STATE_PAUSED
+from homeassistant.const import STATE_ON, STATE_PAUSED
 from homeassistant.util import dt as dt_util
 
 from ..data.entity_type import InputType
-from .backfill import RoomInputs, RoomMedia, Series, replay
+from .backfill import HouseAway, RoomInputs, RoomMedia, Series, replay
 from .fit import run_adapt
 from .media_support import PlayerLook
+from .model import KIND_MEDIA
 from .readings import channel_reading, door_motion_of
 from .room_tracker import RoomTracker
 
@@ -190,6 +191,24 @@ async def async_backfill_room_tracker(
     # Every motion sensor, weighted or not, decides whether a step was
     # seen, as it does live.
     motion = room.ids(InputType.MOTION)
+    has_media = KIND_MEDIA in kinds
+    away_entity = coordinator.integration_config.away_mode_entity if has_media else None
+    people = (
+        [state.entity_id for state in coordinator.hass.states.async_all("person")]
+        if has_media
+        else []
+    )
+    away_rooms = (
+        {
+            name: (
+                room if name == area_name else neighbours.get(name) or Room.of(other)
+            )
+            for name, other in coordinator.areas.items()
+        }
+        if people or away_entity
+        else {}
+    )
+    away_entity_ids: set[str] = {away_entity} if away_entity else set()
     wanted = sorted(
         {*channels, *doors, *motion}
         | {
@@ -198,6 +217,13 @@ async def async_backfill_room_tracker(
             for entity_id in neighbour.ids(
                 InputType.MOTION, InputType.MEDIA, InputType.DOOR
             )
+        }
+        | set(people)
+        | away_entity_ids
+        | {
+            entity_id
+            for other in away_rooms.values()
+            for entity_id in other.ids(InputType.MOTION)
         }
     )
 
@@ -225,6 +251,35 @@ async def async_backfill_room_tracker(
         near = {
             name: _reader(neighbour, changes) for name, neighbour in neighbours.items()
         }
+        away_readers = {
+            name: (
+                active
+                if name == area_name
+                else near.get(name) or _reader(other, changes)
+            )
+            for name, other in away_rooms.items()
+        }
+        away = (
+            HouseAway(
+                people=[Series[str].from_changes(changes[eid]) for eid in people],
+                away_entity=(
+                    Series[bool].from_changes(
+                        ((at, state == STATE_ON) for at, state in changes[away_entity]),
+                        before=False,
+                    )
+                    if away_entity
+                    else None
+                ),
+                motion={
+                    name: [
+                        away_readers[name](eid) for eid in other.ids(InputType.MOTION)
+                    ]
+                    for name, other in away_rooms.items()
+                },
+            )
+            if people or away_entity
+            else HouseAway()
+        )
         inputs = RoomInputs(
             channels=channels,
             kinds=kinds,
@@ -241,6 +296,7 @@ async def async_backfill_room_tracker(
                 name: room_media(neighbour, changes, near[name])
                 for name, neighbour in neighbours.items()
             },
+            away=away,
             partial_override=partial_override,
         )
         tracker = replay(

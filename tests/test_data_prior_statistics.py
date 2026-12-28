@@ -540,3 +540,35 @@ async def test_the_name_fallback_never_takes_another_areas_key(
     await stats.async_load({"Lounge": "lounge", "lounge": "area-2"})
     assert stats.series("Lounge").seeded  # type: ignore[union-attr]
     assert stats.series("lounge") is None
+
+
+async def test_partial_hour_takes_fuller_of_recorder_and_pending(
+    recorder_mock: Recorder, hass: HomeAssistant
+) -> None:
+    """An hour only partly in the recorder takes the fuller totals (#1227)."""
+    stats, _ = await _seeded(hass)
+    series = stats.series("Lounge")
+    assert series is not None
+    hour_a = NOW.replace(minute=0, second=0, microsecond=0) - timedelta(hours=2)
+    hour_b = hour_a - timedelta(hours=1)
+    # hour_a: recorder holds only a partial hour; pending has the full hour.
+    # hour_b: recorder holds the full hour; pending holds only a partial hour.
+    recorder_hours = {
+        hour_a: HourTotals(0.0, 600.0, 0.0, 600.0),
+        hour_b: HourTotals(1800.0, 3600.0, 900.0, 1800.0),
+    }
+    series.pending[hour_a] = HourTotals(3600.0, 3600.0, 1800.0, 1800.0)
+    series.pending[hour_b] = HourTotals(300.0, 600.0, 300.0, 600.0)
+
+    with patch(
+        "custom_components.area_occupancy.learning.prior_statistics.statistics_store.async_read_hours",
+        return_value=dict(recorder_hours),
+    ):
+        result = await stats.async_priors("Lounge", "lounge", NOW, DAYS)
+
+    assert result is not None
+    # Both hours use the fuller totals: 3600 + 1800 occupied, 3600 + 3600 observed
+    # (plus the seeded in-progress hour in series.accumulator.current).
+    current = series.accumulator.current
+    assert result.occupied_seconds == pytest.approx(5400.0 + current.occupied)
+    assert result.observed_seconds == pytest.approx(7200.0 + current.observed)

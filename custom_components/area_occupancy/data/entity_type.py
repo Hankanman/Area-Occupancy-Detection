@@ -15,7 +15,7 @@ from homeassistant.const import (
     STATE_STANDBY,
 )
 
-from ..const import DEFAULT_WEIGHT_BUTTON
+from ..const import DEFAULT_WEIGHT_BUTTON, DEFAULT_WEIGHT_MEDIA
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -265,7 +265,7 @@ DEFAULT_TYPES: dict[InputType, _TypeDefaults] = {
         "strength_multiplier": 3.0,
     },
     InputType.MEDIA: {
-        "weight": 0.85,
+        "weight": DEFAULT_WEIGHT_MEDIA,
         "prob_given_true": 0.65,
         "prob_given_false": 0.02,
         "active_states": [STATE_PLAYING, STATE_PAUSED],

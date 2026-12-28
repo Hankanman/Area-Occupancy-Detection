@@ -396,8 +396,17 @@ class PriorStatistics:
         )
         if self._series.get(area_name) is not series:
             return None  # Removed or purged meanwhile.
-        # Anything it still hasn't got is counted from here.
-        hours = {**series.pending, **hours}
+        # Anything it still hasn't got, or holds only partly, is counted from
+        # here: whichever has more, as ``sensor_statistics`` does (#1227).
+        for hour, totals in series.pending.items():
+            held = hours.get(hour)
+            if held is None:
+                hours[hour] = totals
+                continue
+            merged = statistics_store.fuller(
+                prior_values(held), prior_values(totals), series.measure
+            )
+            hours[hour] = HourTotals(*(merged[kind] for kind in statistics_store.KINDS))
         return priors_from_hours(hours, window_start, now, current)
 
     def remove(self, area_name: str, stat_key: str) -> None:
