@@ -1881,12 +1881,6 @@
         "invalid_threshold": {
             "message": "Der Schwellenwert für {area} muss zwischen 1 und 100 liegen."
         },
-        "migration_failed": {
-            "message": "Die Einstellungen konnten nicht auf diese Version aktualisiert werden: {error}"
-        },
-        "migration_incomplete": {
-            "message": "Die Einstellungen konnten nicht auf diese Version aktualisiert werden. Der Grund steht im Protokoll."
-        },
         "no_areas": {
             "message": "Es sind keine Bereiche konfiguriert."
         },

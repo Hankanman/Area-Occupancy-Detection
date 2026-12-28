@@ -19,9 +19,8 @@ from homeassistant.util import dt as dt_util
 from .activity.detection import ActivityId
 from .area import AllAreas, FloorAreas
 from .area_devices import suggest_matching_ids
-from .config_helpers import areas_to_set_up
 from .data.entity_type import InputType
-from .entity import AreaOccupancyCoordinatorEntity, aggregate_sources
+from .entity import AreaOccupancyCoordinatorEntity, aggregate_sources, areas_to_set_up
 from .health.monitor import EXCLUDED_TYPES
 from .learning.forecast_hours import ForecastEntry, hourly_forecast, next_hour
 from .learning.metrics import AccuracyMetrics, suggest_threshold

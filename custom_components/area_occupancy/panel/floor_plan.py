@@ -552,7 +552,7 @@ def _other_areas(
     taken: set[str | None] = {
         room["area_id"] for floor in building["floors"] for room in floor["rooms"]
     }
-    taken.update(a.config.area_id for a in coordinator.areas.values())
+    taken.update(coordinator.area_ids().values())
     floor_reg = fr.async_get(hass)
     found: list[dict[str, Any]] = []
     for area in ar.async_get(hass).areas.values():
@@ -762,7 +762,7 @@ async def ws_floor_plan_save(
     measured = _saved_measured({"measured": msg["measured"]}, rooms)
     # The editor shows AOD's areas only: rooms of other areas (from an
     # import) are not its to remove.
-    shown = {a.config.area_id for a in coordinator.areas.values() if a.config.area_id}
+    shown = set(coordinator.area_ids().values())
     async with _floor_plan_lock(hass):
         building = await _load_building(hass)
         context = _plan_context(hass)
@@ -856,7 +856,7 @@ async def ws_floor_plan_save_outline(
         room_id is None
         and area_id is not None
         and ar.async_get(hass).async_get_area(area_id) is None
-        and area_id not in {a.config.area_id for a in coordinator.areas.values()}
+        and coordinator.area_by_id(area_id) is None
     ):
         connection.send_error(msg["id"], "not_found", "No such area")
         return
@@ -923,7 +923,7 @@ async def ws_floor_plan_delete_room(
     coordinator = await _own_plan(hass, connection, msg)
     if coordinator is None:
         return
-    tracked = {a.config.area_id for a in coordinator.areas.values() if a.config.area_id}
+    tracked = set(coordinator.area_ids().values())
     async with _floor_plan_lock(hass):
         removed = remove_room(await _load_building(hass), msg["room_id"], tracked)
         if removed is not None:
@@ -1016,7 +1016,7 @@ async def ws_floor_plan_resketch_floor(
             )
             return
         outlines[room_id] = points
-    tracked = {a.config.area_id for a in coordinator.areas.values() if a.config.area_id}
+    tracked = set(coordinator.area_ids().values())
     code = "invalid_format"
     async with _floor_plan_lock(hass):
         before = await _load_building(hass)
@@ -1339,11 +1339,7 @@ async def ws_floor_plan_dismiss(
     coordinator = loaded_coordinator(hass)
     # Dismissals of areas AOD no longer has are let go; mid-reload, with no
     # areas to tell, none is.
-    known = (
-        {a.config.area_id for a in coordinator.areas.values() if a.config.area_id}
-        if coordinator is not None
-        else None
-    )
+    known = set(coordinator.area_ids().values()) if coordinator is not None else None
     async with _floor_plan_lock(hass):
         try:
             building = with_dismissed(await _load_building(hass), msg["key"], known)

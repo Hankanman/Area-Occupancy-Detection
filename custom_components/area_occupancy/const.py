@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-import logging
 from typing import Any, Final, TypedDict
 
 from homeassistant.components.lock import LockState
@@ -21,8 +20,6 @@ from homeassistant.const import (
     STATE_STANDBY,
     Platform,
 )
-
-_LOGGER = logging.getLogger(__name__)
 
 DOMAIN: Final = "area_occupancy"
 PLATFORMS = [Platform.BINARY_SENSOR, Platform.NUMBER, Platform.SENSOR]
@@ -48,7 +45,7 @@ DEVICE_MODEL: Final = "Area Occupancy Detector"
 DEVICE_SW_VERSION: Final = "2027.1.1-pre8"
 # Oldest Home Assistant this release runs on; keep in step with hacs.json.
 # The Marketplace enforces that file, but a manual install doesn't, so the
-# package checks it on import (_ha_version.py) and the migration checks too.
+# package checks it on import (_ha_version.py).
 MIN_HA_VERSION: Final = "2026.11.0"
 # Config entry format. v19 moves each area out of the legacy CONF_AREAS list
 # into its own config subentry (see migrations.py).
@@ -76,7 +73,6 @@ CONF_ACTION_MANAGE_PEOPLE: Final = "manage_people"
 CONF_OPTION_PREFIX_AREA: Final = "area_"
 
 # Configuration constants
-# CONF_NAME removed - use CONF_AREA_ID instead
 CONF_AREA_ID: Final = "area_id"
 CONF_PURPOSE: Final = "purpose"
 CONF_ADJACENT_AREAS: Final = (
@@ -154,7 +150,6 @@ CONF_PERSON_DEVICE_TRACKER: Final = "device_tracker"
 
 
 # Configured Weights
-CONF_WEIGHT_SLEEP: Final = "weight_sleep"
 CONF_WEIGHT_MOTION: Final = "weight_motion"
 CONF_WEIGHT_MEDIA: Final = "weight_media"
 CONF_WEIGHT_APPLIANCE: Final = "weight_appliance"
@@ -383,7 +378,7 @@ INVALID_STATES: Final = {"unknown", "unavailable", None, "", "NaN"}
 DEFAULT_AREA_PRIOR: Final = 0.15
 
 
-# --- Trust score (#499, shadow mode) ---
+# --- Trust score (#499) ---
 # Rolling tick-buffer depth per area: 8640 = ~24h *if* ticks landed
 # exactly on the 10s decay cadence. In practice evidence-triggered
 # refreshes add extra ticks between decay ticks, so busy areas cover
@@ -417,7 +412,7 @@ RETIRED_STORES: Final[tuple[tuple[int, str], ...]] = (
     (1, f"{DOMAIN}.shower_shadow"),
 )
 
-# --- Accuracy history (#499, shadow mode) ---
+# --- Accuracy history (#499) ---
 # The tick window is in memory and restarts with Home Assistant, so each
 # hour's ticks are folded into a per-day tally of seconds that is persisted
 # and can be pooled over a month. v2 (2026.11.1-pre3): tallies replace the daily rate snapshots.
@@ -495,8 +490,7 @@ AWAY_PRIOR_PSEUDO_SECONDS: Final = 86400.0
 
 # --- House-wide context (#690) ---
 # All three are chosen on the harness's family profile (14 days, false
-# sources); none is validated on a real home's recorder yet. The 2026.12.1
-# pre-release soak is that field check.
+# sources); none is validated on a real home's recorder.
 #
 # How much observed time the area's overall share counts for when a cell's
 # share is blended with it: twelve hours, so a context moves the prior far
@@ -586,20 +580,11 @@ DEFAULT_WASP_MAX_DURATION: Final = 3600  # 1 hour in seconds
 # Attributes
 ATTR_DOOR_STATE: Final = "door_state"
 ATTR_HELD_SINCE: Final = "held_since"
-ATTR_MOTION_STATE: Final = "motion_state"
-ATTR_LAST_MOTION_TIME: Final = "last_motion_time"
-ATTR_LAST_DOOR_TIME: Final = "last_door_time"
-ATTR_MOTION_TIMEOUT: Final = "motion_timeout"
-ATTR_WASP_MAX_DURATION: Final = "wasp_max_duration"
-ATTR_LAST_OCCUPIED_TIME: Final = "last_occupied_time"
 ATTR_OCCUPIED_SINCE: Final = "occupied_since"
 ATTR_VACANT_SINCE: Final = "vacant_since"
 ATTR_MAX_DURATION: Final = "max_duration"
-ATTR_VERIFICATION_DELAY: Final = "verification_delay"
-ATTR_VERIFICATION_PENDING: Final = "verification_pending"
 
 # Sleep Presence attributes
-ATTR_SLEEP_CONFIDENCE: Final = "sleep_confidence"
 ATTR_SLEEP_SENSORS: Final = "sleep_sensors"
 ATTR_PERSON_STATE: Final = "person_state"
 ATTR_SLEEP_THRESHOLD: Final = "sleep_threshold"
@@ -618,7 +603,6 @@ class StateOption:
 
     value: str
     name: str
-    icon: str | None = None
 
 
 class PlatformStates(TypedDict):
@@ -632,10 +616,10 @@ class PlatformStates(TypedDict):
 # Includes transitional states for garage doors and motorized covers
 DOOR_STATES: Final[PlatformStates] = {
     "options": [
-        StateOption(STATE_OPEN, "Open", "mdi:door-open"),
-        StateOption(STATE_OPENING, "Opening", "mdi:door-open"),
-        StateOption(STATE_CLOSED, "Closed", "mdi:door"),
-        StateOption(STATE_CLOSING, "Closing", "mdi:door"),
+        StateOption(STATE_OPEN, "Open"),
+        StateOption(STATE_OPENING, "Opening"),
+        StateOption(STATE_CLOSED, "Closed"),
+        StateOption(STATE_CLOSING, "Closing"),
     ],
     "default": STATE_OPEN,
 }
@@ -647,10 +631,10 @@ DOOR_STATES: Final[PlatformStates] = {
 # meaningful.
 LOCK_STATES: Final[PlatformStates] = {
     "options": [
-        StateOption(LockState.UNLOCKED, "Unlocked", "mdi:lock-open-variant"),
-        StateOption(LockState.LOCKED, "Locked", "mdi:lock"),
-        StateOption(LockState.OPEN, "Open", "mdi:lock-open"),
-        StateOption(LockState.JAMMED, "Jammed", "mdi:lock-alert"),
+        StateOption(LockState.UNLOCKED, "Unlocked"),
+        StateOption(LockState.LOCKED, "Locked"),
+        StateOption(LockState.OPEN, "Open"),
+        StateOption(LockState.JAMMED, "Jammed"),
     ],
     "default": LockState.UNLOCKED,
 }
@@ -659,10 +643,10 @@ LOCK_STATES: Final[PlatformStates] = {
 # Includes transitional states for motorized blinds/shades
 WINDOW_STATES: Final[PlatformStates] = {
     "options": [
-        StateOption(STATE_OPEN, "Open", "mdi:window-open"),
-        StateOption(STATE_OPENING, "Opening", "mdi:window-open"),
-        StateOption(STATE_CLOSED, "Closed", "mdi:window-closed"),
-        StateOption(STATE_CLOSING, "Closing", "mdi:window-closed"),
+        StateOption(STATE_OPEN, "Open"),
+        StateOption(STATE_OPENING, "Opening"),
+        StateOption(STATE_CLOSED, "Closed"),
+        StateOption(STATE_CLOSING, "Closing"),
     ],
     "default": STATE_OPEN,
 }
@@ -671,13 +655,13 @@ WINDOW_STATES: Final[PlatformStates] = {
 # All states from homeassistant.components.media_player.MediaPlayerState
 MEDIA_STATES: Final[PlatformStates] = {
     "options": [
-        StateOption(STATE_PLAYING, "Playing", "mdi:play"),
-        StateOption(STATE_PAUSED, "Paused", "mdi:pause"),
-        StateOption(STATE_BUFFERING, "Buffering", "mdi:timer-sand"),
-        StateOption(STATE_IDLE, "Idle", "mdi:sleep"),
-        StateOption(STATE_STANDBY, "Standby", "mdi:power-sleep"),
-        StateOption(STATE_ON, "On", "mdi:power"),
-        StateOption(STATE_OFF, "Off", "mdi:power-off"),
+        StateOption(STATE_PLAYING, "Playing"),
+        StateOption(STATE_PAUSED, "Paused"),
+        StateOption(STATE_BUFFERING, "Buffering"),
+        StateOption(STATE_IDLE, "Idle"),
+        StateOption(STATE_STANDBY, "Standby"),
+        StateOption(STATE_ON, "On"),
+        StateOption(STATE_OFF, "Off"),
     ],
     "default": STATE_PLAYING,
 }
@@ -685,9 +669,9 @@ MEDIA_STATES: Final[PlatformStates] = {
 # Appliance states configuration
 APPLIANCE_STATES: Final[PlatformStates] = {
     "options": [
-        StateOption(STATE_ON, "On", "mdi:power"),
-        StateOption(STATE_OFF, "Off", "mdi:power-off"),
-        StateOption(STATE_STANDBY, "Standby", "mdi:power-sleep"),
+        StateOption(STATE_ON, "On"),
+        StateOption(STATE_OFF, "Off"),
+        StateOption(STATE_STANDBY, "Standby"),
     ],
     "default": STATE_ON,
 }
@@ -697,8 +681,8 @@ APPLIANCE_STATES: Final[PlatformStates] = {
 # (e.g. an MQTT/HASS.Agent sensor) are unknown ahead of time (#531).
 CUSTOM_STATES: Final[PlatformStates] = {
     "options": [
-        StateOption(STATE_ON, "On", "mdi:power"),
-        StateOption(STATE_OFF, "Off", "mdi:power-off"),
+        StateOption(STATE_ON, "On"),
+        StateOption(STATE_OFF, "Off"),
     ],
     "default": STATE_ON,
 }
@@ -707,21 +691,12 @@ CUSTOM_STATES: Final[PlatformStates] = {
 # All states from homeassistant.components.cover.CoverState
 COVER_STATES: Final[PlatformStates] = {
     "options": [
-        StateOption(STATE_OPENING, "Opening", "mdi:blinds-open"),
-        StateOption(STATE_CLOSING, "Closing", "mdi:blinds"),
-        StateOption(STATE_OPEN, "Open", "mdi:blinds-open"),
-        StateOption(STATE_CLOSED, "Closed", "mdi:blinds"),
+        StateOption(STATE_OPENING, "Opening"),
+        StateOption(STATE_CLOSING, "Closing"),
+        StateOption(STATE_OPEN, "Open"),
+        StateOption(STATE_CLOSED, "Closed"),
     ],
     "default": STATE_OPENING,
-}
-
-# Motion sensor states configuration
-MOTION_STATES: Final[PlatformStates] = {
-    "options": [
-        StateOption(STATE_ON, "Active", "mdi:motion-sensor"),
-        StateOption(STATE_OFF, "Inactive", "mdi:motion-sensor-off"),
-    ],
-    "default": STATE_ON,
 }
 
 
@@ -734,19 +709,9 @@ def get_state_options(platform_type: str) -> PlatformStates:
         "cover": COVER_STATES,
         "media": MEDIA_STATES,
         "appliance": APPLIANCE_STATES,
-        "motion": MOTION_STATES,
         "custom": CUSTOM_STATES,
     }
-    return platform_map.get(platform_type, MOTION_STATES)
-
-
-def get_state_icon(platform_type: str, state: str) -> str | None:
-    """Get the icon for a state in a given platform type."""
-    states = get_state_options(platform_type)
-    for option in states["options"]:
-        if option.value == state:
-            return option.icon
-    return None
+    return platform_map.get(platform_type, CUSTOM_STATES)
 
 
 def get_default_state(platform_type: str) -> str:

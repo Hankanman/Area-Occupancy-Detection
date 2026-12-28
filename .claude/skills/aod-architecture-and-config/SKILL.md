@@ -239,7 +239,7 @@ Motion is the **only** InputType with a user-configurable `prob_given_true`/`pro
 | `CONF_WEIGHT_POWER` | 0.3 | 0-1 | production |
 | `CONF_WASP_WEIGHT` (not `CONF_WEIGHT_WASP`!) | `DEFAULT_WASP_WEIGHT`=0.8 | 0-1 | production |
 
-`CONF_WEIGHT_WASP` ("weight_wasp") and `CONF_WEIGHT_SLEEP` ("weight_sleep") are declared in `const.py` (lines 118, 109) but **never referenced anywhere else** — dead consts. The wasp weight actually used is `CONF_WASP_WEIGHT` ("wasp_weight", defined in the Virtual Sensor section of `const.py`), and it feeds **two** dataclass fields from one config key: `Weights.wasp` and `WaspInBox.weight` both read `data.get(CONF_WASP_WEIGHT, DEFAULT_WASP_WEIGHT)` (`data/config.py:570,588`). Don't be fooled into wiring the dead `CONF_WEIGHT_WASP`/`CONF_WEIGHT_SLEEP` keys when extending this area.
+`CONF_WEIGHT_WASP` and `CONF_WEIGHT_SLEEP` were never read and are no longer in `const.py`. The wasp weight actually used is `CONF_WASP_WEIGHT` ("wasp_weight", defined in the Virtual Sensor section of `const.py`), and it feeds **two** dataclass fields from one config key: `Weights.wasp` and `WaspInBox.weight` both read `data.get(CONF_WASP_WEIGHT, DEFAULT_WASP_WEIGHT)` (`data/config.py:570,588`).
 
 ### Thresholds / priors
 

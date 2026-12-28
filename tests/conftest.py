@@ -374,7 +374,7 @@ def default_area(coordinator: AreaOccupancyCoordinator) -> Any:
     """Get the default (first) area from coordinator.
 
     This fixture provides easy access to the first area from coordinator,
-    eliminating the need to call coordinator.get_area() in every test.
+    eliminating the need to call coordinator.get_area(coordinator.get_area_names()[0]) in every test.
 
     Example:
         def test_something(default_area):
@@ -382,7 +382,7 @@ def default_area(coordinator: AreaOccupancyCoordinator) -> Any:
             assert default_area.config is not None
     """
 
-    return coordinator.get_area()
+    return coordinator.get_area(coordinator.get_area_names()[0])
 
 
 @pytest.fixture
@@ -668,7 +668,7 @@ def coordinator_with_sensors(
 
     Example:
         def test_sensor_entities(coordinator_with_sensors: AreaOccupancyCoordinator):
-            area = coordinator_with_sensors.get_area()
+            area = coordinator_with_sensors.get_area(coordinator_with_sensors.get_area_names()[0])
             assert "binary_sensor.motion" in area.entities.entities
     """
     # 1. Create states in Home Assistant

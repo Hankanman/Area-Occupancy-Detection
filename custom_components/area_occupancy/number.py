@@ -10,15 +10,10 @@ from homeassistant.const import PERCENTAGE, EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .config_helpers import (
-    THRESHOLD_MAX,
-    THRESHOLD_MIN,
-    areas_to_set_up,
-    validate_threshold,
-)
+from .config_helpers import THRESHOLD_MAX, THRESHOLD_MIN, validate_threshold
 from .const import CONF_THRESHOLD
 from .coordinator import AreaOccupancyConfigEntry, AreaOccupancyCoordinator
-from .entity import AreaOccupancyCoordinatorEntity
+from .entity import AreaOccupancyCoordinatorEntity, areas_to_set_up
 from .errors import failed, invalid
 
 _LOGGER = logging.getLogger(__name__)

@@ -45,7 +45,7 @@ from ..const import (
     MAX_TICK_GAP_SECONDS,
     MIN_PRIOR,
 )
-from ..time_utils import ensure_utc_datetime
+from ..time_utils import to_utc
 
 Home = Literal["home", "away", "unknown"]
 
@@ -98,7 +98,7 @@ class HouseholdAway:
 
     def saw_motion(self, area: str, now: datetime) -> None:
         """Record motion in an area."""
-        now = ensure_utc_datetime(now)
+        now = to_utc(now)
         elsewhere = any(
             other != area and (now - seen).total_seconds() <= AWAY_MOTION_PAIR_SECONDS
             for other, seen in self.last_motion.items()
@@ -111,7 +111,7 @@ class HouseholdAway:
         """Whether people moving about have ended "away" for now."""
         if self.last_override is None:
             return False
-        since = (ensure_utc_datetime(now) - self.last_override).total_seconds()
+        since = (to_utc(now) - self.last_override).total_seconds()
         return since < AWAY_MOTION_GRACE_SECONDS
 
     def away(self, home: Home, now: datetime) -> bool:
@@ -168,7 +168,7 @@ class AwayPriorState:
                 engaged_seconds=min(engaged, away),
                 last_engaged=bool(data.get("last_engaged", False)),
                 last_tick=(
-                    ensure_utc_datetime(datetime.fromisoformat(raw))
+                    to_utc(datetime.fromisoformat(raw))
                     if (raw := data.get("last_tick"))
                     else None
                 ),
@@ -206,7 +206,7 @@ class AwayPrior:
             engaged: Whether the house reads away for the probability (away,
                 and no motion for the grace period).
         """
-        now = ensure_utc_datetime(now)
+        now = to_utc(now)
         state = self.state
         last = state.last_tick
         if last is not None and 0 < (last - now).total_seconds() <= (

@@ -1881,12 +1881,6 @@
         "invalid_threshold": {
             "message": "Le seuil de {area} doit être compris entre 1 et 100."
         },
-        "migration_failed": {
-            "message": "Les réglages n'ont pas pu être mis à jour vers cette version : {error}"
-        },
-        "migration_incomplete": {
-            "message": "Les réglages n'ont pas pu être mis à jour vers cette version. Le journal en donne la raison."
-        },
         "no_areas": {
             "message": "Aucune pièce n'est configurée."
         },

@@ -2232,7 +2232,11 @@ class TestRepairsClearOnRecovery:
         entity_id: str,
         issue_type: HealthIssueType,
     ) -> str:
-        return _issue_id(coordinator.get_area().config.area_id, entity_id, issue_type)
+        return _issue_id(
+            coordinator.get_area(coordinator.get_area_names()[0]).config.area_id,
+            entity_id,
+            issue_type,
+        )
 
     @staticmethod
     def _repair(hass: HomeAssistant, issue_id: str) -> ir.IssueEntry | None:
@@ -2241,7 +2245,7 @@ class TestRepairsClearOnRecovery:
     @staticmethod
     async def _listen(coordinator: AreaOccupancyCoordinator) -> None:
         """Track the area's sensors from their current states, as setup does."""
-        area = coordinator.get_area()
+        area = coordinator.get_area(coordinator.get_area_names()[0])
         await coordinator.source_entities.async_track(area.entities.entity_ids)
         for entity in area.entities.entities.values():
             entity.has_new_evidence()
@@ -2283,7 +2287,7 @@ class TestRepairsClearOnRecovery:
         await self._set(hass, self.MOTION, STATE_OFF, device_class="motion")
 
         assert self._repair(hass, issue_id) is None
-        monitor = coordinator.get_area().health_monitor
+        monitor = coordinator.get_area(coordinator.get_area_names()[0]).health_monitor
         assert monitor.get_issue_for_entity(self.MOTION) is None
 
     async def test_offline_repair_goes_when_the_sensor_returns_unknown(
@@ -2323,7 +2327,7 @@ class TestRepairsClearOnRecovery:
         freezer: FrozenDateTimeFactory,
     ) -> None:
         coordinator = coordinator_with_sensors
-        area = coordinator.get_area()
+        area = coordinator.get_area(coordinator.get_area_names()[0])
         await self._listen(coordinator)  # the motion sensor is on
         threshold = stuck_active_threshold(InputType.MOTION, area.purpose.purpose)
         freezer.tick(threshold + timedelta(hours=1))
@@ -2345,7 +2349,7 @@ class TestRepairsClearOnRecovery:
     ) -> None:
         """Paused to playing changes the state, though not the evidence."""
         coordinator = coordinator_with_sensors
-        area = coordinator.get_area()
+        area = coordinator.get_area(coordinator.get_area_names()[0])
         await self._set(hass, self.TV, "paused", device_class="tv")
         await self._listen(coordinator)
         threshold = stuck_active_threshold(InputType.MEDIA, area.purpose.purpose)
@@ -2441,7 +2445,9 @@ class TestRepairsClearOnRecovery:
         await _run_sensor_health_check(coordinator)
 
         assert self._repair(hass, issue_id) is not None
-        issue = coordinator.get_area().health_monitor.get_issue_for_entity(self.MOTION)
+        issue = coordinator.get_area(
+            coordinator.get_area_names()[0]
+        ).health_monitor.get_issue_for_entity(self.MOTION)
         assert issue is not None
         assert issue.duration_hours == 2.0
 
@@ -2477,7 +2483,7 @@ class TestRepairsClearOnRecovery:
     ) -> None:
         """Not the area's own virtual sensors, nor with monitoring off."""
         coordinator = coordinator_with_sensors
-        area = coordinator.get_area()
+        area = coordinator.get_area(coordinator.get_area_names()[0])
         if virtual:
             area.sleep_entity_id = self.MOTION
         coordinator.config_entry.options = {CONF_HEALTH_ENABLED: health_enabled}

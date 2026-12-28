@@ -1835,15 +1835,12 @@ class TestAreaOccupancyOptionsFlow:
         # don't need a real DB. Only the orchestration in the step matters.
         fake_area = Mock()
         fake_area.config.area_id = area_id
+        fake_area.area_name = "Living Room"
         fake_coordinator = Mock()
-        fake_coordinator.areas = {"Living Room": fake_area}
+        fake_coordinator.area_by_id.return_value = fake_area
         flow.config_entry.runtime_data = fake_coordinator
 
         with (
-            patch(
-                "custom_components.area_occupancy.service._find_area_by_area_id",
-                return_value=("Living Room", fake_area),
-            ),
             patch(
                 "custom_components.area_occupancy.service.async_purge_area_data",
                 new=AsyncMock(return_value={"area_id": area_id, "entities_deleted": 7}),
@@ -1851,8 +1848,8 @@ class TestAreaOccupancyOptionsFlow:
         ):
             result = await flow.async_step_confirm_reset_learning()
 
+        fake_coordinator.area_by_id.assert_called_once_with(area_id)
         mock_purge.assert_awaited_once_with(
-            flow.hass,
             fake_coordinator,
             "Living Room",
             fake_area,
@@ -1896,14 +1893,12 @@ class TestAreaOccupancyOptionsFlow:
 
         fake_area = Mock()
         fake_area.config.area_id = area_id
+        fake_area.area_name = "Living Room"
         fake_coordinator = Mock()
+        fake_coordinator.area_by_id.return_value = fake_area
         flow.config_entry.runtime_data = fake_coordinator
 
         with (
-            patch(
-                "custom_components.area_occupancy.service._find_area_by_area_id",
-                return_value=("Living Room", fake_area),
-            ),
             patch(
                 "custom_components.area_occupancy.service.async_purge_area_data",
                 new=AsyncMock(side_effect=HomeAssistantError("simulated")),
