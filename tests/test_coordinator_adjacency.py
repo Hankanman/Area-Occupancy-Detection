@@ -12,7 +12,10 @@ from itertools import pairwise
 from typing import Any
 from unittest.mock import patch
 
+import pytest
+
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
+from custom_components.area_occupancy.data.entity_type import InputType
 from custom_components.area_occupancy.learning.adjacency import LEVEL_2HOP_HOUR_OF_WEEK
 from custom_components.area_occupancy.time_utils import to_local
 from homeassistant.util import dt as dt_util
@@ -77,6 +80,55 @@ class TestTrajectoryBookkeeping:
         assert [name for name, _ in coordinator.transitions.tracker.snapshot()] == [
             area_name
         ]
+
+    @pytest.mark.parametrize(
+        ("says", "stuck", "departs"),
+        [
+            # Someone was there for it.
+            (True, False, True),
+            # On by itself: nobody was there to leave (#1205).
+            (None, False, False),
+            # Being called stuck, which reads off, isn't leaving either; it
+            # going off still is.
+            (False, True, True),
+        ],
+    )
+    async def test_a_player_going_off_is_a_departure_only_if_it_counted(
+        self,
+        coordinator: AreaOccupancyCoordinator,
+        says: bool | None,
+        stuck: bool,
+        departs: bool,
+    ) -> None:
+        """A TV on a timer raised the rooms next door as it went off."""
+        area_name = coordinator.get_area_names()[0]
+        player = next(
+            e
+            for e in coordinator.get_area(area_name).entities.entities.values()
+            if e.type.input_type is InputType.MEDIA
+        )
+        tracker = coordinator.transitions.tracker
+
+        async def update(on: bool, reading: bool | None) -> None:
+            with (
+                patch.object(
+                    type(player), "evidence", property(lambda e: e is player and on)
+                ),
+                patch.object(
+                    coordinator.room_trackers,
+                    "media_readings",
+                    return_value={player.entity_id: reading},
+                ),
+            ):
+                await coordinator.update()
+
+        await update(on=True, reading=True if stuck else says)
+        player.stuck_since = dt_util.utcnow() if stuck else None
+        await update(on=True, reading=says)
+        assert tracker.snapshot() == []
+
+        await update(on=False, reading=False)
+        assert [name for name, _ in tracker.snapshot()] == [area_name] * departs
 
     async def test_probability_drop_is_not_a_departure(
         self, coordinator: AreaOccupancyCoordinator
