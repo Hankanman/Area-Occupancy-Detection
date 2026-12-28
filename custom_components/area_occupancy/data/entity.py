@@ -10,8 +10,13 @@ import logging
 import math
 from typing import TYPE_CHECKING, Any
 
-from homeassistant.const import STATE_ON, STATE_UNAVAILABLE, STATE_UNKNOWN
-from homeassistant.core import HomeAssistant
+from homeassistant.const import (
+    ATTR_RESTORED,
+    STATE_ON,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
+)
+from homeassistant.core import CoreState, HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
@@ -63,9 +68,8 @@ class SleepOverrideProvider:
     Both the area and its ``sleep_entity_id`` are looked up at CALL time,
     never captured at construction:
 
-    * ``SleepPresenceSensor.async_added_to_hass`` sets
-      ``area.sleep_entity_id`` after the EntityManager (and so the factory
-      that builds this provider) has already run.
+    * ``input_entity`` sets ``area.sleep_entity_id`` after the EntityManager
+      (and so the factory that builds this provider) has already run.
     * ``coordinator.areas[area_name]`` is resolved per call so the provider
       keeps working if the Area object is replaced, instead of holding a
       stale reference.
@@ -103,7 +107,13 @@ class SleepOverrideProvider:
         if state is None or state.state in (STATE_UNKNOWN, STATE_UNAVAILABLE, ""):
             reason = "missing" if state is None else (state.state or "empty")
             unknown = state is not None and state.state == STATE_UNKNOWN
-            log = _LOGGER.debug if self._was_degraded or unknown else _LOGGER.warning
+            # An input before its platform adds it (#1208): not a fault.
+            if state is None:
+                not_added = self._coordinator.hass.state is not CoreState.running
+            else:
+                not_added = state.attributes.get(ATTR_RESTORED) is True
+            quiet = unknown or not_added
+            log = _LOGGER.debug if self._was_degraded or quiet else _LOGGER.warning
             log(
                 "Sleep presence sensor %s is %s; using the clock-based sleep "
                 "window for area %s",
@@ -111,7 +121,7 @@ class SleepOverrideProvider:
                 reason,
                 self._area_name,
             )
-            self._was_degraded = not unknown
+            self._was_degraded = not quiet
             return None
 
         self._was_degraded = False

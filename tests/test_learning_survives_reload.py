@@ -20,6 +20,7 @@ from custom_components.area_occupancy.const import (
     CONF_VERSION,
     DOMAIN,
     SENSOR_HEALTH_IGNORE_STORE_KEY,
+    SLEEP_PRESENCE_HALF_LIFE,
     SUBENTRY_TYPE_AREA,
 )
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
@@ -40,7 +41,7 @@ from custom_components.area_occupancy.tracker.door_hold import DoorHold, DoorHol
 from homeassistant.components.recorder import Recorder
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import area_registry as ar
+from homeassistant.helpers import area_registry as ar, entity_registry as er
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
@@ -394,5 +395,65 @@ async def test_a_room_reacts_as_soon_as_its_sleeping_sensor_changes(
 
         assert hass.states.get(coordinator.areas[name].sleep_entity_id).state == "on"
         assert coordinator.data[name]["probability"] > awake
+        assert await hass.config_entries.async_unload(entry.entry_id)
+        await hass.async_block_till_done()
+
+
+@pytest.mark.parametrize("change", ["reload", "restart", "live rename"])
+async def test_a_sleeping_sensors_fading_evidence_survives(
+    recorder_mock: Recorder,
+    enable_custom_integrations: None,
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    no_analysis: None,
+    change: str,
+) -> None:
+    """It is an input made by AOD's own sensor, added after the restore (#1208)."""
+    (bedroom,), entry = _house(hass, "Bedroom")
+    hass.config_entries.async_update_entry(
+        entry,
+        options={
+            CONF_PEOPLE: [
+                {
+                    CONF_PERSON_ENTITY: "person.sam",
+                    CONF_PERSON_SLEEP_AREA: bedroom,
+                    CONF_PERSON_SLEEP_SENSORS: ["binary_sensor.in_bed"],
+                }
+            ]
+        },
+    )
+    hass.states.async_set("person.sam", "home")
+    hass.states.async_set("binary_sensor.in_bed", "on")
+
+    def sleeping() -> Any:
+        (area,) = entry.runtime_data.areas.values()
+        return area.entities.get_entity(area.sleep_entity_id)
+
+    with patch.object(SleepPresenceSensor, "_in_sleep_window", return_value=True):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        hass.states.async_set("binary_sensor.in_bed", "off")
+        await hass.async_block_till_done()
+        faded_from = sleeping().decay.decay_start
+        assert sleeping().decay.is_decaying
+
+        if change == "restart":
+            hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
+            await hass.async_block_till_done()
+            on_disk = {k: v for k, v in hass_storage.items() if k.startswith(DOMAIN)}
+            assert await hass.config_entries.async_unload(entry.entry_id)
+            hass_storage.update(on_disk)
+            assert await hass.config_entries.async_setup(entry.entry_id)
+        elif change == "reload":
+            assert await hass.config_entries.async_reload(entry.entry_id)
+        else:
+            er.async_get(hass).async_update_entity(
+                sleeping().entity_id, new_entity_id="binary_sensor.asleep"
+            )
+        await hass.async_block_till_done()
+
+        assert sleeping().decay.is_decaying
+        assert sleeping().decay.decay_start == faded_from
+        assert sleeping().decay.half_life == SLEEP_PRESENCE_HALF_LIFE
         assert await hass.config_entries.async_unload(entry.entry_id)
         await hass.async_block_till_done()

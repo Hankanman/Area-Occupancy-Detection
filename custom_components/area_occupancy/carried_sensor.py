@@ -1,7 +1,7 @@
 """The "Carried devices" binary sensor of each area (#1075).
 
-It follows sleep presence: AOD makes the sensor and registers it as an input
-of its area. One monitor follows the ticked devices for the whole home, and
+Like sleep presence, AOD makes the sensor and registers it as an input of its
+area (``input_entity``). One monitor follows the ticked devices for the whole home, and
 each area's sensor reads from it.
 
 It also names who is probably in an occupied area (#503): the people whose
@@ -11,7 +11,7 @@ the probability.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 import logging
@@ -25,7 +25,6 @@ from homeassistant.config_entries import (
     SIGNAL_CONFIG_ENTRY_CHANGED,
     ConfigEntry,
     ConfigEntryChange,
-    ConfigEntryState,
 )
 from homeassistant.const import (
     ATTR_RESTORED,
@@ -59,17 +58,15 @@ from .const import (
     DOMAIN,
     NAME_CARRIED_DEVICES,
 )
-from .data.entity_type import InputType
-from .entity import AreaOccupancyEntity
+from .input_entity import CARRIED_INPUT, AreaInput, AreaInputEntity
 from .integrations.bermuda.devices import (
     BERMUDA_PLATFORM,
     area_id_from_state,
     carried_device_candidates,
 )
-from .utils import generate_entity_unique_id
 
 if TYPE_CHECKING:
-    from .area import Area, AreaDeviceHandle
+    from .area import AreaDeviceHandle
     from .coordinator import AreaOccupancyConfigEntry, AreaOccupancyCoordinator
 
 _LOGGER = logging.getLogger(__name__)
@@ -384,13 +381,14 @@ class CarriedDevicesMonitor:
 
 
 @final
-class CarriedDevicesSensor(AreaOccupancyEntity, BinarySensorEntity):
+class CarriedDevicesSensor(AreaInputEntity, BinarySensorEntity):
     """On while a device somebody carries is in the area.
 
     Never ground truth: off or unavailable, it says nothing about the area.
     """
 
     _id_name: str = NAME_CARRIED_DEVICES
+    _area_input: AreaInput = CARRIED_INPUT
     _attr_translation_key = "carried_devices"
     _attr_device_class = BinarySensorDeviceClass.OCCUPANCY
     # Who was where stays out of the recorder's history.
@@ -400,11 +398,8 @@ class CarriedDevicesSensor(AreaOccupancyEntity, BinarySensorEntity):
         self, area_handle: AreaDeviceHandle, monitor: CarriedDevicesMonitor
     ) -> None:
         """Initialize the sensor."""
-        if area_handle.resolve() is None:
-            raise ValueError(f"Area '{area_handle.area_name}' is not available")
-        self._handle = area_handle
+        super().__init__(area_handle)
         self._monitor = monitor
-        self._belongs_to(area_handle)
         self._devices_here = 0
         self._people_here: list[str] = []
         self._attr_available = False
@@ -419,55 +414,16 @@ class CarriedDevicesSensor(AreaOccupancyEntity, BinarySensorEntity):
         }
 
     @override
-    async def async_added_to_hass(self) -> None:
-        """Become an input of the area."""
-        await super().async_added_to_hass()
-        coordinator = self._handle.coordinator
+    async def _async_start(self) -> None:
+        """Follow the monitor."""
         self.async_on_remove(self._monitor.add_listener(self._changed))
         # A settings edit can add a device's sensor to the area by hand.
-        self.async_on_remove(coordinator.async_add_listener(self._changed))
+        self.async_on_remove(self._handle.coordinator.async_add_listener(self._changed))
         _ = self._update()
-        if (area := self._handle.resolve()) is not None:
-            area.carried_entity_id = self.entity_id
-            area.entities.register_entity(self.entity_id, InputType.CARRIED_DEVICES)
-            await coordinator.source_entities.async_track_areas()
-
-    @override
-    async def async_will_remove_from_hass(self) -> None:
-        """Stop being an input of the area."""
-        area = self._handle.resolve()
-        entry = self._handle.coordinator.config_entry
-        # Unloading saves what each input learned after this: stay in for it.
-        unloading = entry.state is ConfigEntryState.UNLOAD_IN_PROGRESS
-        if (
-            not unloading
-            and area is not None
-            and area.carried_entity_id == self.entity_id
-        ):
-            area.carried_entity_id = None
-            area.entities.deregister_entity(self.entity_id)
-        await super().async_will_remove_from_hass()
-
-    @callback
-    @override
-    def async_entity_id_changed(self, old_entity_id: str) -> None:
-        """Move this sensor's input in its area after a rename (#614)."""
-        super().async_entity_id_changed(old_entity_id)
-        area = self._handle.resolve()
-        if area is None or area.carried_entity_id != old_entity_id:
-            return
-        area.carried_entity_id = self.entity_id
-        _ = self.hass.async_create_task(self._follow_rename(old_entity_id))
-
-    async def _follow_rename(self, old_entity_id: str) -> None:
-        """Keep what the input learned, as for any renamed sensor."""
-        coordinator = self._handle.coordinator
-        await coordinator.source_entities.async_rename(old_entity_id, self.entity_id)
-        await coordinator.source_entities.async_track_areas()
 
     def _update(self) -> bool:
         """Read the monitor; whether anything changed."""
-        area = self._handle.resolve()
+        area = self._get_area()
         if area is None:
             return False
         before = (
@@ -513,32 +469,6 @@ class CarriedDevicesSensor(AreaOccupancyEntity, BinarySensorEntity):
     def _changed(self) -> None:
         if self._update():
             self.async_write_ha_state()
-
-
-@callback
-def register_known_sensors(
-    hass: HomeAssistant, entry: AreaOccupancyConfigEntry, areas: Iterable[Area]
-) -> None:
-    """Make each area's sensor an input before what it learned is restored.
-
-    The sensors themselves are only added once the platforms are set up.
-    """
-    if not entry.options.get(CONF_CARRIED_DEVICES):
-        return
-    registry = er.async_get(hass)
-    for area in areas:
-        entity_id = registry.async_get_entity_id(
-            Platform.BINARY_SENSOR,
-            DOMAIN,
-            generate_entity_unique_id(
-                entry.entry_id, area.device_info(), NAME_CARRIED_DEVICES
-            ),
-        )
-        known = registry.async_get(entity_id) if entity_id else None
-        if known is None or known.disabled:
-            continue
-        area.carried_entity_id = known.entity_id
-        area.entities.register_entity(known.entity_id, InputType.CARRIED_DEVICES)
 
 
 def carried_sensors(
