@@ -8,8 +8,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from typing import TYPE_CHECKING, Any
 
-from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
-
+from ..const import INVALID_STATES
 from ..data.entity_type import InputType
 from .room_tracker import any_reading
 
@@ -18,7 +17,7 @@ if TYPE_CHECKING:
     from ..data.entity import Entity
 
 #: Recorded states that read as unreadable, as ``Entity.state`` treats them.
-_UNREADABLE_STATES = frozenset({STATE_UNKNOWN, STATE_UNAVAILABLE, "", "NaN", "nan"})
+_UNREADABLE_STATES = frozenset(INVALID_STATES | {"nan"})
 
 _DOOR_OPEN_STATES = frozenset({"on", "open"})
 _DOOR_CLOSED_STATES = frozenset({"off", "closed"})
@@ -55,7 +54,7 @@ def raw_activity(
     """Whether a neighbour's sensors are on; None when none can be read.
 
     One dead sensor doesn't hide what the room's others say. ``media`` is
-    what its players say (:meth:`AreaOccupancyCoordinator.media_readings`):
+    what its players say (:meth:`.room_trackers.RoomTrackers.media_readings`):
     one that came on by itself is no one next door either, so it mustn't pass
     for someone walking between the rooms (#1106).
     """

@@ -109,40 +109,6 @@ def area_display_name(hass: HomeAssistant | None, area_id: str) -> str:
     return str(area_id)
 
 
-def _get_purpose_display_name(purpose: str) -> str:
-    """Get display name for a purpose value.
-
-    Args:
-        purpose: Purpose enum value string
-
-    Returns:
-        Human-readable purpose name
-    """
-    return Purpose.display_name(purpose)
-
-
-def find_area_by_sanitized_id(
-    areas: list[dict[str, Any]], sanitized_id: str
-) -> dict[str, Any] | None:
-    """Find an area by matching sanitized area ID.
-
-    Args:
-        areas: List of area configurations
-        sanitized_id: Sanitized area ID to find
-
-    Returns:
-        Area configuration dict if found, None otherwise
-    """
-    for area in areas:
-        area_id = area.get(CONF_AREA_ID)
-        if not area_id:
-            continue
-        area_sanitized = area_id.replace(" ", "_").replace("/", "_")
-        if area_sanitized == sanitized_id:
-            return area
-    return None
-
-
 def build_area_description_placeholders(
     area_config: dict[str, Any], area_id: str, hass: HomeAssistant | None = None
 ) -> dict[str, str]:
@@ -181,7 +147,7 @@ def build_area_description_placeholders(
 
     return {
         "area_name": area_display_name(hass, area_id),
-        "purpose": _get_purpose_display_name(purpose),
+        "purpose": Purpose.display_name(purpose),
         "adjacent": adjacent,
         **{name: str(n) for name, n in _sensor_counts(area_config).items()},
         "weight_motion": str(
@@ -208,7 +174,7 @@ def _get_area_summary_info(area: dict[str, Any]) -> str:
         Formatted string with purpose, sensor count, and threshold
     """
     purpose = area.get(CONF_PURPOSE, DEFAULT_PURPOSE)
-    purpose_name = _get_purpose_display_name(purpose)
+    purpose_name = Purpose.display_name(purpose)
 
     total_sensors = sum(_sensor_counts(area).values())
 
@@ -261,12 +227,10 @@ def create_area_selector_schema(
             area_name = area_id
 
         summary = _get_area_summary_info(area)
-        # Use area_id for option value (sanitized)
-        sanitized_id = area_id.replace(" ", "_").replace("/", "_")
         # Include summary in label for better UX
         options.append(
             {
-                "value": f"{CONF_OPTION_PREFIX_AREA}{sanitized_id}",
+                "value": f"{CONF_OPTION_PREFIX_AREA}{area_id}",
                 "label": f"{area_name} - {summary}",
             }
         )

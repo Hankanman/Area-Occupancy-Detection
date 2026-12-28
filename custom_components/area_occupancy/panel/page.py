@@ -110,7 +110,7 @@ from ..learning.metrics import (
     threshold_cost,
 )
 from ..learning.prior import DEFAULT_SLOT_MINUTES
-from ..tracker.room_tracker import ENGAGE_DAYS, STEP_SECONDS, STUCK_SHARE
+from ..tracker.room_tracker import ENGAGE_DAYS, STUCK_SHARE
 from ..utils import clamp_probability, evidence_value, loaded_coordinator, logit
 from .bermuda import ws_bermuda_setup
 from .bermuda_devices import ws_bermuda_devices
@@ -343,7 +343,7 @@ def _tracker_status(area: Area) -> dict[str, Any] | None:
         "in_use": in_use,
         "engaged": state.engaged,
         "reason": state.reason,
-        "history_days": round(state.history.observed_steps * STEP_SECONDS / 86400, 2),
+        "history_days": round(state.history.observed_days, 2),
         "engage_days": ENGAGE_DAYS,
         "on_threshold": round(on, 4),
         "clear_threshold": round(clear, 4),
