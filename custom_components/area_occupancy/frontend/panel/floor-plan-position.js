@@ -6,7 +6,8 @@
 // on show, in the room that marker is in, and takes no taps.
 
 import { walled, within } from "./floor-plan-labels.js";
-import { PX_PER_M, escape } from "./floor-plan-shared.js";
+import { escape } from "./html.js";
+import { PX_PER_M } from "./floor-plan-shared.js";
 import { pathOf } from "./plan-geometry.js";
 
 const POSITIONS = "area_occupancy/floor_plan/positions";

@@ -1,5 +1,6 @@
 /** Auto setup (#712): rooms and sensors worth adding, nothing written until accepted. */
-import { escape, sheetStyle } from "./setup.js";
+import { escape, option } from "./html.js";
+import { AodSheet, sheetStyle } from "./sheet-element.js";
 
 /** What the sheet would do for the ticked proposals. */
 export const chosen = (found, ticked) => ({
@@ -38,33 +39,16 @@ export const additionsByArea = (additions) => {
   return [...byArea.values()];
 };
 
-class AutoSetup extends HTMLElement {
+class AutoSetup extends AodSheet {
   constructor() {
-    super();
-    this.attachShadow({ mode: "open" });
-    this.shadowRoot.adoptedStyleSheets = [sheetStyle];
-    this.shadowRoot.innerHTML = `
-      <div class="backdrop" data-close></div>
-      <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="auto-title" tabindex="-1">
-        <h2 id="auto-title">Auto setup</h2>
-        <div class="body"><ha-spinner></ha-spinner></div>
-        <p class="error" role="alert" hidden></p>
-        <div class="actions">
-          <ha-button appearance="plain" data-close>Cancel</ha-button>
-          <ha-button appearance="plain" data-back hidden>Back</ha-button>
+    super([sheetStyle]);
+    this._shell(
+      "auto-title",
+      "Auto setup",
+      `<ha-button appearance="plain" data-back hidden>Back</ha-button>
           <ha-button data-next hidden>Next</ha-button>
-          <ha-button data-save hidden disabled>Add selected</ha-button>
-        </div>
-      </div>`;
-    this.shadowRoot.addEventListener("click", (e) => this._onClick(e));
-    this.shadowRoot.addEventListener("change", (e) => this._onChange(e));
-    this.addEventListener("keydown", (e) => {
-      if (e.key === "Escape") this._emit("setup-close");
-    });
-  }
-
-  focusDialog() {
-    this.shadowRoot.querySelector(".sheet").focus();
+          <ha-button data-save hidden disabled>Add selected</ha-button>`
+    );
   }
 
   /** Show what `discover` found, naming entities via `hass`. */
@@ -84,16 +68,8 @@ class AutoSetup extends HTMLElement {
   }
 
   fail(message) {
-    this._busy = false;
-    this.shadowRoot.querySelector(".body").inert = false;
+    super.fail(message);
     if (!this._found) this.shadowRoot.querySelector(".body").textContent = "";
-    const error = this.shadowRoot.querySelector(".error");
-    error.textContent = message;
-    error.hidden = false;
-  }
-
-  _name(id) {
-    return this._hass.states[id]?.attributes?.friendly_name || id;
   }
 
   _roomPage(a, position, total) {
@@ -101,9 +77,7 @@ class AutoSetup extends HTMLElement {
     const kept = keptSensors(a, this._ticked);
     const hasMotion = Boolean(kept.motion_sensors?.length);
     const purpose = this._ticked.purposes[a.area_id] ?? a.purpose;
-    const options = this._purposes
-      .map((p) => `<option value="${escape(p.value)}"${p.value === purpose ? " selected" : ""}>${escape(p.label)}</option>`)
-      .join("");
+    const options = this._purposes.map((p) => option(p.value, p.label, purpose)).join("");
     return `
       <p class="hint">Room ${position} of ${total}</p>
       <h3>${escape(a.name)}</h3>
@@ -238,9 +212,6 @@ class AutoSetup extends HTMLElement {
     return this._emit("setup-save", plan);
   }
 
-  _emit(type, detail) {
-    this.dispatchEvent(new CustomEvent(type, { detail, bubbles: true, composed: true }));
-  }
 }
 
 if (!customElements.get("aod-auto-setup")) {

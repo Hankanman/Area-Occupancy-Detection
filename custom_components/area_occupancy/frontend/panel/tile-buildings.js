@@ -4,7 +4,8 @@
 // to the tile's own square first, so whatever buffer the server adds, the pieces
 // meet without overlapping.
 
-import { decodeLayer, signedArea } from "./mvt.js";
+import { decodeLayer } from "./mvt.js";
+import { contains as inOutline, edgeDistance, mm, polygonArea, signedArea } from "./plan-geometry.js";
 import { project, unproject } from "./tile-map.js";
 
 export const ZOOM = 14;
@@ -64,23 +65,8 @@ function onLine(a, b) {
 
 const edgesOf = (ring) => ring.map((a, i) => [a, ring[(i + 1) % ring.length]]);
 
-export function contains(ring, [x, y]) {
-  let inside = false;
-  for (const [[ax, ay], [bx, by]] of edgesOf(ring)) {
-    if (ay > y !== by > y && x < ax + ((y - ay) * (bx - ax)) / (by - ay)) inside = !inside;
-  }
-  return inside;
-}
-
-function distance(ring, [x, y]) {
-  return Math.min(
-    ...edgesOf(ring).map(([[ax, ay], [bx, by]]) => {
-      const [dx, dy] = [bx - ax, by - ay];
-      const t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)));
-      return Math.hypot(x - ax - t * dx, y - ay - t * dy);
-    })
-  );
-}
+/** Whether a tile point lies inside a ring. */
+export const contains = (ring, [x, y]) => inOutline(ring, x, y);
 
 /** Join directed edges into loops, hugging the inside where loops touch. */
 function trace(edges) {
@@ -263,7 +249,7 @@ export class Buildings {
     let best = null;
     let closest = reach;
     for (const building of this.all()) {
-      const d = distance(building.rings[0], point);
+      const d = edgeDistance(building.rings[0], ...point);
       // One still cut may be any size: its tiles are fetched to find out.
       if (d <= closest && (building.needs.length || fits(building))) [best, closest] = [building, d];
     }
@@ -280,7 +266,7 @@ export function measure({ rings: [outer] }) {
   const angle = Math.atan2(b[1] - a[1], b[0] - a[0]);
   const turned = points.map(([x, y]) => [x * Math.cos(angle) + y * Math.sin(angle), y * Math.cos(angle) - x * Math.sin(angle)]);
   const span = (axis) => Math.max(...turned.map((p) => p[axis])) - Math.min(...turned.map((p) => p[axis]));
-  return { area: Math.abs(signedArea(points)) / 2, width: span(0), depth: span(1) };
+  return { area: polygonArea(points), width: span(0), depth: span(1) };
 }
 
 const isHouseSized = (building) => {
@@ -296,7 +282,6 @@ export function toSend({ rings }) {
   // Metres in a degree on the WGS84 ellipsoid.
   const north = 111_132.954 - 559.822 * Math.cos(2 * phi) + 1.175 * Math.cos(4 * phi);
   const east = 111_412.84 * Math.cos(phi) - 93.5 * Math.cos(3 * phi);
-  const mm = (v) => Math.round(v * 1000) / 1000 + 0;
   const corners = places.map(([lat, lon]) => [mm(((((lon - longitude + 540) % 360) - 180) * east)), mm((latitude - lat) * north)]);
   return { latitude, longitude, corners, holes_dropped: rings.length > 1 };
 }

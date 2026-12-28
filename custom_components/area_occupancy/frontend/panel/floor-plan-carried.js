@@ -7,7 +7,8 @@
 import { doorways, places, walled, within } from "./floor-plan-labels.js";
 import { drawPositions, unwatchPositions } from "./floor-plan-position.js";
 import { moreInfo } from "./live-actions.js";
-import { PX_PER_M, escape } from "./floor-plan-shared.js";
+import { escape } from "./html.js";
+import { PX_PER_M } from "./floor-plan-shared.js";
 
 const ICON = "mdi:cellphone-marker";
 // On screen (px): a marker's height with its air, the space between two, the

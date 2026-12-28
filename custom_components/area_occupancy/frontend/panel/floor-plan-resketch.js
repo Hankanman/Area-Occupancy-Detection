@@ -3,13 +3,13 @@
 // floor's title and its question, a layer of the drawn plan (DRAWN_LAYERS).
 
 import { isShown } from "./floor-plan-floors.js";
-import { layoutHome, savedDoors, toSaved } from "./floor-layout.js";
-import { nextSave } from "./floor-plan-outline.js";
-import { GAP, PX_PER_M, escape } from "./floor-plan-shared.js";
-import { floorsOf } from "./floor-plan-sketch.js";
+import { layoutHome, savedDoors, toSaved, floorsOf } from "./floor-layout.js";
+import { escape } from "./html.js";
+import { GAP, PX_PER_M } from "./floor-plan-shared.js";
 import { overlaps } from "./outline-edit.js";
 import { bounds } from "./plan-geometry.js";
 import { goesWith } from "./room-edit.js";
+import { nextSave } from "./floor-plan-editing.js";
 
 const cm = (m) => Math.round(m * 100) / 100;
 
@@ -210,7 +210,7 @@ export const resketchLayer = {
     return true;
   },
   key(el, event) {
-    if (!el._outlines || el._cancelDrag) return false;
+    if (!el._outlines) return false;
     if (event.key === "Escape" && el._resketch && isShown(el, el._resketch)) {
       event.preventDefault();
       ask(el, el._resketch, false);

@@ -5,7 +5,7 @@
  * outlive the guide, not the page.
  */
 import { errorText } from "./errors.js";
-import { escape } from "./setup.js";
+import { escape } from "./html.js";
 
 const EVERY_MS = 5000;
 /** About three minutes: Bermuda says up to one, on a quick machine. */

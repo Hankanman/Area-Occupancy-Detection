@@ -1,8 +1,10 @@
 // Doors and windows on the drawn plan: a layer of it (see DRAWN_LAYERS in
 // floor-plan-drawn.js).
 
-import { escape } from "./floor-plan-shared.js";
+import { escape } from "./html.js";
 import { placeOpenings } from "./plan-geometry.js";
+import { KINDS, kindOf } from "./opening-edit.js";
+import { moreInfo } from "./live-actions.js";
 
 /** States of a door or window sensor (or a garage door's cover) that mean open. */
 const OPEN_STATES = new Set(["on", "open", "opening", "closing"]);
@@ -72,7 +74,7 @@ function openingSvg(o, px, room, editing) {
     const hit = [at(o.c, -half, 0.12), at(o.c, half, 0.12), at(o.c, half, -o.depth - 0.12), at(o.c, -half, -o.depth - 0.12)];
     body += `<polygon class="hit" points="${hit.map(pt).join(" ")}"></polygon>`;
   }
-  const kind = o.assumed ? "Assumed door" : o.type === "window" ? "Window" : o.type === "garage" ? "Garage door" : o.style === "passage" ? "Opening" : "Door";
+  const kind = o.assumed ? "Assumed door" : KINDS[kindOf(o)].label;
   const name = room ? `${kind}, ${room}` : kind;
   const link = o.contact ? ` data-entity="${escape(o.contact)}" data-name="${escape(name)}"${editing ? "" : ` tabindex="0" role="button"`}` : "";
   return `<g class="opening o-${o.type}${o.assumed ? " assumed" : ""}"${link}><title>${escape(name)}${o.contact ? ` · ${escape(o.contact)}` : ""}</title>
@@ -97,7 +99,7 @@ function openSensor(el, event) {
   if (el._outlines) return false; // being edited: a press there isn't about its sensor
   const sensor = event.target.closest?.(".opening[data-entity]");
   if (!sensor) return false;
-  el.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId: sensor.dataset.entity }, bubbles: true, composed: true }));
+  moreInfo(el, sensor.dataset.entity);
   return true;
 }
 

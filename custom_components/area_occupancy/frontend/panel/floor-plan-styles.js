@@ -1,8 +1,6 @@
 // The floor plan's stylesheet: the sketch, the drawn plan and both editors.
 
-import { sheet } from "./styles.js";
-
-const OCCUPIED = `var(--state-binary_sensor-occupancy-on-color, var(--state-binary_sensor-active-color, var(--state-active-color, #ffc107)))`;
+import { OCCUPIED, sheet } from "./styles.js";
 
 export const planStyle = sheet(`
 /* One frame for every mode (#1023): a row of controls, the plan under it, and

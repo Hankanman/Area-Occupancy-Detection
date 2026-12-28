@@ -4,7 +4,9 @@
 //
 // Pure functions over plain data: the panel fetches the history, this draws.
 
-import { sheet } from "./styles.js";
+import { escape } from "./html.js";
+import { clockTime, lengthText } from "./format.js";
+import { OCCUPIED, sheet } from "./styles.js";
 import { historyRequest, stateRuns, windowLabel } from "./timeline.js";
 
 /** How many occupied periods a strip's spoken summary names, latest ones. */
@@ -15,12 +17,6 @@ const SPOKEN_PERIODS = 5;
  * carried on: after that nothing has confirmed the rooms stayed as they were.
  */
 const STALE_MS = 2 * 60e3;
-
-const escape = (text) =>
-  String(text ?? "").replace(
-    /[&<>"']/g,
-    (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]
-  );
 
 /**
  * The rooms to draw: the area's configured neighbours (`detail.adjacency`,
@@ -52,25 +48,12 @@ export function roomRuns(rows, start, end, until = end) {
   return stateRuns(rows, start, end, Math.min(end, until), (s) => KINDS[s] ?? "none");
 }
 
-const clock = (t, lang, withDay) =>
-  new Intl.DateTimeFormat(lang, {
-    weekday: withDay ? "short" : undefined,
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(t);
-
 /** A period's ends as text; under a minute they read the same. */
 function span(r, lang, withDay) {
-  const from = clock(r.from, lang, withDay);
-  const to = clock(r.to, lang, withDay);
+  const weekday = withDay ? "short" : undefined;
+  const from = clockTime(r.from, lang, weekday);
+  const to = clockTime(r.to, lang, weekday);
   return { from, to, brief: from === to };
-}
-
-function lengthText(ms) {
-  const minutes = Math.round(ms / 60e3);
-  if (minutes < 1) return "under a minute";
-  const hours = Math.floor(minutes / 60);
-  return hours ? `${hours} h ${minutes % 60} min` : `${minutes} min`;
 }
 
 /** A strip in words, for a screen reader. */
@@ -156,8 +139,6 @@ export function neighbourHtml(rooms, data, model, rangeKey, windowEnd = null, no
     ${rows}`;
 }
 
-const occupiedColour =
-  "var(--state-binary_sensor-occupancy-on-color, var(--state-binary_sensor-active-color, var(--state-active-color, #ffc107)))";
 const hatching =
   "repeating-linear-gradient(45deg, color-mix(in srgb, var(--secondary-text-color, #5e5e5e) 55%, transparent) 0 1px, transparent 1px 5px)";
 
@@ -195,7 +176,7 @@ export const neighbourCss = `
 }
 .neighbour-strip.pending { background: none; outline: 1px dashed var(--divider-color, #0000001f); outline-offset: -1px; }
 .neighbour-run { position: absolute; inset-block: 0; }
-.neighbour-run.occupied, .neighbour-key.occupied { background: ${occupiedColour}; }
+.neighbour-run.occupied, .neighbour-key.occupied { background: ${OCCUPIED}; }
 .neighbour-run.none, .neighbour-key.none { background: ${hatching}, var(--card-background-color, #fff); }
 .neighbour-key {
   display: inline-block; width: 16px; height: 10px;

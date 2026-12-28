@@ -4,7 +4,8 @@
 
 import { isShown } from "./floor-plan-floors.js";
 import { shownOutline } from "./floor-plan-osm.js";
-import { PX_PER_M, escape } from "./floor-plan-shared.js";
+import { escape } from "./html.js";
+import { PX_PER_M } from "./floor-plan-shared.js";
 import {
   FINE,
   GRID,
@@ -22,19 +23,9 @@ import {
   wallLengths,
   wallLines,
 } from "./outline-edit.js";
-
-/**
- * Outline saves, numbered across the page: a refusal names its save, and
- * only the latest one's counts, however many elements have come and gone.
- */
-let outlineSaves = 0;
-
-/** Number a save about to be made: the element's latest. */
-export function nextSave(el) {
-  outlineSaves += 1;
-  el._saveSeq = outlineSaves;
-  return outlineSaves;
-}
+import { ARROWS, isLevel, isUpright, mm } from "./plan-geometry.js";
+import { parseNumber } from "./format.js";
+import { nextSave, keptFloors, metres, middleInFrame, dragging } from "./floor-plan-editing.js";
 
 /** Two presses on one outline handle within this long: a double-click. */
 const DOUBLE_MS = 450;
@@ -63,21 +54,6 @@ export function focusedHandle(el) {
   if (node.dataset?.roomAction !== undefined) return `[data-room-action="${CSS.escape(node.dataset.roomAction)}"]`;
   if (node.classList?.contains("editor")) return ".editor";
   return null;
-}
-
-/**
- * The plan's floors as the user has them: the plan last fetched, with the
- * rooms changed since (el._kept: id -> {seq, and what changed}), whose saves
- * are still on their way. Another room may be changed before they're back.
- */
-export function keptFloors(el) {
-  const floors = el._plan?.building?.floors || [];
-  if (!el._kept?.size) return floors;
-  const changed = (r) => {
-    const { seq, ...changes } = el._kept.get(r.id) ?? {};
-    return { ...r, ...changes };
-  };
-  return floors.map((f) => ({ ...f, rooms: (f.rooms || []).map(changed) }));
 }
 
 /** The room being edited, as last kept, with its corners as drawn now. */
@@ -187,16 +163,6 @@ export function saveRoom(el, points, { measured, focus, outdoor, name, note = ""
   );
 }
 
-/** A pointer's place on a drawn floor, in metres. */
-export function metres(el, event, floorId) {
-  const plan = el.shadowRoot.querySelector(`.plan[data-floor="${CSS.escape(floorId)}"]`);
-  const origin = el._frames[floorId];
-  if (!plan || !origin) return null;
-  const box = plan.getBoundingClientRect();
-  const scale = box.width / Number(plan.dataset.width) || 1;
-  return [origin.x + (event.clientX - box.left) / scale / PX_PER_M, origin.z + (event.clientY - box.top) / scale / PX_PER_M];
-}
-
 /**
  * The same, kept inside the floor's frame: a corner or wall dragged further
  * would be out of sight. Dropped at the edge, it leaves a wider frame for the
@@ -207,20 +173,6 @@ function inFrame(el, event, floorId) {
   const { x, z, width, height } = el._frames[floorId] ?? {};
   if (!to || !width) return to;
   return [Math.min(x + width / PX_PER_M, Math.max(x, to[0])), Math.min(z + height / PX_PER_M, Math.max(z, to[1]))];
-}
-
-/**
- * How far a room may go: its middle stays inside the floor's frame, whichever
- * end it's held by, so it's never lost from sight.
- */
-export function middleInFrame(el, floorId, points, by) {
-  const frame = el._frames[floorId];
-  return ["x", "z"].map((side, axis) => {
-    const own = points.map((p) => p[axis]);
-    const middle = (Math.min(...own) + Math.max(...own)) / 2;
-    const size = (axis ? frame.height : frame.width) / PX_PER_M;
-    return Math.min(frame[side] + size - middle, Math.max(frame[side] - middle, by[axis]));
-  });
 }
 
 /** The house outline where it is drawn, to line up with; [] without one. */
@@ -301,62 +253,6 @@ function pickRoom(el, id) {
   el._renderDrawn();
 }
 
-/** How far a press goes before it's a drag (screen pixels): a finger shakes more. */
-const SLACK = 4;
-const TOUCH_SLACK = 10;
-
-/**
- * Follow a press until it's let go (`drop`), or taken away (`cancel`: nothing
- * is saved). `move` isn't called until the press has gone somewhere.
- */
-export function dragging(el, event, { move, drop, cancel }) {
-  const { pointerId, clientX, clientY } = event;
-  const slack = event.pointerType === "touch" ? TOUCH_SLACK : SLACK;
-  let gone = false;
-  el.setPointerCapture(pointerId);
-  el._dragging = true;
-  const onMove = (e) => {
-    if (e.pointerId !== pointerId) return;
-    gone = gone || Math.hypot(e.clientX - clientX, e.clientY - clientY) >= slack;
-    if (gone) move(e);
-  };
-  const stop = () => {
-    el.removeEventListener("pointermove", onMove);
-    el.removeEventListener("pointerup", onUp);
-    el.removeEventListener("pointercancel", onCancel);
-    el.removeEventListener("lostpointercapture", onCancel);
-    globalThis.removeEventListener?.("keydown", onEscape, true);
-    el._dragging = false;
-    el._cancelDrag = null;
-  };
-  const onCancel = (e) => {
-    if (!el._dragging || (e && e.pointerId !== pointerId)) return;
-    stop();
-    cancel?.();
-    el._outlinePoints = null;
-    el._renderDrawn();
-  };
-  const onUp = (e) => {
-    if (e.pointerId !== pointerId) return;
-    stop();
-    drop();
-  };
-  // From the window: a press takes the focus nowhere, so the key may not
-  // come to the plan at all.
-  const onEscape = (e) => {
-    if (e.key !== "Escape") return;
-    e.preventDefault();
-    e.stopPropagation();
-    onCancel();
-  };
-  globalThis.addEventListener?.("keydown", onEscape, true);
-  el.addEventListener("pointermove", onMove);
-  el.addEventListener("pointerup", onUp);
-  el.addEventListener("pointercancel", onCancel);
-  el.addEventListener("lostpointercapture", onCancel);
-  el._cancelDrag = () => onCancel();
-}
-
 /** Pick, then drag, a corner or a wall of the selected room, or the room. */
 function outlinePointer(el, event) {
   const corner = event.target.closest?.(CORNER);
@@ -412,13 +308,11 @@ function outlinePointer(el, event) {
       points = moveCorner(from, i, to, e.shiftKey);
     } else {
       const [a, b] = [from[i], from[(i + 1) % from.length]];
-      const level = Math.abs(a[1] - b[1]) < 1e-6;
-      const upright = Math.abs(a[0] - b[0]) < 1e-6;
       let by;
       // Alongside the house's walls by the whole length of this one.
       const beside = (axis) => houseLines(house, axis, Math.min(a[1 - axis], b[1 - axis]), Math.max(a[1 - axis], b[1 - axis]));
-      if (level) by = snapTo(a[1] + at[1] - start[1], lines.zs, grid, beside(1)) - a[1];
-      else if (upright) by = snapTo(a[0] + at[0] - start[0], lines.xs, grid, beside(0)) - a[0];
+      if (isLevel(a, b)) by = snapTo(a[1] + at[1] - start[1], lines.zs, grid, beside(1)) - a[1];
+      else if (isUpright(a, b)) by = snapTo(a[0] + at[0] - start[0], lines.xs, grid, beside(0)) - a[0];
       else {
         const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
         const [nx, nz] = [-(b[1] - a[1]) / len, (b[0] - a[0]) / len];
@@ -479,8 +373,8 @@ function applyWallLength(el) {
   const target = outlineTarget(el);
   const wall = el._outlineWall;
   if (!target || wall === null) return;
-  const raw = String(el.shadowRoot.querySelector('.editor input[name="length"]')?.value ?? "").replace(",", ".");
-  const length = raw.trim() ? Number(raw) : NaN;
+  const raw = el.shadowRoot.querySelector('.editor input[name="length"]')?.value ?? "";
+  const length = parseNumber(raw) ?? NaN;
   if (!(length >= 0.1 && length <= 100)) {
     el._note = "A wall's length goes from 0.1 m to 100 m.";
     el._renderDrawn();
@@ -516,12 +410,12 @@ function outlineKey(el, event) {
   const corner = event.target.closest?.(".o-corner");
   const wallLine = event.target.closest?.(".o-wall");
   // The arrows move the picked room whole.
-  const way = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key];
+  const way = ARROWS[event.key];
   if (target && way && room?.dataset.roomId === target.room.id) {
     event.preventDefault();
     const step = event.shiftKey ? FINE : GRID;
     const by = [way[0] * step, way[1] * step];
-    const points = target.points.map(([x, z]) => [Math.round((x + by[0]) * 1000) / 1000, Math.round((z + by[1]) * 1000) / 1000]);
+    const points = target.points.map(([x, z]) => [mm(x + by[0]), mm(z + by[1])]);
     saveRoom(el, points, { focus: `.room[data-room-id="${CSS.escape(target.room.id)}"]` });
     return;
   }
@@ -534,7 +428,6 @@ function outlineKey(el, event) {
     el._renderDrawn();
     return;
   }
-  const moves = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
   const step = event.shiftKey ? FINE : GRID;
   if (corner) {
     const i = Number(corner.dataset.corner);
@@ -546,18 +439,18 @@ function outlineKey(el, event) {
       saveRoom(el, deleteCorner(target.points, i));
       return;
     }
-    const move = moves[event.key];
+    const move = ARROWS[event.key];
     if (!move) return;
     event.preventDefault();
     const [x, z] = target.points[i];
-    const to = [Math.round((x + move[0] * step) * 1000) / 1000, Math.round((z + move[1] * step) * 1000) / 1000];
+    const to = [mm(x + move[0] * step), mm(z + move[1] * step)];
     saveRoom(el, moveCorner(target.points, i, to, event.shiftKey), { focus: `.o-corner[data-corner="${i}"]` });
     return;
   }
   const i = Number(wallLine.dataset.wall);
   const [a, b] = [target.points[i], target.points[(i + 1) % target.points.length]];
-  const level = Math.abs(a[1] - b[1]) < 1e-6;
-  const move = moves[event.key];
+  const level = isLevel(a, b);
+  const move = ARROWS[event.key];
   // A level wall moves up and down, an upright one left and right.
   if (!move || (level ? !move[1] : !move[0])) return;
   event.preventDefault();

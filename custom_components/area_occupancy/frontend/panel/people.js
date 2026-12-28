@@ -1,11 +1,7 @@
 // Who is probably in a room (#503): read live from the `people_here` attribute
 // of its Carried devices sensor.
 
-const escape = (text) =>
-  String(text ?? "").replace(
-    /[&<>"']/g,
-    (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]
-  );
+import { escape } from "./html.js";
 
 /** "Probably Alex and Sam", or "" with nobody to name. Plain text. */
 export function peopleText(states, entityId) {

@@ -5,14 +5,13 @@
 // the plan is pressed. Changes are asked of the page as "plan-device" events.
 
 import { coneKey, conePointerDown, coneStates, conesSvg, drawHandles, handleSelector, handlesHtml } from "./floor-plan-coverage.js";
-import { PX_PER_M, ask, drafts, escape, findPlacement as find, placementsOn } from "./floor-plan-shared.js";
+import { escape } from "./html.js";
+import { PX_PER_M, ask, drafts, findPlacement as find, placementsOn } from "./floor-plan-shared.js";
 import { isShown } from "./floor-plan-floors.js";
-import { dragging, metres } from "./floor-plan-outline.js";
-import { describe, kindInfo, mainEntity, mm } from "./placement-edit.js";
-
-/** An arrow key's step, and with Shift (m). */
-const STEP = 0.05;
-const FINE_STEP = 0.01;
+import { describe, kindInfo, mainEntity } from "./placement-edit.js";
+import { mm, ARROWS } from "./plan-geometry.js";
+import { FINE, GRID } from "./outline-edit.js";
+import { dragging, metres } from "./floor-plan-editing.js";
 
 export const deviceSelector = (id) => `.device[data-device="${CSS.escape(id)}"]`;
 
@@ -176,8 +175,6 @@ function onClick(el, event) {
   return Boolean(event.target.closest?.(".plan, .chip"));
 }
 
-const ARROWS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
-
 function onKey(el, event) {
   if (!el.devices) return false;
   const node = event.target.closest?.("button.device");
@@ -187,7 +184,7 @@ function onKey(el, event) {
   if (way) {
     event.preventDefault();
     if (el.picked !== placement.id) pickDevice(el, placement.id);
-    const step = event.shiftKey ? FINE_STEP : STEP;
+    const step = event.shiftKey ? FINE : GRID;
     move(el, placement, { floor_id: placement.floor_id, x: mm(placement.x + way[0] * step), z: mm(placement.z + way[1] * step) });
   } else if (event.key === "Delete" || event.key === "Backspace") {
     event.preventDefault();

@@ -12,9 +12,10 @@ globalThis.HTMLElement ??= class {};
 globalThis.customElements ??= { get: () => undefined, define: () => {} };
 
 const {
-  clashingTags, contextBandHtml, fromLocalValue, localValue, microseconds, msBounds,
+  clashingTags, contextBandHtml, fromLocalValue, microseconds, msBounds,
   nearbyPoints, nearestPoint, overlapOptions, shortSpan, snapPoints,
 } = await import("../../custom_components/area_occupancy/frontend/panel/tags.js");
+const { localValue } = await import("../../custom_components/area_occupancy/frontend/panel/format.js");
 
 test("the editor keeps seconds, so a visit of a few seconds can be tagged (#841)", () => {
   const start = Date.parse("2026-12-12T18:00:05Z");
