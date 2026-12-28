@@ -20,6 +20,7 @@ from homeassistant.util import dt as dt_util
 from ..const import DOOR_HOLD_STORE_KEY_PREFIX, DOOR_HOLD_STORE_VERSION
 from ..data.entity_type import InputType
 from ..data.sensor_kind import has_fixed_tail
+from ..learning.likelihood_statistics import rekey
 from ..learning.recorder_seed import async_clear_times
 from .door_hold import DOOR_HOLD_CONFIRMING_TYPES, DoorHold, DoorHoldState
 from .readings import door_motion_of, doors_of, read_doors
@@ -183,6 +184,8 @@ class DoorHolds:
 
     def rename_entity(self, area_name: str, old: str, new: str) -> None:
         """Follow a sensor's new entity id."""
+        # Not learned again until the next analysis.
+        rekey(self.clear_times, old, new)
         hold = self.holds.get(area_name)
         if hold is not None and hold.state.motion_active:
             # Or a sensor that is on would read as having just come on.

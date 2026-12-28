@@ -428,12 +428,13 @@ class RoomTrackers:
 
     def rename_entity(self, area_name: str, old: str, new: str) -> None:
         """Follow a sensor's new entity id."""
+        support = self.media_support.get(area_name)
+        if support is not None:
+            support.rename_entity(old, new)
         tracker = self.trackers.get(area_name)
         if tracker is not None:
             # Same column, same history: the room isn't started over.
-            tracker.state.channels = [
-                new if c == old else c for c in tracker.state.channels
-            ]
+            tracker.rename_entity(old, new)
             # Save it with the new config, not up to an hour later: a
             # crash in between would read the new id as a new channel.
             self.saved_at = None

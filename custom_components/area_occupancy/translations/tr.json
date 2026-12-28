@@ -1086,9 +1086,9 @@
                 "data_description": {
                     "sleep_start": "Uyku programınızın başladığı saat. 'Uyku' amacına sahip alanlar bu süre boyunca yapılandırılan azalma yarı ömrünü kullanır.",
                     "sleep_end": "Uyku programınızın bittiği saat. 'Uyku' amacına sahip alanlar, uyku saatleri dışında 'Dinlenme' alanları gibi davranır.",
-                    "health_enabled": "Etkinleştirildiğinde entegrasyon; takılı kalan, kullanılamayan veya hiç tetiklenmeyen sensörler ile yavaş ya da başarısız analiz döngüleri için Home Assistant onarım sorunları oluşturur. Bu entegrasyondan gelen tüm onarımları susturmak için kapatın; daha önce oluşturulan sorunlar bir sonraki analiz döngüsünde temizlenir.",
+                    "health_enabled": "Etkinleştirildiğinde entegrasyon; takılı kalan, etkin olmayan veya kullanılamayan sensörler ile yavaş ya da başarısız analiz döngüleri için Home Assistant onarım sorunları oluşturur. Bu entegrasyondan gelen tüm onarımları susturmak için kapatın; daha önce oluşturulan sorunlar bir sonraki analiz döngüsünde temizlenir.",
                     "sensor_precision": "Daha düşük değerler, tanılama sensörlerinden kaydedici veritabanına yapılan yazmaları önemli ölçüde azaltır. Yüzde birin altında çözünürlüğe ihtiyacınız yoksa 0 önerilir.",
-                    "away_mode_entity": "İsteğe bağlı. Ev halkı dışarıdayken açık olan bir mantıksal varlık (input_boolean, binary_sensor veya switch), örneğin tatil modu anahtarı. Açık olduğu sürece dışarıda geçirilen zaman öğrenmenin dışında bırakılır ve tepkisiz/hiç tetiklenmemiş sensör uyarıları duraklatılır. Ayarlandığında uyarılar için kişi ve cihaz takibi yerine bu varlık kullanılır. Uyarılar için yalnızca kişi takibini kullanmak üzere boş bırakın."
+                    "away_mode_entity": "İsteğe bağlı. Ev halkı dışarıdayken açık olan bir mantıksal varlık (input_boolean, binary_sensor veya switch), örneğin tatil modu anahtarı. Açık olduğu sürece dışarıda geçirilen zaman öğrenmenin dışında bırakılır ve tepkisiz sensör uyarıları duraklatılır. Ayarlandığında uyarılar için kişi ve cihaz takibi yerine bu varlık kullanılır. Uyarılar için yalnızca kişi takibini kullanmak üzere boş bırakın."
                 }
             },
             "manage_people": {
@@ -1456,7 +1456,7 @@
         },
         "sensor_health_never_triggered": {
             "title": "{entity_id}, {area} alanında yanlış yapılandırılmış olabilir",
-            "description": "**{area}** alanındaki **{entity_id}** ({sensor_type}) sensörü {duration} saatlik izleme boyunca hiç etkin olmadı.\n\nBu sensör doluluk algılamaya yararlı bir veri sağlamıyor. Yanlış yapılandırılmış (hatalı etkin durum), arızalı veya bu alan için uygun olmayabilir.\n\n**Ne yapmalı:**\n- Sensörün etkin durum eşlemesinin gerçek cihaz davranışıyla eşleştiğini doğrulayın\n- Cihazı elle tetikleyerek çalışıp çalışmadığını kontrol edin\n- Gerekli değilse alan yapılandırmasından kaldırmayı düşünün\n\nSensör tetiklenirse bu sorun otomatik olarak çözülecektir."
+            "description": "**{area}** alanındaki **{entity_id}** ({sensor_type}) sensörü {duration} saattir etkin olmadı.\n\nBu sensör doluluk algılamaya yararlı bir veri sağlamıyor. Yanlış yapılandırılmış (hatalı etkin durum), arızalı veya bu alan için uygun olmayabilir.\n\n**Ne yapmalı:**\n- Sensörün etkin durum eşlemesinin gerçek cihaz davranışıyla eşleştiğini doğrulayın\n- Cihazı elle tetikleyerek çalışıp çalışmadığını kontrol edin\n- Gerekli değilse alan yapılandırmasından kaldırmayı düşünün\n\nSensör tetiklenirse bu sorun otomatik olarak çözülecektir."
         },
         "sensor_health_feedback_loop": {
             "title": "{entity_id}, {area} alanında AOD'nin kendi yanıtını tekrarlıyor",

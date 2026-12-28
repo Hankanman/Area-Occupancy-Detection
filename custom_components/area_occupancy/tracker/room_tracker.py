@@ -76,6 +76,7 @@ from typing import Any, cast
 import numpy as np
 
 from ..const import DECAY_INTERVAL
+from ..learning.likelihood_statistics import rekey
 from ..time_utils import ensure_utc_datetime, to_local
 
 #: One step of the tracker: the coordinator's tick.
@@ -462,20 +463,39 @@ def signal_at(
 
 
 def signal_series(steps: Steps) -> np.ndarray:
-    """:func:`signal_at` at every step, from the steps before it."""
+    """:func:`signal_at` at every step, from the steps before it.
+
+    The same rule over whole arrays: a fit covers 14 days of steps, too many
+    to ask one at a time (#1208). Change the two together.
+    """
     on = steps.on.astype(bool)
-    edge = steps.edge.astype(bool)
-    observed = steps.observed.astype(bool)
-    known = steps.readable
-    out = np.zeros(steps.length, dtype=np.int8)
-    for t in range(steps.length):
-        # A step nobody saw coasts on the quiet transitions, as live does
-        # (``_coast``), so the fit and the live belief agree across gaps (#882).
-        if not observed[t]:
-            continue
-        lo = max(t + 1 - SIGNAL_WINDOW_STEPS, 0)
-        out[t] = signal_at(on[:, lo : t + 1], edge[lo : t + 1], known[:, lo : t + 1])
-    return out
+    length = steps.length
+    if not length or not on.shape[0]:
+        return np.zeros(length, dtype=np.int8)
+    at = np.arange(length)
+    lo = np.maximum(at + 1 - SIGNAL_WINDOW_STEPS, 0)
+
+    def latest(flags: np.ndarray) -> np.ndarray:
+        """The last step so far that is flagged, -1 before the first."""
+        return np.maximum.accumulate(np.where(flags, at, -1))
+
+    gated = latest(np.asarray(on.any(axis=0))) >= np.maximum(at - _GATE_STEPS, lo)
+    edged = latest(steps.edge.astype(bool))
+    recent_edge = edged >= np.maximum(at - _SIGNAL_STEPS, lo)
+    # A sensor that can't be read didn't go quiet.
+    went_quiet = np.zeros(length, dtype=bool)
+    went_quiet[1:] = (on[:, :-1] & ~on[:, 1:] & steps.readable[:, 1:]).any(axis=0)
+    # The first quiet at or after each step (``length``: none). The earliest
+    # in the window is the one an edge is most easily near enough to.
+    next_quiet = np.append(
+        np.minimum.accumulate(np.where(went_quiet, at, length)[::-1])[::-1], length
+    )
+    quiet = next_quiet[np.maximum(at - _ONSET_AFTER_STEPS, lo + 1)]
+    after_quiet = (quiet <= at) & (edged >= lo) & (edged >= quiet - _ONSET_BACK_STEPS)
+    # A step nobody saw coasts on the quiet transitions, as live does
+    # (``_coast``), so the fit and the live belief agree across gaps (#882).
+    signal = steps.observed.astype(bool) & gated & (recent_edge | after_quiet)
+    return np.asarray(signal, dtype=np.int8)
 
 
 def _runs(series: np.ndarray) -> list[tuple[int, int]]:
@@ -757,6 +777,7 @@ def fit(
     learn_quiet: bool = True,
     partial: list[bool] | None = None,
     kinds: list[str] | None = None,
+    signal: np.ndarray | None = None,
 ) -> tuple[TrackerParams, np.ndarray]:
     """Expectation-maximisation, optionally pulled towards ``prior`` (MAP).
 
@@ -775,6 +796,7 @@ def fit(
             carries no evidence; its on-rate is still learned).
         kinds: Per channel kind; a presence channel's phantom reading is
             tied to empty's (see :func:`tie_phantom`).
+        signal: :func:`signal_series` of ``steps``, if the caller has it.
 
     Returns:
         ``(fitted params, smoothed belief (T, STATES))``. The smoothed
@@ -783,7 +805,8 @@ def fit(
     """
     result = params.copy()
     anchor = (prior or params).copy()
-    signal = signal_series(steps)
+    if signal is None:
+        signal = signal_series(steps)
     keys = _keys(signal, steps)
     night = steps.night.astype(int)
     smoothed = np.zeros((steps.length, STATES))
@@ -1723,6 +1746,7 @@ def run_adapt(
         job.partial_override.get(c, bool(flag))
         for c, flag in zip(job.channels, learned, strict=True)
     ]
+    signal = signal_series(steps)
     fitted, smoothed = fit(
         job.start,
         steps,
@@ -1733,6 +1757,7 @@ def run_adapt(
         emission_prior=ADAPT_EMISSION_PRIOR,
         partial=partial,
         kinds=job.kinds,
+        signal=signal,
     )
     if not _finite(fitted):
         # A degenerate fit is never stored and never engages a room, but it
@@ -1745,7 +1770,7 @@ def run_adapt(
             stuck_days=stuck_days,
             partial_learned=partial_learned,
         )
-    keys = _keys(signal_series(steps), steps)
+    keys = _keys(signal, steps)
     p_occ = occupied_probability(
         forward(fitted, _emission_matrix(fitted, steps, partial, job.kinds), keys)
     )
@@ -1962,6 +1987,16 @@ class RoomTracker:
             self._defaults = None
             # A fit running now used the old kinds' defaults and labels.
             self._generation += 1
+
+    def rename_entity(self, old: str, new: str) -> None:
+        """Follow a channel's new entity id, keeping its column and history."""
+        state = self.state
+        state.channels = [new if c == old else c for c in state.channels]
+        # What was found and set for it goes with it: a part-of-the-room
+        # sensor that lost its flag would let its "off" empty the room.
+        rekey(state.partial_learned, old, new)
+        rekey(state.partial_override, old, new)
+        rekey(self._read_on, old, new)
 
     @property
     def defaults(self) -> TrackerParams:

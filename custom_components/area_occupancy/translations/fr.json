@@ -1086,9 +1086,9 @@
                 "data_description": {
                     "sleep_start": "Heure de début de votre période de sommeil. Les pièces ayant l'usage « Sommeil » utilisent leur demi-vie de décroissance configurée pendant cette période.",
                     "sleep_end": "Heure de fin de votre période de sommeil. En dehors de ces heures, les pièces ayant l'usage « Sommeil » se comportent comme des pièces « Détente ».",
-                    "health_enabled": "Une fois activée, l'intégration signale dans les réparations de Home Assistant les capteurs bloqués, indisponibles ou jamais déclenchés, ainsi que les cycles d'analyse lents ou en échec. Désactivez-la pour faire taire toutes les réparations de cette intégration ; celles déjà signalées seront effacées au prochain cycle d'analyse.",
+                    "health_enabled": "Une fois activée, l'intégration signale dans les réparations de Home Assistant les capteurs bloqués, inactifs ou indisponibles, ainsi que les cycles d'analyse lents ou en échec. Désactivez-la pour faire taire toutes les réparations de cette intégration ; celles déjà signalées seront effacées au prochain cycle d'analyse.",
                     "sensor_precision": "Des valeurs plus faibles réduisent nettement les écritures des capteurs de diagnostic dans la base de l'enregistreur. 0 est recommandé, sauf besoin d'une résolution inférieure au pour cent.",
-                    "away_mode_entity": "Facultatif. Entité booléenne (input_boolean, binary_sensor ou switch) active lorsque le foyer est absent, comme un interrupteur de mode vacances. Tant qu'elle est active, les périodes d'absence sont exclues de l'apprentissage et les alertes de capteurs inactifs ou jamais déclenchés sont suspendues. Si elle est renseignée, elle remplace le suivi des personnes et des appareils pour les alertes. Laissez vide pour n'utiliser le suivi des personnes que pour les alertes."
+                    "away_mode_entity": "Facultatif. Entité booléenne (input_boolean, binary_sensor ou switch) active lorsque le foyer est absent, comme un interrupteur de mode vacances. Tant qu'elle est active, les périodes d'absence sont exclues de l'apprentissage et les alertes de capteurs inactifs sont suspendues. Si elle est renseignée, elle remplace le suivi des personnes et des appareils pour les alertes. Laissez vide pour n'utiliser le suivi des personnes que pour les alertes."
                 }
             },
             "manage_people": {
@@ -1456,7 +1456,7 @@
         },
         "sensor_health_never_triggered": {
             "title": "{entity_id} est peut-être mal configuré dans {area}",
-            "description": "Le capteur {sensor_type} **{entity_id}** de **{area}** n'a jamais été actif en {duration} h de surveillance.\n\nCe capteur n'apporte aucune donnée utile à la détection d'occupation. Il est peut-être mal configuré (état actif erroné), en panne ou inadapté à cette pièce.\n\n**Que faire :**\n- Vérifiez que la correspondance de l'état actif du capteur reflète le comportement réel de l'appareil\n- Vérifiez que l'appareil fonctionne en le déclenchant manuellement\n- Envisagez de le retirer de la configuration de la pièce s'il n'est pas utile\n\nCe problème se résoudra automatiquement si le capteur se déclenche."
+            "description": "Le capteur {sensor_type} **{entity_id}** de **{area}** n'a pas été actif depuis {duration} h.\n\nCe capteur n'apporte aucune donnée utile à la détection d'occupation. Il est peut-être mal configuré (état actif erroné), en panne ou inadapté à cette pièce.\n\n**Que faire :**\n- Vérifiez que la correspondance de l'état actif du capteur reflète le comportement réel de l'appareil\n- Vérifiez que l'appareil fonctionne en le déclenchant manuellement\n- Envisagez de le retirer de la configuration de la pièce s'il n'est pas utile\n\nCe problème se résoudra automatiquement si le capteur se déclenche."
         },
         "sensor_health_feedback_loop": {
             "title": "{entity_id} répète la propre réponse d'AOD dans {area}",

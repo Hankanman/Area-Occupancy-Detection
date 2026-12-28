@@ -34,6 +34,7 @@ from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
+from ..learning.likelihood_statistics import rekey
 from ..time_utils import ensure_utc_datetime
 from ..tracker.room_tracker import DROPPED_SECONDS, any_reading
 
@@ -100,6 +101,16 @@ class MediaSupport:
         #: Players whose latest "on" doesn't count, kept once they go off so
         #: that it isn't faded out as evidence either.
         self.silent: set[str] = set()
+
+    def rename_entity(self, old: str, new: str) -> None:
+        """Follow a player's or motion sensor's new entity id."""
+        rekey(self._counted_at, old, new)
+        rekey(self._motion, old, new)
+        if old in self.silent:
+            self.silent.remove(old)
+            self.silent.add(new)
+        if old in self._resumed:
+            self._resumed = (self._resumed - {old}) | {new}
 
     def resume(self, at: datetime, players: Collection[str]) -> None:
         """Carry on from before a restart, in a room that was occupied then.

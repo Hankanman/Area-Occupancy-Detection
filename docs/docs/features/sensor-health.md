@@ -9,7 +9,7 @@ During the hourly analysis cycle, the integration checks each sensor for:
 - **Stuck active** — a binary sensor has been continuously active for longer than expected
 - **Stuck inactive** — a binary sensor hasn't changed state for an unusually long time
 - **Unavailable** — a sensor has been offline (`unavailable`, or gone from Home Assistant) for more than 1 hour
-- **Never triggered** — a sensor has never been active since it was added (checked after 7 days)
+- **Never triggered** — a custom sensor hasn't been active for 7 days (every other type has its own stuck inactive threshold instead)
 - **Repeats AOD's own answer** — the sensor follows AOD's occupancy sensor for the same room, so each can keep the other on (see [feedback loops](../getting-started/works-well-with.md#feedback-loops))
 
 When an issue is detected, a repair entry appears in **Settings → System → Repairs** with a description of the problem and actionable troubleshooting steps. Repairs are dismissed automatically as soon as the sensor recovers, without waiting for the next hourly check.
@@ -95,7 +95,7 @@ Sleep sensors are never cut.
 | Check | Threshold | Description |
 |-------|-----------|-------------|
 | Unavailable | 1 hour | Sensor has been offline (dead battery, connectivity loss) |
-| Never triggered | 7 days | Sensor has never been active since it was added to the integration |
+| Never triggered | 7 days | Custom sensors only: not active for 7 days, which may mean it is misconfigured |
 | Repeats AOD's own answer | At the next hourly check | Sensor is, or is made from, AOD's own sensor for that room, its floor or All Areas. Groups, helpers made in Home Assistant's settings and Magic Areas are recognised. Templates in YAML and other integrations aren't. A template that only uses AOD's sensor to turn *off* is flagged too: ignore the repair |
 
 ### Away from home
@@ -152,7 +152,7 @@ Repair entries are **automatically deleted** the moment the sensor recovers, rat
 
 - A stuck sensor changes state → repair disappears. A move from one active state to another counts, such as a paused TV that starts playing.
 - An unavailable sensor comes back online → repair disappears. A sensor that comes back reading `unknown` counts as back: it is reachable and has yet to report a value.
-- A sensor that hasn't triggered, or has never triggered, fires → repair disappears
+- A sensor that hasn't triggered for a while fires → repair disappears
 
 New repairs are still raised by the hourly check, since every threshold is an hour or longer.
 
@@ -219,11 +219,11 @@ A PIR sensor gets stuck in the "on" state (hardware malfunction). After the 8-ho
 
 ### Misconfigured Sensor
 
-A kitchen oven binary sensor is configured but the power threshold is too high, so it never triggers. After 7 days:
+A custom binary sensor on a kitchen oven is configured with the wrong active state, so it never triggers. After 7 days:
 
 > **binary_sensor.kitchen_oven may be misconfigured in Kitchen**
 >
-> The appliance sensor has never been active in 7 days of monitoring.
+> The custom_binary sensor **binary_sensor.kitchen_oven** in **Kitchen** has not been active for 168h.
 
 ## Tips
 

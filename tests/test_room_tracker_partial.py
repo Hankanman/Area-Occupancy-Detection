@@ -9,7 +9,7 @@ may still be elsewhere in the room, so its "off" mustn't veto occupancy.
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
-from unittest.mock import Mock
+from unittest.mock import MagicMock, Mock
 
 import numpy as np
 
@@ -19,7 +19,9 @@ from custom_components.area_occupancy.const import (
     CONF_PARTIAL_COVERAGE_SENSORS,
     CONF_WHOLE_ROOM_SENSORS,
 )
+from custom_components.area_occupancy.data.media_support import MediaSupport, PlayerLook
 from custom_components.area_occupancy.tracker import room_tracker as rt
+from custom_components.area_occupancy.tracker.door_holds import DoorHolds
 from custom_components.area_occupancy.tracker.room_trackers import RoomTrackers
 
 T0 = datetime(2026, 12, 6, 11, 0, 0, tzinfo=UTC)
@@ -350,3 +352,57 @@ class TestConfig:
             PIR: False,
             BED_A: True,
         }
+
+
+class TestRename:
+    """A renamed sensor keeps what was found and set for it (#1208)."""
+
+    NEW = "binary_sensor.bed_new"
+
+    def test_tracker_keeps_partial_coverage(self) -> None:
+        trackers = RoomTrackers(MagicMock())
+        tracker = rt.RoomTracker(
+            rt.TrackerState(
+                channels=list(CHANNELS),
+                kinds=list(KINDS),
+                partial_learned={BED_A: True},
+                partial_override={BED_B: True},
+            )
+        )
+        trackers.trackers["Bedroom"] = tracker
+
+        trackers.rename_entity("Bedroom", BED_A, self.NEW)
+        trackers.rename_entity("Bedroom", BED_B, "binary_sensor.other_new")
+
+        assert tracker.partial == [False, True, True, False]
+        restored = rt.TrackerState.from_dict(tracker.state.to_dict())
+        assert restored.partial_learned == {self.NEW: True}
+        assert restored.partial_override == {"binary_sensor.other_new": True}
+
+    def test_media_support_follows_a_player(self) -> None:
+        trackers = RoomTrackers(MagicMock())
+        support = trackers.media_support["Bedroom"] = MediaSupport()
+        support.observe(T0, {PIR: True}, {TV: PlayerLook(on=True, changed=T0)})
+        support.observe(
+            T0 + timedelta(hours=1),
+            {PIR: False},
+            {BED_A: PlayerLook(on=True, changed=T0 + timedelta(hours=1))},
+        )
+
+        trackers.rename_entity("Bedroom", TV, "media_player.new")
+        trackers.rename_entity("Bedroom", BED_A, self.NEW)
+
+        assert support.silent == {self.NEW}
+        # The same "on" still counts, though no one has been seen since.
+        later = T0 + timedelta(hours=1)
+        assert support.verdicts(
+            later, {"media_player.new": PlayerLook(on=True, changed=T0)}
+        ) == {"media_player.new": True}
+
+    def test_door_holds_keep_the_clear_time(self) -> None:
+        holds = DoorHolds(MagicMock())
+        holds.clear_times = {PIR: 42.0}
+
+        holds.rename_entity("Bedroom", PIR, self.NEW)
+
+        assert holds.clear_times == {self.NEW: 42.0}

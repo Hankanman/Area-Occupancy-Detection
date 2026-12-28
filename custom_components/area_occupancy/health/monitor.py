@@ -117,8 +117,9 @@ STUCK_INACTIVE_THRESHOLDS: dict[InputType, timedelta] = {
 # Report unavailable sensors after this duration
 UNAVAILABLE_THRESHOLD: timedelta = timedelta(hours=1)
 
-# A sensor whose last_updated is older than this and has never been active
-# is flagged as "never triggered" (uses persisted last_updated, survives restarts)
+# A sensor of a type with no stuck-inactive threshold (the custom types) that
+# has been inactive this long is flagged "never triggered". The name is the
+# stored one; only the latest reading is kept, so the text doesn't claim never.
 NEVER_TRIGGERED_THRESHOLD: timedelta = timedelta(days=7)
 
 # --- Pipeline-health thresholds ---
@@ -319,7 +320,8 @@ class SensorHealthRepairs:
     def __init__(self, hass: HomeAssistant) -> None:
         """Initialize the shared publisher and recover persisted repair IDs."""
         self._hass = hass
-        self._areas: dict[str, tuple[str, list[HealthIssue]]] = {}
+        # Findings per area; None until its first sensor check.
+        self._areas: dict[str, tuple[str, list[HealthIssue] | None]] = {}
         self._entities: dict[str, set[str]] = {}
         # HA deletes a repair's Ignore choice with its registry entry. Keep
         # superseded choices separately so only one repair remains per sensor.
@@ -367,7 +369,7 @@ class SensorHealthRepairs:
 
     def register_area(self, area_id: str, area_name: str, entity_ids: set[str]) -> None:
         """Register ownership before checking, including legacy Ignore choices."""
-        self._areas.setdefault(area_id, (area_name, []))
+        _ = self._areas.setdefault(area_id, (area_name, None))
         self._entities[area_id] = entity_ids
 
     def update(
@@ -424,14 +426,15 @@ class SensorHealthRepairs:
     def rename_entity(self, old: str, new: str) -> None:
         """Move a sensor's repair and Ignore choices to its new entity id."""
         for area_id, (area_name, issues) in self._areas.items():
-            self._areas[area_id] = (area_name, _renamed_issues(issues, old, new))
+            if issues is not None:
+                self._areas[area_id] = (area_name, _renamed_issues(issues, old, new))
         for area_id, entity_ids in self._entities.items():
             if old in entity_ids:
                 self._entities[area_id] = (entity_ids - {old}) | {new}
         findings = [
             (area_name, issue)
             for area_name, issues in self._areas.values()
-            for issue in issues
+            for issue in issues or []
             if issue.entity_id == new
         ]
         for issue_type in HealthIssueType:
@@ -475,7 +478,7 @@ class SensorHealthRepairs:
         """Merge sensor findings and announce only newly detected problems."""
         by_entity: dict[str, list[tuple[str, HealthIssue]]] = {}
         for area_name, issues in self._areas.values():
-            for issue in issues:
+            for issue in issues or []:
                 if issue.entity_id is not None:
                     by_entity.setdefault(issue.entity_id, []).append((area_name, issue))
 
@@ -483,10 +486,15 @@ class SensorHealthRepairs:
             self._publish_sensor(entity_id, findings)
             for entity_id, findings in by_entity.items()
         }
+        # A stored repair may be for an area not checked yet after a restart,
+        # so nothing is resolved until every area has been.
+        all_checked = bool(self._areas) and all(
+            issues is not None for _, issues in self._areas.values()
+        )
         resolved_ids = {
             issue_id
             for issue_id in self._active_issue_ids - current_ids
-            if not _is_ignored(self._hass, issue_id)
+            if all_checked and not _is_ignored(self._hass, issue_id)
         }
         for issue_id in resolved_ids:
             ir.async_delete_issue(self._hass, DOMAIN, issue_id)
@@ -1367,19 +1375,16 @@ class HealthMonitor:
     def _check_never_triggered(
         self, entity: Entity, now: datetime
     ) -> HealthIssue | None:
-        """Check if a binary sensor has never been active.
+        """Check for a long-idle sensor that may be misconfigured.
 
-        Uses the persisted entity.last_updated field (in the learned state, survives
-        restarts). An entity that has never transitioned will have last_updated
-        still at its initial value from when it was first created. If that
-        timestamp is older than NEVER_TRIGGERED_THRESHOLD and the entity is
-        currently inactive, it has likely never triggered.
-
-        This intentionally overlaps with stuck_inactive detection for long
-        durations but provides a distinct "misconfiguration" message for sensors
-        that have literally never been active.
+        Only for types with no stuck-inactive threshold: the others report
+        "hasn't triggered" at their own, longer or equal, threshold (#1208).
+        Uses the persisted ``entity.last_updated``, so it survives restarts.
         """
-        if entity.type.input_type not in _STUCK_CHECK_TYPES:
+        if (
+            entity.type.input_type not in _STUCK_CHECK_TYPES
+            or entity.type.input_type in STUCK_INACTIVE_THRESHOLDS
+        ):
             return None
 
         if entity.last_updated is None:
@@ -1389,15 +1394,12 @@ class HealthMonitor:
         if entity.evidence is True:
             return None
 
-        # If previous_evidence was ever set to True (and is now False),
-        # the sensor HAS triggered before - this is just normal inactive
+        # Last read as active and offline since: last_updated is when it came
+        # on, not how long it has been idle.
         if entity.previous_evidence is True:
             return None
 
-        # Check if last_updated is old enough to flag as never-triggered.
-        # Entity.last_updated is persisted and only advances on
-        # evidence transitions, so a sensor that has never triggered will
-        # have last_updated close to its creation time.
+        # last_updated only advances on evidence transitions.
         since = self._inactive_since(entity) or entity.last_updated
         time_since_update = now - since
         if time_since_update < NEVER_TRIGGERED_THRESHOLD:
@@ -1411,9 +1413,8 @@ class HealthMonitor:
             since=since,
             duration_hours=round(days * 24, 1),
             details=(
-                f"{entity.type.input_type.value} sensor has never been "
-                f"active in {days:.0f} days of monitoring "
-                f"(possible misconfiguration)"
+                f"{entity.type.input_type.value} sensor hasn't been active "
+                f"in {days:.0f} days (possible misconfiguration)"
             ),
         )
 
@@ -1617,9 +1618,11 @@ class HealthMonitor:
 
     def _update_repair_issues(self) -> None:
         """Publish shared sensor repairs and this area's pipeline repairs."""
-        self._sensor_repairs.update(
-            self._area_id, self._area_name, self._issues, self._entity_ids
-        )
+        # A pipeline check knows nothing of the sensors until they've had one.
+        if self._last_check is not None:
+            self._sensor_repairs.update(
+                self._area_id, self._area_name, self._issues, self._entity_ids
+            )
         if not self._pipeline_checked:
             # After a restart the first sensor check knows nothing about the
             # pipeline issues stored before it. Resolving them here deleted
