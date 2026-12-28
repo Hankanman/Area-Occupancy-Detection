@@ -39,6 +39,7 @@ from ..const import (
 from ..data.purpose import AreaPurpose, get_purpose_options
 from ..health.feedback import own_source
 from ..utils import loaded_coordinator
+from ..websocket import loaded_or_refuse, refuse_not_loaded
 from .setup import SENSOR_KEYS, field_candidates, field_labels
 
 if TYPE_CHECKING:
@@ -258,7 +259,7 @@ async def ws_discover(
 ) -> None:
     """Send what auto setup would add."""
     if (result := discover(hass)) is None:
-        connection.send_error(msg["id"], "not_loaded", "Area Occupancy is not loaded")
+        refuse_not_loaded(connection, msg)
         return
     connection.send_result(msg["id"], result)
 
@@ -280,9 +281,8 @@ async def ws_area_create(
     msg: dict[str, Any],
 ) -> None:
     """Add one area."""
-    if loaded_coordinator(hass) is None:
+    if loaded_or_refuse(hass, connection, msg) is None:
         # Mid-reload, as after the previous area was added: the page retries.
-        connection.send_error(msg["id"], "not_loaded", "Area Occupancy is not loaded")
         return
     errors = create_area(
         hass,

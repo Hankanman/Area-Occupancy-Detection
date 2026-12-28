@@ -13,6 +13,7 @@ import pytest
 
 from custom_components.area_occupancy.const import DOMAIN
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
+from custom_components.area_occupancy.floor_plan import store as plan_store
 from custom_components.area_occupancy.integrations.external_plan import NEONPLAN
 from custom_components.area_occupancy.panel import floor_plan as panel_floor_plan
 from custom_components.area_occupancy.panel.page import async_register_panel, overview
@@ -285,11 +286,11 @@ async def test_the_reply_says_what_the_page_needs_and_names_rooms_as_ha_does(
     # HA's name now, in the reply; the stored plan keeps its own.
     area_reg.async_update(hall, name="Landing")
     assert "Landing" in names(await plan())
-    stored = await panel_floor_plan.load_building(hass)
+    stored = await plan_store.load_building(hass)
     assert "Hallway" in [r["name"] for f in stored["floors"] for r in f["rooms"]]
 
     # delete_room waits for the lock, and answers about the room asked for.
-    async with panel_floor_plan.floor_plan_lock(hass):
+    async with plan_store.floor_plan_lock(hass):
         await client.send_json_auto_id(
             {"type": f"{DOMAIN}/floor_plan/delete_room", "room_id": hall}
         )

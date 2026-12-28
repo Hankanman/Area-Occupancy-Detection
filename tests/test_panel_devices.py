@@ -15,6 +15,7 @@ from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.area_occupancy.const import DOMAIN
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
+from custom_components.area_occupancy.floor_plan import store as plan_store
 from custom_components.area_occupancy.floor_plan.document import plan_document
 from custom_components.area_occupancy.floor_plan.placements import set_placement
 from custom_components.area_occupancy.floor_plan.registry import (
@@ -27,7 +28,6 @@ from custom_components.area_occupancy.floor_plan.registry import (
     unplaced_devices,
 )
 from custom_components.area_occupancy.integrations.external_plan import NEONPLAN
-from custom_components.area_occupancy.panel import floor_plan as panel_floor_plan
 from custom_components.area_occupancy.panel.page import async_register_panel
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
@@ -454,7 +454,7 @@ async def test_device_commands(
         light.entity_id, new_entity_id="light.renamed"
     )
     assert (await call("/save_placement", placement={"id": part, "x": 2}))["success"]
-    stored = await panel_floor_plan.load_building(hass)
+    stored = await plan_store.load_building(hass)
     assert [
         p.get("entity_id") for p in stored["floors"][0]["placements"] if p["id"] == part
     ] == ["light.renamed"]
@@ -1063,7 +1063,7 @@ async def test_two_saves_at_once_keep_both(
         }
     )
     assert (await client.receive_json())["success"]
-    load_building = panel_floor_plan.load_building
+    load_building = plan_store.load_building
 
     async def slow(hass: HomeAssistant) -> dict[str, Any]:
         building = await load_building(hass)
@@ -1071,7 +1071,7 @@ async def test_two_saves_at_once_keep_both(
         return building
 
     floor_id = (await load_building(hass))["floors"][0]["id"]
-    with patch.object(panel_floor_plan, "load_building", slow):
+    with patch.object(plan_store, "load_building", slow):
         for lamp in lamps:
             await client.send_json_auto_id(
                 {
@@ -1144,7 +1144,7 @@ async def test_placing_many_at_once_and_guessed_positions(
     await call("/save_placement", placement={"id": now[two]["id"], "estimated": False})
     after = await placed()
     assert [after[d]["estimated"] for d in (one, two)] == [False, False]
-    stored = await panel_floor_plan.load_building(hass)
+    stored = await plan_store.load_building(hass)
     assert not [p for p in stored["floors"][0]["placements"] if "estimated" in p]
 
     # A bulk save brings a renamed entity's stored id up to date too.
@@ -1159,7 +1159,7 @@ async def test_placing_many_at_once_and_guessed_positions(
     assert (await call("/save_placements", placements=[{"device_id": four, **guess}]))[
         "success"
     ]
-    stored = await panel_floor_plan.load_building(hass)
+    stored = await plan_store.load_building(hass)
     assert "light.renamed" in [
         p.get("entity_id") for p in stored["floors"][0]["placements"]
     ]
@@ -1277,7 +1277,7 @@ async def test_bulk_commands_have_a_limit_a_lock_and_refuse_neonplan(
     assert too_many["error"]["code"] == "invalid_format"
     assert (await call("/save_placements", placements=[one] * 1000))["success"]
 
-    lock = panel_floor_plan.floor_plan_lock(hass)
+    lock = plan_store.floor_plan_lock(hass)
     for command, more in (
         ("/save_placements", {"placements": [one]}),
         ("/remove_guesses", {}),

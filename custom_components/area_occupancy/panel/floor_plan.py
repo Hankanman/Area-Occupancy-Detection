@@ -79,10 +79,10 @@ from ..floor_plan.registry import (
 )
 from ..floor_plan.store import (
     external_refusal,
-    floor_plan_lock,
-    floor_plan_store,
     load_building,
+    plan_change,
     plan_context,
+    save_plan,
 )
 from ..floor_plan.storeys import floor_suggestions, move_to_own_floor
 from ..integrations.bermuda.devices import (
@@ -95,6 +95,7 @@ from ..integrations.bermuda.devices import (
 )
 from ..integrations.external_plan import has_own_name
 from ..utils import loaded_coordinator
+from ..websocket import loaded_or_refuse
 
 if TYPE_CHECKING:
     from ..coordinator import AreaOccupancyCoordinator
@@ -337,9 +338,8 @@ async def ws_floor_plan(
     ``other_areas``, for admins while AOD's plan is the source, are the HA
     areas that could be added to it (#932).
     """
-    coordinator = loaded_coordinator(hass)
+    coordinator = loaded_or_refuse(hass, connection, msg)
     if coordinator is None:
-        connection.send_error(msg["id"], "not_loaded", "Area Occupancy is not loaded")
         return
     external = await store.external_plan(hass)
     building = await load_building(hass)
@@ -452,6 +452,22 @@ _FLOOR_PLAN_SAVE_SCHEMA: VolDictType = {
 }
 
 
+async def own_plan(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> AreaOccupancyCoordinator | None:
+    """The coordinator when AOD's own plan is the one drawn, so can be edited.
+
+    None after sending the error: AOD isn't loaded, or another tool draws the plan.
+    """
+    coordinator = loaded_or_refuse(hass, connection, msg)
+    if coordinator is None:
+        return None
+    if refusal := await external_refusal(hass):
+        connection.send_error(msg["id"], "read_only", refusal)
+        return None
+    return coordinator
+
+
 @websocket_command(_FLOOR_PLAN_SAVE_SCHEMA)
 @websocket_api.require_admin
 @websocket_api.async_response
@@ -461,15 +477,11 @@ async def ws_floor_plan_save(
     msg: dict[str, Any],
 ) -> None:
     """Keep where the user put the rooms (admins: it is everyone's plan)."""
-    coordinator = loaded_coordinator(hass)
+    # Mid-reload it is refused: without the areas, a save can't tell its rooms
+    # from an import's, so it fails rather than reporting a save it skipped.
+    # Another tool's plan is edited there, never here.
+    coordinator = await own_plan(hass, connection, msg)
     if coordinator is None:
-        # Mid-reload: without the areas, a save can't tell its rooms from
-        # an import's, so it fails rather than reporting a save it skipped.
-        connection.send_error(msg["id"], "not_loaded", "Area Occupancy is not loaded")
-        return
-    if refusal := await external_refusal(hass):
-        # Another tool's plan is the source: it is edited there, never here.
-        connection.send_error(msg["id"], "read_only", refusal)
         return
     rooms = {a: r for a, r in msg["rooms"].items() if rect_is_valid(r)}
     if len(rooms) != len(msg["rooms"]):
@@ -484,8 +496,7 @@ async def ws_floor_plan_save(
     # The editor shows AOD's areas only: rooms of other areas (from an
     # import) are not its to remove.
     shown = {a.config.area_id for a in coordinator.areas.values() if a.config.area_id}
-    async with floor_plan_lock(hass):
-        building = await load_building(hass)
+    async with plan_change(hass) as building:
         context = plan_context(hass)
         # The sketch goes by Home Assistant's floors, so the plan does too,
         # except for a room someone chose to leave where it is.
@@ -506,25 +517,8 @@ async def ws_floor_plan_save(
         if msg["forget_removed"]:
             _ = building.pop("removed_areas", None)
         building = assume_doors(building, msg.get("doors", []))
-        await floor_plan_store(hass).async_save(building)
+        await save_plan(hass, building)
     connection.send_result(msg["id"], {"rooms": rooms, "measured": measured})
-
-
-async def _own_plan(
-    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
-) -> AreaOccupancyCoordinator | None:
-    """The coordinator when AOD's own plan is the one drawn, so can be edited.
-
-    None after sending the error: AOD isn't loaded, or another tool draws the plan.
-    """
-    coordinator = loaded_coordinator(hass)
-    if coordinator is None:
-        connection.send_error(msg["id"], "not_loaded", "Area Occupancy is not loaded")
-        return None
-    if refusal := await external_refusal(hass):
-        connection.send_error(msg["id"], "read_only", refusal)
-        return None
-    return coordinator
 
 
 # Corners in metres (x right, z down), in order round the room.
@@ -567,7 +561,7 @@ async def ws_floor_plan_save_outline(
     overlapping no other room on its floor; otherwise nothing is saved and
     the reply says what's wrong.
     """
-    coordinator = await _own_plan(hass, connection, msg)
+    coordinator = await own_plan(hass, connection, msg)
     if coordinator is None:
         return
     area_id: str | None = msg.get("area_id")
@@ -587,8 +581,7 @@ async def ws_floor_plan_save_outline(
             msg["id"], "invalid_format", "The corners must lie within 1 km"
         )
         return
-    async with floor_plan_lock(hass):
-        before = await load_building(hass)
+    async with plan_change(hass) as before:
         building, problem = set_outline(
             before,
             area_id,
@@ -602,7 +595,7 @@ async def ws_floor_plan_save_outline(
             add=msg["add"],
         )
         if problem is None:
-            await floor_plan_store(hass).async_save(building)
+            await save_plan(hass, building)
     if problem is not None:
         connection.send_error(msg["id"], "invalid_format", problem)
         return
@@ -641,14 +634,14 @@ async def ws_floor_plan_delete_room(
     The area itself, and AOD's config for it, are untouched. The reply holds
     what went with the room, so no door is lost unsaid.
     """
-    coordinator = await _own_plan(hass, connection, msg)
+    coordinator = await own_plan(hass, connection, msg)
     if coordinator is None:
         return
     tracked = {a.config.area_id for a in coordinator.areas.values() if a.config.area_id}
-    async with floor_plan_lock(hass):
-        removed = remove_room(await load_building(hass), msg["room_id"], tracked)
+    async with plan_change(hass) as plan:
+        removed = remove_room(plan, msg["room_id"], tracked)
         if removed is not None:
-            await floor_plan_store(hass).async_save(removed[0])
+            await save_plan(hass, removed[0])
     if removed is None:
         connection.send_error(msg["id"], "not_found", "No such room")
         return
@@ -683,14 +676,12 @@ async def ws_floor_plan_move_area(
     ``aside`` in the reply says its place was taken there, so it was put
     beside the other rooms.
     """
-    if await _own_plan(hass, connection, msg) is None:
+    if await own_plan(hass, connection, msg) is None:
         return
-    async with floor_plan_lock(hass):
-        moved = move_to_own_floor(
-            await load_building(hass), msg["area_id"], plan_context(hass)
-        )
+    async with plan_change(hass) as plan:
+        moved = move_to_own_floor(plan, msg["area_id"], plan_context(hass))
         if moved is not None:
-            await floor_plan_store(hass).async_save(moved[0])
+            await save_plan(hass, moved[0])
     if moved is None:
         connection.send_error(
             msg["id"], "not_found", "That area has no room to move to another floor"
@@ -726,7 +717,7 @@ async def ws_floor_plan_resketch_floor(
     assumed ones; everything else stays. Refused
     if more would go than the page asked about.
     """
-    if (coordinator := await _own_plan(hass, connection, msg)) is None:
+    if (coordinator := await own_plan(hass, connection, msg)) is None:
         return
     outlines: dict[str, list[list[float]]] = {}
     for room_id, corners in msg["rooms"].items():
@@ -739,8 +730,7 @@ async def ws_floor_plan_resketch_floor(
         outlines[room_id] = points
     tracked = {a.config.area_id for a in coordinator.areas.values() if a.config.area_id}
     code = "invalid_format"
-    async with floor_plan_lock(hass):
-        before = await load_building(hass)
+    async with plan_change(hass) as before:
         building, problem = resketch_floor(before, msg["floor_id"], outlines, tracked)
         if problem is None and more_to_lose(
             before,
@@ -753,7 +743,7 @@ async def ws_floor_plan_resketch_floor(
             problem = "More would be lost by now: check the list again."
         if problem is None:
             building = assume_doors(building, msg["doors"])
-            await floor_plan_store(hass).async_save(building)
+            await save_plan(hass, building)
     if problem is not None:
         connection.send_error(msg["id"], code, problem)
         return
@@ -799,14 +789,12 @@ async def ws_floor_plan_save_opening(
     It must fit its wall and overlap no other there; otherwise nothing is
     saved and the reply says what's wrong.
     """
-    if await _own_plan(hass, connection, msg) is None:
+    if await own_plan(hass, connection, msg) is None:
         return
-    async with floor_plan_lock(hass):
-        building, opening, problem = set_opening(
-            await load_building(hass), msg["opening"]
-        )
+    async with plan_change(hass) as plan:
+        building, opening, problem = set_opening(plan, msg["opening"])
         if problem is None:
-            await floor_plan_store(hass).async_save(building)
+            await save_plan(hass, building)
     if problem is not None:
         connection.send_error(msg["id"], "invalid_format", problem)
         return
@@ -828,12 +816,12 @@ async def ws_floor_plan_delete_opening(
     msg: dict[str, Any],
 ) -> None:
     """Take a door or window off AOD's own plan (#933)."""
-    if await _own_plan(hass, connection, msg) is None:
+    if await own_plan(hass, connection, msg) is None:
         return
-    async with floor_plan_lock(hass):
-        building = remove_opening(await load_building(hass), msg["opening_id"])
+    async with plan_change(hass) as plan:
+        building = remove_opening(plan, msg["opening_id"])
         if building is not None:
-            await floor_plan_store(hass).async_save(building)
+            await save_plan(hass, building)
     if building is None:
         connection.send_error(msg["id"], "not_found", "No such door or window")
         return
@@ -882,10 +870,10 @@ async def ws_floor_plan_save_placement(
     msg: dict[str, Any],
 ) -> None:
     """Put a device or entity on the plan, or move or change one (#935)."""
-    if await _own_plan(hass, connection, msg) is None:
+    if await own_plan(hass, connection, msg) is None:
         return
-    async with floor_plan_lock(hass):
-        building = refreshed(hass, await load_building(hass))
+    async with plan_change(hass) as plan:
+        building = refreshed(hass, plan)
         given: dict[str, Any] = msg["placement"]
         found = find_placement(building, given.get("id", ""))
         before = found[1] if found else {}
@@ -896,7 +884,7 @@ async def ws_floor_plan_save_placement(
         if problem is None:
             building, placement, problem = set_placement(building, fields)
         if problem is None:
-            await floor_plan_store(hass).async_save(building)
+            await save_plan(hass, building)
     if placement is None:
         connection.send_error(msg["id"], "invalid_format", problem or "Not saved")
         return
@@ -920,12 +908,12 @@ async def ws_floor_plan_delete_placement(
     msg: dict[str, Any],
 ) -> None:
     """Take a device off AOD's own plan (#935)."""
-    if await _own_plan(hass, connection, msg) is None:
+    if await own_plan(hass, connection, msg) is None:
         return
-    async with floor_plan_lock(hass):
-        building = remove_placement(await load_building(hass), msg["placement_id"])
+    async with plan_change(hass) as plan:
+        building = remove_placement(plan, msg["placement_id"])
         if building is not None:
-            await floor_plan_store(hass).async_save(building)
+            await save_plan(hass, building)
     if building is None:
         connection.send_error(msg["id"], "not_found", "No such device on the plan")
         return
@@ -968,12 +956,12 @@ async def ws_floor_plan_save_placements(
     One that can't go is left out and listed in ``refused``; the rest are
     kept. ``ids`` are the new placements'.
     """
-    if await _own_plan(hass, connection, msg) is None:
+    if await own_plan(hass, connection, msg) is None:
         return
     ids: list[str] = []
     refused: list[dict[str, str]] = []
-    async with floor_plan_lock(hass):
-        building = refreshed(hass, await load_building(hass))
+    async with plan_change(hass) as plan:
+        building = refreshed(hass, plan)
         for given in cast("list[dict[str, Any]]", msg["placements"]):
             fields, problem = resolve_target(hass, given, {})
             placement = None
@@ -986,7 +974,7 @@ async def ws_floor_plan_save_placements(
             else:
                 ids.append(placement["id"])
         if ids:
-            await floor_plan_store(hass).async_save(building)
+            await save_plan(hass, building)
     connection.send_result(msg["id"], {"ids": ids, "refused": refused})
 
 
@@ -1008,12 +996,12 @@ async def ws_floor_plan_remove_guesses(
     It names none, so it removes only what is still a guess when it runs,
     whatever the page that asked last saw.
     """
-    if await _own_plan(hass, connection, msg) is None:
+    if await own_plan(hass, connection, msg) is None:
         return
-    async with floor_plan_lock(hass):
-        building, removed = remove_guesses(await load_building(hass))
+    async with plan_change(hass) as plan:
+        building, removed = remove_guesses(plan)
         if removed:
-            await floor_plan_store(hass).async_save(building)
+            await save_plan(hass, building)
     connection.send_result(msg["id"], {"placement_ids": removed})
 
 
@@ -1031,7 +1019,7 @@ async def ws_floor_plan_list_unplaced(
     msg: dict[str, Any],
 ) -> None:
     """The devices that could go on AOD's own plan and aren't on it (#935)."""
-    if await _own_plan(hass, connection, msg) is None:
+    if await own_plan(hass, connection, msg) is None:
         return
     building = await load_building(hass)
     connection.send_result(msg["id"], {"devices": unplaced_devices(hass, building)})
@@ -1065,15 +1053,15 @@ async def ws_floor_plan_dismiss(
         if coordinator is not None
         else None
     )
-    async with floor_plan_lock(hass):
+    async with plan_change(hass) as plan:
         try:
-            building = with_dismissed(await load_building(hass), msg["key"], known)
+            building = with_dismissed(plan, msg["key"], known)
         except DismissedFull:
             connection.send_error(
                 msg["id"], "full", "Too many dismissed suggestions to keep another"
             )
             return
-        await floor_plan_store(hass).async_save(building)
+        await save_plan(hass, building)
     connection.send_result(msg["id"], {"dismissed": building[DISMISSED_KEY]})
 
 

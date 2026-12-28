@@ -41,6 +41,7 @@ from ..const import (
 from ..flow.schemas import create_global_settings_schema
 from ..integrations.bermuda.devices import carried_device_candidates, carried_rows
 from ..utils import loaded_coordinator
+from ..websocket import refuse_not_loaded
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
@@ -192,7 +193,7 @@ async def ws_house(
 ) -> None:
     """Send the home-wide settings, people and carried devices."""
     if (result := house_setup(hass)) is None:
-        connection.send_error(msg["id"], "not_loaded", "Area Occupancy is not loaded")
+        refuse_not_loaded(connection, msg)
         return
     connection.send_result(msg["id"], result)
 

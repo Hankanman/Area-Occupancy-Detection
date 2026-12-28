@@ -27,7 +27,7 @@ from homeassistant.helpers.typing import VolDictType
 
 from ..const import DOMAIN
 from ..integrations.external_plan import TOOLS
-from ..utils import loaded_coordinator
+from ..websocket import loaded_or_refuse
 from .document import plan_document, select_floors
 from .registry import placements_view
 from .store import async_load_plans
@@ -125,8 +125,7 @@ async def ws_floor_plan_get(
     msg: dict[str, Any],
 ) -> None:
     """The floor plan document (#939), for cards and other integrations."""
-    if loaded_coordinator(hass) is None:
-        connection.send_error(msg["id"], "not_loaded", "Area Occupancy is not loaded")
+    if loaded_or_refuse(hass, connection, msg) is None:
         return
     try:
         document = await async_floor_plan(

@@ -18,7 +18,7 @@ from homeassistant.components.websocket_api import (
 
 from ..const import CONF_CARRIED_DEVICES, DOMAIN
 from ..integrations.bermuda.guide import bermuda_setup
-from ..utils import loaded_coordinator
+from ..websocket import loaded_or_refuse
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
@@ -37,8 +37,7 @@ async def ws_bermuda_setup(
     msg: dict[str, Any],
 ) -> None:
     """Send how far the Bermuda setup has got. Changes nothing."""
-    if (coordinator := loaded_coordinator(hass)) is None:
-        connection.send_error(msg["id"], "not_loaded", "Area Occupancy is not loaded")
+    if (coordinator := loaded_or_refuse(hass, connection, msg)) is None:
         return
     ticked = list(coordinator.config_entry.options.get(CONF_CARRIED_DEVICES, []))
     connection.send_result(msg["id"], await bermuda_setup(hass, ticked))

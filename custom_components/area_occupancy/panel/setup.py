@@ -61,6 +61,7 @@ from ..data.purpose import get_purpose_options
 from ..flow.base import async_write_area_rows
 from ..flow.choices import get_include_entities
 from ..utils import loaded_coordinator
+from ..websocket import loaded_or_refuse
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
@@ -230,8 +231,7 @@ async def ws_area_setup(
     msg: dict[str, Any],
 ) -> None:
     """Send one area's sensors, purpose and neighbours."""
-    if loaded_coordinator(hass) is None:
-        connection.send_error(msg["id"], "not_loaded", "Area Occupancy is not loaded")
+    if loaded_or_refuse(hass, connection, msg) is None:
         return
     if (result := area_setup(hass, msg["area_id"])) is None:
         connection.send_error(msg["id"], "not_found", "No such area")
@@ -259,8 +259,7 @@ async def ws_area_setup_save(
     msg: dict[str, Any],
 ) -> None:
     """Save the changed parts of one area."""
-    if loaded_coordinator(hass) is None:
-        connection.send_error(msg["id"], "not_loaded", "Area Occupancy is not loaded")
+    if loaded_or_refuse(hass, connection, msg) is None:
         return
     errors = save_area_setup(hass, msg["area_id"], msg)
     if not errors:
