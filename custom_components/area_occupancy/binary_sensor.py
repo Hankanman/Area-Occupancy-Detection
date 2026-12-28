@@ -30,7 +30,6 @@ from homeassistant.util import dt as dt_util
 from .area import AllAreas, AreaDeviceHandle, FloorAreas
 from .area_devices import suggest_matching_ids
 from .carried_sensor import carried_sensors
-from .config_helpers import areas_to_set_up
 from .const import (
     ATTR_DOOR_STATE,
     ATTR_HELD_SINCE,
@@ -47,7 +46,7 @@ from .const import (
     NAME_SLEEP_PRESENCE,
     NAME_WASP_IN_BOX,
 )
-from .entity import AreaOccupancyCoordinatorEntity
+from .entity import AreaOccupancyCoordinatorEntity, areas_to_set_up
 from .input_entity import SLEEP_INPUT, AreaInput, AreaInputEntity
 from .tracker.room_tracker import in_sleep_window
 

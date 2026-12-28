@@ -34,6 +34,11 @@ FLOOR_DEVICE_PREFIX: Final = "floor_"
 _SETTLE_SECONDS: Final = 5
 
 
+def floor_key(floor_id: str) -> str:
+    """The key of a floor's device, entities and statistics: may never change."""
+    return f"{FLOOR_DEVICE_PREFIX}{floor_id}"
+
+
 def floors_of(hass: HomeAssistant, area_ids: Iterable[str | None]) -> dict[str, str]:
     """The floors these areas are on: each one's id to its name."""
     areas, floors = ar.async_get(hass), fr.async_get(hass)
@@ -54,12 +59,9 @@ def async_remove_old_floors(
     coordinator: AreaOccupancyCoordinator,
 ) -> None:
     """Remove the devices of floors that have no configured area now."""
-    wanted = {
-        f"{FLOOR_DEVICE_PREFIX}{floor_id}"
-        for floor_id in coordinator.get_floor_aggregators()
-    }
+    wanted = {floor_key(floor_id) for floor_id in coordinator.get_floor_aggregators()}
     # An area's device is named by its area id, which can begin the same way.
-    wanted |= {a.config.area_id for a in coordinator.areas.values() if a.config.area_id}
+    wanted |= set(coordinator.area_ids().values())
     devices = dr.async_get(hass)
     for device in dr.async_entries_for_config_entry(devices, entry.entry_id):
         if any(
@@ -80,10 +82,10 @@ def device_in_use(
 
     An area deleted in Home Assistant keeps its device until a restart.
     """
-    area_ids = {a.config.area_id for a in coordinator.areas.values()}
+    area_ids = set(coordinator.area_ids().values())
     wanted = area_ids & set(ar.async_get(hass).areas)
     # As the floors are now: the coordinator's are from when it was set up.
-    wanted |= {f"{FLOOR_DEVICE_PREFIX}{f}" for f in floors_of(hass, area_ids)}
+    wanted |= {floor_key(f) for f in floors_of(hass, area_ids)}
     wanted.add(ALL_AREAS_IDENTIFIER)
     return any(domain == DOMAIN and key in wanted for domain, key in device.identifiers)
 

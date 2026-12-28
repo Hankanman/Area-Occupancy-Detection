@@ -973,14 +973,10 @@ def _tag_area(
     if coordinator is None:
         connection.send_error(msg["id"], "not_loaded", "Area Occupancy is not loaded")
         return None
-    area = next(
-        (
-            a
-            for a in coordinator.areas.values()
-            if a.config.area_id == msg["area_id"]
-            and msg["area_id"] != ALL_AREAS_IDENTIFIER
-        ),
-        None,
+    area = (
+        coordinator.area_by_id(msg["area_id"])
+        if msg["area_id"] != ALL_AREAS_IDENTIFIER
+        else None
     )
     if area is None:
         connection.send_error(

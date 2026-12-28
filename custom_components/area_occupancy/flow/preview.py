@@ -45,7 +45,6 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from ..area.area import Area
-    from ..coordinator import AreaOccupancyCoordinator
     from ..data.entity import Entity
 
 _LOGGER = logging.getLogger(__name__)
@@ -242,17 +241,6 @@ def unregister_preview_context(hass: HomeAssistant, flow_id: str) -> None:
     hass.data.get(PREVIEW_DATA_KEY, {}).pop(flow_id, None)
 
 
-def _find_area(
-    coordinator: AreaOccupancyCoordinator | None, area_id: str | None
-) -> Area | None:
-    if coordinator is None or not area_id:
-        return None
-    for area in coordinator.areas.values():
-        if area.config.area_id == area_id:
-            return area
-    return None
-
-
 # ── Websocket API ────────────────────────────────────────────────────
 
 
@@ -296,7 +284,8 @@ def ws_start_preview(
 
     entry = hass.config_entries.async_get_entry(context["entry_id"])
     coordinator = getattr(entry, "runtime_data", None) if entry is not None else None
-    area = _find_area(coordinator, context["area_id"])
+    area_id = context["area_id"]
+    area = coordinator.area_by_id(area_id) if coordinator and area_id else None
 
     try:
         candidate = {**context["draft"], **flatten_sectioned_input(msg["user_input"])}
