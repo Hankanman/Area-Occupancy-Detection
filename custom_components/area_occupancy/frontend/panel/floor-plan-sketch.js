@@ -300,6 +300,8 @@ export function sketchPointerDown(el, event) {
   tile.focus({ preventScroll: true });
   tile.setPointerCapture(event.pointerId);
   tile.classList.add("dragging");
+  // Holds the zoom (the scale below is taken once) and the card itself.
+  el._dragging = true;
   const rtl = getComputedStyle(tile).direction === "rtl";
   // Pointer moves are in screen pixels; the plan may be zoomed to fit.
   const scale = Number(tile.closest(".plan")?.dataset.scale) || 1;
@@ -336,12 +338,14 @@ export function sketchPointerDown(el, event) {
   };
   const up = (e) => {
     el._cancelDrag = null;
+    el._dragging = false;
     tile.removeEventListener("pointermove", move);
     tile.removeEventListener("pointerup", up);
     tile.removeEventListener("pointercancel", up);
+    tile.removeEventListener("lostpointercapture", up);
     tile.classList.remove("dragging");
     // A cancelled gesture changes nothing.
-    if (e?.type === "pointercancel") {
+    if (e?.type === "pointercancel" || e?.type === "lostpointercapture") {
       if (target) el.shadowRoot.querySelector(`.tile[data-area-id="${CSS.escape(target)}"]`)?.classList.remove("drop");
       tile.style.insetInlineStart = `${left}px`;
       tile.style.insetBlockStart = `${top}px`;
@@ -360,6 +364,7 @@ export function sketchPointerDown(el, event) {
   tile.addEventListener("pointermove", move);
   tile.addEventListener("pointerup", up);
   tile.addEventListener("pointercancel", up);
+  tile.addEventListener("lostpointercapture", up);
   el._cancelDrag = () => up({ type: "pointercancel" });
 }
 
@@ -473,6 +478,7 @@ function dragWall(el, event, handle) {
   let last = { rects: start };
   let pending = null;
   handle.classList.add("dragging");
+  el._dragging = true;
   // The drawing is rebuilt as the wall moves, so follow the pointer on the
   // window rather than on the handle.
   let delta = 0; // the latest pointer position, applied by the next frame or on release
@@ -503,6 +509,7 @@ function dragWall(el, event, handle) {
   };
   const up = (e) => {
     el._cancelDrag = null;
+    el._dragging = false;
     window.removeEventListener("pointermove", move);
     window.removeEventListener("pointerup", up);
     window.removeEventListener("pointercancel", up);

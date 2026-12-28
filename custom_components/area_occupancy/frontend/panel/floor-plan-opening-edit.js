@@ -1,7 +1,8 @@
 // The door and window editor (#933): a layer of the drawn plan over the
 // shape editor's, on while room shapes are being edited. The geometry is
-// opening-edit.js; the element holds what's picked (el._opening, an id) and
-// the opening as being changed until its save comes back (el._openingDraft).
+// opening-edit.js; the element holds what's picked (el._opening, an id), the
+// opening as being changed (el._openingDraft) and, until the plan holding them
+// comes, every one still being saved (el._keptDoors: id -> {seq, draft}).
 
 import { isShown } from "./floor-plan-floors.js";
 import { escape, PX_PER_M } from "./floor-plan-shared.js";
@@ -13,14 +14,15 @@ import { placeOpenings, wallThickness } from "./plan-geometry.js";
 /** The stand-in id of a new opening until the server has named it. */
 const NEW = "";
 
-/** The plan's floors with the opening being changed as it's drawn now. */
+/** The plan's floors with the openings being changed as they're drawn now. */
 export function withDraft(el, floors) {
-  const draft = el._openingDraft;
-  if (!draft) return floors;
+  const drafts = new Map([...(el._keptDoors ?? [])].map(([id, kept]) => [id, kept.draft]));
+  if (el._openingDraft) drafts.set(el._openingDraft.id, el._openingDraft);
+  if (!drafts.size) return floors;
   return floors.map((floor) => {
-    const others = (floor.openings || []).filter((o) => o.id !== draft.id);
-    const here = (floor.rooms || []).some((r) => r.id === draft.room_id);
-    return { ...floor, openings: here ? [...others, draft] : others };
+    const others = (floor.openings || []).filter((o) => !drafts.has(o.id));
+    const here = new Set((floor.rooms || []).map((r) => r.id));
+    return { ...floor, openings: [...others, ...[...drafts.values()].filter((d) => here.has(d.room_id))] };
   });
 }
 
@@ -50,6 +52,7 @@ function saveOpening(el, stored, changes, focus) {
   el._note = "";
   el._focusAfter = focus ?? null;
   const seq = nextSave(el);
+  (el._keptDoors ??= new Map()).set(stored.id, { seq, draft: el._openingDraft });
   el._renderDrawn();
   // Only what changed: the server keeps the rest as it is.
   const opening = isNew ? { ...changes } : { id: stored.id, ...changes };
@@ -62,6 +65,7 @@ function removeOpening(el, id) {
   el._focusAfter = gone ? `.room[data-room-id="${CSS.escape(gone.room_id)}"]` : null;
   el._opening = null;
   el._openingDraft = null;
+  el._keptDoors?.delete(id);
   el._note = "";
   const seq = nextSave(el);
   el._renderDrawn();

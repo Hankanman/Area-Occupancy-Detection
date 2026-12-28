@@ -341,3 +341,18 @@ test("an area id that is an Object property isn't taken as saved", () => {
   const rects = layoutHome([{ floor_id: "f", level: 0, rooms }], {}).get("f");
   assert.ok(rects.constructor.w > 0);
 });
+
+test("the same home is searched once, and each answer is the caller's own", () => {
+  let searches = 0;
+  const floors = HOUSE.map((f) => ({ ...f, rooms: f.rooms.map((r) => ({ ...r, area_name: `${r.area_name} again` })) }));
+  // The search starts by mapping the floors; telling two homes apart doesn't.
+  floors.map = (fn) => (searches++, Array.prototype.map.call(floors, fn));
+  const first = layoutHome(floors);
+  const second = layoutHome(floors);
+  assert.equal(searches, 1);
+  assert.deepEqual(second, first);
+  const [floor, rects] = [...second][0];
+  Object.values(rects)[0].x += 1;
+  second.set(floor, {});
+  assert.deepEqual(layoutHome(floors), first);
+});

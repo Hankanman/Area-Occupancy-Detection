@@ -290,7 +290,7 @@ function select(el, id) {
   el._outlineRoom = id;
   el._outlinePoints = el._removing = null;
   el._outlineCorner = el._outlineWall = null;
-  el._opening = el._openingDraft = null;
+  el._opening = el._openingDraft = el._resketch = null;
   el._note = "";
 }
 

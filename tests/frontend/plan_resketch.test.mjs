@@ -26,7 +26,7 @@ const { floorControls, resetRooms, resketchLayer, resketched, resketchedDoors } 
 const { layoutHome, toSaved } = await import(`${panel}/floor-layout.js`);
 const { floorsOf } = await import(`${panel}/floor-plan-sketch.js`);
 const { renderDrawn } = await import(`${panel}/floor-plan-drawn.js`);
-const { focusedHandle } = await import(`${panel}/floor-plan-outline.js`);
+const { focusedHandle, outlineLayer } = await import(`${panel}/floor-plan-outline.js`);
 const { goesWith } = await import(`${panel}/room-edit.js`);
 const { overlaps } = await import(`${panel}/outline-edit.js`);
 
@@ -298,4 +298,14 @@ test("the floor's doors are sketched again with its rooms, and said so", () => {
   floor(guessed._plan, "ground").openings = [{ id: "g", room_id: "hall", type: "door", assumed: true }];
   assert.doesNotMatch(question(guessed), /lose 1 door/);
   assert.match(question(guessed), /assumed doors again, except where you deleted one/);
+});
+
+test("picking a room closes the question", () => {
+  const el = new Plan();
+  el._render = el._renderDrawn = () => {};
+  el.outlines = true;
+  el._resketch = "ground";
+  const room = { dataset: { roomId: "hall" } };
+  outlineLayer.click(el, { target: { closest: (s) => (s === ".room[data-room-id]" ? room : null) } });
+  assert.equal(el._resketch, null);
 });
