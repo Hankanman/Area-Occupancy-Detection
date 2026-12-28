@@ -168,7 +168,7 @@ test("another tool's plan says what's missing and wrong, with no way to place", 
 });
 
 test("the page shows that note to admins, on another tool's plan alone, and redraws it", () => {
-  const source = readFileSync(new URL(`${panel}/area-occupancy-panel.js`, import.meta.url), "utf8");
+  const source = readFileSync(new URL(`${panel}/page-plan.js`, import.meta.url), "utf8");
   assert.match(source, /const note = tool && admin \? receiverNote\(state\.data\) : "";/);
   assert.match(source, /drawnBy\(data\) \? receiverNote\(data\) : "", guideWanted\(data\)\]\)/);
 });

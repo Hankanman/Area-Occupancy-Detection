@@ -114,3 +114,30 @@ export const dateValue = (t) => {
 
 // <input type="datetime-local"> works in local time, without a zone.
 export const localValue = (ms) => `${dateValue(ms)}T${clock24(ms, true)}`;
+
+// The sensor is already called "Carried devices"; say where it's from instead.
+const TYPE_NAMES = { carried_devices: "Bermuda" };
+
+export const typeLabel = (inputType) =>
+  TYPE_NAMES[inputType] ||
+  String(inputType || "sensor")
+    .replace(/_/g, " ")
+    .replace(/^./, (c) => c.toUpperCase());
+
+/**
+ * The levels an area decides by: on its room tracker, switch-on and clear
+ * (it holds its last state between them); on decay, the one threshold.
+ */
+export const levels = (area) => {
+  const tracker = area?.method === "tracker" ? area.tracker : null;
+  return tracker
+    ? { threshold: tracker.on_threshold, clear: tracker.clear_threshold }
+    : { threshold: area?.threshold ?? null, clear: null };
+};
+
+/** Whether a room's tracker is still waiting for its week of history. */
+export const collecting = (tracker) => String(tracker.reason).startsWith("collecting");
+
+/** "day 4 of 7" for a room still collecting history. */
+export const historyText = (tracker) =>
+  `day ${Math.floor(Number(tracker.history_days) || 0)} of ${Number(tracker.engage_days) || 7}`;

@@ -42,6 +42,12 @@ behind it.
   `frontend/panel/` directory as a static path (no cache headers: sibling
   modules have no version in their URL), and the entry module with
   `?v=<integration version>`.
+- The element is `area-occupancy-panel.js` (lifecycle, app bar, tabs, routing,
+  subscription, render dispatch). Each tab's or job's methods are in a
+  `page-*.js` module exporting a plain object, put on the class once with
+  `Object.assign`; a new method needs a name no other has
+  (`tests/frontend/page_methods.test.mjs`), and can't be a getter, a static or
+  a `#` member, or use `super`.
 - Data: websocket subscriptions (`area_occupancy/overview`: one snapshot now,
   one per coordinator refresh) and commands fetched when a tab opens
   (`area_occupancy/area`, `/accuracy`, `/health`), refetched on overview
