@@ -88,6 +88,7 @@ from ..integrations.bermuda.devices import (
     carried_device_candidates,
     distance_sensors,
     placed_receivers,
+    receiver_problem,
     wanted_receivers,
 )
 from ..integrations.external_plan import has_own_name
@@ -237,25 +238,6 @@ def _carried(
             }
         )
     return sorted(rows, key=lambda row: (row["name"].casefold(), row["device_id"]))
-
-
-def receiver_problem(
-    areas: ar.AreaRegistry, drawn_id: str | None, given_id: str | None
-) -> str | None:
-    """What is wrong with where a placed receiver is, for people.
-
-    ``drawn_id`` is the area of the room it is in, ``given_id`` its own.
-    """
-    drawn = areas.async_get_area(drawn_id or "")
-    given = areas.async_get_area(given_id or "")
-    if given is None:
-        return "It has no area, so Bermuda can't use it to tell the room."
-    if drawn is not None and drawn.id != given.id:
-        return (
-            f"Drawn in the {drawn.name}, but its area is {given.name}. "
-            "Bermuda goes by the area."
-        )
-    return None
 
 
 def _add_receivers(hass: HomeAssistant, result: dict[str, Any]) -> None:

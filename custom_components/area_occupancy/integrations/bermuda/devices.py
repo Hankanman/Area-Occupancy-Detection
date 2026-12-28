@@ -51,6 +51,7 @@ if TYPE_CHECKING:
     from typing import Any
 
     from homeassistant.core import HomeAssistant, State
+    from homeassistant.helpers import area_registry as ar
 
 BERMUDA_PLATFORM = "bermuda"
 # The unique id of a "Distance to <scanner>" sensor (or its unfiltered twin)
@@ -366,3 +367,55 @@ def wanted_receivers(
     """
     floors = receivers_by_floor(placements, receivers, shadows, source)
     return set[str]().union(*floors.values())
+
+
+def receiver_problem(
+    areas: ar.AreaRegistry, drawn_id: str | None, given_id: str | None
+) -> str | None:
+    """What is wrong with where a placed receiver is, for people.
+
+    ``drawn_id`` is the area of the room it is in, ``given_id`` its own.
+    """
+    drawn = areas.async_get_area(drawn_id or "")
+    given = areas.async_get_area(given_id or "")
+    if given is None:
+        return "It has no area, so Bermuda can't use it to tell the room."
+    if drawn is not None and drawn.id != given.id:
+        return (
+            f"Drawn in the {drawn.name}, but its area is {given.name}. "
+            "Bermuda goes by the area."
+        )
+    return None
+
+
+def carried_rows(
+    hass: HomeAssistant, ticked: list[str], candidates: list[CarriedDevice]
+) -> list[dict[str, Any]]:
+    """The devices to list: Bermuda's, and any ticked one it no longer has."""
+    rows: list[dict[str, Any]] = [
+        {
+            "device_id": device.device_id,
+            "name": device.name,
+            "area_id": device.area_id or "",
+            "people": list(device.people),
+            "status": device.status,
+        }
+        for device in candidates
+        if device.status != "missing" or device.device_id in ticked
+    ]
+    found = {device.device_id for device in candidates}
+    registry = dr.async_get(hass)
+    for device_id in ticked:
+        if device_id in found:
+            continue
+        device = registry.async_get(device_id)
+        rows.append(
+            {
+                "device_id": device_id,
+                "name": (device and (device.name_by_user or device.name)) or "",
+                "area_id": "",
+                "people": [],
+                "status": "missing",
+            }
+        )
+    return rows

@@ -16,7 +16,7 @@ from homeassistant.components.websocket_api import (
     require_admin,
     websocket_command,  # pyright: ignore[reportUnknownVariableType]
 )
-from homeassistant.helpers import area_registry as ar, device_registry as dr
+from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers.translation import async_get_translations
 
 from ..config_helpers import validate_person_input
@@ -39,7 +39,7 @@ from ..const import (
     DOMAIN,
 )
 from ..flow.schemas import create_global_settings_schema
-from ..integrations.bermuda.devices import CarriedDevice, carried_device_candidates
+from ..integrations.bermuda.devices import carried_device_candidates, carried_rows
 from ..utils import loaded_coordinator
 
 if TYPE_CHECKING:
@@ -62,39 +62,6 @@ def _person(stored: dict[str, Any]) -> dict[str, Any]:
         ),
         CONF_PERSON_DEVICE_TRACKER: stored.get(CONF_PERSON_DEVICE_TRACKER, ""),
     }
-
-
-def carried_rows(
-    hass: HomeAssistant, ticked: list[str], candidates: list[CarriedDevice]
-) -> list[dict[str, Any]]:
-    """The devices to list: Bermuda's, and any ticked one it no longer has."""
-    rows: list[dict[str, Any]] = [
-        {
-            "device_id": device.device_id,
-            "name": device.name,
-            "area_id": device.area_id or "",
-            "people": list(device.people),
-            "status": device.status,
-        }
-        for device in candidates
-        if device.status != "missing" or device.device_id in ticked
-    ]
-    found = {device.device_id for device in candidates}
-    registry = dr.async_get(hass)
-    for device_id in ticked:
-        if device_id in found:
-            continue
-        device = registry.async_get(device_id)
-        rows.append(
-            {
-                "device_id": device_id,
-                "name": (device and (device.name_by_user or device.name)) or "",
-                "area_id": "",
-                "people": [],
-                "status": "missing",
-            }
-        )
-    return rows
 
 
 def house_setup(hass: HomeAssistant) -> dict[str, Any] | None:
