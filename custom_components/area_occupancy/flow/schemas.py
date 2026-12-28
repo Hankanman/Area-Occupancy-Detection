@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any, cast
 
 import probatio as vol
@@ -114,8 +114,10 @@ from ..const import (
     DEFAULT_CUSTOM_NUMERIC_ACTIVE_MIN,
     DEFAULT_DECAY_ENABLED,
     DEFAULT_DECAY_HALF_LIFE,
+    DEFAULT_DOOR_ACTIVE_STATE,
     DEFAULT_EXCLUDE_FROM_ALL_AREAS,
     DEFAULT_HEALTH_ENABLED,
+    DEFAULT_LOCK_ACTIVE_STATE,
     DEFAULT_MEDIA_ACTIVE_STATES,
     DEFAULT_MIN_PRIOR_OVERRIDE,
     DEFAULT_MOTION_PROB_GIVEN_FALSE,
@@ -144,7 +146,6 @@ from ..const import (
     DURATION_FIELDS,
     MAX_PROBABILITY,
     MIN_PROBABILITY,
-    get_default_state,
 )
 from ..data.purpose import AreaPurpose, get_purpose_options
 from .choices import get_include_entities, get_state_select_options
@@ -178,407 +179,194 @@ ENVIRONMENTAL_SENSOR_KEYS: tuple[str, ...] = (
 )
 
 
+# Cast: Home Assistant's selector classes are only partly typed.
+_WEIGHT = cast(
+    "object",
+    NumberSelector(
+        NumberSelectorConfig(
+            min=WEIGHT_MIN,
+            max=WEIGHT_MAX,
+            step=WEIGHT_STEP,
+            mode=NumberSelectorMode.SLIDER,
+        )
+    ),
+)
+
+# The environmental pickers that list what ``get_include_entities`` found, by
+# its key; the others filter by device class.
+_ENVIRONMENTAL_CANDIDATES: dict[str, str] = {
+    CONF_HUMIDITY_SENSORS: "humidity",
+    CONF_TEMPERATURE_SENSORS: "temperature",
+    CONF_PRESSURE_SENSORS: "pressure",
+    CONF_AIR_QUALITY_SENSORS: "air_quality",
+    CONF_PM25_SENSORS: "pm25",
+    CONF_PM10_SENSORS: "pm10",
+}
+_ENVIRONMENTAL_CLASSES: dict[str, str | list[str]] = {
+    CONF_ILLUMINANCE_SENSORS: SensorDeviceClass.ILLUMINANCE,
+    CONF_CO2_SENSORS: SensorDeviceClass.CO2,
+    CONF_CO_SENSORS: SensorDeviceClass.CO,
+    CONF_SOUND_PRESSURE_SENSORS: SensorDeviceClass.SOUND_PRESSURE,
+    CONF_VOC_SENSORS: [
+        SensorDeviceClass.VOLATILE_ORGANIC_COMPOUNDS,
+        SensorDeviceClass.VOLATILE_ORGANIC_COMPOUNDS_PARTS,
+    ],
+}
+
+
+def _entities(include_entities: list[str]) -> object:
+    """A picker of several of these entities."""
+    return cast(
+        "object",
+        EntitySelector(
+            EntitySelectorConfig(include_entities=include_entities, multiple=True)
+        ),
+    )
+
+
+def _sensors(device_class: str | list[str]) -> object:
+    """A picker of several sensors of a device class."""
+    return cast(
+        "object",
+        EntitySelector(
+            EntitySelectorConfig(
+                domain=Platform.SENSOR, device_class=device_class, multiple=True
+            )
+        ),
+    )
+
+
+def _states(state_type: str, *, multiple: bool = False) -> object:
+    """A picker of active states, which also takes a typed one."""
+    return cast(
+        "object",
+        SelectSelector(
+            SelectSelectorConfig(
+                options=get_state_select_options(state_type),
+                multiple=multiple,
+                mode=SelectSelectorMode.DROPDOWN,
+                custom_value=True,
+            )
+        ),
+    )
+
+
 def _create_windows_and_doors_section_schema(
-    defaults: dict[str, Any],
-    door_entities: list[str],
-    window_entities: list[str],
-    cover_entities: list[str],
-    lock_entities: list[str],
-    door_state_options: list[SelectOptionDict],
-    window_state_options: list[SelectOptionDict],
-    cover_state_options: list[SelectOptionDict],
-    lock_state_options: list[SelectOptionDict],
+    include_entities: dict[str, list[str]],
 ) -> vol.Schema:
     """Create schema for the combined windows, doors, locks, and covers section."""
     return vol.Schema(
         {
-            vol.Optional(
-                CONF_DOOR_SENSORS, default=defaults.get(CONF_DOOR_SENSORS, [])
-            ): EntitySelector(
-                EntitySelectorConfig(include_entities=door_entities, multiple=True)
+            vol.Optional(CONF_DOOR_SENSORS, default=[]): _entities(
+                include_entities["door"]
             ),
             vol.Optional(
-                CONF_DOOR_ACTIVE_STATE,
-                default=defaults.get(CONF_DOOR_ACTIVE_STATE, get_default_state("door")),
-            ): SelectSelector(
-                SelectSelectorConfig(
-                    options=door_state_options,
-                    mode=SelectSelectorMode.DROPDOWN,
-                    custom_value=True,
-                )
+                CONF_DOOR_ACTIVE_STATE, default=DEFAULT_DOOR_ACTIVE_STATE
+            ): _states("door"),
+            vol.Optional(CONF_WEIGHT_DOOR, default=DEFAULT_WEIGHT_DOOR): _WEIGHT,
+            vol.Optional(CONF_LOCK_SENSORS, default=[]): _entities(
+                include_entities["lock"]
             ),
             vol.Optional(
-                CONF_WEIGHT_DOOR,
-                default=defaults.get(CONF_WEIGHT_DOOR, DEFAULT_WEIGHT_DOOR),
-            ): NumberSelector(
-                NumberSelectorConfig(
-                    min=WEIGHT_MIN,
-                    max=WEIGHT_MAX,
-                    step=WEIGHT_STEP,
-                    mode=NumberSelectorMode.SLIDER,
-                )
+                CONF_LOCK_ACTIVE_STATE, default=DEFAULT_LOCK_ACTIVE_STATE
+            ): _states("lock"),
+            vol.Optional(CONF_WEIGHT_LOCK, default=DEFAULT_WEIGHT_LOCK): _WEIGHT,
+            vol.Optional(CONF_WINDOW_SENSORS, default=[]): _entities(
+                include_entities["window"]
             ),
             vol.Optional(
-                CONF_LOCK_SENSORS, default=defaults.get(CONF_LOCK_SENSORS, [])
-            ): EntitySelector(
-                EntitySelectorConfig(include_entities=lock_entities, multiple=True)
+                CONF_WINDOW_ACTIVE_STATE, default=DEFAULT_WINDOW_ACTIVE_STATE
+            ): _states("window"),
+            vol.Optional(CONF_WEIGHT_WINDOW, default=DEFAULT_WEIGHT_WINDOW): _WEIGHT,
+            vol.Optional(CONF_COVER_SENSORS, default=[]): _entities(
+                include_entities["cover"]
             ),
             vol.Optional(
-                CONF_LOCK_ACTIVE_STATE,
-                default=defaults.get(CONF_LOCK_ACTIVE_STATE, get_default_state("lock")),
-            ): SelectSelector(
-                SelectSelectorConfig(
-                    options=lock_state_options,
-                    mode=SelectSelectorMode.DROPDOWN,
-                    custom_value=True,
-                )
-            ),
-            vol.Optional(
-                CONF_WEIGHT_LOCK,
-                default=defaults.get(CONF_WEIGHT_LOCK, DEFAULT_WEIGHT_LOCK),
-            ): NumberSelector(
-                NumberSelectorConfig(
-                    min=WEIGHT_MIN,
-                    max=WEIGHT_MAX,
-                    step=WEIGHT_STEP,
-                    mode=NumberSelectorMode.SLIDER,
-                )
-            ),
-            vol.Optional(
-                CONF_WINDOW_SENSORS, default=defaults.get(CONF_WINDOW_SENSORS, [])
-            ): EntitySelector(
-                EntitySelectorConfig(include_entities=window_entities, multiple=True)
-            ),
-            vol.Optional(
-                CONF_WINDOW_ACTIVE_STATE,
-                default=defaults.get(
-                    CONF_WINDOW_ACTIVE_STATE, DEFAULT_WINDOW_ACTIVE_STATE
-                ),
-            ): SelectSelector(
-                SelectSelectorConfig(
-                    options=window_state_options,
-                    mode=SelectSelectorMode.DROPDOWN,
-                    custom_value=True,
-                )
-            ),
-            vol.Optional(
-                CONF_WEIGHT_WINDOW,
-                default=defaults.get(CONF_WEIGHT_WINDOW, DEFAULT_WEIGHT_WINDOW),
-            ): NumberSelector(
-                NumberSelectorConfig(
-                    min=WEIGHT_MIN,
-                    max=WEIGHT_MAX,
-                    step=WEIGHT_STEP,
-                    mode=NumberSelectorMode.SLIDER,
-                )
-            ),
-            vol.Optional(
-                CONF_COVER_SENSORS, default=defaults.get(CONF_COVER_SENSORS, [])
-            ): EntitySelector(
-                EntitySelectorConfig(include_entities=cover_entities, multiple=True)
-            ),
-            vol.Optional(
-                CONF_COVER_ACTIVE_STATES,
-                default=defaults.get(
-                    CONF_COVER_ACTIVE_STATES, list(DEFAULT_COVER_ACTIVE_STATES)
-                ),
-            ): SelectSelector(
-                SelectSelectorConfig(
-                    options=cover_state_options,
-                    mode=SelectSelectorMode.DROPDOWN,
-                    multiple=True,
-                    custom_value=True,
-                )
-            ),
-            vol.Optional(
-                CONF_WEIGHT_COVER,
-                default=defaults.get(CONF_WEIGHT_COVER, DEFAULT_WEIGHT_COVER),
-            ): NumberSelector(
-                NumberSelectorConfig(
-                    min=WEIGHT_MIN,
-                    max=WEIGHT_MAX,
-                    step=WEIGHT_STEP,
-                    mode=NumberSelectorMode.SLIDER,
-                )
-            ),
+                CONF_COVER_ACTIVE_STATES, default=list(DEFAULT_COVER_ACTIVE_STATES)
+            ): _states("cover", multiple=True),
+            vol.Optional(CONF_WEIGHT_COVER, default=DEFAULT_WEIGHT_COVER): _WEIGHT,
         }
     )
 
 
 def _create_media_section_schema(
-    defaults: dict[str, Any], state_options: list[SelectOptionDict]
+    _include_entities: dict[str, list[str]],
 ) -> vol.Schema:
     """Create schema for the media section."""
     return vol.Schema(
         {
-            vol.Optional(
-                CONF_MEDIA_DEVICES, default=defaults.get(CONF_MEDIA_DEVICES, [])
-            ): EntitySelector(
+            vol.Optional(CONF_MEDIA_DEVICES, default=[]): EntitySelector(
                 EntitySelectorConfig(domain=Platform.MEDIA_PLAYER, multiple=True)
             ),
             vol.Optional(
-                CONF_MEDIA_ACTIVE_STATES,
-                default=defaults.get(
-                    CONF_MEDIA_ACTIVE_STATES, DEFAULT_MEDIA_ACTIVE_STATES
-                ),
-            ): SelectSelector(
-                SelectSelectorConfig(
-                    options=state_options,
-                    multiple=True,
-                    mode=SelectSelectorMode.DROPDOWN,
-                    custom_value=True,
-                )
-            ),
-            vol.Optional(
-                CONF_WEIGHT_MEDIA,
-                default=defaults.get(CONF_WEIGHT_MEDIA, DEFAULT_WEIGHT_MEDIA),
-            ): NumberSelector(
-                NumberSelectorConfig(
-                    min=WEIGHT_MIN,
-                    max=WEIGHT_MAX,
-                    step=WEIGHT_STEP,
-                    mode=NumberSelectorMode.SLIDER,
-                )
-            ),
+                CONF_MEDIA_ACTIVE_STATES, default=DEFAULT_MEDIA_ACTIVE_STATES
+            ): _states("media", multiple=True),
+            vol.Optional(CONF_WEIGHT_MEDIA, default=DEFAULT_WEIGHT_MEDIA): _WEIGHT,
         }
     )
 
 
 def _create_appliances_section_schema(
-    defaults: dict[str, Any],
-    include_entities: list[str],
-    button_entities: list[str],
-    state_options: list[SelectOptionDict],
+    include_entities: dict[str, list[str]],
 ) -> vol.Schema:
     """Create schema for the appliances section."""
     return vol.Schema(
         {
-            vol.Optional(
-                CONF_APPLIANCES, default=defaults.get(CONF_APPLIANCES, [])
-            ): EntitySelector(
-                EntitySelectorConfig(include_entities=include_entities, multiple=True)
+            vol.Optional(CONF_APPLIANCES, default=[]): _entities(
+                include_entities["appliance"]
             ),
             vol.Optional(
-                CONF_APPLIANCE_ACTIVE_STATES,
-                default=defaults.get(
-                    CONF_APPLIANCE_ACTIVE_STATES, DEFAULT_APPLIANCE_ACTIVE_STATES
-                ),
-            ): SelectSelector(
-                SelectSelectorConfig(
-                    options=state_options,
-                    multiple=True,
-                    mode=SelectSelectorMode.DROPDOWN,
-                    custom_value=True,
-                )
-            ),
+                CONF_APPLIANCE_ACTIVE_STATES, default=DEFAULT_APPLIANCE_ACTIVE_STATES
+            ): _states("appliance", multiple=True),
             vol.Optional(
-                CONF_WEIGHT_APPLIANCE,
-                default=defaults.get(CONF_WEIGHT_APPLIANCE, DEFAULT_WEIGHT_APPLIANCE),
-            ): NumberSelector(
-                NumberSelectorConfig(
-                    min=WEIGHT_MIN,
-                    max=WEIGHT_MAX,
-                    step=WEIGHT_STEP,
-                    mode=NumberSelectorMode.SLIDER,
-                )
-            ),
-            vol.Optional(
-                CONF_BUTTON_SENSORS, default=defaults.get(CONF_BUTTON_SENSORS, [])
-            ): EntitySelector(
-                EntitySelectorConfig(include_entities=button_entities, multiple=True)
+                CONF_WEIGHT_APPLIANCE, default=DEFAULT_WEIGHT_APPLIANCE
+            ): _WEIGHT,
+            vol.Optional(CONF_BUTTON_SENSORS, default=[]): _entities(
+                include_entities["button"]
             ),
             vol.Optional(
                 CONF_BUTTON_PULSE_DURATION,
-                default=seconds_to_duration(
-                    defaults.get(
-                        CONF_BUTTON_PULSE_DURATION, DEFAULT_BUTTON_PULSE_DURATION
-                    )
-                ),
+                default=seconds_to_duration(DEFAULT_BUTTON_PULSE_DURATION),
             ): DurationSelector(DurationSelectorConfig(enable_day=False)),
-            vol.Optional(
-                CONF_WEIGHT_BUTTON,
-                default=defaults.get(CONF_WEIGHT_BUTTON, DEFAULT_WEIGHT_BUTTON),
-            ): NumberSelector(
-                NumberSelectorConfig(
-                    min=WEIGHT_MIN,
-                    max=WEIGHT_MAX,
-                    step=WEIGHT_STEP,
-                    mode=NumberSelectorMode.SLIDER,
-                )
-            ),
+            vol.Optional(CONF_WEIGHT_BUTTON, default=DEFAULT_WEIGHT_BUTTON): _WEIGHT,
         }
     )
 
 
 def _create_environmental_section_schema(
-    defaults: dict[str, Any],
-    temperature_entities: list[str],
-    humidity_entities: list[str],
-    pressure_entities: list[str],
-    air_quality_entities: list[str],
-    pm25_entities: list[str],
-    pm10_entities: list[str],
+    include_entities: dict[str, list[str]],
 ) -> vol.Schema:
     """Create schema for the environmental section."""
-    return vol.Schema(
-        {
-            vol.Optional(
-                CONF_ILLUMINANCE_SENSORS,
-                default=defaults.get(CONF_ILLUMINANCE_SENSORS, []),
-            ): EntitySelector(
-                EntitySelectorConfig(
-                    domain=Platform.SENSOR,
-                    device_class=SensorDeviceClass.ILLUMINANCE,
-                    multiple=True,
-                )
-            ),
-            vol.Optional(
-                CONF_HUMIDITY_SENSORS, default=defaults.get(CONF_HUMIDITY_SENSORS, [])
-            ): EntitySelector(
-                EntitySelectorConfig(
-                    include_entities=humidity_entities,
-                    multiple=True,
-                )
-            ),
-            vol.Optional(
-                CONF_TEMPERATURE_SENSORS,
-                default=defaults.get(CONF_TEMPERATURE_SENSORS, []),
-            ): EntitySelector(
-                EntitySelectorConfig(
-                    include_entities=temperature_entities,
-                    multiple=True,
-                )
-            ),
-            vol.Optional(
-                CONF_CO2_SENSORS,
-                default=defaults.get(CONF_CO2_SENSORS, []),
-            ): EntitySelector(
-                EntitySelectorConfig(
-                    domain=Platform.SENSOR,
-                    device_class=SensorDeviceClass.CO2,
-                    multiple=True,
-                )
-            ),
-            vol.Optional(
-                CONF_CO_SENSORS,
-                default=defaults.get(CONF_CO_SENSORS, []),
-            ): EntitySelector(
-                EntitySelectorConfig(
-                    domain=Platform.SENSOR,
-                    device_class=SensorDeviceClass.CO,
-                    multiple=True,
-                )
-            ),
-            vol.Optional(
-                CONF_SOUND_PRESSURE_SENSORS,
-                default=defaults.get(CONF_SOUND_PRESSURE_SENSORS, []),
-            ): EntitySelector(
-                EntitySelectorConfig(
-                    domain=Platform.SENSOR,
-                    device_class=SensorDeviceClass.SOUND_PRESSURE,
-                    multiple=True,
-                )
-            ),
-            vol.Optional(
-                CONF_PRESSURE_SENSORS,
-                default=defaults.get(CONF_PRESSURE_SENSORS, []),
-            ): EntitySelector(
-                EntitySelectorConfig(
-                    include_entities=pressure_entities,
-                    multiple=True,
-                )
-            ),
-            vol.Optional(
-                CONF_AIR_QUALITY_SENSORS,
-                default=defaults.get(CONF_AIR_QUALITY_SENSORS, []),
-            ): EntitySelector(
-                EntitySelectorConfig(
-                    include_entities=air_quality_entities,
-                    multiple=True,
-                )
-            ),
-            vol.Optional(
-                CONF_VOC_SENSORS,
-                default=defaults.get(CONF_VOC_SENSORS, []),
-            ): EntitySelector(
-                EntitySelectorConfig(
-                    domain=Platform.SENSOR,
-                    device_class=[
-                        SensorDeviceClass.VOLATILE_ORGANIC_COMPOUNDS,
-                        SensorDeviceClass.VOLATILE_ORGANIC_COMPOUNDS_PARTS,
-                    ],
-                    multiple=True,
-                )
-            ),
-            vol.Optional(
-                CONF_PM25_SENSORS,
-                default=defaults.get(CONF_PM25_SENSORS, []),
-            ): EntitySelector(
-                EntitySelectorConfig(
-                    include_entities=pm25_entities,
-                    multiple=True,
-                )
-            ),
-            vol.Optional(
-                CONF_PM10_SENSORS,
-                default=defaults.get(CONF_PM10_SENSORS, []),
-            ): EntitySelector(
-                EntitySelectorConfig(
-                    include_entities=pm10_entities,
-                    multiple=True,
-                )
-            ),
-            vol.Optional(
-                CONF_WEIGHT_ENVIRONMENTAL,
-                default=defaults.get(
-                    CONF_WEIGHT_ENVIRONMENTAL, DEFAULT_WEIGHT_ENVIRONMENTAL
-                ),
-            ): NumberSelector(
-                NumberSelectorConfig(
-                    min=WEIGHT_MIN,
-                    max=WEIGHT_MAX,
-                    step=WEIGHT_STEP,
-                    mode=NumberSelectorMode.SLIDER,
-                )
-            ),
-        }
-    )
+    fields: dict[vol.Marker, Any] = {
+        vol.Optional(key, default=[]): (
+            _entities(include_entities[_ENVIRONMENTAL_CANDIDATES[key]])
+            if key in _ENVIRONMENTAL_CANDIDATES
+            else _sensors(_ENVIRONMENTAL_CLASSES[key])
+        )
+        for key in ENVIRONMENTAL_SENSOR_KEYS
+    }
+    fields[
+        vol.Optional(CONF_WEIGHT_ENVIRONMENTAL, default=DEFAULT_WEIGHT_ENVIRONMENTAL)
+    ] = _WEIGHT
+    return vol.Schema(fields)
 
 
-def _create_power_section_schema(defaults: dict[str, Any]) -> vol.Schema:
+def _create_power_section_schema(
+    _include_entities: dict[str, list[str]],
+) -> vol.Schema:
     """Create schema for the power section."""
     return vol.Schema(
         {
-            vol.Optional(
-                CONF_POWER_SENSORS,
-                default=defaults.get(CONF_POWER_SENSORS, []),
-            ): EntitySelector(
-                EntitySelectorConfig(
-                    domain=Platform.SENSOR,
-                    device_class=[
-                        SensorDeviceClass.POWER,
-                        SensorDeviceClass.CURRENT,
-                    ],
-                    multiple=True,
-                )
+            vol.Optional(CONF_POWER_SENSORS, default=[]): _sensors(
+                [SensorDeviceClass.POWER, SensorDeviceClass.CURRENT]
             ),
-            vol.Optional(
-                CONF_WEIGHT_POWER,
-                default=defaults.get(CONF_WEIGHT_POWER, DEFAULT_WEIGHT_POWER),
-            ): NumberSelector(
-                NumberSelectorConfig(
-                    min=WEIGHT_MIN,
-                    max=WEIGHT_MAX,
-                    step=WEIGHT_STEP,
-                    mode=NumberSelectorMode.SLIDER,
-                )
-            ),
+            vol.Optional(CONF_WEIGHT_POWER, default=DEFAULT_WEIGHT_POWER): _WEIGHT,
         }
     )
 
 
 def _create_wifi_clients_section_schema(
-    defaults: dict[str, Any], wifi_clients_entities: list[str]
+    include_entities: dict[str, list[str]],
 ) -> vol.Schema:
     """Create schema for the Wi-Fi client-count section.
 
@@ -590,37 +378,18 @@ def _create_wifi_clients_section_schema(
     """
     return vol.Schema(
         {
-            vol.Optional(
-                CONF_WIFI_CLIENTS_SENSORS,
-                default=defaults.get(CONF_WIFI_CLIENTS_SENSORS, []),
-            ): EntitySelector(
-                EntitySelectorConfig(
-                    include_entities=wifi_clients_entities,
-                    multiple=True,
-                )
+            vol.Optional(CONF_WIFI_CLIENTS_SENSORS, default=[]): _entities(
+                include_entities["wifi_clients"]
             ),
             vol.Optional(
-                CONF_WEIGHT_WIFI_CLIENTS,
-                default=defaults.get(
-                    CONF_WEIGHT_WIFI_CLIENTS, DEFAULT_WEIGHT_WIFI_CLIENTS
-                ),
-            ): NumberSelector(
-                NumberSelectorConfig(
-                    min=WEIGHT_MIN,
-                    max=WEIGHT_MAX,
-                    step=WEIGHT_STEP,
-                    mode=NumberSelectorMode.SLIDER,
-                )
-            ),
+                CONF_WEIGHT_WIFI_CLIENTS, default=DEFAULT_WEIGHT_WIFI_CLIENTS
+            ): _WEIGHT,
         }
     )
 
 
 def _create_custom_section_schema(
-    defaults: dict[str, Any],
-    custom_binary_entities: list[str],
-    custom_numeric_entities: list[str],
-    custom_state_options: list[SelectOptionDict],
+    include_entities: dict[str, list[str]],
 ) -> vol.Schema:
     """Create schema for the custom entities section (#531).
 
@@ -633,76 +402,30 @@ def _create_custom_section_schema(
     """
     return vol.Schema(
         {
-            vol.Optional(
-                CONF_CUSTOM_BINARY_SENSORS,
-                default=defaults.get(CONF_CUSTOM_BINARY_SENSORS, []),
-            ): EntitySelector(
-                EntitySelectorConfig(
-                    include_entities=custom_binary_entities,
-                    multiple=True,
-                )
+            vol.Optional(CONF_CUSTOM_BINARY_SENSORS, default=[]): _entities(
+                include_entities["custom_binary"]
             ),
             vol.Optional(
                 CONF_CUSTOM_BINARY_ACTIVE_STATES,
-                default=defaults.get(
-                    CONF_CUSTOM_BINARY_ACTIVE_STATES,
-                    list(DEFAULT_CUSTOM_BINARY_ACTIVE_STATES),
-                ),
-            ): SelectSelector(
-                SelectSelectorConfig(
-                    options=custom_state_options,
-                    multiple=True,
-                    mode=SelectSelectorMode.DROPDOWN,
-                    custom_value=True,
-                )
-            ),
+                default=list(DEFAULT_CUSTOM_BINARY_ACTIVE_STATES),
+            ): _states("custom", multiple=True),
             vol.Optional(
-                CONF_WEIGHT_CUSTOM_BINARY,
-                default=defaults.get(
-                    CONF_WEIGHT_CUSTOM_BINARY, DEFAULT_WEIGHT_CUSTOM_BINARY
-                ),
-            ): NumberSelector(
-                NumberSelectorConfig(
-                    min=WEIGHT_MIN,
-                    max=WEIGHT_MAX,
-                    step=WEIGHT_STEP,
-                    mode=NumberSelectorMode.SLIDER,
-                )
-            ),
-            vol.Optional(
-                CONF_CUSTOM_NUMERIC_SENSORS,
-                default=defaults.get(CONF_CUSTOM_NUMERIC_SENSORS, []),
-            ): EntitySelector(
-                EntitySelectorConfig(
-                    include_entities=custom_numeric_entities,
-                    multiple=True,
-                )
+                CONF_WEIGHT_CUSTOM_BINARY, default=DEFAULT_WEIGHT_CUSTOM_BINARY
+            ): _WEIGHT,
+            vol.Optional(CONF_CUSTOM_NUMERIC_SENSORS, default=[]): _entities(
+                include_entities["custom_numeric"]
             ),
             vol.Optional(
                 CONF_CUSTOM_NUMERIC_ACTIVE_MIN,
-                default=defaults.get(
-                    CONF_CUSTOM_NUMERIC_ACTIVE_MIN, DEFAULT_CUSTOM_NUMERIC_ACTIVE_MIN
-                ),
+                default=DEFAULT_CUSTOM_NUMERIC_ACTIVE_MIN,
             ): NumberSelector(NumberSelectorConfig(mode=NumberSelectorMode.BOX)),
             vol.Optional(
                 CONF_CUSTOM_NUMERIC_ACTIVE_MAX,
-                default=defaults.get(
-                    CONF_CUSTOM_NUMERIC_ACTIVE_MAX, DEFAULT_CUSTOM_NUMERIC_ACTIVE_MAX
-                ),
+                default=DEFAULT_CUSTOM_NUMERIC_ACTIVE_MAX,
             ): NumberSelector(NumberSelectorConfig(mode=NumberSelectorMode.BOX)),
             vol.Optional(
-                CONF_WEIGHT_CUSTOM_NUMERIC,
-                default=defaults.get(
-                    CONF_WEIGHT_CUSTOM_NUMERIC, DEFAULT_WEIGHT_CUSTOM_NUMERIC
-                ),
-            ): NumberSelector(
-                NumberSelectorConfig(
-                    min=WEIGHT_MIN,
-                    max=WEIGHT_MAX,
-                    step=WEIGHT_STEP,
-                    mode=NumberSelectorMode.SLIDER,
-                )
-            ),
+                CONF_WEIGHT_CUSTOM_NUMERIC, default=DEFAULT_WEIGHT_CUSTOM_NUMERIC
+            ): _WEIGHT,
         }
     )
 
@@ -727,6 +450,18 @@ def _create_wasp_in_box_section_schema(defaults: dict[str, Any]) -> vol.Schema:
             ): DurationSelector(DurationSelectorConfig(enable_day=True)),
         }
     )
+
+
+# The builder of each group's section.
+_SECTION_SCHEMAS: dict[str, Callable[[dict[str, list[str]]], vol.Schema]] = {
+    "windows_and_doors": _create_windows_and_doors_section_schema,
+    "media": _create_media_section_schema,
+    "appliances": _create_appliances_section_schema,
+    "environmental": _create_environmental_section_schema,
+    "power": _create_power_section_schema,
+    "wifi_clients": _create_wifi_clients_section_schema,
+    "custom": _create_custom_section_schema,
+}
 
 
 def create_basics_step_schema(
@@ -860,59 +595,10 @@ def create_sensors_step_schema(
         include_entities = get_include_entities(hass)
     selected = tuple(groups) if groups else SENSOR_GROUPS
     collapsed = len(selected) > 1
-
-    defaults: dict[str, Any] = {}
-    door_state_options = get_state_select_options("door")
-    lock_state_options = get_state_select_options("lock")
-    media_state_options = get_state_select_options("media")
-    window_state_options = get_state_select_options("window")
-    cover_state_options = get_state_select_options("cover")
-    appliance_state_options = get_state_select_options("appliance")
-    custom_state_options = get_state_select_options("custom")
-
-    builders: dict[str, Any] = {
-        "windows_and_doors": lambda: _create_windows_and_doors_section_schema(
-            defaults,
-            include_entities["door"],
-            include_entities["window"],
-            include_entities["cover"],
-            include_entities["lock"],
-            cast("list[SelectOptionDict]", door_state_options),
-            cast("list[SelectOptionDict]", window_state_options),
-            cast("list[SelectOptionDict]", cover_state_options),
-            cast("list[SelectOptionDict]", lock_state_options),
-        ),
-        "media": lambda: _create_media_section_schema(
-            defaults, cast("list[SelectOptionDict]", media_state_options)
-        ),
-        "appliances": lambda: _create_appliances_section_schema(
-            defaults,
-            include_entities["appliance"],
-            include_entities["button"],
-            cast("list[SelectOptionDict]", appliance_state_options),
-        ),
-        "environmental": lambda: _create_environmental_section_schema(
-            defaults,
-            include_entities["temperature"],
-            include_entities["humidity"],
-            include_entities["pressure"],
-            include_entities["air_quality"],
-            include_entities["pm25"],
-            include_entities["pm10"],
-        ),
-        "power": lambda: _create_power_section_schema(defaults),
-        "wifi_clients": lambda: _create_wifi_clients_section_schema(
-            defaults, include_entities["wifi_clients"]
-        ),
-        "custom": lambda: _create_custom_section_schema(
-            defaults,
-            include_entities["custom_binary"],
-            include_entities["custom_numeric"],
-            cast("list[SelectOptionDict]", custom_state_options),
-        ),
-    }
     return {
-        vol.Required(group): section(builders[group](), {"collapsed": collapsed})
+        vol.Required(group): section(
+            _SECTION_SCHEMAS[group](include_entities), {"collapsed": collapsed}
+        )
         for group in selected
     }
 
@@ -977,46 +663,9 @@ def create_behavior_step_schema(
     return fields
 
 
-def nest_config_for_sections(flat_config: dict[str, Any]) -> dict[str, Any]:  # noqa: C901
-    """Restructure flat area config into section-nested format for suggested values.
-
-    Args:
-        flat_config: Flat area configuration dictionary
-
-    Returns:
-        Nested dictionary matching the sectioned schema structure
-    """
-    nested: dict[str, Any] = {}
-
-    # Root-level fields
-    if CONF_AREA_ID in flat_config:
-        nested[CONF_AREA_ID] = flat_config[CONF_AREA_ID]
-    if CONF_PURPOSE in flat_config:
-        nested[CONF_PURPOSE] = flat_config[CONF_PURPOSE]
-
-    # Motion section
-    motion: dict[str, Any] = {}
-    for key in (
-        CONF_MOTION_SENSORS,
-        CONF_PARTIAL_COVERAGE_SENSORS,
-        CONF_WHOLE_ROOM_SENSORS,
-        CONF_WEIGHT_MOTION,
-        CONF_MOTION_TIMEOUT,
-        CONF_MOTION_PROB_GIVEN_TRUE,
-        CONF_MOTION_PROB_GIVEN_FALSE,
-    ):
-        if key in flat_config:
-            val = flat_config[key]
-            # Convert seconds to duration for DurationSelector fields
-            if key in DURATION_FIELDS:
-                val = seconds_to_duration(val)
-            motion[key] = val
-    if motion:
-        nested["motion"] = motion
-
-    # Windows and doors section
-    windows_and_doors: dict[str, Any] = {}
-    for key in (
+# The fields inside each section of the forms, which a saved area is nested into.
+_SECTION_KEYS: dict[str, tuple[str, ...]] = {
+    "windows_and_doors": (
         CONF_DOOR_SENSORS,
         CONF_DOOR_ACTIVE_STATE,
         CONF_WEIGHT_DOOR,
@@ -1029,78 +678,20 @@ def nest_config_for_sections(flat_config: dict[str, Any]) -> dict[str, Any]:  # 
         CONF_COVER_SENSORS,
         CONF_COVER_ACTIVE_STATES,
         CONF_WEIGHT_COVER,
-    ):
-        if key in flat_config:
-            windows_and_doors[key] = flat_config[key]
-    if windows_and_doors:
-        nested["windows_and_doors"] = windows_and_doors
-
-    # Media section
-    media: dict[str, Any] = {}
-    for key in (CONF_MEDIA_DEVICES, CONF_MEDIA_ACTIVE_STATES, CONF_WEIGHT_MEDIA):
-        if key in flat_config:
-            media[key] = flat_config[key]
-    if media:
-        nested["media"] = media
-
-    # Appliances section
-    appliances: dict[str, Any] = {}
-    for key in (
+    ),
+    "media": (CONF_MEDIA_DEVICES, CONF_MEDIA_ACTIVE_STATES, CONF_WEIGHT_MEDIA),
+    "appliances": (
         CONF_APPLIANCES,
         CONF_APPLIANCE_ACTIVE_STATES,
         CONF_WEIGHT_APPLIANCE,
         CONF_BUTTON_SENSORS,
         CONF_BUTTON_PULSE_DURATION,
         CONF_WEIGHT_BUTTON,
-    ):
-        if key in flat_config:
-            val = flat_config[key]
-            if key in DURATION_FIELDS:
-                val = seconds_to_duration(val)
-            appliances[key] = val
-    if appliances:
-        nested["appliances"] = appliances
-
-    # Environmental section
-    environmental: dict[str, Any] = {}
-    for key in (
-        CONF_ILLUMINANCE_SENSORS,
-        CONF_HUMIDITY_SENSORS,
-        CONF_TEMPERATURE_SENSORS,
-        CONF_CO2_SENSORS,
-        CONF_CO_SENSORS,
-        CONF_SOUND_PRESSURE_SENSORS,
-        CONF_PRESSURE_SENSORS,
-        CONF_AIR_QUALITY_SENSORS,
-        CONF_VOC_SENSORS,
-        CONF_PM25_SENSORS,
-        CONF_PM10_SENSORS,
-        CONF_WEIGHT_ENVIRONMENTAL,
-    ):
-        if key in flat_config:
-            environmental[key] = flat_config[key]
-    if environmental:
-        nested["environmental"] = environmental
-
-    # Power section
-    power: dict[str, Any] = {}
-    for key in (CONF_POWER_SENSORS, CONF_WEIGHT_POWER):
-        if key in flat_config:
-            power[key] = flat_config[key]
-    if power:
-        nested["power"] = power
-
-    # Wi-Fi clients section
-    wifi_clients: dict[str, Any] = {}
-    for key in (CONF_WIFI_CLIENTS_SENSORS, CONF_WEIGHT_WIFI_CLIENTS):
-        if key in flat_config:
-            wifi_clients[key] = flat_config[key]
-    if wifi_clients:
-        nested["wifi_clients"] = wifi_clients
-
-    # Custom entities section (binary + numeric, unfiltered — #531)
-    custom: dict[str, Any] = {}
-    for key in (
+    ),
+    "environmental": (*ENVIRONMENTAL_SENSOR_KEYS, CONF_WEIGHT_ENVIRONMENTAL),
+    "power": (CONF_POWER_SENSORS, CONF_WEIGHT_POWER),
+    "wifi_clients": (CONF_WIFI_CLIENTS_SENSORS, CONF_WEIGHT_WIFI_CLIENTS),
+    "custom": (
         CONF_CUSTOM_BINARY_SENSORS,
         CONF_CUSTOM_BINARY_ACTIVE_STATES,
         CONF_WEIGHT_CUSTOM_BINARY,
@@ -1108,40 +699,25 @@ def nest_config_for_sections(flat_config: dict[str, Any]) -> dict[str, Any]:  # 
         CONF_CUSTOM_NUMERIC_ACTIVE_MIN,
         CONF_CUSTOM_NUMERIC_ACTIVE_MAX,
         CONF_WEIGHT_CUSTOM_NUMERIC,
-    ):
-        if key in flat_config:
-            custom[key] = flat_config[key]
-    if custom:
-        nested["custom"] = custom
+    ),
+    "wasp_in_box": (CONF_CLOSED_DOOR_HOLD, CONF_WASP_MAX_DURATION),
+}
 
-    # Wasp in box section
-    wasp: dict[str, Any] = {}
-    for key in (CONF_CLOSED_DOOR_HOLD, CONF_WASP_MAX_DURATION):
-        if key in flat_config:
-            val = flat_config[key]
-            if key in DURATION_FIELDS:
-                val = seconds_to_duration(val)
-            wasp[key] = val
-    if wasp:
-        nested["wasp_in_box"] = wasp
 
-    # Parameters section
-    parameters: dict[str, Any] = {}
-    for key in (
-        CONF_THRESHOLD,
-        CONF_DECAY_ENABLED,
-        CONF_DECAY_HALF_LIFE,
-        CONF_MIN_PRIOR_OVERRIDE,
-    ):
-        if key in flat_config:
-            val = flat_config[key]
-            if key in DURATION_FIELDS:
-                val = seconds_to_duration(val)
-            parameters[key] = val
-    if parameters:
-        nested["parameters"] = parameters
+def nest_config_for_sections(flat_config: dict[str, Any]) -> dict[str, Any]:
+    """Restructure flat area config into section-nested format for suggested values.
 
-    return nested
+    Args:
+        flat_config: Flat area configuration dictionary
+
+    Returns:
+        The values of each section that has any, ready for display
+    """
+    nested = {
+        name: draft_to_suggested(flat_config, set(keys))
+        for name, keys in _SECTION_KEYS.items()
+    }
+    return {name: values for name, values in nested.items() if values}
 
 
 def draft_to_suggested(draft: dict[str, Any], keys: set[str]) -> dict[str, Any]:

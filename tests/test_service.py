@@ -31,7 +31,6 @@ from custom_components.area_occupancy.service import (
     _collect_entity_states,
     _collect_likelihood_data,
     _export_config,
-    _find_area_by_area_id,
     _get_time_priors,
     _purge_area_history,
     _run_analysis,
@@ -775,22 +774,15 @@ class TestPurgeAreaHistory:
         assert coordinator.room_trackers.tracker_for("Other") is other
         assert coordinator.room_trackers.occupied_latch("Other")
 
-    def test_find_area_by_area_id_returns_match(
+    def test_area_by_id_returns_match(
         self,
         coordinator: AreaOccupancyCoordinator,
     ) -> None:
-        """_find_area_by_area_id resolves by area_id, returns None otherwise."""
-        target_name = coordinator.get_area_names()[0]
-        target_area = coordinator.get_area(target_name)
-        target_area_id = target_area.config.area_id
+        """area_by_id resolves by area_id, returns None otherwise."""
+        target_area = coordinator.get_area(coordinator.get_area_names()[0])
 
-        name, area = _find_area_by_area_id(coordinator, target_area_id)
-        assert name == target_name
-        assert area is target_area
-
-        miss_name, miss_area = _find_area_by_area_id(coordinator, "not_a_real_id")
-        assert miss_name is None
-        assert miss_area is None
+        assert coordinator.area_by_id(target_area.config.area_id) is target_area
+        assert coordinator.area_by_id("not_a_real_id") is None
 
 
 class TestExportConfig:
@@ -1262,7 +1254,9 @@ def test_an_automatic_half_life_is_reported_as_the_purposes(
 ) -> None:
     """0 means automatic; the analysis result gives the number in use."""
     area = coordinator.get_area(coordinator.get_area_names()[0])
-    with patch.object(area.config.decay, "half_life", 0):
-        result = _build_analysis_data(hass, area, area.area_name)
+    area.config._load_config(  # noqa: SLF001
+        {CONF_AREA_ID: area.config.area_id, CONF_DECAY_HALF_LIFE: 0}
+    )
+    result = _build_analysis_data(hass, area, area.area_name)
     assert result["current_prior"] is not None
     assert result["half_life"] == get_default_decay_half_life(area.config.purpose)

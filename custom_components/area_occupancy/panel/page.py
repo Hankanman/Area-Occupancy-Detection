@@ -111,7 +111,7 @@ from ..learning.metrics import (
     threshold_cost,
 )
 from ..learning.prior import DEFAULT_SLOT_MINUTES
-from ..tracker.room_tracker import ENGAGE_DAYS, STEP_SECONDS, STUCK_SHARE
+from ..tracker.room_tracker import ENGAGE_DAYS, STUCK_SHARE
 from ..utils import clamp_probability, evidence_value, loaded_coordinator, logit
 from ..websocket import loaded_or_refuse
 from .bermuda import ws_bermuda_setup
@@ -345,7 +345,7 @@ def _tracker_status(area: Area) -> dict[str, Any] | None:
         "in_use": in_use,
         "engaged": state.engaged,
         "reason": state.reason,
-        "history_days": round(state.history.observed_steps * STEP_SECONDS / 86400, 2),
+        "history_days": round(state.history.observed_days, 2),
         "engage_days": ENGAGE_DAYS,
         "on_threshold": round(on, 4),
         "clear_threshold": round(clear, 4),
@@ -931,14 +931,10 @@ def _tag_area(
     coordinator = loaded_or_refuse(hass, connection, msg)
     if coordinator is None:
         return None
-    area = next(
-        (
-            a
-            for a in coordinator.areas.values()
-            if a.config.area_id == msg["area_id"]
-            and msg["area_id"] != ALL_AREAS_IDENTIFIER
-        ),
-        None,
+    area = (
+        coordinator.area_by_id(msg["area_id"])
+        if msg["area_id"] != ALL_AREAS_IDENTIFIER
+        else None
     )
     if area is None:
         connection.send_error(

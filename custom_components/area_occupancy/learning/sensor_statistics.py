@@ -35,7 +35,7 @@ from homeassistant.helpers.storage import Store
 
 from ..const import DOMAIN
 from ..data.entity_type import BINARY_INPUT_TYPES, NUMERIC_INPUT_TYPES, InputType
-from ..time_utils import ensure_utc_datetime
+from ..time_utils import to_utc
 from .likelihood_statistics import (
     LIKELIHOOD_WINDOW_DAYS,
     BinaryHour,
@@ -283,11 +283,11 @@ def likelihoods_from_hours(
             # Assistant being off. So all of the clock time since the
             # sensor's first row counts: without that, a TV only seen while
             # it's on would look on all the time, in an empty room too.
-            first = min(map(ensure_utc_datetime, rows), default=hour_start(now))
-            start = max(ensure_utc_datetime(window_start), first)
+            first = min(map(to_utc, rows), default=hour_start(now))
+            start = max(to_utc(window_start), first)
             whole = window_totals(area_occupied, start, now, (current.occupied,))
             occupied = whole[0] if whole else 0.0
-            total = (ensure_utc_datetime(now) - start).total_seconds()
+            total = (to_utc(now) - start).total_seconds()
         result = binary_likelihood(BinaryHour(*row) if sums else None, occupied, total)
         results[entity_id] = {
             "prob_given_true": result.prob_given_true,

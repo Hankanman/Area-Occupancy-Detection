@@ -5,7 +5,8 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable, Iterable
 import contextlib
-from dataclasses import asdict
+from copy import copy
+from dataclasses import asdict, replace
 from datetime import datetime, timedelta
 from functools import partial
 import json
@@ -47,8 +48,8 @@ from .const import (
     ROOM_TRACKER_BACKFILL_DAYS,
     ROOM_TRACKER_BACKFILL_MAX_DAYS,
 )
-from .data.purpose import get_default_decay_half_life
 from .errors import failed, invalid, reason
+from .floor_devices import floor_key
 from .floor_plan.api import GET_FLOOR_PLAN_SCHEMA, async_floor_plan
 from .learning import statistics_store
 from .learning.forecast import build_aggregate_time_priors, build_area_time_priors
@@ -245,14 +246,10 @@ def _collect_likelihood_data(area: Area) -> dict[str, dict[str, Any]]:
         }
 
         # Always include analysis data and errors (even if None) for visibility
-        gaussian_params = getattr(entity, "learned_gaussian_params", None)
-        analysis_data = asdict(gaussian_params) if gaussian_params else None
-        analysis_error = getattr(entity, "analysis_error", None)
-        correlation_type = getattr(entity, "correlation_type", None)
-
-        raw_data["analysis_data"] = analysis_data
-        raw_data["analysis_error"] = analysis_error
-        raw_data["correlation_type"] = correlation_type
+        gaussian_params = entity.learned_gaussian_params
+        raw_data["analysis_data"] = asdict(gaussian_params) if gaussian_params else None
+        raw_data["analysis_error"] = entity.analysis_error
+        raw_data["correlation_type"] = entity.correlation_type
 
         # Filter out keys with None values, but keep analysis_data, analysis_error, and correlation_type
         # even if None so users can see which entities have been analyzed
@@ -282,15 +279,10 @@ def _build_analysis_data(
     entity_states = _collect_entity_states(hass, area)
     likelihood_data = _collect_likelihood_data(area)
 
-    # Resolve half_life: use configured value, or derive from purpose if set to auto (0)
-    half_life: float = area.config.decay.half_life
-    if half_life == 0:
-        half_life = get_default_decay_half_life(area.config.purpose)
-
     data = {
         "area_name": area_name,
         "purpose": area.purpose.name,
-        "half_life": half_life,
+        "half_life": area.config.decay.half_life,
         "current_probability": area.probability(),
         "current_occupied": area.occupied(),
         "current_threshold": area.threshold(),
@@ -366,24 +358,6 @@ async def _export_config(hass: HomeAssistant, call: ServiceCall) -> dict[str, An
     return config
 
 
-def _find_area_by_area_id(
-    coordinator: Any, area_id: str
-) -> tuple[str | None, Area | None]:
-    """Look up an area by its Home Assistant area_id.
-
-    Args:
-        coordinator: AreaOccupancyCoordinator instance
-        area_id: Home Assistant area_id stored on each area's config
-
-    Returns:
-        Tuple of (area_name, area) — both None when no match is found.
-    """
-    for area_name, area in coordinator.areas.items():
-        if area.config.area_id == area_id:
-            return area_name, area
-    return None, None
-
-
 def _area_or_error(
     coordinator: AreaOccupancyCoordinator, area_id: str
 ) -> tuple[str, Area]:
@@ -392,12 +366,10 @@ def _area_or_error(
     Raises:
         ServiceValidationError: If no configured area has it.
     """
-    area_name, area = _find_area_by_area_id(coordinator, area_id)
-    if area_name is None or area is None:
-        raise _unknown_area(
-            area_id, (a.config.area_id for a in coordinator.areas.values())
-        )
-    return area_name, area
+    area = coordinator.area_by_id(area_id)
+    if area is None:
+        raise _unknown_area(area_id, coordinator.area_ids().values())
+    return area.area_name, area
 
 
 def _unknown_area(area_id: str, known: Iterable[object]) -> ServiceValidationError:
@@ -406,7 +378,6 @@ def _unknown_area(area_id: str, known: Iterable[object]) -> ServiceValidationErr
 
 
 async def async_purge_area_data(
-    hass: HomeAssistant,
     coordinator: AreaOccupancyCoordinator,
     area_name: str,
     area: Area,
@@ -432,11 +403,9 @@ async def async_purge_area_data(
     "purged_at"}``; ``entities_deleted`` counts the sensors whose learned
     history was cleared.
     """
-    del hass  # Kept for the callers; everything goes through the coordinator.
     # Reset in-memory prior state so next calculation rebuilds cleanly.
-    with contextlib.suppress(AttributeError):
-        area.prior.clear_cache()
-        area.prior.source = "none"
+    area.prior.clear_cache()
+    area.prior.source = "none"
     entity_ids = list(area.entities.entities)
     coordinator.prior_statistics.remove(area_name, area.statistics_key)
     coordinator.sensor_statistics.remove(area_name, area.statistics_key, entity_ids)
@@ -505,7 +474,7 @@ async def _purge_area_history(hass: HomeAssistant, call: ServiceCall) -> dict[st
         area_id,
     )
 
-    return await async_purge_area_data(hass, coordinator, area_name, area)
+    return await async_purge_area_data(coordinator, area_name, area)
 
 
 async def _backfill_room_tracker(
@@ -644,58 +613,65 @@ async def _export_training_data(
     house_hours = await statistics_store.async_read_series(
         hass, house_series(HOUSE_STATISTICS_KEY), hour_floor
     )
-    raw_areas: list[RawArea] = []
+    # What comes from live objects is taken here, on the event loop, and
+    # copied where it is changed in place.
+    gathered: list[
+        tuple[RawArea, list[tuple[str, str, Callable[[str], bool | None]]], str]
+    ] = []
     for name, area in coordinator.areas.items():
         area_hours = await statistics_store.async_read_hours(
             hass, area.statistics_key, hour_floor
         )
+        counts = coordinator.household.context.counts_for(name)
+        raw = RawArea(
+            purpose=str(area.config.purpose),
+            threshold=area.threshold(),
+            half_life=area.config.decay.half_life,
+            accuracy={
+                day: replace(tally)
+                for day, tally in coordinator.accuracy.days_for(name).items()
+            },
+            context={key: list(cell) for key, cell in counts.cells.items()}
+            if counts is not None
+            else {},
+            hours={
+                hour: (totals.occupied, totals.observed)
+                for hour, totals in area_hours.items()
+            },
+        )
         sensors = [
-            RawSensor(
-                entity.type.input_type.value,
-                _state_points(rows.get(entity_id, []), entity.evidence_for),
-            )
+            (entity.type.input_type.value, entity_id, copy(entity).evidence_for)
             for entity_id, entity in area.entities.entities.items()
         ]
-        occupied = _state_points(
-            rows.get(area.occupancy_entity_id or "", []),
-            on_off,
-        )
-        counts = coordinator.household.context.counts_for(name)
-        raw_areas.append(
-            RawArea(
-                purpose=str(area.config.purpose),
-                threshold=area.threshold(),
-                half_life=area.config.decay.half_life,
-                sensors=sensors,
-                occupied=occupied,
-                accuracy=coordinator.accuracy.days_for(name),
-                context=counts.cells if counts is not None else {},
-                hours={
-                    hour: (totals.occupied, totals.observed)
-                    for hour, totals in area_hours.items()
-                },
-            )
-        )
+        gathered.append((raw, sensors, area.occupancy_entity_id or ""))
 
-    document = build_export(
-        raw_areas,
-        dt_util.as_local(start),
-        dt_util.as_local(end),
-        {dt_util.as_local(hour): values for hour, values in house_hours.items()},
-    )
     path = hass.config.path(TRAINING_EXPORT_FILE)
-    text = json.dumps(document, indent=1)
 
-    def _write() -> None:
+    def _build_and_write() -> tuple[int, int]:
+        """Build the export and write it; the areas and bytes written."""
+        for raw, sensors, occupancy_id in gathered:
+            raw.sensors = [
+                RawSensor(kind, _state_points(rows.get(entity_id, []), parse))
+                for kind, entity_id, parse in sensors
+            ]
+            raw.occupied = _state_points(rows.get(occupancy_id, []), on_off)
+        document = build_export(
+            [raw for raw, _, _ in gathered],
+            dt_util.as_local(start),
+            dt_util.as_local(end),
+            {dt_util.as_local(hour): values for hour, values in house_hours.items()},
+        )
+        text = json.dumps(document, indent=1)
         with open(path, "w", encoding="utf-8") as handle:  # noqa: PTH123
             _ = handle.write(text)
+        return len(document["areas"]), len(text.encode())
 
-    await hass.async_add_executor_job(_write)
+    areas, size = await hass.async_add_executor_job(_build_and_write)
     return {
         "file": TRAINING_EXPORT_FILE,
-        "areas": len(document["areas"]),
+        "areas": areas,
         "days": days,
-        "bytes": len(text.encode()),
+        "bytes": size,
     }
 
 
@@ -742,7 +718,7 @@ async def _get_time_priors(hass: HomeAssistant, call: ServiceCall) -> dict[str, 
             floor_data = build_aggregate_time_priors(
                 floor_agg.areas(),
                 DEFAULT_SLOT_MINUTES,
-                f"floor_{floor_id}",
+                floor_key(floor_id),
                 floor_agg.floor_name,
                 prior_factor=PRIOR_FACTOR,
                 empirical=floor_agg.empirical,

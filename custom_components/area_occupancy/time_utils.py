@@ -27,20 +27,3 @@ def to_utc(value: datetime) -> datetime:
 def to_local(value: datetime) -> datetime:
     """Return a timezone-aware local datetime for wall-clock bucketing."""
     return dt_util.as_local(to_utc(value))
-
-
-# Backwards-compatible aliases (keep time-related helpers out of utils.py)
-def ensure_timezone_aware(value: datetime) -> datetime:
-    """Ensure a datetime is timezone-aware, assuming UTC if naive.
-
-    NOTE: This does NOT convert timezone-aware values to UTC.
-    Prefer `to_utc()` for runtime arithmetic/comparisons.
-    """
-    if value.tzinfo is None:
-        return value.replace(tzinfo=dt_util.UTC)
-    return value
-
-
-def ensure_utc_datetime(value: datetime) -> datetime:
-    """Backwards-compatible alias for `to_utc()`."""
-    return to_utc(value)

@@ -3,10 +3,9 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from contextlib import suppress
 from datetime import datetime, timedelta
 import logging
-from typing import TYPE_CHECKING, Any, override
+from typing import TYPE_CHECKING, Any, final, override
 
 from homeassistant.components.binary_sensor import (
     BinarySensorDeviceClass,
@@ -30,7 +29,6 @@ from homeassistant.util import dt as dt_util
 from .area import AllAreas, AreaDeviceHandle, FloorAreas
 from .area_devices import suggest_matching_ids
 from .carried_sensor import carried_sensors
-from .config_helpers import areas_to_set_up
 from .const import (
     ATTR_DOOR_STATE,
     ATTR_HELD_SINCE,
@@ -47,7 +45,7 @@ from .const import (
     NAME_SLEEP_PRESENCE,
     NAME_WASP_IN_BOX,
 )
-from .entity import AreaOccupancyCoordinatorEntity
+from .entity import AreaOccupancyCoordinatorEntity, aggregate_sources, areas_to_set_up
 from .input_entity import SLEEP_INPUT, AreaInput, AreaInputEntity
 from .tracker.room_tracker import in_sleep_window
 
@@ -69,6 +67,7 @@ DOOR_OPEN = STATE_ON
 DOOR_CLOSED = STATE_OFF
 
 
+@final
 class Occupancy(AreaOccupancyCoordinatorEntity, RestoreEntity, BinarySensorEntity):
     """Binary sensor for the occupancy status.
 
@@ -86,6 +85,8 @@ class Occupancy(AreaOccupancyCoordinatorEntity, RestoreEntity, BinarySensorEntit
     """
 
     _id_name: str = NAME_BINARY_SENSOR
+    _attr_translation_key = "occupancy_status"
+    _attr_device_class = BinarySensorDeviceClass.OCCUPANCY
 
     def __init__(
         self,
@@ -96,9 +97,6 @@ class Occupancy(AreaOccupancyCoordinatorEntity, RestoreEntity, BinarySensorEntit
         super().__init__(area_handle, all_areas)
         self._tracked_is_on: bool | None = None
         self._state_since: datetime | None = None
-
-        self._attr_translation_key = "occupancy_status"
-        self._attr_device_class = BinarySensorDeviceClass.OCCUPANCY
 
     async def async_added_to_hass(self) -> None:
         """Handle entity which will be added."""
@@ -192,6 +190,7 @@ class Occupancy(AreaOccupancyCoordinatorEntity, RestoreEntity, BinarySensorEntit
         }
 
 
+@final
 class WaspInBoxSensor(AreaOccupancyCoordinatorEntity, BinarySensorEntity):
     """Wasp in Box: on while the area's closed-door hold is on (#705).
 
@@ -204,23 +203,18 @@ class WaspInBoxSensor(AreaOccupancyCoordinatorEntity, BinarySensorEntity):
     """
 
     _id_name: str = NAME_WASP_IN_BOX
+    _attr_translation_key = "wasp_in_box"
+    _attr_device_class = BinarySensorDeviceClass.OCCUPANCY
 
-    def __init__(
-        self,
-        area_handle: AreaDeviceHandle,
-        config_entry: AreaOccupancyConfigEntry,
-    ) -> None:
+    def __init__(self, area_handle: AreaDeviceHandle) -> None:
         """Initialize the sensor.
 
         Args:
             area_handle: Stable reference to the parent Area.
-            config_entry: The config entry (unused; kept for the platform).
         """
         super().__init__(area_handle)
         if self._get_area() is None:
             raise ValueError(f"Area '{area_handle.area_name}' is not available")
-        self._attr_translation_key = "wasp_in_box"
-        self._attr_device_class = BinarySensorDeviceClass.OCCUPANCY
 
     @property
     def _hold(self) -> DoorHold | None:
@@ -258,6 +252,7 @@ class WaspInBoxSensor(AreaOccupancyCoordinatorEntity, BinarySensorEntity):
         }
 
 
+@final
 class SleepPresenceSensor(AreaInputEntity, RestoreEntity, BinarySensorEntity):
     """Sleep Presence binary sensor implementation.
 
@@ -269,11 +264,13 @@ class SleepPresenceSensor(AreaInputEntity, RestoreEntity, BinarySensorEntity):
 
     _id_name: str = NAME_SLEEP_PRESENCE
     _area_input: AreaInput = SLEEP_INPUT
+    _attr_translation_key = "sleeping"
+    _attr_device_class = BinarySensorDeviceClass.OCCUPANCY
+    _attr_is_on: bool | None = False
 
     def __init__(
         self,
         area_handle: AreaDeviceHandle,
-        config_entry: AreaOccupancyConfigEntry,
         people: list[PersonConfig],
     ) -> None:
         """Initialize the sensor."""
@@ -287,12 +284,6 @@ class SleepPresenceSensor(AreaInputEntity, RestoreEntity, BinarySensorEntity):
         self._coordinator = area_handle.coordinator
         self._area_name: str = area_handle.area_name
         self._people = people
-
-        # Configure entity properties
-        self._attr_translation_key = "sleeping"
-        self._attr_device_class = BinarySensorDeviceClass.OCCUPANCY
-        self._attr_available = True
-        self._attr_is_on = False
 
         # State tracking
         self._remove_state_listener: Callable[[], None] | None = None
@@ -416,6 +407,21 @@ class SleepPresenceSensor(AreaInputEntity, RestoreEntity, BinarySensorEntity):
             return False
         return asleep
 
+    def _sensor_asleep(self, sensor_id: str, threshold: float) -> bool | None:
+        """Whether a sleep sensor reads asleep, None if it can't be read.
+
+        A binary sensor says so when on; a numeric one at its threshold.
+        """
+        state = self.hass.states.get(sensor_id)
+        if state is None or state.state in (STATE_UNKNOWN, STATE_UNAVAILABLE, ""):
+            return None
+        if sensor_id.startswith("binary_sensor."):
+            return state.state == STATE_ON
+        try:
+            return float(state.state) >= threshold
+        except ValueError:
+            return None
+
     def _sleep_sensors_say_asleep(self) -> bool | None:
         """Whether any person at home (or of unknown presence) reads asleep.
 
@@ -433,29 +439,10 @@ class SleepPresenceSensor(AreaInputEntity, RestoreEntity, BinarySensorEntity):
 
             readable = not person.sleep_sensors
             for sensor_id in person.sleep_sensors:
-                sensor_state = self.hass.states.get(sensor_id)
-                if not sensor_state or sensor_state.state in (
-                    "unknown",
-                    "unavailable",
-                    None,
-                    "",
-                ):
-                    continue
-
-                if sensor_id.startswith("binary_sensor."):
-                    # Binary sensor: "on" means sleeping
-                    if sensor_state.state == STATE_ON:
-                        return True
-                    readable = True
-                else:
-                    # Numeric sensor: compare against threshold
-                    try:
-                        confidence = float(sensor_state.state)
-                    except ValueError, TypeError:
-                        continue
-                    if confidence >= person.confidence_threshold:
-                        return True
-                    readable = True
+                asleep = self._sensor_asleep(sensor_id, person.confidence_threshold)
+                if asleep:
+                    return True
+                readable = readable or asleep is not None
             unreadable = unreadable or not readable
         return None if unreadable else False
 
@@ -503,20 +490,9 @@ class SleepPresenceSensor(AreaInputEntity, RestoreEntity, BinarySensorEntity):
                 sensor_state = self.hass.states.get(sensor_id)
                 is_binary = sensor_id.startswith("binary_sensor.")
                 sensor_value: str | None = sensor_state.state if sensor_state else None
-                active = False
-                if sensor_state and sensor_state.state not in (
-                    "unknown",
-                    "unavailable",
-                    None,
-                    "",
-                ):
-                    if is_binary:
-                        active = sensor_state.state == STATE_ON
-                    else:
-                        with suppress(ValueError, TypeError):
-                            active = (
-                                float(sensor_state.state) >= person.confidence_threshold
-                            )
+                active = (
+                    self._sensor_asleep(sensor_id, person.confidence_threshold) is True
+                )
                 if active:
                     any_sensor_active = True
                 sensor_details.append(
@@ -585,9 +561,7 @@ async def async_setup_entry(
             _LOGGER.debug(
                 "Wasp in Box sensor enabled for area %s, creating sensor", area_name
             )
-            area_entities.append(
-                WaspInBoxSensor(area_handle=handle, config_entry=config_entry)
-            )
+            area_entities.append(WaspInBoxSensor(area_handle=handle))
 
         # Create Sleep Presence sensor if any people assigned to this area.
         if area and area.config.area_id:
@@ -601,11 +575,7 @@ async def async_setup_entry(
                     area_name,
                 )
                 area_entities.append(
-                    SleepPresenceSensor(
-                        area_handle=handle,
-                        config_entry=config_entry,
-                        people=people_for_area,
-                    )
+                    SleepPresenceSensor(area_handle=handle, people=people_for_area)
                 )
 
         if sensor := carried.get(area_name):
@@ -620,20 +590,9 @@ async def async_setup_entry(
             config_subentry_id=subentry_id,
         )
 
-    # Create "All Areas" aggregation occupancy sensor.
-    if len(coordinator.get_area_names()) >= 1:
-        _LOGGER.debug("Creating All Areas aggregation occupancy sensor")
-        async_add_entities(
-            [Occupancy(all_areas=coordinator.get_all_areas())],
-            update_before_add=False,
-        )
-
-    # Create floor-based aggregation occupancy sensors.
-    for floor_agg in coordinator.get_floor_aggregators().values():
+    # "All Areas" and the floors.
+    for source in aggregate_sources(coordinator):
         _LOGGER.debug(
-            "Creating floor aggregation occupancy sensor for %s", floor_agg.floor_name
+            "Creating aggregation occupancy sensor for %s", type(source).__name__
         )
-        async_add_entities(
-            [Occupancy(all_areas=floor_agg)],
-            update_before_add=False,
-        )
+        async_add_entities([Occupancy(all_areas=source)], update_before_add=False)

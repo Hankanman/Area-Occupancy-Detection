@@ -4,38 +4,22 @@ from __future__ import annotations
 
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass
 from homeassistant.components.sensor import SensorDeviceClass
-from homeassistant.const import (
-    STATE_CLOSED,
-    STATE_HOME,
-    STATE_IDLE,
-    STATE_NOT_HOME,
-    STATE_OFF,
-    STATE_ON,
-    STATE_OPEN,
-    STATE_PAUSED,
-    STATE_PLAYING,
-    STATE_STANDBY,
-    Platform,
-)
+from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.selector import SelectOptionDict
 
 from ..const import DOMAIN, get_state_options
 
-# Offered as suggestions in the custom-sensor state picker; the selector also
-# accepts a typed value, so this list only has to cover the common cases.
-COMMON_CUSTOM_ACTIVE_STATES: list[str] = [
-    STATE_ON,
-    STATE_OFF,
-    STATE_OPEN,
-    STATE_CLOSED,
-    STATE_HOME,
-    STATE_NOT_HOME,
-    STATE_PLAYING,
-    STATE_PAUSED,
-    STATE_IDLE,
-    STATE_STANDBY,
-]
+# The sensor device classes behind each of the pickers that filters by one.
+_SENSOR_CLASSES: dict[str, tuple[SensorDeviceClass, ...]] = {
+    "temperature": (SensorDeviceClass.TEMPERATURE,),
+    "humidity": (SensorDeviceClass.HUMIDITY, SensorDeviceClass.MOISTURE),
+    "pressure": (SensorDeviceClass.PRESSURE, SensorDeviceClass.ATMOSPHERIC_PRESSURE),
+    "air_quality": (SensorDeviceClass.AQI,),
+    "pm25": (SensorDeviceClass.PM25,),
+    "pm10": (SensorDeviceClass.PM10,),
+}
 
 
 def format_seconds(seconds: float) -> str:
@@ -53,11 +37,12 @@ def format_seconds(seconds: float) -> str:
     return " ".join(parts)
 
 
-def get_state_select_options(state_type: str) -> list[dict[str, str]]:
+def get_state_select_options(state_type: str) -> list[SelectOptionDict]:
     """Get state options for SelectSelector."""
     states = get_state_options(state_type)
     return [
-        {"value": option.value, "label": option.name} for option in states["options"]
+        SelectOptionDict(value=option.value, label=option.name)
+        for option in states["options"]
     ]
 
 
@@ -127,6 +112,28 @@ def _is_weather_entity(entity_id: str, platform: str | None) -> bool:
     return any(keyword in entity_lower for keyword in weather_keywords)
 
 
+def _enabled_state_ids(
+    hass: HomeAssistant, registry: er.EntityRegistry, domain: str
+) -> list[str]:
+    """The domain's entities that have a state, less those disabled.
+
+    From ``hass.states`` rather than the registry: entities without a unique_id
+    (YAML helpers, some MQTT locks) have no registry entry and would otherwise
+    be left out. A disabled entity no longer updates, so it would never give
+    evidence.
+    """
+    disabled = {
+        entry.entity_id
+        for entry in registry.entities.values()
+        if entry.domain == domain and entry.disabled
+    }
+    return [
+        entity_id
+        for entity_id in hass.states.async_entity_ids(domain)
+        if entity_id not in disabled
+    ]
+
+
 def get_include_entities(hass: HomeAssistant) -> dict[str, list[str]]:
     """Get lists of entities to include for specific selectors."""
     registry = er.async_get(hass)
@@ -134,12 +141,9 @@ def get_include_entities(hass: HomeAssistant) -> dict[str, list[str]]:
     include_button_entities = []
     include_window_entities = []
     include_door_entities = []
-    include_temperature_entities = []
-    include_humidity_entities = []
-    include_pressure_entities = []
-    include_air_quality_entities = []
-    include_pm25_entities = []
-    include_pm10_entities = []
+    include_sensors_by_class: dict[str, list[str]] = {
+        name: [] for name in _SENSOR_CLASSES
+    }
     include_motion_entities = []
     include_wifi_clients_entities = []
     include_custom_binary_entities = []
@@ -270,44 +274,9 @@ def get_include_entities(hass: HomeAssistant) -> dict[str, list[str]]:
             device_class = entry.device_class
             original_device_class = entry.original_device_class
 
-            # Include temperature sensors (excluding weather)
-            temp_class = (SensorDeviceClass.TEMPERATURE,)
-            if device_class in temp_class or original_device_class in temp_class:
-                include_temperature_entities.append(entry.entity_id)
-
-            # Include humidity sensors (excluding weather)
-            humidity_classes = (SensorDeviceClass.HUMIDITY, SensorDeviceClass.MOISTURE)
-            if (
-                device_class in humidity_classes
-                or original_device_class in humidity_classes
-            ):
-                include_humidity_entities.append(entry.entity_id)
-
-            # Include pressure sensors (excluding weather)
-            pressure_classes = (
-                SensorDeviceClass.PRESSURE,
-                SensorDeviceClass.ATMOSPHERIC_PRESSURE,
-            )
-            if (
-                device_class in pressure_classes
-                or original_device_class in pressure_classes
-            ):
-                include_pressure_entities.append(entry.entity_id)
-
-            # Include air quality sensors (excluding weather)
-            aqi_class = (SensorDeviceClass.AQI,)
-            if device_class in aqi_class or original_device_class in aqi_class:
-                include_air_quality_entities.append(entry.entity_id)
-
-            # Include PM2.5 sensors (excluding weather)
-            pm25_class = (SensorDeviceClass.PM25,)
-            if device_class in pm25_class or original_device_class in pm25_class:
-                include_pm25_entities.append(entry.entity_id)
-
-            # Include PM10 sensors (excluding weather)
-            pm10_class = (SensorDeviceClass.PM10,)
-            if device_class in pm10_class or original_device_class in pm10_class:
-                include_pm10_entities.append(entry.entity_id)
+            for name, classes in _SENSOR_CLASSES.items():
+                if device_class in classes or original_device_class in classes:
+                    include_sensors_by_class[name].append(entry.entity_id)
 
             # Wi-Fi client-count sensors have no reliable device_class to
             # filter by, so offer every sensor-domain entity except this
@@ -323,21 +292,10 @@ def get_include_entities(hass: HomeAssistant) -> dict[str, list[str]]:
                 include_custom_numeric_entities.append(entry.entity_id)
 
     # input_boolean helpers are on/off flags that a person or an automation
-    # flips (a "showering" or "do not disturb" toggle), so they are natural
-    # custom-binary inputs. They sit in neither the binary_sensor nor the
-    # sensor domain, so the registry loop above never offered them. Discover
-    # them via hass.states, like locks, so YAML-defined helpers without a
-    # registry entry are offered too. Disabled registry entries are skipped:
-    # a disabled helper no longer updates, so it would never give evidence.
-    disabled_input_booleans = {
-        entry.entity_id
-        for entry in registry.entities.values()
-        if entry.domain == "input_boolean" and entry.disabled
-    }
+    # flips (a "showering" toggle), so they are natural custom-binary inputs,
+    # but sit in neither domain the registry loop above goes through.
     include_custom_binary_entities.extend(
-        entity_id
-        for entity_id in hass.states.async_entity_ids("input_boolean")
-        if entity_id not in disabled_input_booleans
+        _enabled_state_ids(hass, registry, "input_boolean")
     )
 
     # Collect all cover entities (blinds, shades, garage doors, shutters, etc.)
@@ -349,21 +307,8 @@ def get_include_entities(hass: HomeAssistant) -> dict[str, list[str]]:
 
     # Collect all lock entities (smart locks, e.g. door locks). Locks don't
     # have meaningfully distinct device_class variants the way binary_sensor
-    # door/window entities do, so just include the whole domain. Discover
-    # via hass.states rather than the entity registry: entities without a
-    # unique_id (some MQTT-configured locks, e.g.) have no registry entry
-    # and would otherwise be silently excluded from selection. The registry
-    # is still consulted, but only to filter out disabled entities.
-    disabled_lock_entities = {
-        entry.entity_id
-        for entry in registry.entities.values()
-        if entry.entity_id.startswith("lock.") and entry.disabled
-    }
-    include_lock_entities = [
-        entity_id
-        for entity_id in hass.states.async_entity_ids("lock")
-        if entity_id not in disabled_lock_entities
-    ]
+    # door/window entities do, so just include the whole domain.
+    include_lock_entities = _enabled_state_ids(hass, registry, "lock")
 
     return {
         "appliance": include_appliance_entities,
@@ -372,12 +317,7 @@ def get_include_entities(hass: HomeAssistant) -> dict[str, list[str]]:
         "door": include_door_entities,
         "lock": include_lock_entities,
         "cover": include_cover_entities,
-        "temperature": include_temperature_entities,
-        "humidity": include_humidity_entities,
-        "pressure": include_pressure_entities,
-        "air_quality": include_air_quality_entities,
-        "pm25": include_pm25_entities,
-        "pm10": include_pm10_entities,
+        **include_sensors_by_class,
         "motion": include_motion_entities,
         "wifi_clients": include_wifi_clients_entities,
         "custom_binary": include_custom_binary_entities,

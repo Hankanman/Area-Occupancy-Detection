@@ -117,15 +117,15 @@ When a feature ships: move its bullet from `## Planned Features` to `## Features
 Google-style docstrings, full type annotations (Python 3.13+), as directed by `AGENTS.md`. Verified against the actual codebase (`custom_components/area_occupancy/learning/prior.py`, `utils.py`):
 
 ```python
-def clamp_probability(
-    value: float, min_val: float | None = None, max_val: float | None = None
-) -> float:
+def clamp_probability(value: float) -> float:
     """Clamp probability value to valid range.
 
     Args:
         value: Probability value to clamp
-        min_val: Minimum value (default: MIN_PROBABILITY from const)
-        max_val: Maximum value (default: MAX_PROBABILITY from const)
+
+    Returns:
+        ``value`` within MIN_PROBABILITY and MAX_PROBABILITY; MAX_PROBABILITY
+        for NaN.
     """
 ```
 

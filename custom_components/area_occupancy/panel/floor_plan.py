@@ -540,7 +540,7 @@ async def ws_floor_plan_save_outline(
         room_id is None
         and area_id is not None
         and ar.async_get(hass).async_get_area(area_id) is None
-        and area_id not in coordinator.area_ids().values()
+        and coordinator.area_by_id(area_id) is None
     ):
         connection.send_error(msg["id"], "not_found", "No such area")
         return

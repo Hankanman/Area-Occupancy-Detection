@@ -20,13 +20,14 @@ from .const import (
     MIN_PROBABILITY,
     ROUNDING_PRECISION,
 )
+from .data.entity_type import ENVIRONMENTAL_INPUT_TYPES, PRESENCE_INPUT_TYPES, InputType
 from .errors import invalid
 
 _LOGGER = logging.getLogger(__name__)
 
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Container, Iterable
 
     from .coordinator import AreaOccupancyCoordinator
     from .data.entity import Entity
@@ -62,49 +63,23 @@ def format_percentage(value: float) -> str:
     return f"{value * 100:.2f}%"
 
 
-def is_valid_number(value: float) -> bool:
-    """Check if value is a valid finite number (not NaN or infinity).
-
-    Args:
-        value: Value to check
-
-    Returns:
-        True if value is finite and not NaN, False otherwise
-    """
-    return not (math.isnan(value) or math.isinf(value))
-
-
-def clamp_probability(
-    value: float, min_val: float | None = None, max_val: float | None = None
-) -> float:
+def clamp_probability(value: float) -> float:
     """Clamp probability value to valid range.
 
     Args:
         value: Probability value to clamp
-        min_val: Minimum value (default: MIN_PROBABILITY from const)
-        max_val: Maximum value (default: MAX_PROBABILITY from const)
 
     Returns:
-        Clamped probability value (always a valid finite number)
+        ``value`` within MIN_PROBABILITY and MAX_PROBABILITY; MAX_PROBABILITY
+        for NaN.
     """
-    # Handle NaN and infinity values explicitly
-    if not is_valid_number(value):
-        if math.isinf(value):
-            if value > 0:
-                # Positive infinity -> clamp to MAX_PROBABILITY
-                return max_val if max_val is not None else MAX_PROBABILITY
-            # Negative infinity -> clamp to MIN_PROBABILITY
-            return min_val if min_val is not None else MIN_PROBABILITY
-        # NaN -> clamp to MAX_PROBABILITY (matching existing test behavior)
+    if math.isnan(value):
         _LOGGER.warning(
             "clamp_probability received invalid value (NaN): %s, using MAX_PROBABILITY",
             value,
         )
-        return max_val if max_val is not None else MAX_PROBABILITY
-
-    min_bound = min_val if min_val is not None else MIN_PROBABILITY
-    max_bound = max_val if max_val is not None else MAX_PROBABILITY
-    return max(min_bound, min(max_bound, value))
+        return MAX_PROBABILITY
+    return max(MIN_PROBABILITY, min(MAX_PROBABILITY, value))
 
 
 def map_binary_state_to_semantic(state: str, active_states: list[str]) -> str:
@@ -168,11 +143,9 @@ def logit(p: float) -> float:
 def evidence_value(entity: Entity) -> float:
     """Return one entity's 0..1 evidence factor (active / decaying / off).
 
-    Extracted from ``sigmoid_probability``'s loop so learned fusion
-    (#501, ``learning/area_fusion.py``) builds its training features from
-    the exact factor the live pipeline uses — a copy of this branch in
-    two places is how the two would silently drift. Pure refactor: the
-    live pipeline's behavior is unchanged.
+    Learned fusion (#501, ``learning/area_fusion.py``) builds its training
+    features from this too, so they are the exact factor the live pipeline
+    uses.
     """
     if getattr(entity, "is_stuck", False) is True:
         return 0.0  # Flagged stuck active: a repair, not evidence
@@ -235,8 +208,6 @@ def evidence_logit(
     Returns:
         The log-odds, unclamped
     """
-    from .data.entity_type import InputType  # noqa: PLC0415
-
     if not entities:
         return logit(prior)
 
@@ -325,6 +296,13 @@ def evidence_logit(
     return z
 
 
+def _of_types(
+    entities: dict[str, Entity], types: Container[InputType]
+) -> dict[str, Entity]:
+    """The entities whose input type is one of ``types``."""
+    return {eid: e for eid, e in entities.items() if e.type.input_type in types}
+
+
 def presence_probability(
     entities: dict[str, Entity],
     prior: float = 0.5,
@@ -347,13 +325,7 @@ def presence_probability(
     Returns:
         Probability in range MIN_PROBABILITY to MAX_PROBABILITY
     """
-    from .data.entity_type import PRESENCE_INPUT_TYPES  # noqa: PLC0415
-
-    presence_entities = {
-        eid: e
-        for eid, e in entities.items()
-        if e.type.input_type in PRESENCE_INPUT_TYPES
-    }
+    presence_entities = _of_types(entities, PRESENCE_INPUT_TYPES)
 
     if not presence_entities:
         # No presence sensors - return reduced prior (uncertain state)
@@ -399,21 +371,19 @@ def tracker_presence_probability(
     Returns:
         Probability in range MIN_PROBABILITY to MAX_PROBABILITY
     """
-    from .data.entity_type import PRESENCE_INPUT_TYPES, InputType  # noqa: PLC0415
-
     channels = set(tracker_channels)
     others = {
         eid: e
-        for eid, e in entities.items()
-        if e.type.input_type in PRESENCE_INPUT_TYPES and eid not in channels
+        for eid, e in _of_types(entities, PRESENCE_INPUT_TYPES).items()
+        if eid not in channels
     }
     z = logit(tracker_probability)
     if others:
         z += evidence_logit(others, prior, correlations, threshold) - logit(prior)
         asleep = {
             eid: e
-            for eid, e in others.items()
-            if e.type.input_type == InputType.SLEEP and e.evidence is True
+            for eid, e in _of_types(others, (InputType.SLEEP,)).items()
+            if e.evidence is True
         }
         if asleep:
             z = max(z, evidence_logit(asleep, prior, correlations, threshold))
@@ -436,13 +406,7 @@ def environmental_confidence(
     Returns:
         Confidence value 0.0-1.0 (0.5 = neutral, >0.5 = supports, <0.5 = opposes)
     """
-    from .data.entity_type import ENVIRONMENTAL_INPUT_TYPES  # noqa: PLC0415
-
-    env_entities = {
-        eid: e
-        for eid, e in entities.items()
-        if e.type.input_type in ENVIRONMENTAL_INPUT_TYPES
-    }
+    env_entities = _of_types(entities, ENVIRONMENTAL_INPUT_TYPES)
 
     if not env_entities:
         return 0.5  # Neutral - no environmental data
@@ -502,18 +466,8 @@ def fusion_logit(
     bounds that channel's share before damping. The activity boost and
     the closed-door hold come after this and are not part of it.
     """
-    from .data.entity_type import ENVIRONMENTAL_INPUT_TYPES, PRESENCE_INPUT_TYPES  # noqa: PLC0415
-
-    presence = {
-        eid: e
-        for eid, e in entities.items()
-        if e.type.input_type in PRESENCE_INPUT_TYPES
-    }
-    environmental = {
-        eid: e
-        for eid, e in entities.items()
-        if e.type.input_type in ENVIRONMENTAL_INPUT_TYPES
-    }
+    presence = _of_types(entities, PRESENCE_INPUT_TYPES)
+    environmental = _of_types(entities, ENVIRONMENTAL_INPUT_TYPES)
     # As presence_probability: no presence sensors reads half the prior.
     z = (
         evidence_logit(presence, prior, correlations, threshold)
@@ -648,14 +602,7 @@ def format_area_names(coordinator: AreaOccupancyCoordinator) -> str:
     Returns:
         Comma-separated string of area names, or "no areas" if empty
     """
-    try:
-        if not hasattr(coordinator, "get_area_names"):
-            return "no areas"
-        area_names = coordinator.get_area_names()
-        return ", ".join(area_names) if area_names else "no areas"
-    except Exception:  # noqa: BLE001
-        # Handle case where coordinator isn't fully initialized or get_area_names fails
-        return "no areas"
+    return ", ".join(coordinator.get_area_names()) or "no areas"
 
 
 def loaded_coordinator(hass: HomeAssistant) -> AreaOccupancyCoordinator | None:

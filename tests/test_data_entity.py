@@ -3269,7 +3269,7 @@ class TestRefreshFromConfig:
     def test_learned_likelihoods_and_decay_survive(
         self, coordinator: AreaOccupancyCoordinator
     ) -> None:
-        manager = coordinator.get_area().entities
+        manager = coordinator.get_area(coordinator.get_area_names()[0]).entities
         media = manager.get_entity(self.MEDIA)
         self._learn(media, 0.897, 0.01)
         started = dt_util.utcnow() - timedelta(seconds=90)
@@ -3289,7 +3289,7 @@ class TestRefreshFromConfig:
         self, coordinator: AreaOccupancyCoordinator
     ) -> None:
         """A flagged TV that resumed playing stays released after an edit."""
-        manager = coordinator.get_area().entities
+        manager = coordinator.get_area(coordinator.get_area_names()[0]).entities
         media = manager.get_entity(self.MEDIA)
         flagged = dt_util.utcnow() - timedelta(hours=20)
         resumed = dt_util.utcnow() - timedelta(minutes=5)
@@ -3308,7 +3308,7 @@ class TestRefreshFromConfig:
         self, coordinator: AreaOccupancyCoordinator
     ) -> None:
         """A sensor whose active states changed forgets what the old ones meant."""
-        manager = coordinator.get_area().entities
+        manager = coordinator.get_area(coordinator.get_area_names()[0]).entities
         media = manager.get_entity(self.MEDIA)
         door = manager.get_entity(self.DOOR)
         self._learn(media, 0.897, 0.01)
@@ -3334,7 +3334,7 @@ class TestRefreshFromConfig:
     def test_motion_likelihoods_stay_from_config(
         self, coordinator: AreaOccupancyCoordinator
     ) -> None:
-        manager = coordinator.get_area().entities
+        manager = coordinator.get_area(coordinator.get_area_names()[0]).entities
         motion = manager.get_entity(self.MOTION)
         configured = motion.get_likelihoods()
         motion.prob_given_true = 0.5

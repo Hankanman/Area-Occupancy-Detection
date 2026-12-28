@@ -30,6 +30,7 @@ from homeassistant.helpers.json import json_bytes
 from homeassistant.util import dt as dt_util
 
 from .loaded import load
+from .test_data_room_tracker import adapt
 
 T0 = datetime(2026, 11, 20, 12, 0, 3, tzinfo=UTC)
 STEP = timedelta(seconds=rt.STEP_SECONDS)
@@ -133,7 +134,6 @@ def test_replay_matches_live_ticks() -> None:
         _inputs(end),
         T0,
         end,
-        doors_open=read_doors,
         sleep_start=None,
         sleep_end=None,
     )
@@ -149,9 +149,7 @@ def test_replay_matches_live_ticks() -> None:
 def test_replay_keeps_wall_clock_steps() -> None:
     """The history spans the window, one step per 10 s."""
     end = T0 + timedelta(hours=2)
-    rebuilt = replay(
-        _inputs(end), T0, end, doors_open=read_doors, sleep_start=None, sleep_end=None
-    )
+    rebuilt = replay(_inputs(end), T0, end, sleep_start=None, sleep_end=None)
     # From the first clock point at or after T0 (#879) to the end, inclusive.
     first = rt.step_grid_from(T0)
     expected = int((end - first).total_seconds() // rt.STEP_SECONDS) + 1
@@ -168,9 +166,7 @@ def test_replay_with_no_recorded_motion_records_nothing() -> None:
         channel_on={PIR: Series()},
         motion=[Series()],
     )
-    rebuilt = replay(
-        inputs, T0, end, doors_open=read_doors, sleep_start=None, sleep_end=None
-    )
+    rebuilt = replay(inputs, T0, end, sleep_start=None, sleep_end=None)
     assert rebuilt.state.history.observed_steps == 0
 
 
@@ -191,9 +187,7 @@ def test_unreadable_zero_weight_motion_still_breaks_the_history() -> None:
         channel_on={MEDIA: Series.from_changes([(T0, False)])},
         motion=[motion],
     )
-    rebuilt = replay(
-        inputs, T0, end, doors_open=read_doors, sleep_start=None, sleep_end=None
-    )
+    rebuilt = replay(inputs, T0, end, sleep_start=None, sleep_end=None)
     history = rebuilt.state.history
     assert history.observed_steps == 20 * 6
     # The last 40 minutes on the clock: 12:20:10 to 13:00:00 (T0 is :03).
@@ -224,10 +218,8 @@ def test_replayed_week_engages_on_fit() -> None:
         motion=[Series.from_changes(changes, before=False)],
         neighbours={"Hall": [Series.from_changes(hall, before=False)]},
     )
-    tracker = replay(
-        inputs, T0, end, doors_open=read_doors, sleep_start=None, sleep_end=None
-    )
-    tracker.adapt(end, None, None)
+    tracker = replay(inputs, T0, end, sleep_start=None, sleep_end=None)
+    adapt(tracker, end, None, None)
 
     assert tracker.summary()["history_days"] == pytest.approx(days, abs=0.01)
     assert tracker.engaged, tracker.state.reason
@@ -777,7 +769,7 @@ def test_short_history_message_rounds_down() -> None:
     tracker = rt.RoomTracker()
     tracker.configure([PIR], [rt.KIND_PIR], rt.GROUP_OTHER)
     tracker.state.history.append(0, T0, count=round(6.96 * 86400 / rt.STEP_SECONDS))
-    tracker.adapt(T0 + timedelta(days=7), None, None)
+    adapt(tracker, T0 + timedelta(days=7), None, None)
     assert tracker.state.reason == "collecting history (6.9 of 7 days)"
 
 
@@ -816,7 +808,6 @@ def test_a_replayed_hallway_has_the_live_arrivals() -> None:
         ),
         T0,
         end,
-        doors_open=read_doors,
         sleep_start=None,
         sleep_end=None,
     )

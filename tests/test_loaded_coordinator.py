@@ -8,6 +8,7 @@ from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.area_occupancy.const import (
     CONF_AREA_ID,
+    CONF_AREAS,
     CONF_MOTION_SENSORS,
     CONF_VERSION,
     DOMAIN,
@@ -200,3 +201,57 @@ async def test_moving_an_area_elsewhere_removes_its_old_device(
     assert "Study" not in names()
     assert sorted(loaded_coordinator(hass).areas) == ["Den", "Office"]
     assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+@pytest.mark.parametrize("version", [12, 15, 16, 17, 18, 19, 20])
+async def test_home_assistant_migrates_an_old_entry_before_setting_it_up(
+    hass: HomeAssistant, version: int
+) -> None:
+    """Set-up has no migration of its own: Home Assistant runs it first."""
+    ar.async_get(hass).async_create("Office")
+    hass.states.async_set("binary_sensor.office_motion", "off")
+    area = {
+        CONF_AREA_ID: "office",
+        CONF_MOTION_SENSORS: ["binary_sensor.office_motion"],
+    }
+    # One entry per area before v13, a list of areas up to v18, subentries since.
+    if version < 13:
+        stored: dict = {"data": area}
+    elif version < 19:
+        stored = {"data": {CONF_AREAS: [area]}}
+    else:
+        stored = {
+            "subentries_data": [
+                {
+                    "data": area,
+                    "subentry_type": SUBENTRY_TYPE_AREA,
+                    "title": "Office",
+                    "unique_id": "office",
+                }
+            ]
+        }
+    entry = MockConfigEntry(domain=DOMAIN, version=version, **stored)
+    entry.add_to_hass(hass)
+
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.version == CONF_VERSION
+    assert list(entry.runtime_data.areas) == ["Office"]
+
+
+async def test_a_failed_migration_stops_before_set_up(hass: HomeAssistant) -> None:
+    """The entry keeps its version, so the migration runs again next time."""
+    entry = MockConfigEntry(domain=DOMAIN, version=CONF_VERSION - 1)
+    entry.add_to_hass(hass)
+
+    with patch(
+        "custom_components.area_occupancy.async_migrate_entry",
+        new=AsyncMock(return_value=False),
+    ):
+        assert not await hass.config_entries.async_setup(entry.entry_id)
+
+    assert entry.state is ConfigEntryState.MIGRATION_ERROR
+    assert entry.version == CONF_VERSION - 1
+    assert loaded_coordinator(hass) is None
