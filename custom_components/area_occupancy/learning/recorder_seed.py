@@ -379,6 +379,9 @@ class RecorderSeed:
         """Start with nothing read."""
         self._coordinator = coordinator
         self._areas: dict[str, AreaHistory] = {}
+        # Taken here, on the event loop: the executor mustn't iterate the live
+        # entities, which change while it reads.
+        self._active_states = entity_active_states(coordinator)
 
     async def _async_run[**P, T](
         self, target: Callable[P, T], *args: P.args, **kwargs: P.kwargs
@@ -436,7 +439,7 @@ class RecorderSeed:
         is more likely stuck. What a sensor is learned from isn't capped, as
         it isn't live: a door can stand open for days.
         """
-        active = entity_active_states(self._coordinator).get(entity_id) or {STATE_ON}
+        active = self._active_states.get(entity_id) or {STATE_ON}
         return (
             state_rows(states, end, active),
             state_rows(states, end, active, MAX_INTERVAL_SECONDS),

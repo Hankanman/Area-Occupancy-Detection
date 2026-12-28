@@ -18,10 +18,12 @@ from sqlalchemy.exc import OperationalError
 from custom_components.area_occupancy.const import CONF_VERSION, DOMAIN
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.data.entity_type import InputType
+from custom_components.area_occupancy.learning import recorder_seed
 from custom_components.area_occupancy.learning.ground_truth import (
     LabelerState,
     LiveLabeler,
 )
+from custom_components.area_occupancy.learning.intervals import entity_active_states
 from custom_components.area_occupancy.learning.likelihood_statistics import (
     BinaryHour,
     NumericHour,
@@ -910,3 +912,21 @@ async def test_clear_times_are_read_from_the_recorded_runs(
         hass, {MOTION: ["on"], "binary_sensor.never_recorded": ["on"]}, NOW
     )
     assert found == {MOTION: 10.0}
+
+
+async def test_the_live_entities_are_read_on_the_event_loop(
+    hass: HomeAssistant,
+) -> None:
+    """The executor mustn't iterate dicts that change under it (#1208)."""
+    house = make_house(hass, {"Lounge": {"motion_sensors": [MOTION]}})
+    await record(hass, {MOTION: [(ago(hours=1), "on")]})
+    threads: list[int] = []
+
+    def reading(*args: Any) -> dict[str, set[str]]:
+        threads.append(threading.get_ident())
+        return entity_active_states(*args)
+
+    with patch.object(recorder_seed, "entity_active_states", reading):
+        await RecorderSeed(house).async_prior("Lounge", NOW)
+
+    assert threads == [threading.get_ident()]

@@ -92,6 +92,11 @@ def _offset(moment: datetime, zero: datetime) -> int:
     return int((_wall(moment) - zero).total_seconds())
 
 
+def _span(opened: datetime, closed: datetime, zero: datetime) -> list[int]:
+    start = _offset(opened, zero)
+    return [start, max(start, _offset(closed, zero))]
+
+
 def intervals(
     points: Iterable[Point], start: datetime, end: datetime, zero: datetime
 ) -> list[list[int]]:
@@ -99,6 +104,9 @@ def intervals(
 
     Points are state changes in time order; the last state carries to ``end``.
     Unknown (None) and off both close an open stretch.
+
+    Offsets are wall-clock, so a stretch over the autumn clock change can read
+    as ending before it starts: it ends where it starts instead.
     """
     result: list[list[int]] = []
     opened: datetime | None = None
@@ -108,10 +116,10 @@ def intervals(
             opened = when
         elif active is not True and opened is not None:
             if when > opened:
-                result.append([_offset(opened, zero), _offset(when, zero)])
+                result.append(_span(opened, when, zero))
             opened = None
     if opened is not None and end > opened:
-        result.append([_offset(opened, zero), _offset(end, zero)])
+        result.append(_span(opened, end, zero))
     return result
 
 
