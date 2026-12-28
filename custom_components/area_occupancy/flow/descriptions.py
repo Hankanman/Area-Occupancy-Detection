@@ -53,6 +53,31 @@ from .schemas import ENVIRONMENTAL_SENSOR_KEYS, closed_door_hold_default
 
 _LOGGER = logging.getLogger(__name__)
 
+# The sensor lists behind each count in the hub menus. The area list adds
+# them all up, so a new kind of sensor is counted in both places.
+_SENSOR_COUNT_KEYS: dict[str, tuple[str, ...]] = {
+    "motion_count": (CONF_MOTION_SENSORS,),
+    "media_count": (CONF_MEDIA_DEVICES,),
+    "door_count": (CONF_DOOR_SENSORS,),
+    "lock_count": (CONF_LOCK_SENSORS,),
+    "window_count": (CONF_WINDOW_SENSORS,),
+    "cover_count": (CONF_COVER_SENSORS,),
+    "appliance_count": (CONF_APPLIANCES,),
+    "button_count": (CONF_BUTTON_SENSORS,),
+    "environmental_count": ENVIRONMENTAL_SENSOR_KEYS,
+    "power_count": (CONF_POWER_SENSORS,),
+    "wifi_count": (CONF_WIFI_CLIENTS_SENSORS,),
+    "custom_count": (CONF_CUSTOM_BINARY_SENSORS, CONF_CUSTOM_NUMERIC_SENSORS),
+}
+
+
+def _sensor_counts(area_config: dict[str, Any]) -> dict[str, int]:
+    """How many sensors the area has, by hub-menu group."""
+    return {
+        name: sum(len(area_config.get(key) or []) for key in keys)
+        for name, keys in _SENSOR_COUNT_KEYS.items()
+    }
+
 
 def resolve_area_id_to_name(hass: HomeAssistant, area_id: str) -> str:
     """Resolve area ID to area name for display.
@@ -133,9 +158,6 @@ def build_area_description_placeholders(
                 return resolve_area_id_to_name(hass, some_area_id)
         return some_area_id
 
-    def _count(key: str) -> str:
-        return str(len(area_config.get(key) or []))
-
     purpose = area_config.get(CONF_PURPOSE, DEFAULT_PURPOSE)
     adjacent_ids = normalize_adjacent_areas(area_config.get(CONF_ADJACENT_AREAS))
     adjacent = ", ".join(_name(a) for a in adjacent_ids) if adjacent_ids else "none"
@@ -149,35 +171,18 @@ def build_area_description_placeholders(
     else:
         decay = f"on ({format_seconds(half_life)})"
 
-    environmental_count = sum(
-        len(area_config.get(key) or []) for key in ENVIRONMENTAL_SENSOR_KEYS
-    )
     threshold = area_config.get(CONF_THRESHOLD, DEFAULT_THRESHOLD)
 
     return {
         "area_name": _name(area_id),
         "purpose": _get_purpose_display_name(purpose),
         "adjacent": adjacent,
-        "motion_count": _count(CONF_MOTION_SENSORS),
+        **{name: str(n) for name, n in _sensor_counts(area_config).items()},
         "weight_motion": str(
             area_config.get(CONF_WEIGHT_MOTION, DEFAULT_WEIGHT_MOTION)
         ),
         "motion_timeout": format_seconds(
             area_config.get(CONF_MOTION_TIMEOUT, DEFAULT_MOTION_TIMEOUT)
-        ),
-        "media_count": _count(CONF_MEDIA_DEVICES),
-        "door_count": _count(CONF_DOOR_SENSORS),
-        "lock_count": _count(CONF_LOCK_SENSORS),
-        "window_count": _count(CONF_WINDOW_SENSORS),
-        "cover_count": _count(CONF_COVER_SENSORS),
-        "appliance_count": _count(CONF_APPLIANCES),
-        "button_count": _count(CONF_BUTTON_SENSORS),
-        "environmental_count": str(environmental_count),
-        "power_count": _count(CONF_POWER_SENSORS),
-        "wifi_count": _count(CONF_WIFI_CLIENTS_SENSORS),
-        "custom_count": str(
-            len(area_config.get(CONF_CUSTOM_BINARY_SENSORS) or [])
-            + len(area_config.get(CONF_CUSTOM_NUMERIC_SENSORS) or [])
         ),
         "threshold": str(
             int(threshold) if float(threshold).is_integer() else threshold
@@ -199,21 +204,7 @@ def _get_area_summary_info(area: dict[str, Any]) -> str:
     purpose = area.get(CONF_PURPOSE, DEFAULT_PURPOSE)
     purpose_name = _get_purpose_display_name(purpose)
 
-    # Count sensors
-    motion_count = len(area.get(CONF_MOTION_SENSORS, []))
-    media_count = len(area.get(CONF_MEDIA_DEVICES, []))
-    door_count = len(area.get(CONF_DOOR_SENSORS, []))
-    lock_count = len(area.get(CONF_LOCK_SENSORS, []))
-    window_count = len(area.get(CONF_WINDOW_SENSORS, []))
-    appliance_count = len(area.get(CONF_APPLIANCES, []))
-    total_sensors = (
-        motion_count
-        + media_count
-        + door_count
-        + lock_count
-        + window_count
-        + appliance_count
-    )
+    total_sensors = sum(_sensor_counts(area).values())
 
     threshold = area.get(CONF_THRESHOLD, DEFAULT_THRESHOLD)
 
