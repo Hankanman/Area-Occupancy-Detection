@@ -22,29 +22,29 @@ from custom_components.area_occupancy.health.monitor import HealthIssueType
 from custom_components.area_occupancy.learning.analysis import (
     _run_pipeline_health_check,
     _run_sensor_health_check,
-    compute_slot_priors,
-    compute_zone_priors,
-    observed_coverage,
     run_full_analysis,
     start_prior_analysis,
-    truth_intervals,
 )
 from custom_components.area_occupancy.learning.intervals import (
-    merge_overlapping_intervals,
+    merge_intervals,
+    observed_coverage,
 )
 from custom_components.area_occupancy.learning.likelihood_statistics import (
     CORRELATION_FAILURE_ERRORS,
     BinaryHour,
     binary_likelihood,
 )
-from custom_components.area_occupancy.learning.metrics import TickSample
 from custom_components.area_occupancy.learning.occupancy_statistics import (
     PriorsFromHours,
+    hourly_totals,
     priors_from_hours,
 )
-from custom_components.area_occupancy.learning.recorder_seed import prior_hours
+from custom_components.area_occupancy.learning.recorder_seed import (
+    prior_hours,
+    zone_hours,
+)
 from custom_components.area_occupancy.learning.sensor_statistics import (
-    get_correlatable_entities_by_area,
+    learnable_sensors,
 )
 from homeassistant.const import STATE_ON
 from homeassistant.core import HomeAssistant
@@ -53,6 +53,13 @@ from homeassistant.util import dt as dt_util
 
 
 # ruff: noqa: SLF001
+def _slot_priors(occupied, period_start, period_end, observed=None):
+    """The weekly slots and their week counts for these spans."""
+    hours = hourly_totals(occupied, observed or [(period_start, period_end)])
+    result = priors_from_hours(hours, period_start, period_end)
+    return result.time_priors, result.data_points
+
+
 def _get_next_monday_at_hour(now: datetime, hour: int, minute: int = 0) -> datetime:
     """Get next Monday at specified hour and minute.
 
@@ -105,7 +112,7 @@ class TestTimePriorsDST:
             )
         ]
 
-        time_priors, _data_points = compute_slot_priors(
+        time_priors, _data_points = _slot_priors(
             occupied_intervals, period_start, period_end
         )
 
@@ -114,7 +121,7 @@ class TestTimePriorsDST:
 
 
 class TestSlotPriors:
-    """``compute_slot_priors``: the weekly slots' arithmetic."""
+    """The weekly slots' arithmetic."""
 
     @pytest.fixture(autouse=True)
     def _set_default_tz_utc(self):
@@ -141,9 +148,7 @@ class TestSlotPriors:
         period_start = monday - timedelta(days=1)
         period_end = monday + timedelta(days=1)
 
-        time_priors, data_points = compute_slot_priors(
-            intervals, period_start, period_end
-        )
+        time_priors, data_points = _slot_priors(intervals, period_start, period_end)
 
         # Should have one slot (Monday, 10)
         slot_key = (0, 10)  # Monday = 0, hour 10
@@ -168,7 +173,7 @@ class TestSlotPriors:
         period_start = monday - timedelta(days=1)
         period_end = monday + timedelta(days=1)
 
-        time_priors, _ = compute_slot_priors(intervals, period_start, period_end)
+        time_priors, _ = _slot_priors(intervals, period_start, period_end)
 
         # Should have two slots
         slot_10 = (0, 10)
@@ -196,9 +201,7 @@ class TestSlotPriors:
         period_start = monday_week1 - timedelta(days=1)
         period_end = monday_week1 + timedelta(days=21)
 
-        time_priors, data_points = compute_slot_priors(
-            intervals, period_start, period_end
-        )
+        time_priors, data_points = _slot_priors(intervals, period_start, period_end)
 
         slot_key = (0, 10)
         assert slot_key in time_priors
@@ -225,7 +228,7 @@ class TestSlotPriors:
         period_start = monday - timedelta(days=1)
         period_end = monday + timedelta(days=1)
 
-        time_priors, _ = compute_slot_priors(intervals, period_start, period_end)
+        time_priors, _ = _slot_priors(intervals, period_start, period_end)
 
         slot_key = (0, 10)
         assert slot_key in time_priors
@@ -239,7 +242,7 @@ class TestSlotPriors:
         )  # 1 minute = 0.017, should clamp to 0.03.
         intervals2 = [(interval_start2, interval_end2)]
 
-        time_priors2, _ = compute_slot_priors(intervals2, period_start, period_end)
+        time_priors2, _ = _slot_priors(intervals2, period_start, period_end)
 
         assert slot_key in time_priors2
         # Should be clamped to 0.03.
@@ -264,7 +267,7 @@ class TestSlotPriors:
         period_start = monday - timedelta(days=1)
         period_end = monday + timedelta(days=1)
 
-        time_priors, _ = compute_slot_priors(intervals, period_start, period_end)
+        time_priors, _ = _slot_priors(intervals, period_start, period_end)
 
         # The period spans two days, so all 48 covered slots are written.
         assert len(time_priors) == 48
@@ -287,7 +290,7 @@ class TestSlotPriors:
         period_start = monday - timedelta(days=1)
         period_end = monday + timedelta(days=1)
 
-        time_priors, _ = compute_slot_priors(intervals, period_start, period_end)
+        time_priors, _ = _slot_priors(intervals, period_start, period_end)
 
         # Occupancy lands in slot 10 only — the end is exclusive at 11:00 — so
         # slot 11 is written as covered-but-empty rather than omitted.
@@ -707,8 +710,8 @@ class TestSensorHealthAwayMode:
         ]
 
 
-class TestMergeOverlappingIntervals:
-    """Test merge_overlapping_intervals function."""
+class TestMergeIntervals:
+    """Test merge_intervals function."""
 
     @pytest.mark.parametrize(
         ("intervals", "expected"),
@@ -721,17 +724,17 @@ class TestMergeOverlappingIntervals:
             ([(2, 3), (0, 1), (1, 2)], [(0, 3)]),
             ([(0, 1), (0.5, 2), (1.5, 3), (2.5, 4)], [(0, 4)]),
             ([(0, 1), (0.5, 2), (3, 4), (3.5, 5)], [(0, 2), (3, 5)]),
-            ([(0, 0), (0, 0), (1, 1)], [(0, 0), (1, 1)]),
+            ([(0, 0), (0, 0), (1, 1)], []),
             ([(0, 3), (1, 2)], [(0, 3)]),
             ([(0, 1), (0, 1), (0, 1)], [(0, 1)]),
             ([(0, 1), (100, 101), (200, 201)], [(0, 1), (100, 101), (200, 201)]),
             ([(0, 0.000001), (0.000001, 0.000002)], [(0, 0.000002)]),
         ],
     )
-    def test_merge_overlapping_intervals(
+    def test_merge_intervals(
         self, freeze_time: datetime, intervals: list, expected: list
     ) -> None:
-        """Test merge_overlapping_intervals with various scenarios."""
+        """Test merge_intervals with various scenarios."""
         now = freeze_time
         # Convert relative intervals to absolute timestamps
         input_intervals = [
@@ -742,7 +745,7 @@ class TestMergeOverlappingIntervals:
             (now + timedelta(hours=start), now + timedelta(hours=end))
             for start, end in expected
         ]
-        result = merge_overlapping_intervals(input_intervals)
+        result = merge_intervals(input_intervals)
         assert result == expected_intervals
 
 
@@ -789,8 +792,8 @@ class TestObservedCoverage:
     def test_slot_denominators_skip_the_outage(self) -> None:
         """A slot never observed gets no prior; an observed one keeps its own."""
         observed = [(_h(0), _h(1))]
-        priors, points = compute_slot_priors([], _h(0), _h(48), observed=observed)
-        full, _ = compute_slot_priors([], _h(0), _h(48))
+        priors, points = _slot_priors([], _h(0), _h(48), observed=observed)
+        full, _ = _slot_priors([], _h(0), _h(48))
 
         assert len(priors) == 1
         assert len(full) == 48
@@ -823,14 +826,15 @@ class TestZoneObservedTime:
 
         2/30 = 0.0667; over the whole window it was 2/48 = 0.0417.
         """
-        zone = compute_zone_priors(
+        hours, current = zone_hours(
             [[(_h(10), _h(12))], []],
+            [[(_h(0), _h(48))], [(_h(0), _h(30))]],
+            [],
             _h(0),
             _h(48),
-            member_observed=[[(_h(0), _h(48))], [(_h(0), _h(30))]],
         )
+        zone = priors_from_hours(hours, _h(0), _h(48), current)
 
-        assert zone is not None
         assert zone.global_prior == pytest.approx(2 / 30)
 
 
@@ -892,35 +896,8 @@ class TestAwaySpans:
         assert coordinator.household.away_spans == []
 
 
-class TestTruthIntervals:
-    """The accuracy scores' ground truth, from the ticks' live labels (#721)."""
-
-    @staticmethod
-    def _tick(hours: float, truth: bool | None) -> TickSample:
-        return TickSample(
-            timestamp=_h(hours), probability=0.5, occupied=False, truth=truth
-        )
-
-    def test_each_label_holds_until_the_next_tick(self) -> None:
-        ticks = [
-            self._tick(0, False),
-            self._tick(1, True),
-            self._tick(2, True),
-            self._tick(3, False),
-            self._tick(5, True),
-        ]
-        assert truth_intervals(ticks, _h(6)) == [(_h(1), _h(3)), (_h(5), _h(6))]
-
-    def test_an_unknown_label_is_not_occupied(self) -> None:
-        ticks = [self._tick(0, None), self._tick(1, True), self._tick(2, None)]
-        assert truth_intervals(ticks, _h(3)) == [(_h(1), _h(2))]
-
-    def test_no_ticks_no_truth(self) -> None:
-        assert truth_intervals([], _h(1)) == []
-
-
-class TestGetCorrelatableEntitiesByArea:
-    """Test get_correlatable_entities_by_area function.
+class TestLearnableSensors:
+    """Test which of an area's sensors the likelihood analysis learns.
 
     Tests discovery of entities that can be analyzed for correlation:
     - Binary sensors (media, appliances, doors, windows)
@@ -996,28 +973,23 @@ class TestGetCorrelatableEntitiesByArea:
         )
         area.entities.entities[entity_id] = entity
 
-        result = get_correlatable_entities_by_area(coordinator)
+        result = learnable_sensors(area.entities.entities)
 
-        assert area_name in result
-        assert entity_id in result[area_name]
-        assert result[area_name][entity_id]["is_binary"] is is_binary
-        assert result[area_name][entity_id]["active_states"] == active_states
+        assert (entity_id in result.binary) is is_binary
+        assert (entity_id in result.numeric) is not is_binary
+        assert result.binary.get(entity_id) == active_states
 
     def test_get_correlatable_entities_excludes_motion(
         self, coordinator: AreaOccupancyCoordinator
     ):
         """Test that motion sensors are excluded from correlatable entities."""
-        area_name = coordinator.get_area_names()[0]
+        area = coordinator.get_area()
 
-        # Motion sensors should not appear in correlatable entities
-        result = get_correlatable_entities_by_area(coordinator)
+        result = learnable_sensors(area.entities.entities)
 
-        # Check that motion sensors are not included
-        if area_name in result:
-            for entity_id in result[area_name]:
-                entity_info = result[area_name][entity_id]
-                # Should not have motion sensors
-                assert entity_info["input_type"] != InputType.MOTION
+        for entity_id in [*result.binary, *result.numeric]:
+            input_type = area.entities.entities[entity_id].type.input_type
+            assert input_type != InputType.MOTION
 
 
 async def test_the_health_check_leaves_the_sleep_sensor_alone(

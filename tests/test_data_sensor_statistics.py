@@ -17,10 +17,7 @@ from custom_components.area_occupancy.learning.likelihood_statistics import (
     NumericHour,
     SensorHours,
 )
-from custom_components.area_occupancy.learning.occupancy_statistics import (
-    hour_start,
-    utc,
-)
+from custom_components.area_occupancy.learning.occupancy_statistics import hour_start
 from custom_components.area_occupancy.learning.sensor_statistics import (
     AreaSensors,
     LearnableSensors,
@@ -35,6 +32,7 @@ from homeassistant.components.recorder import Recorder
 from homeassistant.core import HomeAssistant
 
 from .statistics_rows import async_last_series
+from .times import utc
 
 # The recorder must be set up before ``hass``; see test_data_statistics_store.
 

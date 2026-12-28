@@ -12,7 +12,7 @@ import math
 from typing import TYPE_CHECKING, Any
 
 from ..const import MAX_PRIOR, MIN_PRIOR, TIME_PRIOR_PSEUDO_WEEKS
-from ..utils import clamp_probability, combine_priors
+from ..utils import clamp_probability, combine_priors, logit
 
 if TYPE_CHECKING:
     from ..area.area import Area
@@ -45,13 +45,7 @@ PERSISTENCE_TAU_MAX = 3.0
 
 def _clamp_forecast(value: float) -> float:
     """Clamp a forecast probability to ``[MIN_PRIOR, MAX_PRIOR]``."""
-    return max(MIN_PRIOR, min(MAX_PRIOR, value))
-
-
-def _logit(probability: float) -> float:
-    """Return the log-odds of a probability, kept away from 0 and 1."""
-    p = clamp_probability(probability)
-    return math.log(p / (1 - p))
+    return clamp_probability(value, MIN_PRIOR, MAX_PRIOR)
 
 
 def _round(value: float) -> float:
@@ -126,8 +120,8 @@ def conditioned_forecast(
         return _clamp_forecast(slot_forecast)
     # Blend in logit space, mirroring combine_priors: averaging probabilities
     # directly would pull mid-range values around far too aggressively.
-    logit = weight * _logit(posterior) + (1 - weight) * _logit(slot_forecast)
-    return _clamp_forecast(1 / (1 + math.exp(-logit)))
+    log_odds = weight * logit(posterior) + (1 - weight) * logit(slot_forecast)
+    return _clamp_forecast(1 / (1 + math.exp(-log_odds)))
 
 
 def slots_ahead_of(
@@ -178,7 +172,6 @@ def forecast_prior(
     global_prior: float | None,
     slot_time_prior: float,
     *,
-    prior_factor: float,
     weeks: int = 0,
 ) -> float:
     """Return the occupancy-probability forecast for a single weekly slot.
@@ -193,9 +186,6 @@ def forecast_prior(
     Args:
         global_prior: Learned area-wide prior, or ``None`` if not learned yet.
         slot_time_prior: The learned time prior for the target slot.
-        prior_factor: Multiplicative boost applied before clamping (mirrors
-            :data:`.prior.PRIOR_FACTOR`); passed in to keep this module free of
-            any import from :mod:`.prior`.
         weeks: Weeks of observation behind the slot, for
             :func:`shrink_slot_prior`. The default ``0`` uses the slot as is.
 
@@ -205,8 +195,7 @@ def forecast_prior(
     if global_prior is None:
         return _clamp_forecast(slot_time_prior)
     slot_time_prior = shrink_slot_prior(slot_time_prior, weeks, global_prior)
-    adjusted = combine_priors(global_prior, slot_time_prior) * prior_factor
-    return _clamp_forecast(adjusted)
+    return _clamp_forecast(combine_priors(global_prior, slot_time_prior))
 
 
 def build_area_time_priors(area: Area, slot_minutes: int) -> dict[str, Any]:
@@ -299,7 +288,6 @@ def build_aggregate_time_priors(
     area_id: str,
     name: str,
     *,
-    prior_factor: float,
     empirical: ZonePriors | None = None,
 ) -> dict[str, Any] | None:
     """Build the learned weekly forecast for an aggregate zone.
@@ -363,9 +351,7 @@ def build_aggregate_time_priors(
             zone_weeks = empirical.data_points.get((day, slot), 0)
 
         if zone_slot is not None:
-            baseline = forecast_prior(
-                zone_global, zone_slot, prior_factor=prior_factor, weeks=zone_weeks
-            )
+            baseline = forecast_prior(zone_global, zone_slot, weeks=zone_weeks)
         else:
             baseline = _clamp_forecast(max(member_baselines))
         slots_baseline[key] = _round(baseline)

@@ -11,9 +11,7 @@ from custom_components.area_occupancy.learning.ground_truth import (
     extend_pulses,
     holds_like_presence,
 )
-from custom_components.area_occupancy.learning.intervals import (
-    merge_overlapping_intervals,
-)
+from custom_components.area_occupancy.learning.intervals import merge_intervals
 
 T = datetime(2026, 10, 6, 12, 0, tzinfo=UTC)
 
@@ -63,7 +61,7 @@ class TestExtendPulses:
         """
         pulses = [(_at(m), _at(m, 20)) for m in (0, 2, 6)]
 
-        merged = merge_overlapping_intervals(
+        merged = merge_intervals(
             extend_pulses({"pir": pulses}, {"pir"}, timedelta(seconds=300))
         )
 
@@ -73,7 +71,7 @@ class TestExtendPulses:
     def test_presence_sensor_is_not_extended(self) -> None:
         holds = [(_at(0), _at(5)), (_at(10), _at(15))]
 
-        merged = merge_overlapping_intervals(
+        merged = merge_intervals(
             extend_pulses({"mmwave": holds}, set(), timedelta(seconds=300))
         )
 

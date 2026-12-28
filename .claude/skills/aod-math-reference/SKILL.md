@@ -644,7 +644,7 @@ naive_stored = aware_now.replace(tzinfo=None) - timedelta(
       year.
 - [ ] If you must iterate hour-by-hour across a DST boundary, iterate in UTC (fixed 3600s steps,
       no ambiguity) and derive the local bucket key only at the end — this is exactly what
-      the weekly slots do (`learning/analysis.py::compute_slot_priors`; the live path keeps UTC
+      the weekly slots do (`learning/occupancy_statistics.py::priors_from_hours`, over UTC
       half-hours) specifically to avoid the repeated-local-hour ambiguity during fall-back DST.
 - [ ] Any new duration/period calculation: sanity-check the result isn't a suspiciously round
       number of hours away from what you'd expect — that's the smoking gun.

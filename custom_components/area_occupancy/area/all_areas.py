@@ -88,10 +88,9 @@ def _zone_prior(areas: list[Area], empirical: ZonePriors | None) -> float:
     Returns:
         The zone prior.
     """
-    # Imported here: learning.forecast and learning.prior reach back into the area
-    # package at import time.
+    # Imported here: learning.forecast reaches back into the area package at
+    # import time.
     from ..learning.forecast import forecast_prior  # noqa: PLC0415
-    from ..learning.prior import PRIOR_FACTOR  # noqa: PLC0415
 
     if empirical is None or not areas:
         return _max(areas, lambda a: a.area_prior(), MIN_PROBABILITY)
@@ -102,7 +101,6 @@ def _zone_prior(areas: list[Area], empirical: ZonePriors | None) -> float:
     return forecast_prior(
         empirical.global_prior,
         slot,
-        prior_factor=PRIOR_FACTOR,
         weeks=empirical.data_points.get((clock.day_of_week, clock.time_slot), 0),
     )
 

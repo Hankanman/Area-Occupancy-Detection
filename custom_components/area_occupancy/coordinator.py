@@ -344,9 +344,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     async def async_close_seed_source(self) -> None:
         """Drop what seeding read, once an analysis is done with it."""
-        source, self._seed_source = self._seed_source, None
-        if source is not None:
-            await source.async_close()
+        self._seed_source = None
 
     def set_correlations(self, area_name: str, correlations: dict[str, float]) -> None:
         """Replace an area's correlation multipliers (from the statistics)."""
@@ -882,7 +880,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             max_gap_seconds=OBSERVED_GAP_TOLERANCE_SECONDS,
         )
         self.household.record(area_name, area, now, away=away)
-        self.fusion.record(area_name, area, now, truth=truth, probability=probability)
+        self.fusion.record(area_name, area, now, truth=truth)
 
     def _observe_likelihoods(
         self, area_name: str, area: Area, now: datetime, truth: bool

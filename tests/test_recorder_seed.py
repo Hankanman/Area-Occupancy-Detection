@@ -28,10 +28,7 @@ from custom_components.area_occupancy.learning.likelihood_statistics import (
     BinaryHour,
     NumericHour,
 )
-from custom_components.area_occupancy.learning.occupancy_statistics import (
-    HourTotals,
-    utc,
-)
+from custom_components.area_occupancy.learning.occupancy_statistics import HourTotals
 from custom_components.area_occupancy.learning.recorder_seed import (
     RecorderSeed,
     async_clear_times,
@@ -53,6 +50,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import area_registry as ar, entity_registry as er
 
 from .conftest import make_area_subentries
+from .times import utc
 
 # The recorder must be set up before ``hass``; see test_data_statistics_store.
 
@@ -865,7 +863,7 @@ async def test_only_what_a_seed_needs_is_read_once_and_off_the_event_loop(
         assert read == ["binary_sensor.hall"]
         read.clear()
         # The next analysis reads afresh.
-        await source.async_close()
+        source = RecorderSeed(house)
         await source.async_prior("Lounge", NOW)
         assert sorted(read) == [MOTION, TV]
 

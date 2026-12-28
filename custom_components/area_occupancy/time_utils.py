@@ -29,6 +29,23 @@ def to_local(value: datetime) -> datetime:
     return dt_util.as_local(to_utc(value))
 
 
+def local_hour_start(value: datetime) -> datetime:
+    """Return the start, in UTC, of the local clock hour holding ``value``.
+
+    Floored on the local clock, so zones offset by 30 or 45 minutes line up
+    with the learned slots.
+    """
+    return to_utc(to_local(value).replace(minute=0, second=0, microsecond=0))
+
+
+def utc_from_iso(raw: object) -> datetime | None:
+    """A stored ISO time as UTC, or ``None`` if ``raw`` isn't a string.
+
+    Text that isn't a time raises, so each reader keeps its own recovery.
+    """
+    return to_utc(datetime.fromisoformat(raw)) if isinstance(raw, str) else None
+
+
 # Backwards-compatible aliases (keep time-related helpers out of utils.py)
 def ensure_timezone_aware(value: datetime) -> datetime:
     """Ensure a datetime is timezone-aware, assuming UTC if naive.

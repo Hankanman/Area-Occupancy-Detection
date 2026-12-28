@@ -22,7 +22,7 @@ from datetime import UTC, datetime
 import logging
 import math
 import re
-from typing import Final, cast
+from typing import Any, Final, cast
 
 from homeassistant.components.recorder import get_instance
 from homeassistant.components.recorder.models import (
@@ -198,6 +198,22 @@ def write_series[K](
     return sums
 
 
+async def _async_hourly_rows(
+    hass: HomeAssistant, statistic_ids: set[str], start: datetime, types: set[Any]
+) -> dict[str, list[Any]]:
+    """The series' hourly rows since ``start``."""
+    return await get_instance(hass).async_add_executor_job(
+        statistics_during_period,
+        hass,
+        start,
+        None,
+        statistic_ids,
+        "hour",
+        None,
+        types,
+    )
+
+
 async def async_read_series[K](
     hass: HomeAssistant, series: Mapping[K, Series], start: datetime
 ) -> dict[datetime, dict[K, float]]:
@@ -210,16 +226,7 @@ async def async_read_series[K](
     if not series:
         return {}
     keys = {spec.statistic_id: key for key, spec in series.items()}
-    result = await get_instance(hass).async_add_executor_job(
-        statistics_during_period,
-        hass,
-        start,
-        None,
-        set(keys),
-        "hour",
-        None,
-        {"state"},
-    )
+    result = await _async_hourly_rows(hass, set(keys), start, {"state"})
     values: dict[datetime, dict[K, float]] = {}
     for stat_id, rows in result.items():
         key = keys[stat_id]
@@ -624,15 +631,8 @@ async def async_move_series(
     moves = {old: new for old, new in moves.items() if new.statistic_id != old}
     if not moves:
         return set()
-    result = await get_instance(hass).async_add_executor_job(
-        statistics_during_period,
-        hass,
-        datetime.fromtimestamp(0, tz=UTC),
-        None,
-        set(moves),
-        "hour",
-        None,
-        {"state", "sum"},
+    result = await _async_hourly_rows(
+        hass, set(moves), datetime.fromtimestamp(0, tz=UTC), {"state", "sum"}
     )
     # Old id -> the last row's start, which the new series must reach.
     imported: dict[str, float] = {}
@@ -674,7 +674,7 @@ async def async_move_series(
             "Statistics not yet under their new ids, so kept under the old: %s",
             ", ".join(sorted(missing)),
         )
-    if not missing:
+    else:
         clear_series(hass, list(moves))
     return missing
 
@@ -682,15 +682,15 @@ async def async_move_series(
 # --- The prior's series (#500) ---
 
 
-def statistic_id(area_id: str, kind: str) -> str:
-    """The statistic id for one of an area's prior series."""
-    return object_id(area_id, kind)
+def prior_statistic_ids(area_id: str) -> list[str]:
+    """The statistic ids of an area's prior series."""
+    return [object_id(area_id, kind) for kind in KINDS]
 
 
 def prior_series(area_id: str, area_name: str) -> dict[str, Series]:
     """An area's prior series, by kind."""
     return {
-        kind: Series(statistic_id(area_id, kind), f"{area_name} {_NAMES[kind]}")
+        kind: Series(object_id(area_id, kind), f"{area_name} {_NAMES[kind]}")
         for kind in KINDS
     }
 
@@ -709,8 +709,3 @@ async def async_read_hours(
         bucket: HourTotals(*(kinds.get(kind, 0.0) for kind in KINDS))
         for bucket, kinds in values.items()
     }
-
-
-def clear(hass: HomeAssistant, area_id: str) -> None:
-    """Queue deleting an area's prior statistics."""
-    clear_series(hass, (statistic_id(area_id, kind) for kind in KINDS))

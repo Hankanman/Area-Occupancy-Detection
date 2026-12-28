@@ -8,7 +8,6 @@ from pytest_homeassistant.components.recorder.common import async_wait_recording
 from custom_components.area_occupancy.learning.occupancy_statistics import (
     HourlyTotals,
     HourTotals,
-    utc,
 )
 from custom_components.area_occupancy.learning.statistics_store import (
     FIRST_OBSERVED,
@@ -16,16 +15,18 @@ from custom_components.area_occupancy.learning.statistics_store import (
     OBSERVED,
     OCCUPIED,
     async_read_hours,
-    clear,
+    clear_series,
+    object_id,
     prior_series,
+    prior_statistic_ids,
     prior_values,
-    statistic_id,
     write_series,
 )
 from homeassistant.components.recorder import Recorder
 from homeassistant.core import HomeAssistant
 
 from .statistics_rows import async_last_series
+from .times import utc
 
 
 def write_hours(
@@ -69,7 +70,7 @@ def mock_frame_helper() -> None:
     ],
 )
 def test_statistic_ids_are_valid(area_id: str, expected: str) -> None:
-    assert statistic_id(area_id, OCCUPIED) == expected
+    assert object_id(area_id, OCCUPIED) == expected
 
 
 async def test_hours_round_trip_with_running_sums(
@@ -119,7 +120,7 @@ async def test_clear_removes_an_areas_statistics(
     write_hours(hass, "hall", "Hall", hall, {})
     await async_wait_recording_done(hass)
 
-    clear(hass, "lounge")
+    clear_series(hass, prior_statistic_ids("lounge"))
     await async_wait_recording_done(hass)
 
     assert await async_read_hours(hass, "lounge", start) == {}

@@ -106,7 +106,6 @@ from ..learning.metrics import (
     ACCURACY_MIN_CLASS_SECONDS,
     accuracy_summary,
     metrics_from_tally,
-    pool_days,
     threshold_cost,
 )
 from ..learning.prior import DEFAULT_SLOT_MINUTES
@@ -604,10 +603,7 @@ def area_accuracy(area: Area) -> dict[str, Any]:
     live ground truth. Nothing acts on these figures yet.
     """
     days = area.coordinator.accuracy.days_for(area.area_name)
-    first_day = (
-        dt_util.now().date() - timedelta(days=ACCURACY_SUMMARY_DAYS - 1)
-    ).isoformat()
-    recent, pooled = pool_days(days, first_day)
+    recent, pooled = area.coordinator.accuracy.recent(area.area_name)
     month = metrics_from_tally(pooled, min_class_seconds=ACCURACY_MIN_CLASS_SECONDS)
     summary = accuracy_summary(month)
     # Offered only when it would have done strictly better than the current

@@ -28,7 +28,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from ..time_utils import ensure_utc_datetime
-from .likelihood_statistics import rekey
+from ..utils import rekey
 
 # Recent activations kept per motion sensor for the PIR-or-presence call.
 ACTIVATION_HISTORY = 50

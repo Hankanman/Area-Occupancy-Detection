@@ -33,7 +33,7 @@ from ..const import CONF_AREA_ID, DOMAIN
 from .house_context import HOUSE_STATISTICS_KEY, house_statistic_ids
 from .prior_statistics import recorder_ready, zone_statistics_keys
 from .sensor_statistics import statistic_ids as sensor_statistic_ids
-from .statistics_store import KINDS, async_recorder_settled, clear_series, statistic_id
+from .statistics_store import async_recorder_settled, clear_series, prior_statistic_ids
 from .transitions import UNCONFIGURED
 
 if TYPE_CHECKING:
@@ -99,10 +99,10 @@ def wanted_statistic_ids(
             zones.add(f"floor_{area.floor_id}")
     wanted = set(house_statistic_ids(HOUSE_STATISTICS_KEY))
     for area_id, data in areas.items():
-        wanted.update(statistic_id(area_id, kind) for kind in KINDS)
+        wanted.update(prior_statistic_ids(area_id))
         wanted.update(sensor_statistic_ids(area_id, _entity_ids(data)))
     for key in zone_statistics_keys(zones, set(areas)).values():
-        wanted.update(statistic_id(key, kind) for kind in KINDS)
+        wanted.update(prior_statistic_ids(key))
     return wanted
 
 
@@ -115,11 +115,11 @@ def tracked_statistic_ids(coordinator: AreaOccupancyCoordinator) -> set[str]:
     tracked: set[str] = set()
     for area in coordinator.areas.values():
         key = area.statistics_key
-        tracked.update(statistic_id(key, kind) for kind in KINDS)
+        tracked.update(prior_statistic_ids(key))
         tracked.update(sensor_statistic_ids(key, list(area.entities.entities)))
     for zone in coordinator.zone_members():
         key = coordinator.zone_statistics_key(zone)
-        tracked.update(statistic_id(key, kind) for kind in KINDS)
+        tracked.update(prior_statistic_ids(key))
     return tracked
 
 

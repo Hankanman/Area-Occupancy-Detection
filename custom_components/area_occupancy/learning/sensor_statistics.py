@@ -17,9 +17,9 @@ Series per area, ``area_occupancy:<area>_...``:
 
 Rows are written only where a value is non-zero, so a quiet sensor costs
 little. As with the prior, the first analysis seeds the history from the
-caller's seed (:mod:`.recorder_seed`); running sums are read back from the recorder; only the hour in
-progress and hours the recorder doesn't hold yet are kept in a Store. A
-sensor whose rows are gone is seeded again on its own.
+caller's seed (:mod:`.recorder_seed`); running sums are read back from the
+recorder; only the hour in progress and hours the recorder doesn't hold yet
+are kept in a Store. A sensor whose rows are gone is seeded again on its own.
 """
 
 from __future__ import annotations
@@ -28,7 +28,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 import logging
-from typing import TYPE_CHECKING, Any, Final, cast, override
+from typing import Any, Final, cast, override
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
@@ -65,9 +65,6 @@ from .statistics_store import (
     fuller,
     object_id,
 )
-
-if TYPE_CHECKING:
-    from ..coordinator import AreaOccupancyCoordinator
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -109,6 +106,14 @@ class LearnableSensors:
     # Those of ``binary`` that may be unavailable because they're off.
     unavailable_when_off: frozenset[str] = frozenset()
 
+    def only(self, entity_ids: set[str]) -> LearnableSensors:
+        """Just these sensors."""
+        return replace(
+            self,
+            binary={e: s for e, s in self.binary.items() if e in entity_ids},
+            numeric=[e for e in self.numeric if e in entity_ids],
+        )
+
 
 # Often unavailable just because they're off or nobody is there: a TV or an
 # appliance off the network, a PC "in use", phones that are all out.
@@ -125,8 +130,7 @@ _UNAVAILABLE_WHEN_OFF: Final = frozenset(
 def learnable_sensors(entities: Mapping[str, Any]) -> LearnableSensors:
     """The sensors the likelihood analysis learns, from an area's entities.
 
-    The same set as ``get_correlatable_entities_by_area``:
-    binary inputs with active states (motion and sleep are ground truth,
+    Binary inputs with active states (motion and sleep are ground truth,
     not correlates, so they aren't binary inputs) and numeric inputs.
     """
     binary: dict[str, Sequence[str]] = {}
@@ -144,62 +148,6 @@ def learnable_sensors(entities: Mapping[str, Any]) -> LearnableSensors:
         elif input_type in NUMERIC_INPUT_TYPES:
             numeric.append(entity_id)
     return LearnableSensors(binary, numeric, frozenset(unavailable_when_off))
-
-
-def get_correlatable_entities_by_area(
-    coordinator: AreaOccupancyCoordinator,
-) -> dict[str, dict[str, dict[str, Any]]]:
-    """Return mapping of area_name to correlatable entities with metadata.
-
-    Args:
-        coordinator: The coordinator instance containing areas
-
-    Returns:
-        Dict mapping area_name to dict of entity_id -> {
-            'is_binary': bool,
-            'active_states': list[str] | None
-        }
-    """
-    # Binary sensors that should be analyzed. MOTION is deliberately absent
-    # from BINARY_INPUT_TYPES (it is ground truth, not a correlate), so this
-    # is exactly the analysable binary set -- shared rather than duplicated
-    # so a new binary channel is picked up here automatically.
-    binary_inputs = BINARY_INPUT_TYPES
-
-    # Numeric sensors
-    numeric_inputs = NUMERIC_INPUT_TYPES
-
-    correlatable_entities: dict[str, dict[str, dict[str, Any]]] = {}
-
-    for area_name, area in coordinator.areas.items():
-        entities_container = getattr(area.entities, "entities", {})
-        area_entities: dict[str, dict[str, Any]] = {}
-
-        for entity_id, entity in entities_container.items():
-            entity_type = getattr(entity, "type", None)
-            input_type = getattr(entity_type, "input_type", None)
-
-            if input_type in binary_inputs:
-                # Binary sensor - get active_states
-                active_states = getattr(entity_type, "active_states", None)
-                if active_states:
-                    area_entities[entity_id] = {
-                        "is_binary": True,
-                        "active_states": active_states,
-                        "input_type": input_type,
-                    }
-            elif input_type in numeric_inputs:
-                # Numeric sensor
-                area_entities[entity_id] = {
-                    "is_binary": False,
-                    "active_states": None,
-                    "input_type": input_type,
-                }
-
-        if area_entities:
-            correlatable_entities[area_name] = area_entities
-
-    return correlatable_entities
 
 
 def series_for(
@@ -337,17 +285,6 @@ def _warn_not_landed(area_name: str) -> None:
     )
 
 
-def _only(hours: SensorHours, entity_ids: set[str] | None) -> SensorHours:
-    """An hour's totals with only the given sensors (all when ``None``)."""
-    if entity_ids is None:
-        return hours
-    return SensorHours(
-        occupied=hours.occupied,
-        binary={e: v for e, v in hours.binary.items() if e in entity_ids},
-        numeric={e: v for e, v in hours.numeric.items() if e in entity_ids},
-    )
-
-
 @dataclass
 class AreaSensors(HourBook[Key, SensorHours]):
     """One area's sensor statistics state."""
@@ -394,7 +331,7 @@ class AreaSensors(HourBook[Key, SensorHours]):
 
     def values(self, hours: SensorHours) -> dict[Key, float]:
         """An hour's value of each series, for the sensors seeded so far."""
-        return _values(_only(hours, self.sensors))
+        return _values(hours if self.sensors is None else hours.only(self.sensors))
 
 
 def _series_of(
@@ -566,14 +503,14 @@ class SensorStatistics:
             if outdated():
                 return
         lost = {e for e, _kind in state.lost(series, found)}
-        replace = state.unfinished | lost
+        reseed = state.unfinished | lost
         whole = WHOLE_AREA in lost or state.never_seeded(found)
         if whole:
             if state.seeded:
                 warn_lost(area_name, "every sensor")
         elif gone := lost & (state.sensors or set()):
             warn_lost(area_name, ", ".join(sorted(gone)))
-        if whole or WHOLE_AREA in replace:
+        if whole or WHOLE_AREA in reseed:
             await self._async_seed(state, area_name, stat_key, now, sensors, seed)
             return
         state.seeded = True
@@ -582,7 +519,7 @@ class SensorStatistics:
         # so it carries on from them. Sensors that left are forgotten, so
         # one coming back is checked again.
         with_rows = {entity for entity, _kind in found}
-        state.sensors = (((state.sensors or set()) | with_rows) & learnable) - replace
+        state.sensors = (((state.sensors or set()) | with_rows) & learnable) - reseed
         await state.async_flush(
             self.hass,
             series,
@@ -610,15 +547,8 @@ class SensorStatistics:
     ) -> None:
         """Seed sensors new to a seeded area, each into its own series."""
 
-        def subset_of(ids: set[str]) -> LearnableSensors:
-            return replace(
-                sensors,
-                binary={e: s for e, s in sensors.binary.items() if e in ids},
-                numeric=[e for e in sensors.numeric if e in ids],
-            )
-
         def sensor_series(ids: set[str]) -> dict[Key, Series]:
-            subset = subset_of(ids)
+            subset = sensors.only(ids)
             return {
                 key: spec
                 for key, spec in series_for(
@@ -635,7 +565,7 @@ class SensorStatistics:
         state.start_seed(set(new))
         state.rolled = {}
         try:
-            hours, current = await seed(now, subset_of(new))
+            hours, current = await seed(now, sensors.only(new))
             # Saved before anything is written, as for the prior's seed.
             await self.async_save()
             area = {_AREA_KEY: series_for(stat_key, area_name, [], [])[_AREA_KEY]}
@@ -671,7 +601,7 @@ class SensorStatistics:
             state.accumulator.hand_over(current_hour, current, before, rolled, new)
         )
         values = {
-            hour: {k: v for k, v in _values(_only(row, new)).items() if k != _AREA_KEY}
+            hour: {k: v for k, v in _values(row.only(new)).items() if k != _AREA_KEY}
             for hour, row in merged.items()
         }
         if not await state.async_replace(self.hass, series, values, skip_zero=True):
@@ -766,11 +696,7 @@ class SensorStatistics:
             return None
         if state.sensors is not None:
             # A sensor not seeded yet keeps what it has until it is.
-            sensors = replace(
-                sensors,
-                binary={e: s for e, s in sensors.binary.items() if e in state.sensors},
-                numeric=[e for e in sensors.numeric if e in state.sensors],
-            )
+            sensors = sensors.only(state.sensors)
         window_start = now - timedelta(days=LIKELIHOOD_WINDOW_DAYS)
         # Before the await: an hour rolling over meanwhile would otherwise
         # hand over totals from after ``now``.

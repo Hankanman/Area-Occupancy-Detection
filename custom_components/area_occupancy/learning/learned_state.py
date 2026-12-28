@@ -70,9 +70,11 @@ def _items(value: object, length: int) -> list[object] | None:
     return items if len(items) == length else None
 
 
-def _bound(value: float) -> float | None:
-    """A range bound for JSON: an open end (±inf) is stored as None."""
-    return value if math.isfinite(value) else None
+def _bounds(active_range: tuple[float, float] | None) -> list[float | None] | None:
+    """A range for JSON: an open end (±inf) is stored as None."""
+    if active_range is None:
+        return None
+    return [value if math.isfinite(value) else None for value in active_range[:2]]
 
 
 def correlation_strength(
@@ -111,9 +113,7 @@ def _definition(entity: Entity) -> list[Any]:
     return [
         str(entity_type.input_type),
         sorted(str(s) for s in states) if states is not None else None,
-        [_bound(active_range[0]), _bound(active_range[1])]
-        if active_range is not None
-        else None,
+        _bounds(active_range),
     ]
 
 
@@ -136,9 +136,7 @@ def entity_snapshot(entity: Entity) -> dict[str, Any]:
         ]
         if params is not None
         else None,
-        "active_range": [_bound(active_range[0]), _bound(active_range[1])]
-        if active_range is not None
-        else None,
+        "active_range": _bounds(active_range),
         "analysis_error": entity.analysis_error,
         "correlation_type": entity.correlation_type,
         "correlation_coefficient": _number(entity.correlation_coefficient),

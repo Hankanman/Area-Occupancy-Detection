@@ -22,7 +22,7 @@ from ..const import (
     ADJACENCY_TRANSITION_WINDOW_S,
     MAX_TICK_GAP_SECONDS,
 )
-from ..time_utils import ensure_utc_datetime, to_local
+from ..time_utils import ensure_utc_datetime, to_local, utc_from_iso
 from .occupancy_statistics import clock_went_back
 
 #: Starts the key of an area that isn't configured. No area name has it, so
@@ -62,10 +62,8 @@ def _as_count(value: object) -> float | None:
 
 
 def _parse_datetime(raw: object) -> datetime | None:
-    if not isinstance(raw, str) or not raw:
-        return None
     try:
-        return ensure_utc_datetime(datetime.fromisoformat(raw))
+        return utc_from_iso(raw)
     except ValueError, OverflowError:
         return None
 

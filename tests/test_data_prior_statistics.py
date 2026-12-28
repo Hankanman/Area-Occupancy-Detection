@@ -8,14 +8,10 @@ import pytest
 from pytest_homeassistant.components.recorder.common import async_wait_recording_done
 
 from custom_components.area_occupancy.const import MAX_PRIOR, MIN_PRIOR
-from custom_components.area_occupancy.learning.analysis import (
-    compute_slot_priors,
-    observed_coverage,
-)
+from custom_components.area_occupancy.learning.intervals import observed_coverage
 from custom_components.area_occupancy.learning.occupancy_statistics import (
     HourlyTotals,
     HourTotals,
-    utc,
 )
 from custom_components.area_occupancy.learning.prior_statistics import (
     KEYED_MARKER,
@@ -27,6 +23,9 @@ from homeassistant.components.recorder import Recorder, get_instance
 from homeassistant.components.recorder.tasks import SynchronizeTask
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
+
+from .reference_priors import reference_slot_priors
+from .times import utc
 
 # The recorder must be set up before ``hass``; see test_data_statistics_store.
 
@@ -71,7 +70,7 @@ def _database_prior(
     coverage, occ = observed_coverage(observed, occupied, window_start, now, away)
     total = sum((e - s).total_seconds() for s, e in coverage)
     seen = sum((e - s).total_seconds() for s, e in occ)
-    slots, _ = compute_slot_priors(occ, window_start, now, observed=coverage)
+    slots, _ = reference_slot_priors(occ, window_start, now, observed=coverage)
     return max(MIN_PRIOR, min(MAX_PRIOR, seen / total)), slots
 
 

@@ -76,8 +76,8 @@ from typing import Any, cast
 import numpy as np
 
 from ..const import DECAY_INTERVAL
-from ..learning.likelihood_statistics import rekey
 from ..time_utils import ensure_utc_datetime, to_local
+from ..utils import rekey
 
 #: One step of the tracker: the coordinator's tick.
 STEP_SECONDS = float(DECAY_INTERVAL)
@@ -2541,11 +2541,3 @@ class RoomTracker:
                 ("active", "still", "empty", "phantom"), self._belief, strict=True
             )
         }
-
-
-def logit_of(probability: float) -> float:
-    """Log-odds, clamped to the integration's probability bounds."""
-    from ..utils import clamp_probability  # noqa: PLC0415
-
-    p = clamp_probability(probability)
-    return math.log(p / (1.0 - p))

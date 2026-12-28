@@ -31,7 +31,6 @@ from custom_components.area_occupancy.learning.occupancy_statistics import (
     HourlyTotals,
     HourTotals,
     hour_start,
-    utc,
 )
 from custom_components.area_occupancy.learning.prior_statistics import PriorStatistics
 from custom_components.area_occupancy.learning.sensor_statistics import (
@@ -45,6 +44,7 @@ from homeassistant.components.recorder.tasks import RecorderTask
 from homeassistant.core import HomeAssistant
 
 from .statistics_rows import SeriesRows, async_series_rows
+from .times import utc
 
 # The recorder must be set up before ``hass``; see test_data_statistics_store.
 
@@ -195,7 +195,7 @@ async def test_cleared_while_running(recorder_mock: Recorder, hass: HomeAssistan
     before, _ = await analyse(stats, end, Seed())
     assert before == pytest.approx(0.5)
 
-    store.clear(hass, "a")
+    store.clear_series(hass, store.prior_statistic_ids("a"))
     # An hour completes before the next analysis finds out.
     tick_prior(stats, end + M, end + H + 5 * M, False)
     found = await stats.async_priors("A", "a", end + H + 5 * M, 60)
@@ -374,7 +374,7 @@ async def test_statistics_lost_and_restarted(
     await sensors.async_prepare("A", "a", SENSORS, T0, sensor_seed.sensors)
     await stats.async_save()
     await sensors.async_save()
-    store.clear(hass, "a")
+    store.clear_series(hass, store.prior_statistic_ids("a"))
     store.clear_series(hass, [s.statistic_id for s in SENSOR_SERIES.values()])
 
     prior, observed = await analyse(await restarted(hass), T0, seed)
@@ -855,7 +855,7 @@ async def test_lost_statistics_are_reported_once(
     assert await analysis(broken) == []
     assert await analysis(good) == []
 
-    store.clear(hass, "a")
+    store.clear_series(hass, store.prior_statistic_ids("a"))
     store.clear_series(hass, [s.statistic_id for s in SENSOR_SERIES.values()])
     said = await analysis(broken)
     assert len(said) == 2
@@ -1032,7 +1032,7 @@ async def test_cleared_after_a_clock_was_ahead(
     tick_prior(stats, ahead, ahead + 2 * M, True)
     tick_prior(stats, T0 + 5 * M, T0 + 6 * M, True)
     await stats.async_prepare("A", "a", T0 + 6 * M, seed.prior)
-    store.clear(hass, "a")
+    store.clear_series(hass, store.prior_statistic_ids("a"))
     tick_prior(stats, T0 + 7 * M, T0 + H + 5 * M, True)
     await stats.async_prepare("A", "a", T0 + H + 5 * M, seed.prior)
     assert len(seed.calls) == 2

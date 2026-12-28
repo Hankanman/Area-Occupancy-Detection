@@ -33,8 +33,9 @@ from ..const import (
     MIN_CORRELATION_SAMPLES,
 )
 from ..data.entity_type import CorrelationType
-from ..time_utils import ensure_utc_datetime
-from .occupancy_statistics import HOUR, clock_went_back, hour_start
+from ..time_utils import ensure_utc_datetime, utc_from_iso
+from ..utils import rekey
+from .occupancy_statistics import HOUR, clock_went_back, hour_start, split_at_boundaries
 
 # The clamp on binary likelihoods.
 BINARY_MIN = 0.05
@@ -190,10 +191,8 @@ def binary_likelihood(
 def numeric_likelihood(sums: NumericHour | None) -> dict[str, Any]:
     """Class means, deviations and correlation for one numeric sensor.
 
-    For numeric sensors:
-    population standard deviations, the Pearson correlation of the value
-    with an occupied flag, the same strength bands, confidence and
-    thresholds, and the same errors.
+    Population standard deviations, the Pearson correlation of the value with
+    an occupied flag, its strength band, confidence and the thresholds.
 
     Returns:
         The result fields (``correlation_coefficient``,
@@ -259,10 +258,12 @@ def _pearson(n: float, total: float, squares: float, n1: float, s1: float) -> fl
     return value if math.isfinite(value) else 0.0
 
 
-def rekey[V](table: dict[str, V], old: str, new: str) -> None:
-    """Move ``table[old]`` to ``table[new]``, if there is one."""
-    if old in table:
-        table[new] = table.pop(old)
+def add_sample(row: list[float], value: float, occupied: bool) -> None:
+    """Add one sample to a numeric sensor's hour, in ``NumericHour``'s order."""
+    offset = 0 if occupied else 3
+    row[offset] += 1
+    row[offset + 1] += value
+    row[offset + 2] += value * value
 
 
 @dataclass
@@ -315,21 +316,15 @@ class SensorHourAccumulator:
         last = self.last_tick
         if last is not None and now > last:
             if (now - last).total_seconds() <= max_gap_seconds:
-                current = last
-                while current < now:
-                    bucket = hour_start(current)
-                    step_end = min(now, bucket + HOUR)
+                for bucket, seconds in split_at_boundaries(last, now, HOUR):
                     self._roll(bucket, completed)
-                    self._credit((step_end - current).total_seconds())
-                    current = step_end
+                    self._credit(seconds)
         self._roll(hour_start(now), completed)
         for entity_id, value in numeric.items():
             if math.isfinite(value) and self.last_values.get(entity_id) != value:
-                sums = self.numeric.setdefault(entity_id, [0.0] * 6)
-                offset = 0 if occupied else 3
-                sums[offset] += 1
-                sums[offset + 1] += value
-                sums[offset + 2] += value * value
+                add_sample(
+                    self.numeric.setdefault(entity_id, [0.0] * 6), value, occupied
+                )
                 self.last_values[entity_id] = value
         if last is None or now > last:
             self.last_tick = now
@@ -429,7 +424,6 @@ class SensorHourAccumulator:
         base = before_totals if before_hour == hour else empty
 
         def merged(live: SensorHours) -> SensorHours:
-            keys = only if only is not None else None
             occupied = (
                 live.occupied
                 if only is not None
@@ -437,9 +431,9 @@ class SensorHourAccumulator:
             )
             return SensorHours(
                 occupied,
-                _merge_rows(seed.binary, live.binary, base.binary, keys, BinaryHour),
+                _merge_rows(seed.binary, live.binary, base.binary, only, BinaryHour),
                 _merge_rows(
-                    seed.numeric, live.numeric, base.numeric, keys, NumericHour
+                    seed.numeric, live.numeric, base.numeric, only, NumericHour
                 ),
             )
 
@@ -454,7 +448,7 @@ class SensorHourAccumulator:
             done = {hour: merged(rolled.get(hour, base))}
             done.update({h: v for h, v in rolled.items() if h > hour})
             if only is not None:
-                done = {h: _subset(v, only) for h, v in done.items()}
+                done = {h: v.only(only) for h, v in done.items()}
             return done
         # Nothing counted live in this hour yet.
         if only is None:
@@ -495,25 +489,20 @@ class SensorHourAccumulator:
         try:
             occupied = data.get("occupied")
             return cls(
-                hour=_when(data.get("hour")),
+                hour=utc_from_iso(data.get("hour")),
                 occupied=float(occupied) if isinstance(occupied, int | float) else 0.0,
                 binary=_rows(data.get("binary"), 3),
                 numeric=_rows(data.get("numeric"), 6),
-                last_tick=_when(data.get("last_tick")),
+                last_tick=utc_from_iso(data.get("last_tick")),
                 last_occupied=data.get("last_occupied") is True,
                 last_binary={
                     k: (v[0] > 0, v[1] > 0)
                     for k, v in _rows(data.get("last_binary"), 2).items()
                 },
                 last_values={
-                    k: v[0]
-                    for k, v in _rows(
-                        {
-                            str(k): [v]
-                            for k, v in _mapping(data.get("last_values")).items()
-                        },
-                        1,
-                    ).items()
+                    k: float(v)
+                    for k, v in _mapping(data.get("last_values")).items()
+                    if isinstance(v, int | float) and math.isfinite(v)
                 },
             )
         except ValueError, OverflowError:
@@ -525,14 +514,6 @@ def _mapping(raw: object) -> dict[str, object]:
         {str(k): v for k, v in cast(dict[object, object], raw).items()}
         if isinstance(raw, dict)
         else {}
-    )
-
-
-def _when(raw: object) -> datetime | None:
-    return (
-        ensure_utc_datetime(datetime.fromisoformat(raw))
-        if isinstance(raw, str)
-        else None
     )
 
 
@@ -566,6 +547,14 @@ class SensorHours:
             "binary": {k: list(v) for k, v in self.binary.items()},
             "numeric": {k: list(v) for k, v in self.numeric.items()},
         }
+
+    def only(self, entity_ids: Collection[str]) -> SensorHours:
+        """Just these sensors' share of the hour."""
+        return SensorHours(
+            self.occupied,
+            {k: v for k, v in self.binary.items() if k in entity_ids},
+            {k: v for k, v in self.numeric.items() if k in entity_ids},
+        )
 
 
 def _merge_rows[R: tuple[float, ...]](
@@ -610,12 +599,3 @@ def merge_sensor_hours(a: SensorHours, b: SensorHours) -> SensorHours:
         return max(hours.occupied, *(r.reported for r in hours.binary.values()), 0.0)
 
     return both if fullest(both) <= 3600 else max(a, b, key=fullest)
-
-
-def _subset(hours: SensorHours, keys: Collection[str]) -> SensorHours:
-    """Just these sensors' share of an hour."""
-    return SensorHours(
-        hours.occupied,
-        {k: v for k, v in hours.binary.items() if k in keys},
-        {k: v for k, v in hours.numeric.items() if k in keys},
-    )

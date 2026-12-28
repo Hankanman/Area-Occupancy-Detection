@@ -66,15 +66,12 @@ from ..const import (
 )
 from ..time_utils import to_local
 from ..utils import clamp_probability, sigmoid
-from .metrics import DEFAULT_CALIBRATION_BINS, _is_occupied_at
+from .metrics import ACCURACY_MIN_CLASS_SECONDS, DEFAULT_CALIBRATION_BINS
 
 # Days of calibration tallies kept, and how many of the latest are pooled
 # into the diagnostics comparison.
 SCORE_HISTORY_DAYS = 45
 SCORE_WINDOW_DAYS = 30
-# Seconds of each truth class before a false-on/false-off rate is reported
-# (as metrics.ACCURACY_MIN_CLASS_SECONDS).
-SCORE_MIN_CLASS_SECONDS = 3600.0
 # The two scored models.
 CONFIGURED = "configured"
 LEARNED = "learned"
@@ -160,10 +157,10 @@ class CalibrationTally:
             "expected_calibration_error": round(ece / total, 4),
             "agreement": round((self.true_on + self.true_off) / total, 4),
             "false_on_rate": round(self.false_on / truth_off, 4)
-            if truth_off >= SCORE_MIN_CLASS_SECONDS
+            if truth_off >= ACCURACY_MIN_CLASS_SECONDS
             else None,
             "false_off_rate": round(self.false_off / truth_on, 4)
-            if truth_on >= SCORE_MIN_CLASS_SECONDS
+            if truth_on >= ACCURACY_MIN_CLASS_SECONDS
             else None,
         }
 
@@ -199,11 +196,8 @@ class FusionTick:
     timestamp: datetime
     fixed_logit: float
     features: dict[str, float]
-    # Live ground-truth label (learning.ground_truth); None falls back to the
-    # occupied intervals passed to ``update``.
-    truth: bool | None = None
-    # The area's live probability at this tick, for reference.
-    probability: float | None = None
+    # Live ground-truth label (learning.ground_truth).
+    truth: bool
 
 
 @dataclass
@@ -293,7 +287,6 @@ class FusionLearner:
     def update(
         self,
         ticks: list[FusionTick],
-        occupied_intervals: list[tuple[datetime, datetime]],
         defaults: dict[str, float],
         *,
         learning_rate: float = FUSION_LEARNING_RATE,
@@ -301,8 +294,7 @@ class FusionLearner:
     ) -> int:
         """Run one gradient pass over a batch of ticks.
 
-        For each tick the label is the ground truth at its timestamp and the
-        prediction is ``sigmoid(fixed_logit + Σ w_i · x_i)``, with each
+        For each tick the label is its ground truth and the prediction is ``sigmoid(fixed_logit + Σ w_i · x_i)``, with each
         unseen entity's weight starting at its configured value. The
         logistic-loss gradient for each present feature is ``(ŷ − y) · x_i``
         plus the L2 pull ``l2 · (w_i − default_i)``, and the stepped weight
@@ -315,8 +307,6 @@ class FusionLearner:
 
         Args:
             ticks: Training rows, any order; already-trained ones are skipped.
-            occupied_intervals: Ground-truth ``(start, end)`` intervals, for
-                ticks without a label of their own.
             defaults: entity_id -> its configured effective weight
                 (configured weight × information gain): the starting value
                 and the L2 anchor.
@@ -336,12 +326,7 @@ class FusionLearner:
             return 0
         weights = self.state.weights
         for tick in ticks:
-            occupied = (
-                tick.truth
-                if tick.truth is not None
-                else _is_occupied_at(tick.timestamp, occupied_intervals)
-            )
-            y = 1.0 if occupied else 0.0
+            y = 1.0 if tick.truth else 0.0
             z = tick.fixed_logit
             for entity_id, x in tick.features.items():
                 w = weights.get(entity_id, defaults.get(entity_id, 0.0))
@@ -363,7 +348,6 @@ class FusionLearner:
     def score(
         self,
         ticks: list[FusionTick],
-        occupied_intervals: list[tuple[datetime, datetime]],
         defaults: dict[str, float],
         threshold: float,
     ) -> int:
@@ -407,11 +391,6 @@ class FusionLearner:
         for tick, seconds in zip(ticks, gaps, strict=True):
             if seconds <= 0:
                 continue
-            truth = (
-                tick.truth
-                if tick.truth is not None
-                else _is_occupied_at(tick.timestamp, occupied_intervals)
-            )
             z_configured = z_learned = tick.fixed_logit
             for entity_id, x in tick.features.items():
                 configured = defaults.get(entity_id, 0.0)
@@ -424,7 +403,7 @@ class FusionLearner:
             for model, z in ((CONFIGURED, z_configured), (LEARNED, z_learned)):
                 p = clamp_probability(sigmoid(z))
                 tallies.setdefault(model, CalibrationTally()).add(
-                    p, on=p >= threshold, truth=truth, seconds=seconds
+                    p, on=p >= threshold, truth=tick.truth, seconds=seconds
                 )
         for day in sorted(self.state.score_days)[:-SCORE_HISTORY_DAYS]:
             del self.state.score_days[day]

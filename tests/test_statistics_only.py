@@ -16,7 +16,6 @@ from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinato
 from custom_components.area_occupancy.data.entity import entity_signature
 from custom_components.area_occupancy.data.entity_type import InputType
 from custom_components.area_occupancy.learning import statistics_store
-from custom_components.area_occupancy.learning.analysis import compute_zone_priors
 from custom_components.area_occupancy.learning.away import AwayPrior, AwayPriorState
 from custom_components.area_occupancy.learning.fusion import (
     FusionLearner,
@@ -39,7 +38,6 @@ from custom_components.area_occupancy.learning.occupancy_statistics import (
     HourAccumulator,
     HourTotals,
     priors_from_hours,
-    utc,
 )
 from custom_components.area_occupancy.learning.prior_statistics import (
     zone_statistics_key,
@@ -51,6 +49,9 @@ from custom_components.area_occupancy.service import async_purge_area_data
 from custom_components.area_occupancy.tracker.door_hold import DoorHold, DoorHoldState
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
+
+from .reference_priors import reference_zone_priors
+from .times import utc
 
 # ruff: noqa: SLF001
 
@@ -259,7 +260,7 @@ def test_zone_statistics_equal_the_old_zone_prior(seed: int) -> None:
     observed = [spans(40, 900), spans(40, 900)]
     away = spans(3, 600)
 
-    old = compute_zone_priors(
+    old = reference_zone_priors(
         occupied, start, now, member_observed=observed, excluded=away
     )
     hours, current = zone_hours(occupied, observed, away, start, now)
@@ -461,7 +462,7 @@ async def test_a_renamed_sensor_keeps_its_learned_weight(
         score_days={"2026-12-01": {}},
     )
     coordinator.fusion._learners[area_name] = FusionLearner(state)
-    tick = FusionTick(dt_util.utcnow(), 0.0, {old: 1.0})
+    tick = FusionTick(dt_util.utcnow(), 0.0, {old: 1.0}, False)
     hold = DoorHold(DoorHoldState(motion_active=[old]))
     coordinator.door_holds.holds[area_name] = hold
     issue = f"sensor_health_{old}_unavailable"
@@ -560,7 +561,7 @@ async def test_a_purge_forgets_the_other_stores_too(
         [FusionTick(timestamp=now, fixed_logit=0.0, features={}, truth=True)]
     )
     coordinator.accuracy.record(name, TickSample(now, 0.5, False, False))
-    coordinator.accuracy.set_metrics(name, compute_accuracy_metrics([], []))
+    coordinator.accuracy.set_metrics(name, compute_accuracy_metrics([]))
     coordinator.accuracy.add_tallies(name, {"2026-12-01": AccuracyTally()}, now)
     labeler = coordinator.ground_truth.labelers[name] = LiveLabeler()
     coordinator._stores_loaded = True
@@ -617,11 +618,11 @@ async def test_a_clock_that_was_ahead_does_not_stop_fusion_or_accuracy(
     assert coordinator.accuracy.scored_until(name) < later
 
     # The clock is corrected while AOD runs.
-    coordinator.fusion.record(name, area, later, truth=True, probability=0.5)
+    coordinator.fusion.record(name, area, later, truth=True)
     coordinator.accuracy.record(name, TickSample(later, 0.5, False, False))
     learner.state.trained_through = later
     coordinator.accuracy.add_tallies(name, {}, later)
-    coordinator.fusion.record(name, area, now, truth=True, probability=0.5)
+    coordinator.fusion.record(name, area, now, truth=True)
     coordinator.accuracy.record(name, TickSample(now, 0.5, False, False))
 
     assert [t.timestamp for t in coordinator.fusion.ticks_for(name)] == [now]

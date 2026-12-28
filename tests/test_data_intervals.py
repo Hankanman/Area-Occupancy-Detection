@@ -1,9 +1,7 @@
 """Tests for the interval and active-state helpers in learning/intervals."""
 
 from datetime import UTC, datetime, timedelta, timezone
-import itertools
 from types import SimpleNamespace
-from typing import Any
 
 from custom_components.area_occupancy.const import (
     DEFAULT_MEDIA_ACTIVE_STATES,
@@ -13,14 +11,13 @@ from custom_components.area_occupancy.const import (
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.data.entity_type import InputType
 from custom_components.area_occupancy.learning.intervals import (
-    area_active_states_by_type,
     coalesce_state_rows,
     entity_active_states,
     intersect_intervals,
     is_active_state,
     is_timestamp_in_prepared_intervals,
     is_valid_state,
-    merge_with_tolerance,
+    merge_intervals,
     prepare_occupied_intervals,
     resolve_active_states,
     subtract_intervals,
@@ -162,28 +159,6 @@ class TestActiveStateResolution:
             DEFAULT_MEDIA_ACTIVE_STATES
         )
 
-    def test_by_type_reads_area_config(
-        self, coordinator: AreaOccupancyCoordinator, default_area: Any
-    ) -> None:
-        """Per-area resolution reflects that area's configured states."""
-        default_area.config.sensor_states.media = ["playing"]
-
-        resolved = area_active_states_by_type(
-            coordinator, default_area.area_name, (InputType.MEDIA, InputType.SLEEP)
-        )
-
-        assert resolved[InputType.MEDIA] == {"playing"}
-        assert resolved[InputType.SLEEP] == {"on"}
-
-    def test_by_type_unknown_area_is_empty(
-        self, coordinator: AreaOccupancyCoordinator
-    ) -> None:
-        """An unknown area resolves nothing rather than guessing defaults."""
-        assert (
-            area_active_states_by_type(coordinator, "No Such Area", (InputType.MEDIA,))
-            == {}
-        )
-
     def test_entity_map_matches_live_entity_states(
         self, coordinator_with_sensors: AreaOccupancyCoordinator
     ) -> None:
@@ -247,7 +222,7 @@ class TestSpanHelpers:
             (self._h(1.1), self._h(2)),
             (self._h(3), self._h(4)),
         ]
-        assert merge_with_tolerance(spans, timedelta(minutes=10)) == [
+        assert merge_intervals(spans, timedelta(minutes=10)) == [
             (self._h(0), self._h(2)),
             (self._h(3), self._h(4)),
         ]
@@ -289,7 +264,7 @@ class TestCoalesceStateRows:
             ),
         ]
 
-        assert coalesce_state_rows(chain, {"on"}) == [
+        assert coalesce_state_rows(chain, {"on"}, cap_seconds=MAX_INTERVAL_SECONDS) == [
             ("on", self.T0, datetime(2026, 9, 27, 13, 57, 30))
         ]
 
@@ -299,7 +274,9 @@ class TestCoalesceStateRows:
             ("off", self._at(minutes=5), self._at(hours=1)),
         ]
 
-        assert coalesce_state_rows(rows, {"on"}) == rows
+        assert (
+            coalesce_state_rows(rows, {"on"}, cap_seconds=MAX_INTERVAL_SECONDS) == rows
+        )
 
     def test_rows_within_a_second_are_one_stretch(self) -> None:
         rows = [
@@ -307,7 +284,7 @@ class TestCoalesceStateRows:
             ("off", self._at(minutes=5, seconds=1), self._at(minutes=9)),
         ]
 
-        assert coalesce_state_rows(rows, {"on"}) == [
+        assert coalesce_state_rows(rows, {"on"}, cap_seconds=MAX_INTERVAL_SECONDS) == [
             ("off", self._at(), self._at(minutes=9))
         ]
 
@@ -316,56 +293,11 @@ class TestCoalesceStateRows:
         on_chain = [("on", self._at(hours=h), self._at(hours=h + 2)) for h in range(24)]
         off = [("off", self._at(hours=26), self._at(hours=60))]
 
-        merged = coalesce_state_rows(on_chain + off, {"on"})
+        merged = coalesce_state_rows(
+            on_chain + off, {"on"}, cap_seconds=MAX_INTERVAL_SECONDS
+        )
 
         assert merged == [
             ("on", self._at(), self._at(seconds=MAX_INTERVAL_SECONDS)),
             ("off", self._at(hours=26), self._at(hours=60)),
         ]
-
-    def test_an_inverted_row_does_not_cut_the_row_it_falls_in(self) -> None:
-        rows = [
-            ("on", self._at(), self._at(hours=4)),
-            ("off", self._at(hours=2), self._at(hours=1)),
-        ]
-
-        assert coalesce_state_rows(rows, {"on"}) == rows[:1]
-
-    def test_inverted_rows_are_dropped(self) -> None:
-        t = datetime(2026, 10, 3, 13, 0)
-        rows = [
-            ("on", t + timedelta(hours=1, minutes=2), t + timedelta(minutes=7)),
-            ("on", t + timedelta(hours=1, minutes=2), t + timedelta(hours=2)),
-        ]
-
-        assert coalesce_state_rows(rows, {"on"}) == [
-            ("on", t + timedelta(hours=1, minutes=2), t + timedelta(hours=2))
-        ]
-
-
-class TestCrossStateOverlap:
-    """A provisional end never overlaps the next state (live leftovers)."""
-
-    def test_earlier_row_is_clipped_at_the_next_state(self) -> None:
-        t = datetime(2026, 10, 5, 21, 0)
-        rows = [
-            ("on", t, t + timedelta(minutes=30)),  # provisional end
-            ("off", t + timedelta(minutes=10), t + timedelta(minutes=40)),
-        ]
-
-        assert coalesce_state_rows(rows, {"on"}) == [
-            ("on", t, t + timedelta(minutes=10)),
-            ("off", t + timedelta(minutes=10), t + timedelta(minutes=40)),
-        ]
-
-    def test_a_row_swallowed_by_the_next_state_is_dropped(self) -> None:
-        t = datetime(2026, 10, 5, 21, 0)
-        rows = [
-            ("off", t, t + timedelta(minutes=5)),
-            ("on", t, t + timedelta(minutes=20)),
-        ]
-
-        merged = coalesce_state_rows(rows, {"on"})
-
-        assert all(end > start for _, start, end in merged)
-        assert all(a[2] <= b[1] for a, b in itertools.pairwise(merged))

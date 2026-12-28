@@ -27,10 +27,11 @@ from custom_components.area_occupancy.learning.house_context import (
     neighbour_bin,
     parse_cell,
 )
-from custom_components.area_occupancy.learning.occupancy_statistics import utc
 from custom_components.area_occupancy.utils import logit
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
+
+from .times import utc
 
 T0 = utc(2026, 12, 1, 9, 59)
 KEY = "zone_house"
