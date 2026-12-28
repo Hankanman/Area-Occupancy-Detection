@@ -3,27 +3,16 @@
  * screen. A row unfolds to the rest: each day, exact minutes and what the
  * household's own tags say.
  */
-import { escape } from "./floor-plan-shared.js";
+import { escape } from "./html.js";
+import { minutesText, percent, plural, totalText } from "./format.js";
 import { sheet } from "./styles.js";
 
 const CHART_DAYS = 30;
-
-const percent = (value) => Math.round((Number(value) || 0) * 100);
 
 const known = (value) => value !== null && value !== undefined && Number.isFinite(Number(value));
 
 /** A rate as a whole percentage, or a dash when there is none. */
 const rate = (value) => (known(value) ? `${percent(value)}<span class="unit">%</span>` : "–");
-
-const minutesText = (minutes) => {
-  const raw = Number(minutes) || 0;
-  // Seconds of error shouldn't read as none.
-  if (raw > 0 && raw < 0.5) return "under 1 min";
-  const m = Math.round(raw);
-  if (m < 60) return `${m} min`;
-  const h = Math.floor(m / 60);
-  return m % 60 ? `${h} h ${m % 60} min` : `${h} h`;
-};
 
 /** The ISO date `back` days before `iso` (both plain dates). */
 const daysBefore = (iso, back) => {
@@ -38,8 +27,6 @@ const shortDate = (iso) =>
     month: "short",
     timeZone: "UTC",
   }).format(new Date(`${iso}T00:00:00Z`));
-
-const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 /** The last CHART_DAYS days of an area, oldest first, in minutes. */
 const monthDays = (area, today) => {
@@ -115,11 +102,6 @@ const suggestion = (area) => {
 
 const fitted = (s) => `A threshold of ${s.percent}% would have fitted this month better than its ${s.threshold}%.`;
 
-const mins = (seconds) => {
-  const m = (Number(seconds) || 0) / 60;
-  return m >= 90 ? `${(m / 60).toFixed(1)} h` : m > 0 && m < 1 ? "under 1 min" : `${Math.round(m)} min`;
-};
-
 /** The row's one line about the household's tags, under the agreement. */
 const taggedShort = (c) => {
   if (!c) return "";
@@ -147,21 +129,21 @@ const checkedByYou = (area) => {
   // Accepted suggestions only repeat what AOD said, so they sit apart (#788).
   const a = c.accepted;
   const accepted = a && Number(a.tags) > 0
-    ? `<p class="caption">Also ${plural(Number(a.tags), "accepted suggestion")}${Number(a.checked_seconds) > 0 ? `, ${escape(mins(a.checked_seconds))}` : ""}, not counted above.</p>`
+    ? `<p class="caption">Also ${plural(Number(a.tags), "accepted suggestion")}${Number(a.checked_seconds) > 0 ? `, ${escape(totalText(a.checked_seconds))}` : ""}, not counted above.</p>`
     : "";
   const body = tags === 0
     ? `<p class="caption">None of your own tags in the last month.</p>`
     : `<div class="figures">
         <div class="figure">
           <div class="value">${periods ? rate(c.agreement) : "–"}</div>
-          <div class="label">Right, checked by you: ${plural(tags, "tag")}${periods ? `, ${escape(mins(c.checked_seconds))}` : ""}${escape(moments)}</div>
+          <div class="label">Right, checked by you: ${plural(tags, "tag")}${periods ? `, ${escape(totalText(c.checked_seconds))}` : ""}${escape(moments)}</div>
         </div>
         <div class="figure">
-          <div class="value">${escape(mins(c.false_on_seconds))}</div>
+          <div class="value">${escape(totalText(c.false_on_seconds))}</div>
           <div class="label"><span class="swatch false-on"></span>Occupied when you said clear</div>
         </div>
         <div class="figure">
-          <div class="value">${escape(mins(c.false_off_seconds))}</div>
+          <div class="value">${escape(totalText(c.false_off_seconds))}</div>
           <div class="label"><span class="swatch false-off"></span>Clear when you said occupied</div>
         </div>
       </div>`;
@@ -334,6 +316,27 @@ const stacked = `
 `;
 
 export const accuracyCss = `
+/* Headline figures: a big number over a short label */
+.figures {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: var(--ha-space-4, 16px);
+  margin-block-end: var(--ha-space-4, 16px);
+}
+.figure .value {
+  font-size: var(--ha-font-size-2xl, 24px);
+  line-height: var(--ha-line-height-condensed, 1.2);
+  font-variant-numeric: tabular-nums;
+}
+.figure .value .unit {
+  font-size: var(--ha-font-size-m, 14px);
+  color: var(--secondary-text-color, #5e5e5e);
+  margin-inline-start: 2px;
+}
+.figure .label {
+  font-size: var(--ha-font-size-s, 12px);
+  color: var(--secondary-text-color, #5e5e5e);
+}
 .acc { container-type: inline-size; }
 ha-card > .card-content.acc { padding: var(--ha-space-1, 4px) var(--ha-space-2, 8px) var(--ha-space-3, 12px); }
 .acc-table {

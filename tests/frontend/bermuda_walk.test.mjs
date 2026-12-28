@@ -34,7 +34,8 @@ const defined = new Map();
 globalThis.customElements = { get: (tag) => defined.get(tag), define: (tag, type) => defined.set(tag, type) };
 
 const panel = "../../custom_components/area_occupancy/frontend/panel";
-const { follow, newWalk, walkDevices, walkHtml, walkNow, duration } = await import(`${panel}/bermuda-walk.js`);
+const { follow, newWalk, walkDevices, walkHtml, walkNow } = await import(`${panel}/bermuda-walk.js`);
+const { walkDuration } = await import(`${panel}/format.js`);
 const { firstUnfinished, listHtml } = await import(`${panel}/bermuda-guide.js`);
 
 const AT = Date.parse("2026-01-01T12:00:00Z");
@@ -110,7 +111,7 @@ test("rooms Bermuda can name and hasn't are listed, and the list is kept short",
 });
 
 test("times read as seconds, then minutes, then hours", () => {
-  assert.deepEqual([-500, 9999, 65000, 7440000].map(duration), ["0 s", "9 s", "1 min 5 s", "2 h 4 min"]);
+  assert.deepEqual([-500, 9999, 65000, 7440000].map(walkDuration), ["0 s", "9 s", "1 min 5 s", "2 h 4 min"]);
 });
 
 test("the step says what comes first", () => {

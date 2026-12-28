@@ -9,7 +9,8 @@ const { drawnFloors, isDrawn, placeOpenings, contains } = await import(`${panel}
 const { floorChoices, defaultFloor, addArea, addNamed, goesWith } = await import(`${panel}/room-edit.js`);
 const { DRAWN_LAYERS, drawnEvent, renderDrawn } = await import(`${panel}/floor-plan-drawn.js`);
 const { addSection, roomControls } = await import(`${panel}/floor-plan-rooms.js`);
-const { keptFloors, outlineBar, saveRoom } = await import(`${panel}/floor-plan-outline.js`);
+const { keptFloors } = await import(`${panel}/floor-plan-editing.js`);
+const { outlineBar, saveRoom } = await import(`${panel}/floor-plan-outline.js`);
 
 const square = (x, z, size = 3) => [[x, z], [x + size, z], [x + size, z + size], [x, z + size]];
 

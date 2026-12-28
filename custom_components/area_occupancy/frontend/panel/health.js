@@ -1,13 +1,8 @@
 // The Health tab's problems (#1023): one card above the learning table, a room
 // a row with its name beside its issues, so many fit and none takes no space.
 
+import { escape } from "./html.js";
 import { sheet } from "./styles.js";
-
-const escape = (text) =>
-  String(text ?? "").replace(
-    /[&<>"']/g,
-    (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]
-  );
 
 /**
  * `rooms` are [{ name, rows }], `rows` our own HTML. Nothing for none. One with
@@ -69,6 +64,13 @@ export const healthCss = `
 .health-list li[data-entity] { cursor: pointer; }
 .issue-head { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: var(--ha-space-2, 8px); }
 .issue-head > * { min-width: 0; }
+.issue-fix { margin-block-start: var(--ha-space-2, 8px); }
+/* Issue rows reuse .drivers; the details wrap under the name */
+.issue-details {
+  font-size: var(--ha-font-size-s, 12px);
+  color: var(--secondary-text-color, #5e5e5e);
+  white-space: normal;
+}
 .health-list .issue-details { line-height: var(--ha-line-height-condensed, 1.2); }
 .health-list [data-more]:focus-visible { outline: 2px solid var(--primary-color, #009ac7); outline-offset: 2px; }
 @media (pointer: coarse) {

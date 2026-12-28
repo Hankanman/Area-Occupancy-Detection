@@ -12,7 +12,6 @@ import {
   notOnPlan,
   placeOpenings,
   pathOf,
-  planBounds,
   polygonArea,
 } from "../../custom_components/area_occupancy/frontend/panel/plan-geometry.js";
 
@@ -110,9 +109,8 @@ test("floors are drawn top first, each room tied to its AOD area when it has one
   assert.equal(utility.name, "Utility");
 });
 
-test("every floor shares one box, and areas missing from the plan are listed", () => {
+test("areas missing from the plan are listed", () => {
   const floors = drawnFloors(BUILDING, AREAS);
-  assert.deepEqual(planBounds(floors), { minX: -0.01, minZ: -0.04, maxX: 5, maxZ: 5 });
   assert.deepEqual(
     notOnPlan(BUILDING, AREAS).map((a) => a.area_id),
     ["garage"]

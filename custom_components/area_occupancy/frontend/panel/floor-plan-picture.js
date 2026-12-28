@@ -10,11 +10,14 @@
 // shows) and `scaled` (the floor whose scale was just set).
 
 import { isShown } from "./floor-plan-floors.js";
-import { dragging, keptFloors, metres, nextSave } from "./floor-plan-outline.js";
-import { PX_PER_M, escape } from "./floor-plan-shared.js";
-import { drawnBy } from "./plan-geometry.js";
+import { escape } from "./html.js";
+import { PX_PER_M } from "./floor-plan-shared.js";
+import { drawnBy, ARROWS } from "./plan-geometry.js";
 import { corners, rotatedTo, scaledTo, startingPlace, straightened, toPicture, toPlan } from "./picture-geometry.js";
 import { floorChoices, planFloor } from "./room-edit.js";
+import { FINE, GRID } from "./outline-edit.js";
+import { parseNumber } from "./format.js";
+import { dragging, keptFloors, metres, nextSave } from "./floor-plan-editing.js";
 
 const DOMAIN = "area_occupancy";
 // A picture is shrunk to this before it's sent: plenty to trace from, and
@@ -325,8 +328,7 @@ function applyScale(el) {
   const floorId = el._pic.open;
   const [a, b] = el._pic.points || [];
   const input = el.shadowRoot.querySelector('input[name="picture-length"]');
-  const raw = String(input?.value ?? "").replace(",", ".");
-  const length = raw.trim() ? Number(raw) : NaN;
+  const length = parseNumber(input?.value ?? "") ?? NaN;
   if (!(length >= 0.1 && length <= 1000)) return refuse(el, "A length goes from 0.1 m to 1000 m.", "length");
   const picture = pictureOf(el, floorId);
   const size = sizeOf(picture);
@@ -484,20 +486,18 @@ function onChange(el, event) {
   } else if (input.name === "picture-rotation") {
     const size = sizeOf(picture);
     const typed = input.value.trim();
-    const degrees = Number(typed.replace(",", "."));
+    const degrees = parseNumber(typed);
     if (!size) return true;
     // Read: a redraw on the way mustn't keep it as still being typed.
     input.value = input.defaultValue;
     afterPress(() => {
-      if (!typed || !Number.isFinite(degrees)) return refuse(el, "Type the rotation in degrees.");
+      if (!Number.isFinite(degrees)) return refuse(el, "Type the rotation in degrees.");
       // About its middle, so it turns where it is.
       save(el, floorId, lying(rotatedTo(picture, degrees, [size.width / 2, size.height / 2])), null, picture.media_content_id);
     });
   }
   return true;
 }
-
-const ARROWS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
 
 function onKey(el, event) {
   const inside = event.target.closest?.(".picture-panel, .picture-edit");
@@ -548,7 +548,7 @@ function onKey(el, event) {
     redraw(el, `point-${i}`);
   } else if (way && event.target.closest(".o-picture.moving")) {
     event.preventDefault();
-    const step = event.shiftKey ? 0.01 : 0.05;
+    const step = event.shiftKey ? FINE : GRID;
     save(el, floorId, lying({ ...picture, x: picture.x + way[0] * step, z: picture.z + way[1] * step }), "picture");
   }
   return true;
@@ -590,7 +590,6 @@ function onPointerDown(el, event) {
       const origin = el._frames[floorId];
       image?.setAttribute("transform", transform({ ...picture, x: picture.x + by[0], z: picture.z + by[1] }, origin));
     },
-    cancel() {},
     drop() {
       const to = [held[0] + by[0], held[1] + by[1]];
       if (point) {

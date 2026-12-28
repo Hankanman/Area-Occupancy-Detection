@@ -2,7 +2,8 @@
  * Area Occupancy — the Occupancy page (#712)
  * ------------------------------------------
  * A sidebar panel registered by the integration (panel/page.py). Plain ES
- * modules: no build step, no dependencies. It reuses Home Assistant's own
+ * modules, run as they are from a checkout and bundled into one file for a
+ * release (#947); no dependencies. It reuses Home Assistant's own
  * elements (app bar, tabs, cards, labels, icons) and theme variables, and
  * styles only what HA has no element for (see STYLE_GUIDE.md).
  *
@@ -30,6 +31,8 @@
  */
 
 import { panelStyles } from "./styles.js";
+import { alertHtml, escape, loadingHtml, staleHtml } from "./html.js";
+import { agoText, clockTime, duration, hoursText, number, percent, plural } from "./format.js";
 import { accuracyHtml, accuracyStyle, toggleRow } from "./accuracy.js";
 import { factHtml, fitTiles, overviewStyle, summaryHtml } from "./overview.js";
 import { peopleHtml, peopleText, updatePeople } from "./people.js";
@@ -60,6 +63,7 @@ import {
 } from "./timeline.js";
 import {
   activityLabel,
+  draftFrom,
   nearestPill,
   nearestPoint,
   snapPoints,
@@ -67,7 +71,8 @@ import {
   tagSummary,
   tagsStyle,
 } from "./tags.js";
-import { connectionLost, errorText } from "./errors.js";
+import { callWhenLoaded, connectionLost, errorText } from "./errors.js";
+import { followLink, moreInfo } from "./live-actions.js";
 import { fetchInto } from "./fetch.js";
 import { neighbourHtml, neighbourRequest, neighbourRooms, neighbourStyle } from "./neighbours.js";
 import { NeighbourHistory } from "./neighbour-history.js";
@@ -82,7 +87,7 @@ import { drawnBy, isDrawn } from "./plan-geometry.js";
 import "./config.js";
 import "./setup.js";
 import "./house.js";
-import "./auto.js";
+import { additionsByArea } from "./auto.js";
 import "./bermuda-guide.js";
 
 const OVERVIEW = "area_occupancy/overview";
@@ -189,14 +194,6 @@ const DAYS = (() => {
   );
 })();
 
-const escape = (text) =>
-  String(text ?? "").replace(
-    /[&<>"']/g,
-    (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]
-  );
-
-const percent = (value) => Math.round((Number(value) || 0) * 100);
-
 // The sensor is already called "Carried devices"; say where it's from instead.
 const TYPE_NAMES = { carried_devices: "Bermuda" };
 
@@ -205,35 +202,6 @@ const typeLabel = (inputType) =>
   String(inputType || "sensor")
     .replace(/_/g, " ")
     .replace(/^./, (c) => c.toUpperCase());
-
-const duration = (seconds) => {
-  const s = Math.round(Number(seconds) || 0);
-  if (s < 60) return `${s} s`;
-  const m = Math.floor(s / 60);
-  const rest = s % 60;
-  return rest ? `${m} min ${rest} s` : `${m} min`;
-};
-
-const number = (value) => {
-  const n = Number(value);
-  if (!Number.isFinite(n)) return "–";
-  return Math.abs(n) >= 100 ? n.toFixed(0) : n.toFixed(1);
-};
-
-const hoursText = (hours) => {
-  const h = Number(hours) || 0;
-  if (h < 1) return `${Math.max(1, Math.round(h * 60))} min`;
-  if (h < 48) return `${Math.round(h)} h`;
-  return `${Math.round(h / 24)} days`;
-};
-
-const agoText = (iso) => {
-  const then = Date.parse(iso);
-  if (!Number.isFinite(then)) return "never";
-  const minutes = Math.round((Date.now() - then) / 60000);
-  if (minutes < 1) return "just now";
-  return `${hoursText(minutes / 60)} ago`;
-};
 
 /**
  * A card header's help: what is useful to know, but not every time. A native
@@ -291,6 +259,9 @@ const levels = (area) => {
     ? { threshold: tracker.on_threshold, clear: tracker.clear_threshold }
     : { threshold: area?.threshold ?? null, clear: null };
 };
+
+/** Whether a room's tracker is still waiting for its week of history. */
+const collecting = (tracker) => String(tracker.reason).startsWith("collecting");
 
 /** "day 4 of 7" for a room still collecting history. */
 const historyText = (tracker) =>
@@ -673,7 +644,7 @@ class AreaOccupancyPanel extends HTMLElement {
    */
   _timelineSource() {
     if (this._tab === "area") {
-      const detail = this._detail?.area_name === this._areaName ? this._detail : null;
+      const detail = this._shownDetail;
       return detail && { name: detail.area_name, detail };
     }
     if (this._tab !== "overview" || !this._home.data) return null;
@@ -897,6 +868,11 @@ class AreaOccupancyPanel extends HTMLElement {
     this._appBar.inert = true;
   }
 
+  /** The loaded detail, if it is the room on show's. */
+  get _shownDetail() {
+    return this._detail?.area_name === this._areaName ? this._detail : null;
+  }
+
   /** Take `el` down, if it is still the one up: a late reply's may not be. */
   _closeModal(el, refocus = true) {
     if (el !== this._sheet) return;
@@ -913,7 +889,7 @@ class AreaOccupancyPanel extends HTMLElement {
 
   /** Open the settings sheet for the area on show. */
   _openSettings() {
-    const detail = this._detail?.area_name === this._areaName ? this._detail : null;
+    const detail = this._shownDetail;
     if (!detail?.settings || this._sheet?.isConnected) return;
     // A fresh element each time, so a late reply can't touch a later one.
     const sheet = document.createElement("aod-area-settings");
@@ -986,7 +962,7 @@ class AreaOccupancyPanel extends HTMLElement {
 
   /** Open the sensors and neighbouring rooms of the area on show. */
   _openSetup() {
-    const detail = this._detail?.area_name === this._areaName ? this._detail : null;
+    const detail = this._shownDetail;
     if (!detail?.settings) return;
     const area = { area_id: detail.area_id };
     this._openSheet("aod-area-setup", "[data-setup]", {
@@ -1069,40 +1045,20 @@ class AreaOccupancyPanel extends HTMLElement {
   async _applyAuto({ areas, additions }, wanted = () => true) {
     for (const area of areas) {
       if (!wanted()) return;
-      await this._callWhenLoaded({ type: AREA_CREATE, ...area }, wanted);
+      await callWhenLoaded(this._hass, { type: AREA_CREATE, ...area }, wanted);
     }
-    const byArea = new Map();
-    for (const a of additions) {
-      if (!byArea.has(a.area_id)) byArea.set(a.area_id, []);
-      byArea.get(a.area_id).push(a);
-    }
-    for (const [areaId, list] of byArea) {
+    for (const { items } of additionsByArea(additions)) {
+      const areaId = items[0].area_id;
       if (!wanted()) return;
-      const setup = await this._callWhenLoaded({ type: SETUP, area_id: areaId }, wanted);
+      const setup = await callWhenLoaded(this._hass, { type: SETUP, area_id: areaId }, wanted);
       const sensors = {};
-      for (const a of list) {
+      for (const a of items) {
         const field = setup.fields.find((f) => f.key === a.field);
         sensors[a.field] ??= [...field.selected];
         if (!sensors[a.field].includes(a.entity_id)) sensors[a.field].push(a.entity_id);
       }
       if (!wanted()) return;
-      await this._callWhenLoaded({ type: SETUP_SAVE, area_id: areaId, sensors }, wanted);
-    }
-  }
-
-  /**
-   * A save that reloads the integration briefly leaves it not loaded: wait,
-   * for as long as it's still ``wanted`` (a cancelled save must not go through).
-   */
-  async _callWhenLoaded(message, wanted = () => true) {
-    for (let tries = 0; ; tries++) {
-      try {
-        return await this._hass.callWS(message);
-      } catch (err) {
-        if (err?.code !== "not_loaded" || tries >= 10) throw err;
-        await new Promise((resolve) => setTimeout(resolve, 1500));
-        if (!wanted()) throw err;
-      }
+      await callWhenLoaded(this._hass, { type: SETUP_SAVE, area_id: areaId, sensors }, wanted);
     }
   }
 
@@ -1117,7 +1073,7 @@ class AreaOccupancyPanel extends HTMLElement {
       try {
         const wanted = () => sheet.isConnected;
         if (typeof save === "function") await save(e.detail, wanted);
-        else await this._callWhenLoaded({ ...save, ...e.detail }, wanted);
+        else await callWhenLoaded(this._hass, { ...save, ...e.detail }, wanted);
       } catch (err) {
         if (sheet.isConnected) sheet.fail(errorText(err));
         return;
@@ -1226,6 +1182,19 @@ class AreaOccupancyPanel extends HTMLElement {
     this._fetchTags(true);
   }
 
+  /** Save one of AOD's suggestions as a tag, just as it said it (#788). */
+  _accept(areaId, s) {
+    return this._hass.callWS({
+      type: TAGS_SAVE,
+      area_id: areaId,
+      start: s.start,
+      end: s.end,
+      occupied: s.occupied,
+      activities: s.activities || [],
+      source: "accepted",
+    });
+  }
+
   /** Accept every suggestion in view, as AOD said it (#788). */
   async _acceptAll() {
     const areaId = this._timelineSource()?.detail?.area_id;
@@ -1237,15 +1206,7 @@ class AreaOccupancyPanel extends HTMLElement {
     let failed = 0;
     for (const s of suggestions) {
       try {
-        await this._hass.callWS({
-          type: TAGS_SAVE,
-          area_id: areaId,
-          start: s.start,
-          end: s.end,
-          occupied: s.occupied,
-          activities: s.activities || [],
-          source: "accepted",
-        });
+        await this._accept(areaId, s);
       } catch (_err) {
         failed += 1; // overlaps a tag saved meanwhile: left as a suggestion
       }
@@ -1253,7 +1214,7 @@ class AreaOccupancyPanel extends HTMLElement {
     this._acceptingAll = false;
     await this._fetchTags(true);
     if (failed) {
-      this._tags.error = `${failed} suggestion${failed === 1 ? "" : "s"} could not be accepted`;
+      this._tags.error = `${plural(failed, "suggestion")} could not be accepted`;
       this._renderContent();
     }
   }
@@ -1772,35 +1733,25 @@ class AreaOccupancyPanel extends HTMLElement {
     const state = this._insights[name];
     if (state.data) return null;
     if (state.error) {
-      return `<ha-alert alert-type="error" title="${escape(title)}">${escape(state.error)}</ha-alert>`;
+      return alertHtml("error", title, state.error);
     }
-    return `<div class="loading"><ha-spinner size="medium"></ha-spinner><span>Loading…</span></div>`;
+    return loadingHtml();
   }
 
   /** A warning above cached results when the latest refresh failed, else "". */
   _staleNotice(name) {
     const state = this._insights[name];
     if (!state.data || !state.error) return "";
-    const when = new Date(state.at).toLocaleTimeString(navigator.language || "en", {
-      hour: "2-digit",
-      minute: "2-digit",
-    });
-    return `
-      <ha-alert alert-type="warning" title="Showing results from ${escape(when)}">
-        The latest refresh failed: ${escape(state.error)}
-      </ha-alert>`;
+    return staleHtml("Showing results from", state.at, state.error);
   }
 
   /** Error, loading or empty states shared by every tab, else null. */
   _renderNotice() {
     if (this._error && !this._data?.areas?.length) {
-      return `
-        <ha-alert alert-type="error" title="Could not load occupancy">
-          ${escape(this._error)}
-        </ha-alert>`;
+      return alertHtml("error", "Could not load occupancy", this._error);
     }
     if (!this._data) {
-      return `<div class="loading"><ha-spinner size="medium"></ha-spinner><span>Loading…</span></div>`;
+      return loadingHtml();
     }
     if (!(this._data.areas || []).length) {
       return `
@@ -1834,9 +1785,7 @@ class AreaOccupancyPanel extends HTMLElement {
         <ha-card class="span-all timeline-card">
           <h2 class="card-header"><span>Home timeline</span></h2>
           <div class="card-content">${
-            error
-              ? `<ha-alert alert-type="error" title="Could not load the home">${escape(error)}</ha-alert>`
-              : `<div class="loading"><ha-spinner size="small"></ha-spinner><span>Loading…</span></div>`
+            error ? alertHtml("error", "Could not load the home", error) : loadingHtml("small")
           }</div>
         </ha-card>`;
     }
@@ -1885,7 +1834,7 @@ class AreaOccupancyPanel extends HTMLElement {
       const counts = scored.map((m) => Number(m.days));
       const fewest = Math.min(...counts);
       const most = Math.max(...counts);
-      const scoredDays = fewest === most ? `${most} scored day${most === 1 ? "" : "s"}` : `${fewest}–${most} scored days each`;
+      const scoredDays = fewest === most ? plural(most, "scored day") : `${fewest}–${most} scored days each`;
       // Said for what it is (#824): agreement with the area's own sensors,
       // which can miss someone sitting still, not a measure against the truth.
       // After a failed refresh the last figures stay, marked as such.
@@ -1904,7 +1853,7 @@ class AreaOccupancyPanel extends HTMLElement {
     }
     // An area has learned its routine once its room tracker has a week of it.
     const learned = areas.filter((a) => a.method === "tracker" || a.tracker?.engaged).length;
-    const learning = areas.filter((a) => a.tracker && !a.tracker.engaged && String(a.tracker.reason).startsWith("collecting"));
+    const learning = areas.filter((a) => a.tracker && !a.tracker.engaged && collecting(a.tracker));
     const furthest = learning.reduce((best, a) => Math.max(best, Number(a.tracker.history_days) || 0), 0);
     const learningTitle = learning.length
       ? `Each area learns its routine over its first week; the furthest along is on ${historyText({ history_days: furthest, engage_days: learning[0].tracker.engage_days })}`
@@ -2002,7 +1951,7 @@ class AreaOccupancyPanel extends HTMLElement {
       </ha-card>`;
   }
 
-  _areaCard(area, linkToDetail, extraClass = "") {
+  _areaCard(area) {
     const probability = percent(area.probability);
     const { threshold: onLevel, clear } = levels(area);
     const threshold = percent(onLevel);
@@ -2012,7 +1961,7 @@ class AreaOccupancyPanel extends HTMLElement {
     const method =
       area.method === "tracker"
         ? `<ha-label class="status" dense title="The room tracker learns how this room is used and decides from that"><ha-icon slot="icon" icon="mdi:state-machine"></ha-icon>Room tracker</ha-label>`
-        : tracker && !tracker.engaged && String(tracker.reason).startsWith("collecting")
+        : tracker && !tracker.engaged && collecting(tracker)
           ? `<ha-label class="status" dense title="Until AOD has seen a week of this room, a sensor's evidence fades over a set time after it stops (decay). Then the room tracker, which learns how the room is used, takes over."><ha-icon slot="icon" icon="mdi:timer-sand"></ha-icon>Learning this room · ${escape(historyText(tracker))}</ha-label>`
           : tracker && !tracker.engaged
             ? // Held back for another reason (a stuck-on check, say): no
@@ -2055,16 +2004,10 @@ class AreaOccupancyPanel extends HTMLElement {
           more > 0 ? `<p class="caption">+ ${more} more under Sensors</p>` : ""
         }`
       : `<p class="caption">Nothing is reporting presence.</p>`;
-    // On the area's own tab the room tabs already name it: heard, not shown.
-    const header = linkToDetail
-      ? `<h2 class="card-header" data-area="${escape(area.area_name)}" role="button" tabindex="0">${escape(area.area_name)}</h2>`
-      : "";
-    const hiddenTitle = linkToDetail ? "" : `<h1 class="visually-hidden">${escape(area.area_name)}</h1>`;
     return `
-      <ha-card class="${extraClass}">
-        ${header}
+      <ha-card class="">
         <div class="card-content">
-          ${hiddenTitle}
+          <h1 class="visually-hidden">${escape(area.area_name)}</h1>
           <div class="summary">
             <div class="probability-value">${probability}<span class="unit">%</span></div>
             ${peopleHtml(this._hass?.states, area.carried_entity_id)}
@@ -2138,13 +2081,13 @@ class AreaOccupancyPanel extends HTMLElement {
 
   /** What goes where in the Area tab's frame. */
   _areaParts() {
-    const detail = this._detail?.area_name === this._areaName ? this._detail : null;
+    const detail = this._shownDetail;
     // The live figures come from the overview, which updates more often.
     const live = this._data.areas.find((a) => a.area_name === this._areaName) || detail;
     return {
       room: this._areaName,
       section: this._section,
-      side: `${live ? this._areaCard(live, false) : ""}${
+      side: `${live ? this._areaCard(live) : ""}${
         detail ? `${this._behaviourCard(detail, live)}${this._areaLinks(detail)}` : ""
       }`,
       content: this._sectionHtml(detail, live),
@@ -2177,8 +2120,8 @@ class AreaOccupancyPanel extends HTMLElement {
   _sectionHtml(detail, live) {
     if (!detail) {
       return this._detailError
-        ? `<ha-alert alert-type="error" title="Could not load ${escape(this._areaName)}">${escape(this._detailError)}</ha-alert>`
-        : `<div class="loading"><ha-spinner size="medium"></ha-spinner><span>Loading…</span></div>`;
+        ? alertHtml("error", `Could not load ${this._areaName}`, this._detailError)
+        : loadingHtml();
     }
     const sections = {
       sensors: () => this._sensorsCard(detail),
@@ -2245,20 +2188,13 @@ class AreaOccupancyPanel extends HTMLElement {
     let content = body;
     if (!this._timelineModel) {
       content = current && state.error
-        ? `<ha-alert alert-type="error" title="Could not load the history">${escape(state.error)}</ha-alert>`
-        : `<div class="loading"><ha-spinner size="small"></ha-spinner><span>Loading history…</span></div>`;
+        ? alertHtml("error", "Could not load the history", state.error)
+        : loadingHtml("small", "Loading history…");
     } else if (!detail.probability_entity_id) {
       content = `<p class="caption">The probability sensor isn't registered, so only the sensors are shown.</p>${body}`;
     }
     if (this._timelineModel && stale) {
-      const when = new Date(state.at).toLocaleTimeString(navigator.language || "en", {
-        hour: "2-digit",
-        minute: "2-digit",
-      });
-      content = `
-        <ha-alert alert-type="warning" title="Showing history up to ${escape(when)}">
-          The latest refresh failed: ${escape(state.error)}
-        </ha-alert>${content}`;
+      content = `${staleHtml("Showing history up to", state.at, state.error)}${content}`;
     }
     const about = helpHtml(helpKey, "the timeline", help, this._open);
     return `
@@ -2298,14 +2234,13 @@ class AreaOccupancyPanel extends HTMLElement {
       .map((m) => `<ha-alert alert-type="warning">${escape(m)}</ha-alert>`)
       .join("");
     if (!p.list.length) return notices ? `<div class="prompts">${notices}</div>` : "";
-    const clock = (iso) => new Date(iso).toLocaleTimeString(navigator.language || "en", { hour: "2-digit", minute: "2-digit" });
     const rows = p.list
       .map((s, i) => {
         const sure = s.confidence !== null && s.confidence !== undefined
-          ? ` · AOD ${Math.round(s.confidence * 100)}% sure` : "";
+          ? ` · AOD ${percent(s.confidence)}% sure` : "";
         return `
           <li class="prompt" data-start="${escape(s.start)}" data-end="${escape(s.end)}" tabindex="0">
-            <span class="prompt-what"><strong>${escape(clock(s.start))}–${escape(clock(s.end))}</strong> ${escape(tagSummary(s))}<span class="secondary">${escape(sure)}</span></span>
+            <span class="prompt-what"><strong>${escape(clockTime(s.start))}–${escape(clockTime(s.end))}</strong> ${escape(tagSummary(s))}<span class="secondary">${escape(sure)}</span></span>
             <span class="prompt-actions">
               <ha-button appearance="plain" size="small" data-prompt-yes="${i}"${p.busy ? " disabled" : ""}>Yes</ha-button>
               <ha-button appearance="plain" size="small" data-prompt-edit="${i}"${p.busy ? " disabled" : ""}>No, edit</ha-button>
@@ -2369,14 +2304,7 @@ class AreaOccupancyPanel extends HTMLElement {
       if (!this._tags.activities.length) await this._fetchTags(true);
       // The area changed while they loaded: the edit isn't for this one.
       if (areaId !== this._timelineSource()?.detail?.area_id) return;
-      this._openTagEditor({
-        start: Date.parse(s.start),
-        end: Date.parse(s.end),
-        occupied: s.occupied,
-        activities: [...(s.activities || [])],
-        note: "",
-        suggestion: s,
-      });
+      this._openTagEditor(draftFrom(s));
       return;
     }
     this._prompts.busy = true;
@@ -2384,15 +2312,7 @@ class AreaOccupancyPanel extends HTMLElement {
     this._promptsGen += 1;
     this._renderContent();
     try {
-      await this._hass.callWS({
-        type: TAGS_SAVE,
-        area_id: areaId,
-        start: s.start,
-        end: s.end,
-        occupied: s.occupied,
-        activities: s.activities || [],
-        source: "accepted",
-      });
+      await this._accept(areaId, s);
       this._prompts.answerError = null;
     } catch (err) {
       // Kept apart from the list's own error: a good refresh mustn't clear it.
@@ -2411,9 +2331,18 @@ class AreaOccupancyPanel extends HTMLElement {
     if (!rangeKey) return;
     this._range = rangeKey;
     if (centre !== null) this._timelineEnd = centredEnd(centre, rangeKey);
+    this._rememberRange();
+    this._windowMoved();
+  }
+
+  _rememberRange() {
     try {
       localStorage.setItem(RANGE_STORAGE_KEY, this._range);
     } catch { /* not remembered */ }
+  }
+
+  /** Draw the window as it now is, and fetch its history. */
+  _windowMoved() {
     this._hoverAt = null;
     this._renderContent();
     this._fetchTimeline(true);
@@ -2423,9 +2352,7 @@ class AreaOccupancyPanel extends HTMLElement {
   _setTimelineEnd(end) {
     if (end === this._timelineEnd) return;
     this._timelineEnd = end;
-    this._hoverAt = null;
-    this._renderContent();
-    this._fetchTimeline(true);
+    this._windowMoved();
   }
 
   /** A date chosen in the picker: show that whole day. */
@@ -2438,15 +2365,11 @@ class AreaOccupancyPanel extends HTMLElement {
     const rangeChanged = this._range !== "24h";
     if (rangeChanged) {
       this._range = "24h";
-      try {
-        localStorage.setItem(RANGE_STORAGE_KEY, this._range);
-      } catch { /* not remembered */ }
+      this._rememberRange();
     }
     if (!rangeChanged && target === this._timelineEnd) return;
     this._timelineEnd = target;
-    this._hoverAt = null;
-    this._renderContent();
-    this._fetchTimeline(true);
+    this._windowMoved();
   }
 
   /**
@@ -2622,17 +2545,17 @@ class AreaOccupancyPanel extends HTMLElement {
     let status = "";
     if (live.method !== "tracker" && t.engaged) {
       status = `<ha-alert alert-type="info" title="Ready, but not in use">Decay is turned off for this area.</ha-alert>`;
-    } else if (live.method !== "tracker" && String(t.reason).startsWith("collecting")) {
+    } else if (live.method !== "tracker" && collecting(t)) {
       status = `<ha-alert alert-type="info" title="Learning this room: ${escape(historyText(t))}">It takes over after a week; Learn from past history can do that today.</ha-alert>`;
     } else if (live.method !== "tracker") {
-      status = `<ha-alert alert-type="warning" title="Not in use">${escape(t.reason)}</ha-alert>`;
+      status = alertHtml("warning", "Not in use", t.reason);
     }
 
     const stuck =
       t.empty_agreement === null || t.empty_agreement === undefined
         ? "Not checked yet: no long quiet spell in the past week"
         : `Let the room go through ${percent(t.empty_agreement)}% of the past week's long quiet spells (needs over ${percent(1 - t.stuck_share)}%)${
-            t.stuck_days ? `; stuck on at ${t.stuck_days} daily fit${t.stuck_days === 1 ? "" : "s"} in a row` : ""
+            t.stuck_days ? `; stuck on at ${plural(t.stuck_days, "daily fit")} in a row` : ""
           }`;
     const learned = t.learned_threshold || {};
     const facts = [
@@ -2718,14 +2641,14 @@ class AreaOccupancyPanel extends HTMLElement {
       return `<ha-alert alert-type="info" title="Connection dropped">The backfill may still be running; this card updates when the connection is back.</ha-alert>`;
     }
     if (state.error) {
-      return `<ha-alert alert-type="error" title="Backfill failed">${escape(state.error)}</ha-alert>`;
+      return alertHtml("error", "Backfill failed", state.error);
     }
     const result = state.result;
     if (!result) return "";
     if (result.backfilled) {
       return `<ha-alert alert-type="success" title="Backfilled">${number(result.history_days)} days of history replayed from the recorder and fitted.</ha-alert>`;
     }
-    return `<ha-alert alert-type="info" title="Nothing to backfill">${escape(result.reason || "")}</ha-alert>`;
+    return alertHtml("info", "Nothing to backfill", result.reason);
   }
 
   /**
@@ -2798,7 +2721,7 @@ class AreaOccupancyPanel extends HTMLElement {
         const weeks = Number(points[key]) || 0;
         const hour = String(Math.floor((s * 24) / perDay)).padStart(2, "0");
         const title = weeks
-          ? `${day} ${hour}:00 · ${percent(value)}% · ${weeks} week${weeks === 1 ? "" : "s"} of data`
+          ? `${day} ${hour}:00 · ${percent(value)}% · ${plural(weeks, "week")} of data`
           : `${day} ${hour}:00 · not learned yet`;
         const classes = ["cell"];
         if (!weeks) classes.push("unlearned");
@@ -2897,8 +2820,6 @@ class AreaOccupancyPanel extends HTMLElement {
       </section>`;
   }
 
-  // --- Health tab ---
-
   // --- Floor plan ---
 
   _planElement() {
@@ -2926,8 +2847,10 @@ class AreaOccupancyPanel extends HTMLElement {
     return Boolean(outlines || editing || typed || tray?._dragging || this._planElement()?.busy);
   }
 
-  /** Rooms, floors, neighbours and the saved layout (when the tab opens). */
-  /** The plan fetched (again, after one in flight): settles once it's in. */
+  /**
+   * Rooms, floors, neighbours and the saved layout (when the tab opens, or
+   * again after one in flight): settles once it's in.
+   */
   _fetchPlan() {
     const state = this._plan;
     if (!this._hass) return Promise.resolve();
@@ -3231,10 +3154,9 @@ class AreaOccupancyPanel extends HTMLElement {
     const data = this._plan.data;
     const rooms = Object.keys(data?.rooms ?? {}).length;
     const measured = data?.measured?.length ?? 0;
-    const n = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
     // It forgets the deleted assumed doors too (#1013): they come back.
     const deleted = data?.decided_doors?.length ? "your choice of which assumed doors to leave out" : "";
-    return [measured ? n(measured, "measurement") : "", rooms ? `the saved place${rooms === 1 ? "" : "s"} of ${n(rooms, "room")}` : "", deleted]
+    return [measured ? plural(measured, "measurement") : "", rooms ? `the saved place${rooms === 1 ? "" : "s"} of ${plural(rooms, "room")}` : "", deleted]
       .filter(Boolean)
       .join(", ")
       .replace(/, ([^,]*)$/, " and $1");
@@ -3274,9 +3196,9 @@ class AreaOccupancyPanel extends HTMLElement {
     state.frameKey = this._planFrameKey();
     if (!state.data) {
       if (state.error) {
-        return `<ha-alert alert-type="error" title="Could not load the floor plan">${escape(state.error)}</ha-alert>`;
+        return alertHtml("error", "Could not load the floor plan", state.error);
       }
-      return `<div class="loading"><ha-spinner size="medium"></ha-spinner><span>Loading…</span></div>`;
+      return loadingHtml();
     }
     const admin = Boolean(this._hass?.user?.is_admin);
     // The stored plan drawn as it is (#970): read-only here, so no arranging.
@@ -3476,9 +3398,7 @@ class AreaOccupancyPanel extends HTMLElement {
       const root = this._content;
       // Only when focus was lost with the old button, not moved on (to
       // another control here, or the sidebar).
-      let active = document.activeElement;
-      while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
-      if (!root || (active && active !== document.body && active !== this)) return;
+      if (!root || this.shadowRoot.activeElement || this._focusLeft()) return;
       const again = state.suggestError
         ? root.querySelector(`[data-neighbour-suggestion="${CSS.escape(action)}"][data-key="${CSS.escape(key)}"]`)
         : null;
@@ -3562,14 +3482,14 @@ class AreaOccupancyPanel extends HTMLElement {
     if (!t) return "Not started";
     if (area.method === "tracker") return "Learned, in use";
     if (t.engaged) return "Learned (fading after activity is off, so not in use)";
-    if (String(t.reason).startsWith("collecting")) return `Learning, ${historyText(t)}`;
+    if (collecting(t)) return `Learning, ${historyText(t)}`;
     return t.reason || "Not in use";
   }
 
   /** Rooms whose tracker can't take over for a reason other than history. */
   _trackerProblemsCard() {
     const problems = (this._data?.areas || []).filter(
-      (a) => a.tracker && !a.tracker.engaged && !String(a.tracker.reason).startsWith("collecting")
+      (a) => a.tracker && !a.tracker.engaged && !collecting(a.tracker)
     );
     if (!problems.length) return "";
     return `
@@ -3729,14 +3649,7 @@ class AreaOccupancyPanel extends HTMLElement {
       if (event.type !== "click") return;
       const s = this._tags.suggestions[Number(suggestion.dataset.suggestion)];
       if (s && this._timelineSource()?.detail?.area_id === this._tags.suggestionsArea) {
-        this._openTagEditor({
-          start: Date.parse(s.start),
-          end: Date.parse(s.end),
-          occupied: s.occupied,
-          activities: [...(s.activities || [])],
-          note: "",
-          suggestion: s,
-        });
+        this._openTagEditor(draftFrom(s));
       }
       return;
     }
@@ -3810,14 +3723,7 @@ class AreaOccupancyPanel extends HTMLElement {
       this._openTagEditor({ start: Math.round((end - 30 * 60e3) / 60e3) * 60e3, end: Math.round(end / 60e3) * 60e3, occupied: true });
       return;
     }
-    const link = event.target.closest("a[data-navigate]");
-    if (link) {
-      // HA's own navigation: no reload, the sidebar follows.
-      event.preventDefault();
-      history.pushState(null, "", link.getAttribute("href"));
-      window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
-      return;
-    }
+    if (followLink(event)) return;
     const planAction = event.target.closest("[data-plan-action]");
     if (planAction) {
       if (event.type !== "click") return;
@@ -4018,13 +3924,7 @@ class AreaOccupancyPanel extends HTMLElement {
   }
 
   _moreInfo(entityId) {
-    this.dispatchEvent(
-      new CustomEvent("hass-more-info", {
-        detail: { entityId },
-        bubbles: true,
-        composed: true,
-      })
-    );
+    moreInfo(this, entityId);
   }
 }
 

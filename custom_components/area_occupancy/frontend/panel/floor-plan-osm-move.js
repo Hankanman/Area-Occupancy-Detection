@@ -2,14 +2,13 @@
 // with "Move the outline" on by anything on the plan. It's drawn as moved at
 // once; the server does the same sum and keeps north and the anchor true.
 
-import { dragging, keptFloors, metres, middleInFrame, nextSave } from "./floor-plan-outline.js";
 import { shownOutline } from "./floor-plan-osm.js";
 import { FINE, GRID, moveRoom, wallLines } from "./outline-edit.js";
+import { ARROWS } from "./plan-geometry.js";
+import { dragging, keptFloors, metres, middleInFrame, nextSave } from "./floor-plan-editing.js";
 
 /** The plan's own limit, metres either way. */
 const MAX_COORD = 1000;
-const ARROWS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
-
 const mm = (v) => Math.round(v * 1000);
 
 /**

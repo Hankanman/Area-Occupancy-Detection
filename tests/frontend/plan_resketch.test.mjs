@@ -24,7 +24,7 @@ const panel = "../../custom_components/area_occupancy/frontend/panel";
 await import(`${panel}/floor-plan.js`);
 const { floorControls, resetRooms, resketchLayer, resketched, resketchedDoors } = await import(`${panel}/floor-plan-resketch.js`);
 const { layoutHome, toSaved } = await import(`${panel}/floor-layout.js`);
-const { floorsOf } = await import(`${panel}/floor-plan-sketch.js`);
+const { floorsOf } = await import(`${panel}/floor-layout.js`);
 const { renderDrawn } = await import(`${panel}/floor-plan-drawn.js`);
 const { focusedHandle, outlineLayer } = await import(`${panel}/floor-plan-outline.js`);
 const { goesWith } = await import(`${panel}/room-edit.js`);

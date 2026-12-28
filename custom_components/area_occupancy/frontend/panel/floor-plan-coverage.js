@@ -3,12 +3,13 @@
 // sensor is active, and the handles that turn and size the picked one's. The cones are
 // only a picture: nothing here touches occupancy.
 
-import { metres, dragging } from "./floor-plan-outline.js";
 import { isActive } from "./live-devices.js";
-import { PX_PER_M, ask, drafts, escape, findPlacement, placementsOn } from "./floor-plan-shared.js";
-import { LIMITS, describe, mainEntity, mm } from "./placement-edit.js";
-import { pathOf } from "./plan-geometry.js";
+import { escape } from "./html.js";
+import { PX_PER_M, ask, drafts, findPlacement, placementsOn } from "./floor-plan-shared.js";
+import { LIMITS, describe, mainEntity } from "./placement-edit.js";
+import { pathOf, mm } from "./plan-geometry.js";
 import { coverages } from "./plan-sight.js";
+import { metres, dragging } from "./floor-plan-editing.js";
 
 const SIGHTED = new Set(["motion", "presence", "camera"]);
 

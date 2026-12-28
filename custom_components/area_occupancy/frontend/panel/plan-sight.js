@@ -6,7 +6,7 @@
 // whether or not it's shut. Coordinates are metres, x right and z down the
 // plan, as stored. Angles are the plan's: 0 faces down (+z), turning clockwise.
 
-import { contains, placeOpenings } from "./plan-geometry.js";
+import { contains, placeOpenings, signedArea } from "./plan-geometry.js";
 
 // Lengths in metres.
 const ARC_SAG = 0.01; // how far a chord may fall inside the reach's curve
@@ -70,11 +70,10 @@ function wallsOf(floor) {
     const pts = room.points;
     // +1 when the outline runs clockwise on the plan: the room is on the
     // positive side of each wall.
-    let twice = 0;
-    for (let i = 0; i < pts.length; i += 1) twice += cross(...pts[i], ...pts[(i + 1) % pts.length]);
+    const turn = signedArea(pts) > 0 ? 1 : -1;
     for (let i = 0; i < pts.length; i += 1) {
       const s = segment(pts[i], pts[(i + 1) % pts.length]);
-      if (s) edges.push({ ...s, room: room.id, edge: i, turn: twice > 0 ? 1 : -1, spans: [] });
+      if (s) edges.push({ ...s, room: room.id, edge: i, turn, spans: [] });
     }
   }
   // NeonPlan's free-standing walls: from `a` to `b`, on no room's edge.
@@ -370,9 +369,4 @@ export function coverages(floor, sensors, wall = 0.24) {
     const span = full ? 2 * Math.PI : (fov * Math.PI) / 180;
     return sweep(v, ...cut.get(glass), facing - span / 2, span, reach);
   });
-}
-
-/** What one sensor on a floor can see: see coverages(). */
-export function coverage(floor, sensor, wall = 0.24) {
-  return coverages(floor, [sensor], wall)[0];
 }

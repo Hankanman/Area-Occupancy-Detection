@@ -158,7 +158,6 @@ function onKey(el, event) {
 }
 
 export const liveLayer = {
-  svg: () => "",
   states(el) {
     if (!live(el)) {
       release(el);

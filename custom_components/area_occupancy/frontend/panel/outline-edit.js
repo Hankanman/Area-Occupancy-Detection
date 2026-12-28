@@ -3,6 +3,8 @@
 // The server checks the result before keeping it (floor_plan/save_outline);
 // these only keep the shape sensible while it's being drawn.
 
+import { mm, bounds, contains, edgeDistance, signedArea } from "./plan-geometry.js";
+
 /** The grid corners snap to, and the finer one with the free modifier (metres). */
 export const GRID = 0.05;
 export const FINE = 0.01;
@@ -14,8 +16,6 @@ const BESIDE = 0.5;
 const LEAN = Math.tan((2 * Math.PI) / 180);
 
 const EPS = 1e-6;
-
-const mm = (v) => Math.round(v * 1000) / 1000 + 0;
 
 /**
  * The smallest shift within ALIGN that puts a spot's value on one of its
@@ -206,16 +206,16 @@ export function isRectangle(points) {
   return xs.size === 2 && zs.size === 2 && points.every((p, i) => same(p[0], at(points, i + 1)[0]) || same(p[1], at(points, i + 1)[1]));
 }
 
+const L_SHARE = 0.4;
+
 /**
- * A rectangle as an L: its lower right corner cut out, `share` of its
+ * A rectangle as an L: its lower right corner cut out, `L_SHARE` of its
  * width and depth (on the grid). The commonest room that isn't a rectangle.
  */
-export function lShape(points, share = 0.4) {
-  const xs = points.map((p) => p[0]);
-  const zs = points.map((p) => p[1]);
-  const [x0, x1, z0, z1] = [Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)];
-  const xm = snapTo(x1 - (x1 - x0) * share);
-  const zm = snapTo(z1 - (z1 - z0) * share);
+export function lShape(points) {
+  const { minX: x0, maxX: x1, minZ: z0, maxZ: z1 } = bounds(points);
+  const xm = snapTo(x1 - (x1 - x0) * L_SHARE);
+  const zm = snapTo(z1 - (z1 - z0) * L_SHARE);
   return [
     [x0, z0],
     [x1, z0],
@@ -249,12 +249,12 @@ export function setWallLength(points, i, length) {
   return out;
 }
 
-/** A new room's outline: a square of `size` metres just right of `rooms` (or at the origin). */
-export function newRoom(rooms, size = 3) {
-  const xs = rooms.flatMap((points) => points.map((p) => p[0]));
-  const zs = rooms.flatMap((points) => points.map((p) => p[1]));
-  const x = xs.length ? snapTo(Math.max(...xs) + 0.5) : 0;
-  const z = zs.length ? snapTo(Math.min(...zs)) : 0;
+/** A new room's outline: a square just right of `rooms` (or at the origin). */
+export function newRoom(rooms) {
+  const size = 3; // metres
+  const all = rooms.flat();
+  const x = all.length ? snapTo(bounds(all).maxX + 0.5) : 0;
+  const z = all.length ? snapTo(bounds(all).minZ) : 0;
   return [
     [x, z],
     [x + size, z],
@@ -294,16 +294,7 @@ export function moveRoom(points, by, lines, free = false, house = []) {
 
 /** Is [x, z] inside the outline, and not within a millimetre or so of its edge? */
 function inside(points, [x, z]) {
-  let odd = false;
-  for (let i = 0; i < points.length; i += 1) {
-    const [ax, az] = points[i];
-    const [bx, bz] = at(points, i + 1);
-    const len = Math.hypot(bx - ax, bz - az) || 1;
-    const t = Math.max(0, Math.min(1, ((x - ax) * (bx - ax) + (z - az) * (bz - az)) / (len * len)));
-    if (Math.hypot(x - ax - t * (bx - ax), z - az - t * (bz - az)) < 0.001) return false;
-    if (az > z !== bz > z && x < ((bx - ax) * (z - az)) / (bz - az) + ax) odd = !odd;
-  }
-  return odd;
+  return edgeDistance(points, x, z) >= 0.001 && contains(points, x, z);
 }
 
 /**
@@ -324,7 +315,7 @@ export function overlaps(a, b) {
   // No walls crossing: one may hold the other, or they may line up exactly.
   // Points along each outline, a little inside it (3 mm), tell.
   const probes = (points) => {
-    const sign = Math.sign(points.reduce((sum, p, i) => sum + p[0] * at(points, i + 1)[1] - at(points, i + 1)[0] * p[1], 0));
+    const sign = Math.sign(signedArea(points));
     return points.map((p, i) => {
       const q = at(points, i + 1);
       const len = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1;

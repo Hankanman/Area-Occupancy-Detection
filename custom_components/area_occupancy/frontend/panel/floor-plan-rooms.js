@@ -3,10 +3,11 @@
 // plan (see DRAWN_LAYERS), on while it's edited. The logic is room-edit.js.
 
 import { isShown } from "./floor-plan-floors.js";
-import { keptFloors, nextSave, outlineTarget, saveRoom } from "./floor-plan-outline.js";
-import { escape } from "./floor-plan-shared.js";
+import { outlineTarget, saveRoom } from "./floor-plan-outline.js";
+import { escape, option } from "./html.js";
 import { notOnPlan } from "./plan-geometry.js";
 import { addArea, addNamed, defaultFloor, floorChoices, goesWith } from "./room-edit.js";
+import { keptFloors, nextSave, whileEditing } from "./floor-plan-editing.js";
 
 const areaOf = (el, room) => el._plan.areas.find((a) => a.area_id === room.area_id);
 
@@ -37,8 +38,6 @@ export function roomControls(el) {
     </div>`;
 }
 
-const option = (choice, chosen) => `<option value="${escape(choice.id)}"${choice.id === chosen ? " selected" : ""}>${escape(choice.name)}</option>`;
-
 /** The floor picked in one of the lists under the plan, while it's a choice. */
 function chosen(value, choices) {
   return choices.some((c) => c.id === value) ? value : defaultFloor(choices);
@@ -61,7 +60,7 @@ export function addSection(el) {
   const held = waiting(el) ? ` aria-disabled="true"` : "";
   const chips = (areas) => areas.map((a) => chip(a, held)).join("");
   const select = (name, value, label) =>
-    `<select name="${name}" aria-label="${label}">${choices.map((c) => option(c, chosen(value, choices))).join("")}</select>`;
+    `<select name="${name}" aria-label="${label}">${choices.map((c) => option(c.id, c.name, chosen(value, choices))).join("")}</select>`;
   return `<div class="add-rooms" role="group" aria-label="Add to the plan">
       ${row("Add to the plan:", chips(missing))}
       ${row("Other areas:", chips(others))}
@@ -190,7 +189,6 @@ function onInput(el, event) {
 }
 
 function onKey(el, event) {
-  if (el._cancelDrag) return false;
   const asked = el._removing && keptFloors(el).find((f) => f.rooms?.some((r) => r.id === el._removing));
   if (event.key === "Escape" && el._removing && isShown(el, asked?.id)) {
     event.preventDefault();
@@ -207,8 +205,6 @@ function onKey(el, event) {
   }
   return true;
 }
-
-const whileEditing = (handler) => (el, event) => Boolean(el._outlines) && handler(el, event);
 
 export const roomEditLayer = {
   click: whileEditing(onClick),

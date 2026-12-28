@@ -9,9 +9,11 @@
 //   appBarStyle     tabs in the app bar's title slot, beside the menu button
 //   layoutStyle     content column and card grid, narrow variant
 //   occupancyStyle  probability meter, status label, drivers list, states
+//   areaStyle       heatmap, learned sensor figures, area facts
+//   insightStyle    data tables, on the accuracy and health tabs
 //   fallbackStyle   a plain look for HA elements that are not defined yet
 //
-// No Lit and no build step: each export is a constructable stylesheet, ready
+// No Lit: each export is a constructable stylesheet, ready
 // for `this.shadowRoot.adoptedStyleSheets = [...]`. The CSS text is exported
 // too (`*Css`) for anything that wants a <style> element instead.
 //
@@ -72,14 +74,6 @@ ha-tab-group {
   height: calc(var(--header-height, 56px) - 2px); /* 2px of indicator */
   padding-block: 0;
 }
-ha-tab-group-tab:has(> a)::part(base) { padding: 0; }
-ha-tab-group-tab > a {
-  display: flex;
-  align-items: center;
-  padding: 1em 1.5em;
-  color: inherit;
-  text-decoration: none;
-}
 `;
 
 // Content: the full width of the page, 16px from the app bar (HA's settings
@@ -102,14 +96,6 @@ export const layoutCss = `
   align-items: start;
 }
 .cards > .span-all { grid-column: 1 / -1; }
-/* A full-width row whose few cards share the width between them, rather
-   than leaving the rest of the grid's columns empty on a wide screen */
-.card-row {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
-  gap: inherit;
-  align-items: start;
-}
 :host([narrow]) .cards { gap: var(--ha-space-2, 8px); }
 
 .section + .section { margin-top: var(--ha-space-4, 16px); }
@@ -416,7 +402,6 @@ ha-top-app-bar-fixed:not(:defined) > [slot="navigationIcon"],
 ha-top-app-bar-fixed:not(:defined) > [slot="actionItems"] { display: none; }
 ha-tab-group-tab:not(:defined) { display: block; padding: 1em 1.5em; opacity: .8; }
 ha-tab-group-tab:not(:defined)[active] { opacity: 1; box-shadow: inset 0 -2px 0 currentColor; }
-ha-tab-group-tab:not(:defined) > a { padding: 0; }
 
 ha-card:not(:defined) {
   display: block;
@@ -466,6 +451,15 @@ ha-spinner:not(:defined), ha-icon:not(:defined), ha-state-icon:not(:defined) {
 `;
 
 // The area tab: weekly heatmap, learned sensor figures, area facts.
+/** A sensor row with no room beside the name: the figures go under it. */
+export const narrowFigures = (scope) => `
+${scope}.driver:has(.sensor-figures) { grid-template-rows: auto auto; }
+${scope}.driver .sensor-figures {
+  grid-column: 2 / -1; flex-direction: row; flex-wrap: wrap; align-items: baseline;
+  column-gap: var(--ha-space-2, 8px); text-align: start; white-space: normal;
+}
+${scope}.driver:has(.sensor-figures) .driver-type { white-space: normal; }`;
+
 export const areaCss = `
 /* Area picker: a second tab row inside the content */
 .area-picker {
@@ -558,17 +552,7 @@ export const areaCss = `
 }
 .driver.unavailable .driver-name { color: var(--disabled-text-color, #bdbdbd); }
 /* Narrow: the learned figures drop below the name, so neither is cut short */
-:host([narrow]) .driver:has(.sensor-figures) { grid-template-rows: auto auto; }
-:host([narrow]) .driver .sensor-figures {
-  grid-column: 2 / -1;
-  flex-direction: row;
-  flex-wrap: wrap;
-  align-items: baseline;
-  column-gap: var(--ha-space-2, 8px);
-  text-align: start;
-  white-space: normal;
-}
-:host([narrow]) .driver:has(.sensor-figures) .driver-type { white-space: normal; }
+${narrowFigures(":host([narrow]) ")}
 
 /* Area facts: label / value pairs */
 .facts {
@@ -609,40 +593,10 @@ details.nested { margin-block: 2px; }
 `;
 
 /* ------------------------------------------------------------------ */
-/* Accuracy and health tabs                                           */
+/* Accuracy and health tabs: what they share                          */
 /* ------------------------------------------------------------------ */
 
 export const insightCss = `
-/* Headline figures: a big number over a short label */
-.figures {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
-  gap: var(--ha-space-4, 16px);
-  margin-block-end: var(--ha-space-4, 16px);
-}
-.figure .value {
-  font-size: var(--ha-font-size-2xl, 24px);
-  line-height: var(--ha-line-height-condensed, 1.2);
-  font-variant-numeric: tabular-nums;
-}
-.figure .value .unit {
-  font-size: var(--ha-font-size-m, 14px);
-  color: var(--secondary-text-color, #5e5e5e);
-  margin-inline-start: 2px;
-}
-.figure .label {
-  font-size: var(--ha-font-size-s, 12px);
-  color: var(--secondary-text-color, #5e5e5e);
-}
-.issue-fix { margin-block-start: var(--ha-space-2, 8px); }
-.history-note { margin-block-start: var(--ha-space-2, 8px); }
-/* Health: issue rows reuse .drivers; the details wrap under the name */
-.issue-details {
-  font-size: var(--ha-font-size-s, 12px);
-  color: var(--secondary-text-color, #5e5e5e);
-  white-space: normal;
-}
-
 /* A plain data table, in the look of HA's settings lists */
 .data-table {
   width: 100%;

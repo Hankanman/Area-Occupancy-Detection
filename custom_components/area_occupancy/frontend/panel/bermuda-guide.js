@@ -2,16 +2,20 @@
  * The step-by-step Bermuda setup (#1109), admins only. It shows what the
  * bermuda_setup command says, one step at a time; the server works out each
  * step's state. It saves the Carried devices setting, and through
- * bermuda-actions.js Bermuda's device choice and distance sensors. While the
- * choices are on screen, bermuda-list.js keeps their signals up to date.
+ * bermuda-actions.js Bermuda's device choice and distance sensors, and through
+ * bermuda-names.js new devices' names. While the choices are on screen,
+ * bermuda-list.js keeps their signals up to date.
  */
 import * as actions from "./bermuda-actions.js";
 import { findButton, findHtml, findSays, newFind, startFind, takeReading } from "./bermuda-find.js";
 import * as list from "./bermuda-list.js";
 import { firstName, nameDevice, nameField, nameWhenThere, namingSays, namingSeen, renameRow, watchNaming } from "./bermuda-names.js";
 import { follow, newWalk, walkDevices, walkHtml, walkNow } from "./bermuda-walk.js";
-import { errorText } from "./errors.js";
-import { escape, sheetStyle } from "./setup.js";
+import { callWhenLoaded, errorText } from "./errors.js";
+import { devicePage, followLink } from "./live-actions.js";
+import { escape, focusWhenDrawn } from "./html.js";
+import { plural } from "./format.js";
+import { AodSheet, sameSet, sheetStyle } from "./sheet-element.js";
 import { sheet } from "./styles.js";
 
 const SETUP = "area_occupancy/bermuda_setup";
@@ -51,8 +55,6 @@ export const firstUnfinished = (steps = {}) => {
 
 /** The steps before the optional extras are all done. */
 export const roomsReady = (steps = {}) => STEPS.filter((s) => !s.optional).every((s) => steps[s.key] === "done");
-
-const devicePage = (id) => `/config/devices/device/${encodeURIComponent(id)}`;
 
 /** A link to a Home Assistant page: a new tab, so the guide stays put. */
 const haLink = (ctx, href, text) =>
@@ -287,8 +289,8 @@ const distancesStep = (data, ctx) => {
   });
   const ready = actions.enableable(data).length;
   const button = ready
-    ? para(`This turns on the ${ready === 1 ? "sensor" : `${ready} sensors`} listed as off above, and nothing else.`) +
-      `<ha-button data-enable data-key="enable">Turn on ${ready === 1 ? "1 sensor" : `${ready} sensors`}</ha-button>`
+    ? para(`This turns on the ${ready === 1 ? "sensor" : plural(ready, "sensor")} listed as off above, and nothing else.`) +
+      `<ha-button data-enable data-key="enable">Turn on ${plural(ready, "sensor")}</ha-button>`
     : "";
   return why + notice(ctx) + rows(list) + button;
 };
@@ -326,8 +328,6 @@ export const listHtml = (steps, current) =>
       title="${escape(`${step.title}: ${about}`)}" aria-label="${escape(`${i + 1}. ${step.title}: ${about}`)}"${i === current ? ' aria-current="step"' : ""}>
       <ha-icon icon="${state.icon}"></ha-icon><span class="words">${escape(step.title)}<small>${escape(about)}</small></span></button></li>`;
   }).join("");
-
-const sameSet = (a, b) => a.length === b.length && a.every((x) => b.includes(x));
 
 const css = `
 /* Over the floor plan's bar and docked dialog (z-index 30), on a phone too. */
@@ -424,17 +424,9 @@ ha-button { --ha-button-height: 44px; }
 `;
 const guideStyle = sheet(css);
 
-/** Home Assistant's button can't take focus until it has drawn itself. */
-const focusOn = (node) => {
-  if (node?.updateComplete) node.updateComplete.then(() => node.focus());
-  else node?.focus();
-};
-
-class BermudaGuide extends HTMLElement {
+class BermudaGuide extends AodSheet {
   constructor() {
-    super();
-    this.attachShadow({ mode: "open" });
-    this.shadowRoot.adoptedStyleSheets = [sheetStyle, guideStyle];
+    super([sheetStyle, guideStyle], null);
     this.shadowRoot.innerHTML = `
       <div class="backdrop" data-close></div>
       <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="guide-title" tabindex="-1">
@@ -450,8 +442,6 @@ class BermudaGuide extends HTMLElement {
           <ha-button data-next disabled>Next</ha-button>
         </div>
       </div>`;
-    this.shadowRoot.addEventListener("click", (e) => this._onClick(e));
-    this.shadowRoot.addEventListener("change", (e) => this._onChange(e));
     this.shadowRoot.addEventListener("input", (e) => this._onFilter(e));
     this.addEventListener("keydown", (e) => {
       // These keys also end the composing of a Japanese or Chinese word.
@@ -598,10 +588,6 @@ class BermudaGuide extends HTMLElement {
     return `Bermuda no longer offers ${names.join(", ")}, so ${gone.length === 1 ? "it isn't" : "they aren't"} ticked now.`;
   }
 
-  focusDialog() {
-    this.shadowRoot.querySelector(".sheet").focus();
-  }
-
   /** Load and show `step`, by its key, or else the first unfinished one. */
   open(hass, step) {
     this._hass = hass;
@@ -634,15 +620,8 @@ class BermudaGuide extends HTMLElement {
   }
 
   /** A save reloads the integration, which leaves it not loaded for a moment. */
-  async _call(message, wait = 1500) {
-    for (let tries = 0; ; tries++) {
-      try {
-        return await this._hass.callWS(message);
-      } catch (err) {
-        if (err?.code !== "not_loaded" || tries >= 10) throw err;
-        await new Promise((resolve) => setTimeout(resolve, wait));
-      }
-    }
+  _call(message, wait) {
+    return callWhenLoaded(this._hass, message, undefined, wait);
   }
 
   async _choose() {
@@ -806,7 +785,7 @@ class BermudaGuide extends HTMLElement {
     if (this._found) return list.applyView(this.shadowRoot, { filter: this._filter, all: this._all });
     let any = false;
     for (const row of this.shadowRoot.querySelectorAll("[data-label]")) {
-      row.hidden = !actions.matches(row.dataset.label, this._filter);
+      row.hidden = !list.matches(row.dataset.label, this._filter);
       any ||= !row.hidden;
     }
     list.sayNone(this.shadowRoot.querySelector("[data-none]"), any, true);
@@ -987,7 +966,7 @@ class BermudaGuide extends HTMLElement {
     root.querySelector("[data-back]").toggleAttribute("disabled", this._current === 0);
     this._renderNext();
     const again = focused && root.querySelector(`[data-key="${focused}"]`);
-    focusOn(again);
+    focusWhenDrawn(again);
     // Not at the start of a name being typed.
     if (from != null && again?.setSelectionRange) again.setSelectionRange(from, to);
     // A control that went away takes focus with it, and Escape with that. One
@@ -1006,7 +985,7 @@ class BermudaGuide extends HTMLElement {
   }
 
   _focus(selector) {
-    focusOn(this.shadowRoot.querySelector(selector));
+    focusWhenDrawn(this.shadowRoot.querySelector(selector));
   }
 
   _renderNext() {
@@ -1063,14 +1042,8 @@ class BermudaGuide extends HTMLElement {
 
   async _onClick(event) {
     const t = event.target;
-    const link = t.closest("a[data-navigate]");
-    if (link) {
-      // The companion app has no tabs: go there as Home Assistant does.
-      event.preventDefault();
-      history.pushState(null, "", link.getAttribute("href"));
-      globalThis.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
-      return;
-    }
+    // The companion app has no tabs: go there as Home Assistant does.
+    if (followLink(event)) return;
     if (t.closest("[data-close]")) return this._emit("setup-close");
     if (!this._data || this._busy) return t.closest("[data-refresh]") ? this.refresh() : undefined;
     if (t.closest("[data-refresh]")) {
@@ -1120,10 +1093,6 @@ class BermudaGuide extends HTMLElement {
     if (this._pending()) return this._saveAndShow(() => this._save(), { last });
     if (last) return this._emit("setup-close");
     this._go(this._current + 1);
-  }
-
-  _emit(type, detail) {
-    this.dispatchEvent(new CustomEvent(type, { detail, bubbles: true, composed: true }));
   }
 }
 
