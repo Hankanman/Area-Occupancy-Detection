@@ -21,8 +21,8 @@ from ..const import (
     PRESENCE_RELEASE_HALF_LIFE,
 )
 from ..data.entity_type import GROUND_TRUTH_INPUT_TYPES, InputType
-from ..data.sensor_kind import sensor_kind, with_behaviour
 from ..tracker.room_tracker import KIND_PIR
+from ..tracker.sensor_kind import sensor_kind, with_behaviour
 from .ground_truth import LabelerState, LiveLabeler, holds_like_presence
 
 if TYPE_CHECKING:
@@ -52,7 +52,7 @@ class AreaGroundTruth:
         # time (gaps up to OBSERVED_GAP_TOLERANCE_SECONDS are bridged).
         self._motion_reported_at: dict[str, datetime] = {}
         # Each motion sensor's kind (PIR or presence) and why, read from the
-        # device (data.sensor_kind); cleared when the entity registry changes.
+        # device (tracker.sensor_kind); cleared when the entity registry changes.
         self.sensor_kinds: dict[str, tuple[str, str]] = {}
 
     async def async_restore(self, names_then: Mapping[str, str]) -> None:

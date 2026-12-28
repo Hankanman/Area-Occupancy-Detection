@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Generate the Zigbee motion sensor table (``data/sensor_models.py``).
+"""Generate the Zigbee motion sensor table (``tracker/sensor_models.py``).
 
 Reads a checkout of zigbee-herdsman-converters (Zigbee2MQTT's device
 database, MIT licence, https://github.com/Koenkk/zigbee-herdsman-converters)
 and writes which Zigbee motion sensors are radar (mmWave) and which are PIR.
 The room tracker uses it to tell the two apart for a device that has no
-telling sibling entities (see ``data/sensor_kind.py``).
+telling sibling entities (see ``tracker/sensor_kind.py``).
 
 A device is listed only when two independent readings of its definition
 agree:
@@ -41,7 +41,7 @@ OUT = (
     Path(__file__).resolve().parent.parent
     / "custom_components"
     / "area_occupancy"
-    / "data"
+    / "tracker"
     / "sensor_models.py"
 )
 

@@ -51,7 +51,7 @@ as mmWave, a pressure pad or a PC "in use") and media.
 
 **Telling PIR from presence (#896):** read from what the device is first,
 not from how long the sensor stays on (an mmWave with short zones looks like
-a PIR, a PIR with a long timeout like an mmWave). `data/sensor_kind.py`
+a PIR, a PIR with a long timeout like an mmWave). `tracker/sensor_kind.py`
 checks, in order: the sensor's own identity where the integration encodes
 it (Tuya's `presence_state` category, Zigbee2MQTT's `presence` property);
 the device's other entities (radar settings and readings such as target
@@ -151,7 +151,7 @@ waking in a room empty for hours filled it to 99%, and once held on it also
 silenced the quiet PIR beside it (#850), so nothing argued for empty. In a
 room with a motion or presence sensor, a media channel now counts only once
 one of those has been on, from 10 minutes before the player came on or at any
-time since (`data/media_support.py`). Until then its "on" is recorded as
+time since (`tracker/media_support.py`). Until then its "on" is recorded as
 unreadable, not off: a factor of 1 in every state, nothing learned from it,
 and no excuse for a quiet PIR.
 

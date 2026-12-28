@@ -21,9 +21,9 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from ..const import DOMAIN
-from ..data.sensor_kind import sensor_kind
 from ..geometry import finite
 from ..tracker.room_tracker import KIND_PRESENCE
+from ..tracker.sensor_kind import sensor_kind
 from ..utils import loaded_coordinator
 from .device_kind import (
     ENVIRONMENT_CLASSES,
@@ -35,7 +35,7 @@ from .device_kind import (
 from .links import dicts
 from .placements import room_at, text
 
-# The binary sensors data.sensor_kind tells a PIR from a presence sensor by.
+# The binary sensors tracker.sensor_kind tells a PIR from a presence sensor by.
 _SENSING: Final = frozenset({"motion", "occupancy", "presence"})
 # What a tap may be told to work (#937): TAP_ACTIONS in the page's
 # live-devices.js. Never a lock, cover, valve or alarm.

@@ -335,7 +335,7 @@ class TestFeeding:
             for c, k in zip(channels, kinds, strict=True)
             if c in motion
         )
-        # The kind comes from the device (data.sensor_kind), not behaviour.
+        # The kind comes from the device (tracker.sensor_kind), not behaviour.
         for entity_id in motion:
             coordinator.ground_truth.sensor_kinds[entity_id] = (
                 rt.KIND_PRESENCE,
