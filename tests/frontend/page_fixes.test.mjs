@@ -194,3 +194,49 @@ test("cancelling Auto setup stops what isn't saved yet", async () => {
   await p.save({ areas: [{ area_id: "a" }, { area_id: "b" }], additions: [{ area_id: "c" }] }, () => wanted);
   assert.deepEqual(calls, ["area_occupancy/area/create"]);
 });
+
+test("a refused subscription isn't asked again at every state change", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1e9 });
+  let asked = 0;
+  const p = page({
+    _renderContent() {},
+    _hass: { connection: { subscribeMessage: async () => (asked++, Promise.reject({ code: "not_loaded" })) } },
+  });
+  await p._subscribe();
+  await p._subscribe();
+  assert.equal(asked, 1);
+  t.mock.timers.tick(5000);
+  await p._subscribe();
+  assert.equal(asked, 2);
+});
+
+test("leaving the page stops the wait to check a moved outline", async () => {
+  const listeners = new Set();
+  const p = page({
+    _plan: {},
+    _hass: {
+      callWS: async () => Promise.reject({ error: { code: 3 } }),
+      connection: { addEventListener: (_, fn) => listeners.add(fn), removeEventListener: (_, fn) => listeners.delete(fn) },
+    },
+    _planElement: () => ({ outlineRefused() {} }),
+    _fetchPlan() {},
+  });
+  attached(p);
+  for (const seq of [1, 2]) await p._moveOsmOutline({ seq });
+  assert.equal(listeners.size, 1, "one wait, however many moves were lost");
+  p.disconnectedCallback();
+  assert.equal(listeners.size, 0);
+});
+
+test("the time priors card says why the connection dropped", async () => {
+  const Card = defined.get("area-occupancy-time-priors-card");
+  let why;
+  const card = Object.assign(Object.create(Card.prototype), {
+    _config: {},
+    _hass: { callService: async () => Promise.reject({ type: "result", error: { code: 3, message: "Connection lost" } }) },
+    _degrade: (reason) => (why = reason),
+    _update() {},
+  });
+  await card._fetch();
+  assert.equal(why, "Connection lost");
+});

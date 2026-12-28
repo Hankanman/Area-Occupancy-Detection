@@ -128,6 +128,8 @@ const RANGE_STORAGE_KEY = "area-occupancy-timeline-range";
 const SERIES_STORAGE_KEY = "area-occupancy-timeline-series";
 const INSIGHTS = { accuracy: "area_occupancy/accuracy", health: "area_occupancy/health" };
 const INSIGHT_REFRESH_MS = 60000;
+// Between tries at a subscription the server refused.
+const SUBSCRIBE_RETRY_MS = 5000;
 // Short names for the health checks (health/monitor.py HealthIssueType).
 const ISSUE_LABELS = {
   stuck_active: "Stuck on",
@@ -502,17 +504,39 @@ class AreaOccupancyPanel extends HTMLElement {
     if (unsubscribe) {
       Promise.resolve(unsubscribe()).catch(() => {});
     }
-    // A backfill's wait for the connection to come back (#961).
-    const stopWaiting = this._stopWaitingForReconnect;
-    this._stopWaitingForReconnect = null;
-    if (stopWaiting) stopWaiting();
-    this._stopCheckingDrawn?.();
+    // Waits for the connection to come back (#961).
+    for (const stop of [...(this._reconnects?.values() ?? [])]) stop();
+  }
+
+  /**
+   * Run `fn` once the connection is back: one waiting per `key`, and none for
+   * a page already left (#961). A Connection takes no listener options, so
+   * it is removed by hand.
+   */
+  _onReconnect(key, fn) {
+    if (this.isConnected === false) return;
+    const connection = this._hass.connection;
+    const waiting = (this._reconnects ??= new Map());
+    waiting.get(key)?.();
+    const stop = () => {
+      connection.removeEventListener("ready", ready);
+      waiting.delete(key);
+    };
+    const ready = () => {
+      stop();
+      fn();
+    };
+    waiting.set(key, stop);
+    connection.addEventListener("ready", ready);
   }
 
   // --- Data ---
 
   async _subscribe() {
     if (!this._hass || this._unsubscribe || this._subscribing) return;
+    // Refused (the integration reloading, or failed): every state change in
+    // the home comes through here, so don't ask again at once.
+    if (Date.now() - (this._subscribeFailedAt ?? 0) < SUBSCRIBE_RETRY_MS) return;
     this._subscribing = true;
     try {
       const unsubscribe = await this._hass.connection.subscribeMessage(
@@ -527,6 +551,7 @@ class AreaOccupancyPanel extends HTMLElement {
       }
       this._unsubscribe = unsubscribe;
     } catch (err) {
+      this._subscribeFailedAt = Date.now();
       this._error = errorText(err);
       this._renderContent();
     } finally {
@@ -3085,21 +3110,13 @@ class AreaOccupancyPanel extends HTMLElement {
     if (!drawing() || !connection) return false;
     lost(drawing());
     this._planElement()?._renderDrawn();
-    const stop = () => {
-      connection.removeEventListener("ready", onReady);
-      this._stopCheckingDrawn = null;
-    };
-    const onReady = async () => {
-      stop();
+    this._onReconnect("drawn", async () => {
       await this._fetchPlan();
       const trace = drawing();
       if (!trace) return;
       unsaved(trace);
       this._planElement()?._renderDrawn();
-    };
-    this._stopCheckingDrawn?.();
-    this._stopCheckingDrawn = stop;
-    connection.addEventListener("ready", onReady);
+    });
     return true;
   }
 
@@ -3135,14 +3152,7 @@ class AreaOccupancyPanel extends HTMLElement {
     };
     return this._changePlan(send, seq, undefined, (_, err) => {
       // The fetch that follows may find no connection: ask again when there is one.
-      if (connectionLost(err)) {
-        const { connection } = this._hass;
-        const ready = () => {
-          connection.removeEventListener("ready", ready);
-          this._fetchPlan();
-        };
-        connection.addEventListener("ready", ready);
-      }
+      if (connectionLost(err)) this._onReconnect("outline", () => this._fetchPlan());
     });
   }
 
@@ -3986,25 +3996,15 @@ class AreaOccupancyPanel extends HTMLElement {
         // the connection is back rather than now, when it would fail too.
         this._backfillState = { running: null, area: areaId, result: null, error: null, lost: true };
         this._renderContent();
-        // Its Connection takes no listener options, so remove it by hand.
-        const connection = this._hass.connection;
         // Left the page meanwhile: nothing to update when it's back (#961).
-        if (!connection || !this.isConnected) return;
-        this._stopWaitingForReconnect?.();
-        const stop = () => {
-          connection.removeEventListener("ready", onReady);
-          if (this._stopWaitingForReconnect === stop) this._stopWaitingForReconnect = null;
-        };
-        const onReady = () => {
-          stop();
+        if (!this._hass.connection || !this.isConnected) return;
+        this._onReconnect("backfill", () => {
           // Back: the card's fresh data replaces the notice.
           if (this._backfillState.area === areaId && this._backfillState.lost) {
             this._backfillState = { ...this._backfillState, lost: false };
           }
           this._fetchArea(true);
-        };
-        this._stopWaitingForReconnect = stop;
-        connection.addEventListener("ready", onReady);
+        });
         return;
       }
       this._backfillState = { running: null, area: areaId, result: null, error: errorText(err) };

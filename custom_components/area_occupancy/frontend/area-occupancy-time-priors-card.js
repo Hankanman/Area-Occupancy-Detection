@@ -188,7 +188,8 @@ class AreaOccupancyTimePriorsCard extends HTMLElement {
         this._degrade("no forecast in the response");
       }
     } catch (e) {
-      this._degrade((e && (e.message || e.error)) || String(e));
+      // A lost connection keeps its message one level down (#928).
+      this._degrade(e?.message || e?.error?.message || String(e));
     }
     this._update();
   }
