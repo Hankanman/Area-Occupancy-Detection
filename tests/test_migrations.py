@@ -32,7 +32,6 @@ from custom_components.area_occupancy.const import (
 )
 from custom_components.area_occupancy.migrations import (
     _cleanup_registry_devices_and_entities,
-    _find_area_by_normalized_name,
     _find_or_create_area,
     _fuzzy_match_area,
     _migrate_areas_to_subentries,
@@ -219,19 +218,6 @@ class TestAsyncMigrateEntry:
 
         result = await async_migrate_entry(hass, mock_entry)
         assert result is True
-
-    async def test_async_migrate_entry_refuses_old_home_assistant(
-        self, hass: HomeAssistant, mock_config_entry_v1_0: Mock
-    ) -> None:
-        """On a too-old Home Assistant nothing is migrated or written (#623)."""
-        hass.config_entries.async_update_entry = Mock()
-        with patch(
-            "custom_components.area_occupancy.migrations.HA_VERSION", "2026.2.3"
-        ):
-            result = await async_migrate_entry(hass, mock_config_entry_v1_0)
-
-        assert result is False
-        hass.config_entries.async_update_entry.assert_not_called()
 
     def test_min_ha_version_matches_hacs_json(self) -> None:
         """The migration's minimum is the one HACS is told about."""
@@ -822,32 +808,6 @@ class TestAreaMatchingHelpers:
         """Test area name normalization."""
         assert _normalize_area_name(input_name) == expected
 
-    @pytest.mark.parametrize(
-        ("search_name", "expected_area_name"),
-        [
-            ("Living Room", "Living Room"),
-            ("living_room", "Living Room"),
-            ("LIVING-ROOM", "Living Room"),
-            ("KITCHEN", "Kitchen"),
-            ("Non Existent", None),
-        ],
-    )
-    def test_find_area_by_normalized_name(
-        self,
-        hass: HomeAssistant,
-        setup_area_registry: dict[str, str],
-        search_name: str,
-        expected_area_name: str | None,
-    ) -> None:
-        """Test finding area by normalized name."""
-        area_reg = ar.async_get(hass)
-        found_id = _find_area_by_normalized_name(area_reg, search_name)
-        if expected_area_name:
-            expected_id = setup_area_registry[expected_area_name]
-            assert found_id == expected_id
-        else:
-            assert found_id is None
-
     def test_fuzzy_match_area(
         self, hass: HomeAssistant, setup_area_registry: dict[str, str]
     ) -> None:
@@ -900,7 +860,9 @@ class TestAreaMatchingHelpers:
             ("Living Room", "Living Room"),
             ("living_room", "Living Room"),
             ("Living-Room", "Living Room"),
+            ("LIVING-ROOM", "Living Room"),
             ("Kitchen", "Kitchen"),
+            ("KITCHEN", "Kitchen"),
             ("Kitchn", "Kitchen"),  # Fuzzy match
         ],
     )
@@ -969,53 +931,6 @@ class TestMigrationEdgeCases:
 
         result = await async_migrate_entry(hass, entry)
         assert result is False
-
-    async def test_migrate_entry_disappears_during_migration(
-        self, hass: HomeAssistant
-    ) -> None:
-        """Test entry removed from registry during migration."""
-        entry = Mock(spec=ConfigEntry)
-        entry.version = 12
-        entry.minor_version = 0
-        entry.entry_id = "entry_disappears"
-        entry.state = ConfigEntryState.LOADED
-        entry.data = {
-            CONF_AREA_ID: "test_area",
-            CONF_MOTION_SENSORS: ["binary_sensor.motion1"],
-        }
-        entry.options = {}
-        entry.title = "Test Area"
-        entry.unique_id = "test_area"
-
-        # Mock hass.config_entries.async_entries to simulate entry disappearing
-        # First call returns the entry (early check), second call (inside _migrate) returns empty
-        call_count = 0
-
-        def mock_entries(*_args, **_kwargs):
-            nonlocal call_count
-            call_count += 1
-            if call_count == 1:
-                # First call (early check): return entry
-                return [entry]
-            # Subsequent calls (inside _migrate): entry disappeared
-            return []
-
-        hass.config_entries.async_entries = Mock(side_effect=mock_entries)
-
-        # Mock async_remove
-        async def mock_remove(entry_id):
-            return True
-
-        hass.config_entries.async_remove = Mock(side_effect=mock_remove)
-
-        # Mock registry cleanup
-        with patch(
-            "custom_components.area_occupancy.migrations._cleanup_registry_devices_and_entities",
-            return_value=(0, 0),
-        ):
-            result = await async_migrate_entry(hass, entry)
-            # Should return False when entry disappears during migration
-            assert result is False
 
     async def test_migrate_filters_invalid_areas(
         self,
@@ -1327,45 +1242,6 @@ class TestConcurrentMigration:
 @pytest.mark.usefixtures("stub_step_up")
 class TestErrorHandling:
     """Test error handling in migration."""
-
-    async def test_migrate_entry_exception_handling(self, hass: HomeAssistant) -> None:
-        """Test exception handling in _migrate() function."""
-        entry = create_mock_entry_v12(
-            entry_id="entry_exception",
-            area_id="area_1",
-            title="Area 1",
-            unique_id="area_1",
-        )
-
-        # Mock hass.config_entries.async_entries to raise exception inside _migrate()
-        # First call succeeds (early check), second call (inside _migrate) raises exception
-        call_count = 0
-
-        def mock_entries(*_args, **_kwargs):
-            nonlocal call_count
-            call_count += 1
-            if call_count == 1:
-                # First call (early check): return entry
-                return [entry]
-            # Subsequent calls (inside _migrate): raise exception
-            raise RuntimeError("Test exception")
-
-        hass.config_entries.async_entries = Mock(side_effect=mock_entries)
-
-        # Mock async_remove
-        async def mock_remove(entry_id):
-            return True
-
-        hass.config_entries.async_remove = Mock(side_effect=mock_remove)
-
-        # Mock registry cleanup
-        with patch(
-            "custom_components.area_occupancy.migrations._cleanup_registry_devices_and_entities",
-            return_value=(0, 0),
-        ):
-            result = await async_migrate_entry(hass, entry)
-            # Should return False on exception
-            assert result is False
 
     async def test_migrate_entry_update_entry_exception(
         self, hass: HomeAssistant, setup_area_registry: dict[str, str]

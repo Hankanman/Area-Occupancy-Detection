@@ -8,7 +8,6 @@ from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.area_occupancy import (
     _async_entry_updated,
@@ -33,7 +32,7 @@ from custom_components.area_occupancy.const import (
 )
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.data.purpose import AreaPurpose
-from custom_components.area_occupancy.errors import not_ready
+from custom_components.area_occupancy.source_entities import SourceEntities
 from custom_components.area_occupancy.tracker.room_tracker import GROUP_SLEEPING
 from custom_components.area_occupancy.utils import loaded_coordinator
 from homeassistant.core import HomeAssistant
@@ -52,7 +51,6 @@ class TestAsyncSetupEntry:
         [
             ("coordinator_init", "Init failed"),
             ("refresh", "Refresh failed"),
-            ("migration", "Migration failed"),
         ],
     )
     async def test_async_setup_entry_failures(
@@ -87,17 +85,6 @@ class TestAsyncSetupEntry:
 
                 with pytest.raises(ConfigEntryNotReady):
                     await async_setup_entry(hass, mock_config_entry)
-
-        elif failure_type == "migration":
-            object.__setattr__(mock_config_entry, "version", CONF_VERSION - 1)
-            with (
-                patch(
-                    "custom_components.area_occupancy.__init__.async_migrate_entry",
-                    side_effect=Exception(exception_message),
-                ),
-                pytest.raises(ConfigEntryNotReady),
-            ):
-                await async_setup_entry(hass, mock_config_entry)
 
     async def test_setup_reads_the_tracker_defaults_off_the_event_loop(
         self, hass: HomeAssistant, mock_config_entry: Mock
@@ -272,51 +259,6 @@ class TestAsyncSetupEntry:
 
         schedule_reload.assert_not_called()
 
-    async def test_async_setup_entry_migration_updates_version(
-        self, hass: HomeAssistant, mock_config_entry: Mock
-    ) -> None:
-        """Test that entry version is updated after successful migration."""
-        # Set entry to an old version to trigger migration
-        old_version = CONF_VERSION - 1
-        object.__setattr__(mock_config_entry, "version", old_version)
-
-        # Use real coordinator to test actual initialization
-        coordinator = AreaOccupancyCoordinator(hass, mock_config_entry)
-        # Mock get_area_names to return a list
-        coordinator.get_area_names = Mock(return_value=["Test Area"])
-
-        # Mock async_update_entry to verify it's called
-        mock_update_entry = Mock()
-
-        with (
-            patch.object(
-                coordinator, "async_config_entry_first_refresh", new=AsyncMock()
-            ),
-            patch(
-                "custom_components.area_occupancy.AreaOccupancyCoordinator",
-                return_value=coordinator,
-            ),
-            patch.object(
-                hass.config_entries, "async_forward_entry_setups", new=AsyncMock()
-            ),
-            patch.object(
-                hass.config_entries,
-                "async_update_entry",
-                new=mock_update_entry,
-            ),
-            patch(
-                "custom_components.area_occupancy.async_migrate_entry",
-                new=AsyncMock(return_value=True),
-            ),
-        ):
-            result = await async_setup_entry(hass, mock_config_entry)
-
-        assert result is True
-        # Verify async_update_entry was called with the correct version
-        mock_update_entry.assert_called_once_with(
-            mock_config_entry, version=CONF_VERSION
-        )
-
     async def test_async_setup_entry_deleted_entry(
         self, hass: HomeAssistant, mock_config_entry: Mock
     ) -> None:
@@ -325,31 +267,6 @@ class TestAsyncSetupEntry:
         object.__setattr__(mock_config_entry, "data", {"deleted": True})
 
         result = await async_setup_entry(hass, mock_config_entry)
-
-        assert result is False
-        # Verify coordinator was not created
-        assert loaded_coordinator(hass) is None
-
-    async def test_async_setup_entry_migration_consolidation(
-        self, hass: HomeAssistant, mock_config_entry: Mock
-    ) -> None:
-        """Test migration that consolidates entries (returns False)."""
-        # Set entry to an old version to trigger migration
-        old_version = CONF_VERSION - 1
-        object.__setattr__(mock_config_entry, "version", old_version)
-        # Start with empty data
-        object.__setattr__(mock_config_entry, "data", {})
-
-        # Simulate migration marking entry as deleted (consolidation scenario)
-        async def mark_deleted(*args, **kwargs):
-            object.__setattr__(mock_config_entry, "data", {"deleted": True})
-            return False
-
-        with patch(
-            "custom_components.area_occupancy.async_migrate_entry",
-            new=AsyncMock(side_effect=mark_deleted),
-        ):
-            result = await async_setup_entry(hass, mock_config_entry)
 
         assert result is False
         # Verify coordinator was not created
@@ -388,34 +305,6 @@ class TestAsyncSetupEntry:
         mock_forward_setups.assert_awaited_once_with(new_entry, PLATFORMS)
         # Verify runtime_data was set
         assert new_entry.runtime_data == existing_coordinator
-
-    @pytest.mark.parametrize(
-        ("outcome", "key"),
-        [
-            # A migration that says it failed, and one that says to try later.
-            ({"return_value": False}, "migration_incomplete"),
-            ({"side_effect": not_ready("setup_failed", error="x")}, "setup_failed"),
-        ],
-    )
-    async def test_a_migration_that_doesnt_finish_retries_later(
-        self, hass: HomeAssistant, outcome: dict[str, Any], key: str
-    ) -> None:
-        """The entry keeps its version, so the migration runs again."""
-        entry = MockConfigEntry(domain=DOMAIN_CONST, version=CONF_VERSION - 1)
-        entry.add_to_hass(hass)
-
-        with (
-            patch(
-                "custom_components.area_occupancy.async_migrate_entry",
-                new=AsyncMock(**outcome),
-            ),
-            pytest.raises(ConfigEntryNotReady) as err,
-        ):
-            await async_setup_entry(hass, entry)
-
-        assert err.value.translation_key == key
-        assert entry.version == CONF_VERSION - 1
-        assert loaded_coordinator(hass) is None
 
 
 class TestAsyncUnloadEntry:
@@ -523,7 +412,9 @@ class TestEntryUpdated:
         """Set up coordinator mock with areas matching the given area IDs."""
         mock_coordinator = Mock()
         mock_coordinator.async_request_refresh = AsyncMock()
+        mock_coordinator.source_entities = SourceEntities(mock_coordinator)
         mock_coordinator.source_entities.async_track = AsyncMock()
+        mock_coordinator.area_ids.return_value = {f"Area {a}": a for a in area_ids}
         mock_coordinator.transitions.async_load_snapshot = AsyncMock()
         mock_config_entry.runtime_data = mock_coordinator
 
@@ -569,7 +460,7 @@ class TestEntryUpdated:
         """Everything that reads the purpose follows the saved setting (#1208)."""
         entry = mock_realistic_config_entry
         entry.runtime_data = coordinator
-        area = coordinator.get_area()
+        area = coordinator.get_area(coordinator.get_area_names()[0])
         assert area.purpose.purpose == AreaPurpose.SOCIAL
         monitor = area.health_monitor  # built under the old purpose
         coordinator.wasp_sensor_areas = {

@@ -9,10 +9,7 @@ import logging
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, cast
 
-from awesomeversion import AwesomeVersion
-
 from homeassistant.config_entries import ConfigSubentry
-from homeassistant.const import __version__ as HA_VERSION
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import (
     area_registry as ar,
@@ -33,7 +30,6 @@ from .const import (
     DEFAULT_MOTION_TIMEOUT,
     DOMAIN,
     LEGACY_DEFAULT_MOTION_TIMEOUT,
-    MIN_HA_VERSION,
     RETIRED_WASP_KEYS,
     SUBENTRY_TYPE_AREA,
 )
@@ -149,25 +145,6 @@ def _normalize_area_name(name: str) -> str:
     return name.lower().replace(" ", "").replace("_", "").replace("-", "")
 
 
-def _find_area_by_normalized_name(
-    area_reg: ar.AreaRegistry, target_name: str
-) -> str | None:
-    """Find area ID by normalized name matching.
-
-    Args:
-        area_reg: Home Assistant area registry
-        target_name: Area name to find
-
-    Returns:
-        Area ID if found, None otherwise
-    """
-    normalized_target = _normalize_area_name(target_name)
-    for area_id, area in area_reg.areas.items():
-        if _normalize_area_name(area.name) == normalized_target:
-            return area_id
-    return None
-
-
 def _fuzzy_match_area(
     area_reg: ar.AreaRegistry, target_name: str, threshold: float = 0.8
 ) -> str | None:
@@ -206,9 +183,8 @@ def _find_or_create_area(area_reg: ar.AreaRegistry, area_name: str) -> str:
     Tries matching methods in order:
     1. Exact match by ID
     2. Exact match by name
-    3. Normalized name matching
-    4. Fuzzy matching
-    5. Create new area
+    3. Fuzzy matching of the normalised names (identical ones first)
+    4. Create new area
 
     Args:
         area_reg: Home Assistant area registry
@@ -236,17 +212,6 @@ def _find_or_create_area(area_reg: ar.AreaRegistry, area_name: str) -> str:
             area_name,
         )
         return area_entry.id
-
-    # Try normalized matching
-    area_id = _find_area_by_normalized_name(area_reg, area_name)
-    if area_id:
-        matched_area = area_reg.async_get_area(area_id)
-        _LOGGER.info(
-            "Found area '%s' using normalized matching for '%s'",
-            matched_area.name if matched_area else area_id,
-            area_name,
-        )
-        return area_id
 
     # Try fuzzy matching
     area_id = _fuzzy_match_area(area_reg, area_name)
@@ -658,9 +623,7 @@ def async_rescue_stranded_areas(
     for store in (data, options):
         _ = _migrate_energy_to_power(store)
         _ = _migrate_sleep_sensor_to_list(store)
-    _update_entry(
-        hass, config_entry, version=config_entry.version, data=data, options=options
-    )
+    _ = hass.config_entries.async_update_entry(config_entry, data=data, options=options)  # pyright: ignore[reportUnknownMemberType]
     # Areas added since the upgrade are already current: only the restored
     # ones still carry the old timeout default.
     existing = set(config_entry.subentries)
@@ -668,29 +631,6 @@ def async_rescue_stranded_areas(
     _migrate_motion_timeout_default(hass, config_entry, skip=existing)
     _migrate_wasp_into_hold(hass, config_entry)
     return True
-
-
-def _update_entry(
-    hass: HomeAssistant,
-    config_entry: AreaOccupancyConfigEntry,
-    *,
-    version: int,
-    data: dict[str, Any] | None = None,
-    options: dict[str, Any] | None = None,
-) -> None:
-    """Update an entry's version, and its data and options when given."""
-    entries = hass.config_entries
-    if options is not None:
-        _ = entries.async_update_entry(  # pyright: ignore[reportUnknownMemberType]
-            config_entry,
-            data=data or dict(config_entry.data),
-            options=options,
-            version=version,
-        )
-    elif data is not None:
-        _ = entries.async_update_entry(config_entry, data=data, version=version)  # pyright: ignore[reportUnknownMemberType]
-    else:
-        _ = entries.async_update_entry(config_entry, version=version)  # pyright: ignore[reportUnknownMemberType]
 
 
 def _step_up_to_current(
@@ -708,11 +648,8 @@ def _step_up_to_current(
     if 13 <= config_entry.version <= 15:
         entry_data = dict(config_entry.data)
         _ = _migrate_energy_to_power(entry_data)  # Clean up misconfigured fields
-        _update_entry(
-            hass,
-            config_entry,
-            data=entry_data,
-            version=16,
+        _ = hass.config_entries.async_update_entry(  # pyright: ignore[reportUnknownMemberType]
+            config_entry, data=entry_data, version=16
         )
 
     # Handle v16→v17 migration: sleep_confidence_sensor (str) → sleep_sensors (list)
@@ -731,22 +668,14 @@ def _step_up_to_current(
                 "Migrated entry %s from v16 to v17: sleep_confidence_sensor → sleep_sensors",
                 config_entry.entry_id,
             )
-        _update_entry(
-            hass,
-            config_entry,
-            data=entry_data,
-            options=entry_options,
-            version=17,
+        _ = hass.config_entries.async_update_entry(  # pyright: ignore[reportUnknownMemberType]
+            config_entry, data=entry_data, options=entry_options, version=17
         )
 
     # Handle v17→v18 migration: add exclude_from_all_areas (defaults to False).
     # No data changes needed — missing key handled by AreaConfig._load_config().
     if config_entry.version == 17:
-        _update_entry(
-            hass,
-            config_entry,
-            version=18,
-        )
+        _ = hass.config_entries.async_update_entry(config_entry, version=18)  # pyright: ignore[reportUnknownMemberType]
         _LOGGER.debug(
             "Bumped entry %s from v17 to v18 (exclude_from_all_areas support)",
             config_entry.entry_id,
@@ -757,7 +686,7 @@ def _step_up_to_current(
 
     if config_entry.version == 18:
         _migrate_areas_to_subentries(hass, config_entry)
-        _update_entry(hass, config_entry, version=19)
+        _ = hass.config_entries.async_update_entry(config_entry, version=19)  # pyright: ignore[reportUnknownMemberType]
         _LOGGER.debug(
             "Migrated entry %s from v18 to v19 (areas as config subentries)",
             config_entry.entry_id,
@@ -770,7 +699,7 @@ def _step_up_to_current(
     # default and leave every other value alone.
     if config_entry.version == 19:
         _migrate_motion_timeout_default(hass, config_entry)
-        _update_entry(hass, config_entry, version=20)
+        _ = hass.config_entries.async_update_entry(config_entry, version=20)  # pyright: ignore[reportUnknownMemberType]
         _LOGGER.debug(
             "Migrated entry %s from v19 to v20 (motion timeout default)",
             config_entry.entry_id,
@@ -778,20 +707,22 @@ def _step_up_to_current(
 
     if config_entry.version == 20:
         _migrate_wasp_into_hold(hass, config_entry)
-        _update_entry(hass, config_entry, version=21)
+        _ = hass.config_entries.async_update_entry(config_entry, version=21)  # pyright: ignore[reportUnknownMemberType]
         _LOGGER.debug(
             "Migrated entry %s from v20 to v21 (Wasp in Box 2.0)",
             config_entry.entry_id,
         )
 
 
-async def async_migrate_entry(  # noqa: C901
+async def async_migrate_entry(
     hass: HomeAssistant, config_entry: AreaOccupancyConfigEntry
 ) -> bool:
-    """Migrate old entry to the new version.
+    """Migrate an old entry to the current version.
 
-    This migration combines multiple old config entries (each representing one area)
-    into a single config entry with CONF_AREAS list format.
+    Home Assistant calls this before ``async_setup_entry`` for any entry below
+    CONF_VERSION. Entries from before v13 (one per area) are first combined
+    into one; each entry then steps up version by version, ending with its
+    areas as config subentries.
 
     Uses asyncio.Lock to prevent concurrent migrations within the single process.
 
@@ -802,48 +733,37 @@ async def async_migrate_entry(  # noqa: C901
     Returns:
         True if migration succeeded, False otherwise
     """
-    # On an older Home Assistant the migration fails part way, after it has
-    # already rewritten some entries (#623). Refuse before touching anything,
-    # so updating Home Assistant and restarting lets it run cleanly.
-    if config_entry.version < CONF_VERSION and AwesomeVersion(
-        HA_VERSION
-    ) < AwesomeVersion(MIN_HA_VERSION):
-        _LOGGER.error(
-            "Area Occupancy Detection needs Home Assistant %s or newer, this is "
-            "%s. Your configuration has not been changed: update Home "
-            "Assistant and restart to finish the upgrade",
-            MIN_HA_VERSION,
-            HA_VERSION,
-        )
-        return False
+    # Filled by the consolidation below.
+    cleanup_entry_ids: list[str] = []
+    entries_to_remove: list[str] = []
 
     # Acquire async lock to prevent concurrent migration attempts
     async with _migration_lock:
         _step_up_to_current(hass, config_entry)
 
+        # Merged into another entry, perhaps while this one waited for the lock.
+        if config_entry.data.get("deleted"):
+            _LOGGER.info(
+                "Entry %s is marked deleted, stopping setup", config_entry.entry_id
+            )
+            return False
+
         # If entry is already at current version or higher, no migration needed
         if config_entry.version >= CONF_VERSION:
-            # Check if we were deleted while waiting for lock
-            if config_entry.data.get("deleted"):
-                _LOGGER.info(
-                    "Entry %s was marked deleted while waiting for lock, stopping setup",
-                    config_entry.entry_id,
-                )
-                return False
-
             _LOGGER.debug(
                 "Entry %s already at version %d, no migration needed",
                 config_entry.entry_id,
                 config_entry.version,
             )
             return True
-        # EARLY CHECK: Before even starting executor, check if migration is done
-        # This prevents multiple executors from starting concurrently
-        # Only consolidate entries with version < 13 (true legacy single-area format)
-        # Entries at v13+ already have multi-area structure and should not be re-consolidated
-        all_entries = hass.config_entries.async_entries(DOMAIN)
-        old_entries = [entry for entry in all_entries if entry.version < 13]
 
+        # Only consolidate entries with version < 13 (true legacy single-area
+        # format). Entries at v13+ already hold several areas.
+        old_entries = [
+            entry
+            for entry in hass.config_entries.async_entries(DOMAIN)
+            if entry.version < 13
+        ]
         if not old_entries:
             _LOGGER.debug(
                 "Migration already completed by another entry, skipping entry %s",
@@ -851,166 +771,89 @@ async def async_migrate_entry(  # noqa: C901
             )
             return True
 
-        # Check if this specific entry was already migrated
-        current_entry = next(
-            (e for e in all_entries if e.entry_id == config_entry.entry_id), None
-        )
-        if current_entry and current_entry.version >= CONF_VERSION:
-            _LOGGER.debug("Entry %s already migrated, skipping", config_entry.entry_id)
-            return True
+        try:
+            # Deterministic target selection: Sort by entry_id and pick first
+            old_entries.sort(key=lambda e: e.entry_id)
+            target_entry = old_entries[0]
 
-        # Track entry IDs that need cleanup (set by migration function)
-        cleanup_entry_ids: list[str] = []
-        entries_to_remove: list[str] = []
+            _LOGGER.info(
+                "Migrating %d entries. Target entry: %s",
+                len(old_entries),
+                target_entry.entry_id,
+            )
 
-        async def _migrate() -> bool:
-            """Perform migration logic (async)."""
-            try:
-                # Refresh registry entries
-                all_entries = hass.config_entries.async_entries(DOMAIN)
+            # Consolidate all areas into one list
+            area_configs = _combine_config_entries(old_entries, hass)
 
-                # Check status of CURRENT entry
-                current_entry = next(
-                    (e for e in all_entries if e.entry_id == config_entry.entry_id),
-                    None,
+            if not area_configs:
+                _LOGGER.error(
+                    "Failed to convert any entries to area configs. Migration aborted."
                 )
+                return False
 
-                # If entry is gone or marked deleted, stop immediately
-                if not current_entry:
-                    _LOGGER.info(
-                        "Entry %s not found in registry, stopping setup",
-                        config_entry.entry_id,
+            # Filter invalid areas
+            area_reg = ar.async_get(hass)
+            valid_areas: list[dict[str, Any]] = []
+            for area_config in area_configs:
+                area_id = area_config.get(CONF_AREA_ID)
+                if area_id and area_reg.async_get_area(area_id):
+                    valid_areas.append(area_config)
+                else:
+                    _LOGGER.warning("Removing invalid area ID '%s'", area_id)
+
+            if not valid_areas:
+                _LOGGER.error("No valid areas found after migration. Aborting.")
+                return False
+
+            # Update TARGET entry with consolidated areas
+            # Written at v13, the first multi-area version, then stepped
+            # up like any other entry. Stamping CONF_VERSION here skipped
+            # the move into subentries, so every area vanished (#878).
+            _ = hass.config_entries.async_update_entry(
+                target_entry, data={CONF_AREAS: valid_areas}, version=13
+            )
+            _step_up_to_current(hass, target_entry)
+
+            _LOGGER.info(
+                "Successfully updated target entry %s with %d areas",
+                target_entry.entry_id,
+                len(valid_areas),
+            )
+
+            # Every old entry's devices and entities are recreated; all but the
+            # target go.
+            for entry in old_entries:
+                if entry.entry_id != target_entry.entry_id:
+                    # Marked, at the current version, so that its own setup
+                    # stops instead of migrating again.
+                    _ = hass.config_entries.async_update_entry(
+                        entry, data={"deleted": True}, version=CONF_VERSION
                     )
-                    return False
+                    entries_to_remove.append(entry.entry_id)
+                cleanup_entry_ids.append(entry.entry_id)
 
-                if current_entry.data.get("deleted"):
-                    _LOGGER.info(
-                        "Entry %s is marked deleted, stopping setup",
-                        config_entry.entry_id,
-                    )
-                    return False
-
-                # Identify all entries needing migration
-                # Only consolidate entries with version < 13 (true legacy single-area format)
-                # Entries at v13+ already have multi-area structure and should not be re-consolidated
-                old_entries = [entry for entry in all_entries if entry.version < 13]
-
-                if not old_entries:
-                    # Check for any "deleted" entries that need removal
-                    # (This happens if another process did the migration but couldn't remove them)
-                    for entry in all_entries:
-                        if entry.data.get("deleted"):
-                            _LOGGER.debug(
-                                "Found pending deleted entry %s, adding to cleanup",
-                                entry.entry_id,
-                            )
-                            entries_to_remove.append(entry.entry_id)
-                            cleanup_entry_ids.append(entry.entry_id)
-
-                    # No migration needed. Since we passed the "deleted" check above,
-                    # we are a valid, surviving entry (or already migrated).
-                    _LOGGER.debug("No entries requiring migration found")
-                    return True
-
-                # Deterministic target selection: Sort by entry_id and pick first
-                old_entries.sort(key=lambda e: e.entry_id)
-                target_entry = old_entries[0]
-
-                _LOGGER.info(
-                    "Migrating %d entries. Target entry: %s",
-                    len(old_entries),
-                    target_entry.entry_id,
-                )
-
-                # Consolidate all areas into one list
-                area_configs = _combine_config_entries(old_entries, hass)
-
-                if not area_configs:
-                    _LOGGER.error(
-                        "Failed to convert any entries to area configs. Migration aborted."
-                    )
-                    return False
-
-                # Filter invalid areas
-                area_reg = ar.async_get(hass)
-                valid_areas = []
-                for area_config in area_configs:
-                    area_id = area_config.get(CONF_AREA_ID)
-                    if area_id and area_reg.async_get_area(area_id):
-                        valid_areas.append(area_config)
-                    else:
-                        _LOGGER.warning("Removing invalid area ID '%s'", area_id)
-
-                if not valid_areas:
-                    _LOGGER.error("No valid areas found after migration. Aborting.")
-                    return False
-
-                # Update TARGET entry with consolidated areas
-                # Written at v13, the first multi-area version, then stepped
-                # up like any other entry. Stamping CONF_VERSION here skipped
-                # the move into subentries, so every area vanished (#878).
-                new_data = {CONF_AREAS: valid_areas}
-                hass.config_entries.async_update_entry(
-                    target_entry,
-                    data=new_data,
-                    version=13,
-                )
-                _step_up_to_current(hass, target_entry)
-
-                _LOGGER.info(
-                    "Successfully updated target entry %s with %d areas",
-                    target_entry.entry_id,
-                    len(valid_areas),
-                )
-
-                # Handle entries to remove (everyone except target)
-                for entry in old_entries:
-                    if entry.entry_id != target_entry.entry_id:
-                        # Update to v13 + deleted to prevent them from running migration again
-                        hass.config_entries.async_update_entry(
-                            entry,
-                            data={"deleted": True},
-                            version=CONF_VERSION,
-                        )
-                        entries_to_remove.append(entry.entry_id)
-                        cleanup_entry_ids.append(entry.entry_id)
-
-                    # Also add to cleanup to ensure device registry is cleaned for all old entries
-                    # (Target entry also needs its old device cleaned up/replaced)
-                    if entry.entry_id == target_entry.entry_id:
-                        cleanup_entry_ids.append(entry.entry_id)
-
-                # If WE are the target, return True (continue setup).
-                # If we are one of the removed ones, return False (stop setup).
-                if config_entry.entry_id == target_entry.entry_id:
-                    return True
-
+            # The target carries on to setup; the others stop.
+            migration_result = config_entry.entry_id == target_entry.entry_id
+            if not migration_result:
                 _LOGGER.info(
                     "Current entry %s was consolidated into %s. Stopping setup.",
                     config_entry.entry_id,
                     target_entry.entry_id,
                 )
-                return False  # noqa: TRY300
+        except KeyError, ValueError, TypeError, OSError, RuntimeError:
+            _LOGGER.exception("Unexpected error during migration")
+            migration_result = False
 
-            except KeyError, ValueError, TypeError, OSError, RuntimeError:
-                _LOGGER.exception("Unexpected error during migration")
-                return False
-
-        # Perform migration (in async loop, protected by lock)
-        migration_result = await _migrate()
-
-        # After successful migration, perform cleanup (safe in async loop)
+        # After migration, perform cleanup (safe in async loop)
         if cleanup_entry_ids:
-            # Use set to remove duplicates if any
-            unique_cleanup_ids = list(set(cleanup_entry_ids))
             _LOGGER.info(
                 "Cleaning up devices and entities from registries for %d config entry(ies)",
-                len(unique_cleanup_ids),
+                len(cleanup_entry_ids),
             )
             (
                 devices_removed,
                 entities_removed,
-            ) = await _cleanup_registry_devices_and_entities(hass, unique_cleanup_ids)
+            ) = await _cleanup_registry_devices_and_entities(hass, cleanup_entry_ids)
             if devices_removed > 0 or entities_removed > 0:
                 _LOGGER.info(
                     "Registry cleanup: removed %d device(s) and %d entity(ies). "

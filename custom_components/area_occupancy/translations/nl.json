@@ -1881,12 +1881,6 @@
         "invalid_threshold": {
             "message": "De drempel voor {area} moet tussen 1 en 100 liggen."
         },
-        "migration_failed": {
-            "message": "De instellingen konden niet naar deze versie worden bijgewerkt: {error}"
-        },
-        "migration_incomplete": {
-            "message": "De instellingen konden niet naar deze versie worden bijgewerkt. De reden staat in het logboek."
-        },
         "no_areas": {
             "message": "Er zijn geen ruimtes geconfigureerd."
         },

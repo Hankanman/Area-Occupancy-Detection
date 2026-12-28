@@ -30,7 +30,6 @@ from .const import (
     AWAY_STORE_KEY_PREFIX,
     AWAY_STORE_VERSION,
     CONF_AREA_ID,
-    CONF_VERSION,
     DEVICE_AREA_STORE_KEY_PREFIX,
     DEVICE_AREA_STORE_VERSION,
     DOMAIN,
@@ -55,7 +54,7 @@ from .const import (
     WASP_IN_BOX_DEPRECATION_ISSUE,
 )
 from .coordinator import AreaOccupancyConfigEntry, AreaOccupancyCoordinator
-from .errors import not_ready, not_ready_after, reason
+from .errors import not_ready_after
 from .floor_devices import async_remove_old_floors, async_watch_floors, device_in_use
 from .health.monitor import SensorHealthRepairs, delete_pipeline_repairs
 from .integrations.bermuda.distance_repair import DISTANCE_ISSUE, async_watch_distances
@@ -83,7 +82,11 @@ from .learning.sensor_statistics import (
     STORE_KEY_PREFIX as SENSOR_STATISTICS_STORE_KEY_PREFIX,
     STORE_VERSION as SENSOR_STATISTICS_STORE_VERSION,
 )
-from .migrations import async_migrate_entry, async_rescue_stranded_areas
+from .migrations import (
+    # Home Assistant calls it on the package.
+    async_migrate_entry as async_migrate_entry,
+    async_rescue_stranded_areas,
+)
 from .panel.page import async_register_panel, async_unregister_panel
 from .service import async_setup_services
 from .tracker.room_tracker import preload_defaults
@@ -92,21 +95,6 @@ from .utils import loaded_coordinator
 _LOGGER = logging.getLogger(__name__)
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
-
-
-def _validate_migration_result(migration_result: bool, entry_id: str) -> None:
-    """Validate migration result and raise if migration failed.
-
-    Args:
-        migration_result: Result of the migration operation
-        entry_id: Config entry ID for error logging
-
-    Raises:
-        ConfigEntryNotReady: If migration failed
-    """
-    if not migration_result:
-        _LOGGER.error("Migration failed for entry %s", entry_id)
-        raise not_ready("migration_incomplete")
 
 
 async def async_setup_entry(
@@ -121,54 +109,11 @@ async def async_setup_entry(
     """
     _LOGGER.debug("Starting async_setup_entry for entry %s", entry.entry_id)
 
-    # Check if entry is marked for deletion (handled by concurrent migration)
+    # Home Assistant has run ``async_migrate_entry`` by now, for any older
+    # entry. One consolidated into another is left marked for deletion.
     if entry.data.get("deleted"):
         _LOGGER.info("Entry %s is marked for deletion, skipping setup", entry.entry_id)
         return False
-
-    # Migration check - only migrate if version is explicitly set and less than current
-    if entry.version is not None and entry.version != CONF_VERSION:
-        if entry.version < CONF_VERSION:
-            # This is a real old entry that needs migration
-            _LOGGER.info(
-                "Migrating Area Occupancy entry from version %s to %s",
-                entry.version,
-                CONF_VERSION,
-            )
-            try:
-                migration_result = await async_migrate_entry(hass, entry)
-
-                # If migration returned False, check if it's because the entry was deleted
-                # (consolidated into another entry). In that case, we stop setup cleanly.
-                if not migration_result:
-                    if entry.data.get("deleted"):
-                        _LOGGER.info(
-                            "Entry %s was consolidated during migration, stopping setup",
-                            entry.entry_id,
-                        )
-                        return False
-
-                    # Real failure
-                    _validate_migration_result(migration_result, entry.entry_id)
-
-                # Update entry version after successful migration
-                hass.config_entries.async_update_entry(entry, version=CONF_VERSION)
-                _LOGGER.info(
-                    "Migration completed successfully for entry %s", entry.entry_id
-                )
-            except ConfigEntryNotReady:
-                raise
-            except Exception as err:
-                _LOGGER.error(
-                    "Migration threw exception for entry %s: %s", entry.entry_id, err
-                )
-                raise not_ready("migration_failed", error=reason(err)) from err
-    elif entry.version is None or entry.version == 0:
-        # Fresh entry - just set the version without migration
-        _LOGGER.debug(
-            "Setting version %d for fresh entry %s", CONF_VERSION, entry.entry_id
-        )
-        hass.config_entries.async_update_entry(entry, version=CONF_VERSION)
 
     # An entry an older release stamped current without moving its areas
     # into subentries (#878) gets them back here.
@@ -509,11 +454,7 @@ def _configured_and_loaded_area_ids(
         for _, data in iter_area_subentries(entry)
         if data.get(CONF_AREA_ID)
     }
-    loaded = {
-        str(area.config.area_id)
-        for area in coordinator.areas.values()
-        if area.config.area_id
-    }
+    loaded = set(coordinator.area_ids().values())
     return configured, loaded
 
 
@@ -591,15 +532,7 @@ async def _async_entry_updated(
         coordinator._reconcile_entity_state()  # noqa: SLF001
         # A sensor added to an existing area needs a state listener too;
         # without one it only counted when something else refreshed.
-        await coordinator.source_entities.async_track(
-            sorted(
-                {
-                    entity_id
-                    for area in coordinator.areas.values()
-                    for entity_id in area.entities.entity_ids
-                }
-            )
-        )
+        await coordinator.source_entities.async_track_areas()
         # Neighbours may have changed; the tracker reads this snapshot.
         await coordinator.transitions.async_load_snapshot()
         await coordinator.async_request_refresh()
