@@ -27,10 +27,10 @@ from homeassistant.helpers.typing import VolDictType
 
 from ..const import DOMAIN
 from ..integrations.external_plan import TOOLS
-from ..panel.devices import placements_view
 from ..panel.floor_plan import async_load_plans
 from ..utils import loaded_coordinator
 from .document import plan_document, select_floors
+from .registry import placements_view
 
 
 class UnknownFloor(ServiceValidationError):

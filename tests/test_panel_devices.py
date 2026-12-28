@@ -17,9 +17,7 @@ from custom_components.area_occupancy.const import DOMAIN
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.floor_plan.document import plan_document
 from custom_components.area_occupancy.floor_plan.placements import set_placement
-from custom_components.area_occupancy.integrations.external_plan import NEONPLAN
-from custom_components.area_occupancy.panel import floor_plan as panel_floor_plan
-from custom_components.area_occupancy.panel.devices import (
+from custom_components.area_occupancy.floor_plan.registry import (
     TAP_DOMAINS,
     placements_view,
     public_name,
@@ -28,6 +26,8 @@ from custom_components.area_occupancy.panel.devices import (
     resolve_target,
     unplaced_devices,
 )
+from custom_components.area_occupancy.integrations.external_plan import NEONPLAN
+from custom_components.area_occupancy.panel import floor_plan as panel_floor_plan
 from custom_components.area_occupancy.panel.page import async_register_panel
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant

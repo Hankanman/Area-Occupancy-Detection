@@ -83,6 +83,14 @@ from ..floor_plan.placements import (
     remove_placement,
     set_placement,
 )
+from ..floor_plan.registry import (
+    Registry,
+    placements_view,
+    refreshed,
+    resolve_tap,
+    resolve_target,
+    unplaced_devices,
+)
 from ..floor_plan.storeys import floor_suggestions, move_to_own_floor
 from ..integrations.bermuda.devices import (
     bermuda_receivers,
@@ -101,14 +109,6 @@ from ..integrations.external_plan import (
     parse_plan,
 )
 from ..utils import loaded_coordinator
-from .devices import (
-    Registry,
-    placements_view,
-    refreshed,
-    resolve_tap,
-    resolve_target,
-    unplaced_devices,
-)
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
