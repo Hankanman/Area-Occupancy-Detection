@@ -22,6 +22,7 @@ from .area_devices import suggest_matching_ids
 from .config_helpers import areas_to_set_up
 from .data.entity_type import InputType
 from .entity import AreaOccupancyCoordinatorEntity, aggregate_sources
+from .health.monitor import EXCLUDED_TYPES
 from .learning.forecast_hours import ForecastEntry, hourly_forecast, next_hour
 from .learning.metrics import AccuracyMetrics, suggest_threshold
 from .utils import format_float, format_percentage
@@ -246,7 +247,7 @@ class EvidenceSensor(AreaOccupancySensorBase):
             health_monitor = area.health_monitor
 
             def _health_status(entity_id: str, input_type: InputType) -> str:
-                if input_type in (InputType.SLEEP, InputType.CARRIED_DEVICES):
+                if input_type in EXCLUDED_TYPES:
                     return "excluded"
                 issue = health_monitor.get_issue_for_entity(entity_id)
                 return issue.issue_type if issue else "healthy"

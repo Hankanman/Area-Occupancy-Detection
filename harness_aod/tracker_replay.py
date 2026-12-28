@@ -65,17 +65,6 @@ def _kind(entity_id: str) -> str:
     return rt.KIND_PIR if "_motion_" in entity_id else rt.KIND_PRESENCE
 
 
-def group_of(purpose: str | None) -> str:
-    """The tracker's purpose group for an area purpose."""
-    if purpose == "sleeping":
-        return rt.GROUP_SLEEPING
-    if purpose == "passageway":
-        return rt.GROUP_PASSAGEWAY
-    if purpose == "bathroom":
-        return rt.GROUP_BATHROOM
-    return rt.GROUP_OTHER
-
-
 def _areas(config_dir: Path) -> list[dict[str, Any]]:
     entries = json.loads((config_dir / ".storage/core.config_entries").read_text())
     return [
@@ -202,7 +191,7 @@ def replay(config_dir: Path) -> list[RoomReplay]:
         rooms.append(
             RoomReplay(
                 name=name,
-                group=group_of(area.get("purpose")),
+                group=rt.purpose_group(area.get("purpose")),
                 channels=ids,
                 kinds=[_kind(e) for e in ids],
                 steps=rt.Steps(
