@@ -1,9 +1,10 @@
 // Placing devices (#936): the column beside the floor plan. plan-devices.js
-// joins it to the plan and the page. The column holds the tray of devices not on the plan
-// yet and, under it, the picked device's bar, so the bar never moves a row
-// under the pointer. It is beside the plan (below it when there isn't the
-// width, with the bar first), never above, so nothing it shows can move the
-// plan either. It outlives the card's redraws, keeping the search and filter.
+// joins it to the plan and the page. The column holds the tray of devices not
+// on the plan yet and, under it, the picked device's bar, so the bar never
+// moves a row under the pointer. It is beside the plan (below it when there
+// isn't the width, with the bar first), never above, so nothing it shows can
+// move the plan either. It outlives the card's redraws, keeping the search and
+// filter.
 
 import { escape, option } from "./html.js";
 import { ask } from "./floor-plan-shared.js";
