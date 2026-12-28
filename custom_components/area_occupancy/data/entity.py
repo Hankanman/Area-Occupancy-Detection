@@ -1138,13 +1138,11 @@ class EntityFactory:
             for entity_id in sensor_list:
                 specs[entity_id] = input_type.value
 
-        # Add sleep presence sensor if registered for this area
-        sleep_sensors = self.config.sensors.get_sleep_sensors(self.coordinator)
-        for entity_id in sleep_sensors:
-            specs[entity_id] = InputType.SLEEP.value
-
-        # AOD's own carried-devices sensor, once it has registered (#1075).
+        # AOD's own sleep presence and carried-devices (#1075) sensors, once
+        # they have registered.
         area = self.coordinator.areas.get(self.area_name)
+        if sleep := getattr(area, "sleep_entity_id", None):
+            specs[sleep] = InputType.SLEEP.value
         if carried := getattr(area, "carried_entity_id", None):
             specs[carried] = InputType.CARRIED_DEVICES.value
 

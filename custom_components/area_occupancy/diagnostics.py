@@ -138,7 +138,7 @@ def _area_config_snapshot(area: Area) -> dict[str, Any]:
     return {
         "decay": {"enabled": decay.enabled, "half_life": decay.half_life},
         "wasp_in_box": {
-            "enabled": wasp.enabled,
+            "enabled": config.closed_door_hold,
             "max_duration": wasp.max_duration,
         },
         "weights": {

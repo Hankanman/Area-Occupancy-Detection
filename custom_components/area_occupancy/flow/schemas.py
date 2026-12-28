@@ -35,6 +35,7 @@ from ..config_helpers import (
     WEIGHT_MAX,
     WEIGHT_MIN,
     WEIGHT_STEP,
+    closed_door_hold,
     seconds_to_duration,
 )
 from ..const import (
@@ -114,8 +115,10 @@ from ..const import (
     DEFAULT_CUSTOM_NUMERIC_ACTIVE_MIN,
     DEFAULT_DECAY_ENABLED,
     DEFAULT_DECAY_HALF_LIFE,
+    DEFAULT_DOOR_ACTIVE_STATE,
     DEFAULT_EXCLUDE_FROM_ALL_AREAS,
     DEFAULT_HEALTH_ENABLED,
+    DEFAULT_LOCK_ACTIVE_STATE,
     DEFAULT_MEDIA_ACTIVE_STATES,
     DEFAULT_MIN_PRIOR_OVERRIDE,
     DEFAULT_MOTION_PROB_GIVEN_FALSE,
@@ -144,7 +147,6 @@ from ..const import (
     DURATION_FIELDS,
     MAX_PROBABILITY,
     MIN_PROBABILITY,
-    get_default_state,
 )
 from ..data.purpose import AreaPurpose, get_purpose_options
 from .choices import get_include_entities, get_state_select_options
@@ -199,7 +201,7 @@ def _create_windows_and_doors_section_schema(
             ),
             vol.Optional(
                 CONF_DOOR_ACTIVE_STATE,
-                default=defaults.get(CONF_DOOR_ACTIVE_STATE, get_default_state("door")),
+                default=defaults.get(CONF_DOOR_ACTIVE_STATE, DEFAULT_DOOR_ACTIVE_STATE),
             ): SelectSelector(
                 SelectSelectorConfig(
                     options=door_state_options,
@@ -225,7 +227,7 @@ def _create_windows_and_doors_section_schema(
             ),
             vol.Optional(
                 CONF_LOCK_ACTIVE_STATE,
-                default=defaults.get(CONF_LOCK_ACTIVE_STATE, get_default_state("lock")),
+                default=defaults.get(CONF_LOCK_ACTIVE_STATE, DEFAULT_LOCK_ACTIVE_STATE),
             ): SelectSelector(
                 SelectSelectorConfig(
                     options=lock_state_options,
@@ -920,14 +922,11 @@ def create_sensors_step_schema(
 def closed_door_hold_default(area: dict[str, Any]) -> bool:
     """The closed-door hold's form default for an area (#558).
 
-    An area saved before the setting existed follows its Wasp in Box
-    setting, as the loader does. A new area defaults it on for the
-    bathroom purpose, the room most often with one way in.
+    A stored setting reads as the loader reads it. A new area defaults it on
+    for the bathroom purpose, the room most often with one way in.
     """
-    if CONF_CLOSED_DOOR_HOLD in area:
-        return bool(area[CONF_CLOSED_DOOR_HOLD])
-    if CONF_WASP_ENABLED in area:
-        return bool(area[CONF_WASP_ENABLED])
+    if CONF_CLOSED_DOOR_HOLD in area or CONF_WASP_ENABLED in area:
+        return closed_door_hold(area)
     return area.get(CONF_PURPOSE) == AreaPurpose.BATHROOM
 
 

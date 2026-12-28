@@ -4,7 +4,6 @@ This test suite focuses on testing business logic and error handling,
 not Python dataclass behavior or trivial operations.
 """
 
-from datetime import datetime, timedelta
 from typing import Any
 from unittest.mock import Mock, patch
 
@@ -63,14 +62,12 @@ from custom_components.area_occupancy.const import (
     DEFAULT_WEIGHT_LOCK,
     DEFAULT_WEIGHT_MEDIA,
     DEFAULT_WEIGHT_MOTION,
-    HA_RECORDER_DAYS,
 )
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.data.config import AreaConfig, IntegrationConfig
 from custom_components.area_occupancy.data.purpose import get_default_decay_half_life
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.util import dt as dt_util
 from tests.conftest import make_area_subentries
 
 # ruff: noqa: SLF001
@@ -376,8 +373,6 @@ class TestAreaConfigLockSensors:
         assert config.sensors.lock == ["lock.front_door", "lock.back_door"]
         assert config.sensor_states.lock == ["unlocked"]
         assert config.weights.lock == 0.4
-        assert "lock.front_door" in config.entity_ids
-        assert "lock.back_door" in config.entity_ids
 
     def test_lock_sensors_default_to_empty_and_unlocked(
         self, coordinator: AreaOccupancyCoordinator, setup_area_registry: dict[str, str]
@@ -405,27 +400,10 @@ class TestAreaConfigLockSensors:
 class TestAreaConfigProperties:
     """Test AreaConfig property accessors."""
 
-    def test_time_properties_are_accurate(
-        self, coordinator: AreaOccupancyCoordinator
-    ) -> None:
-        """Test time-related properties return accurate datetime values."""
-        # Use a fixed time for deterministic testing
-        fixed_time = datetime(2024, 1, 15, 12, 0, 0, tzinfo=dt_util.UTC)
-
-        with patch("homeassistant.util.dt.utcnow", return_value=fixed_time):
-            area_name = coordinator.get_area_names()[0]
-            config = AreaConfig(coordinator, area_name=area_name)
-
-            expected_start = fixed_time - timedelta(days=HA_RECORDER_DAYS)
-            expected_end = fixed_time
-
-            assert config.start_time == expected_start
-            assert config.end_time == expected_end
-
-    def test_entity_ids_includes_all_sensor_types(
+    def test_loads_all_sensor_types(
         self, coordinator: AreaOccupancyCoordinator, setup_area_registry: dict[str, str]
     ) -> None:
-        """Test entity_ids property includes all configured sensor types."""
+        """Every configured sensor type is loaded."""
         area_name = coordinator.get_area_names()[0]
         area_id = setup_area_registry.get(area_name, "test_area")
 
@@ -465,7 +443,12 @@ class TestAreaConfigProperties:
         )
 
         config = AreaConfig(coordinator, area_name=area_name)
-        entity_ids = config.entity_ids
+        entity_ids = [
+            entity_id
+            for value in vars(config.sensors).values()
+            if isinstance(value, list)
+            for entity_id in value
+        ]
 
         expected_entities = [
             "binary_sensor.motion1",
@@ -493,29 +476,6 @@ class TestAreaConfigProperties:
         assert len(entity_ids) == len(expected_entities)
         for entity_id in expected_entities:
             assert entity_id in entity_ids
-
-    def test_entity_ids_with_empty_sensors_returns_empty_list(
-        self, coordinator: AreaOccupancyCoordinator, setup_area_registry: dict[str, str]
-    ) -> None:
-        """Test entity_ids property returns empty list when no sensors configured."""
-        area_name = coordinator.get_area_names()[0]
-        area_id = setup_area_registry.get(area_name, "test_area")
-
-        _setup_area_config(
-            coordinator,
-            area_id,
-            {
-                CONF_WEIGHT_MOTION: 0.9,
-                CONF_WEIGHT_MEDIA: 0.7,
-                CONF_WEIGHT_APPLIANCE: 0.6,
-                CONF_WEIGHT_DOOR: 0.5,
-                CONF_WEIGHT_WINDOW: 0.4,
-                CONF_WEIGHT_ENVIRONMENTAL: 0.3,
-            },
-        )
-
-        config = AreaConfig(coordinator, area_name=area_name)
-        assert config.entity_ids == []
 
     @pytest.mark.parametrize(
         ("stored", "expected"),
@@ -545,9 +505,6 @@ class TestAreaConfigProperties:
 
         config = AreaConfig(coordinator, area_name=area_name)
         assert config.closed_door_hold is expected
-        assert config.wasp_in_box.enabled is expected
-        # The virtual sensor is never one of the area's inputs.
-        assert config.entity_ids == ["binary_sensor.motion1"]
 
 
 class TestAreaConfigUpdate:

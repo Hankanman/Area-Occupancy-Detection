@@ -1308,7 +1308,6 @@ class TestAreaOccupancyCoordinator:
             temperature=[],
             door=[],
             window=[],
-            _parent_config=area.config,
         )
 
         with (

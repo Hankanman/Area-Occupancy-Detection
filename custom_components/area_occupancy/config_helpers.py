@@ -12,6 +12,7 @@ them into an exception as they see fit.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
 import probatio as vol
@@ -22,6 +23,7 @@ from .const import (
     CONF_APPLIANCES,
     CONF_AREA_ID,
     CONF_BUTTON_PULSE_DURATION,
+    CONF_CLOSED_DOOR_HOLD,
     CONF_COVER_ACTIVE_STATES,
     CONF_COVER_SENSORS,
     CONF_CUSTOM_BINARY_ACTIVE_STATES,
@@ -48,6 +50,7 @@ from .const import (
     CONF_PERSON_SLEEP_SENSORS,
     CONF_PURPOSE,
     CONF_THRESHOLD,
+    CONF_WASP_ENABLED,
     CONF_WEIGHT_APPLIANCE,
     CONF_WEIGHT_BUTTON,
     CONF_WEIGHT_COVER,
@@ -136,6 +139,16 @@ WEIGHT_KEYS: tuple[tuple[str, float], ...] = (
     (CONF_WEIGHT_CUSTOM_BINARY, DEFAULT_WEIGHT_CUSTOM_BINARY),
     (CONF_WEIGHT_CUSTOM_NUMERIC, DEFAULT_WEIGHT_CUSTOM_NUMERIC),
 )
+
+
+def closed_door_hold(data: Mapping[str, Any]) -> bool:
+    """Whether a stored area has the closed-door hold on (#558, #705).
+
+    An area saved before v21 without the hold set follows ``wasp_enabled``,
+    as the v21 migration writes it.
+    """
+    return bool(data.get(CONF_CLOSED_DOOR_HOLD, data.get(CONF_WASP_ENABLED, False)))
+
 
 # (entities key, active-state key, default active state, error key) for every
 # sensor channel whose entities need an active-state selection.

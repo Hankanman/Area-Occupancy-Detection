@@ -66,7 +66,6 @@ from custom_components.area_occupancy.const import (
     DEFAULT_WEIGHT_WINDOW,
     DEFAULT_WINDOW_ACTIVE_STATE,
     DOMAIN,
-    HA_RECORDER_DAYS,
     SUBENTRY_TYPE_AREA,
 )
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
@@ -749,7 +748,6 @@ def create_test_area(
             temperature=[],
             door=[],
             window=[],
-            _parent_config=area.config,
         )
 
     # Apply any other config overrides
@@ -1201,11 +1199,7 @@ def mock_config() -> Mock:
     config.decay = DecayConfig(half_life=300, enabled=True)
 
     # Create wasp configuration
-    config.wasp_in_box = WaspInBox(enabled=False, max_duration=600)
-
-    # Add properties that might be accessed
-    config.start_time = dt_util.utcnow() - timedelta(days=HA_RECORDER_DAYS)
-    config.end_time = dt_util.utcnow()
+    config.wasp_in_box = WaspInBox(max_duration=600)
 
     # Add methods that might be called
     config.update_config = AsyncMock()

@@ -154,7 +154,6 @@ CONF_PERSON_DEVICE_TRACKER: Final = "device_tracker"
 
 
 # Configured Weights
-CONF_WEIGHT_SLEEP: Final = "weight_sleep"
 CONF_WEIGHT_MOTION: Final = "weight_motion"
 CONF_WEIGHT_MEDIA: Final = "weight_media"
 CONF_WEIGHT_APPLIANCE: Final = "weight_appliance"
@@ -747,12 +746,6 @@ def get_state_icon(platform_type: str, state: str) -> str | None:
         if option.value == state:
             return option.icon
     return None
-
-
-def get_default_state(platform_type: str) -> str:
-    """Get the default state for a given platform type."""
-    states = get_state_options(platform_type)
-    return states["default"]
 
 
 # Sensor type string -> InputType mapping (alphabetized).
