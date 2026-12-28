@@ -27,7 +27,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
 
-from ..time_utils import ensure_utc_datetime
+from ..time_utils import to_utc
 from .likelihood_statistics import rekey
 
 # Recent activations kept per motion sensor for the PIR-or-presence call.
@@ -110,11 +110,11 @@ class LabelerState:
         try:
             return cls(
                 on_since={
-                    str(k): ensure_utc_datetime(datetime.fromisoformat(v))
+                    str(k): to_utc(datetime.fromisoformat(v))  # pyright: ignore[reportUnknownArgumentType]
                     for k, v in (data.get("on_since") or {}).items()
                 },
                 last_off={
-                    str(k): ensure_utc_datetime(datetime.fromisoformat(v))
+                    str(k): to_utc(datetime.fromisoformat(v))  # pyright: ignore[reportUnknownArgumentType]
                     for k, v in (data.get("last_off") or {}).items()
                 },
                 durations={
@@ -188,7 +188,7 @@ class LiveLabeler:
         Returns:
             The ground-truth label for this moment.
         """
-        now = ensure_utc_datetime(now)
+        now = to_utc(now)
         state = self.state
         for entity_id, active in motion.items():
             if active and entity_id not in state.on_since:

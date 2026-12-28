@@ -42,7 +42,7 @@ from ..const import (
     TIME_PRIOR_MAX_BOUND,
     TIME_PRIOR_MIN_BOUND,
 )
-from ..time_utils import ensure_utc_datetime, to_local
+from ..time_utils import to_local, to_utc
 
 HOUR = timedelta(hours=1)
 HALF_HOUR = timedelta(minutes=30)
@@ -99,7 +99,7 @@ def merge_hours(a: HourTotals, b: HourTotals) -> HourTotals:
 
 def hour_start(moment: datetime) -> datetime:
     """The UTC hour ``moment`` falls in."""
-    return ensure_utc_datetime(moment).replace(minute=0, second=0, microsecond=0)
+    return to_utc(moment).replace(minute=0, second=0, microsecond=0)
 
 
 def clock_went_back(
@@ -126,8 +126,8 @@ def seconds_per_half_hour(spans: Iterable[Span]) -> dict[datetime, float]:
     """
     totals: dict[datetime, float] = {}
     for raw_start, raw_end in spans:
-        start = ensure_utc_datetime(raw_start)
-        end = ensure_utc_datetime(raw_end)
+        start = to_utc(raw_start)
+        end = to_utc(raw_end)
         current = start
         while current < end:
             bucket = hour_start(current)
@@ -193,7 +193,7 @@ def half_hour_offsets(now: datetime) -> bool:
 def _local_hour_start(now: datetime) -> datetime:
     """The start, in UTC, of the local hour ``now`` falls in."""
     local = to_local(now)
-    return ensure_utc_datetime(local.replace(minute=0, second=0, microsecond=0))
+    return to_utc(local.replace(minute=0, second=0, microsecond=0))
 
 
 @dataclass(frozen=True)
@@ -232,7 +232,7 @@ def priors_from_hours(
     Returns:
         The priors, clamped to their bounds.
     """
-    start = ensure_utc_datetime(window_start)
+    start = to_utc(window_start)
     current_hour = hour_start(now)
     slot_cutoff = _local_hour_start(now)
     occupied_total = 0.0
@@ -281,7 +281,7 @@ def priors_from_hours(
             slot_weeks.setdefault(key, set()).add((year, week))
 
     for raw_bucket, totals in hours.items():
-        bucket = ensure_utc_datetime(raw_bucket)
+        bucket = to_utc(raw_bucket)
         if bucket >= current_hour:
             continue
         for half, occupied, observed in HourTotals(*totals).halves(bucket):
@@ -333,7 +333,7 @@ def seed_cutoff(last_tick: datetime | None, now: datetime) -> datetime:
     """
     if last_tick is None or last_tick > dt_util.utcnow():
         return now
-    waited = (ensure_utc_datetime(now) - last_tick).total_seconds()
+    waited = (to_utc(now) - last_tick).total_seconds()
     return now if waited > OBSERVED_GAP_TOLERANCE_SECONDS else last_tick
 
 
@@ -376,7 +376,7 @@ class HourAccumulator:
         Returns:
             Completed hours' totals, oldest first.
         """
-        now = ensure_utc_datetime(now)
+        now = to_utc(now)
         completed: HourlyTotals = {}
         if clock_went_back(now, self.last_tick, self.hour, max_gap_seconds):
             if self.hour is not None and self.observed > 0:
@@ -510,11 +510,7 @@ class HourAccumulator:
 
         def when(key: str) -> datetime | None:
             raw = data.get(key)
-            return (
-                ensure_utc_datetime(datetime.fromisoformat(raw))
-                if isinstance(raw, str)
-                else None
-            )
+            return to_utc(datetime.fromisoformat(raw)) if isinstance(raw, str) else None
 
         def seconds(key: str) -> float:
             raw = data.get(key)

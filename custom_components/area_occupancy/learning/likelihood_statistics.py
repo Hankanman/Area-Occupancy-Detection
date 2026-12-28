@@ -33,7 +33,7 @@ from ..const import (
     MIN_CORRELATION_SAMPLES,
 )
 from ..data.entity_type import CorrelationType
-from ..time_utils import ensure_utc_datetime
+from ..time_utils import to_utc
 from .occupancy_statistics import HOUR, clock_went_back, hour_start
 
 # The clamp on binary likelihoods.
@@ -104,7 +104,7 @@ def window_totals[T: tuple[float, ...]](
     Returns:
         The field-wise sums, or ``None`` if nothing fell in the window.
     """
-    start = ensure_utc_datetime(window_start)
+    start = to_utc(window_start)
     current_hour = hour_start(now)
     totals: list[float] | None = None
 
@@ -119,7 +119,7 @@ def window_totals[T: tuple[float, ...]](
             totals[index] += value * share
 
     for raw_bucket, values in hours.items():
-        bucket = ensure_utc_datetime(raw_bucket)
+        bucket = to_utc(raw_bucket)
         if bucket < current_hour:
             add(bucket, values)
     if current is not None:
@@ -305,7 +305,7 @@ class SensorHourAccumulator:
         Returns:
             Completed hours, oldest first.
         """
-        now = ensure_utc_datetime(now)
+        now = to_utc(now)
         completed: dict[datetime, SensorHours] = {}
         if clock_went_back(now, self.last_tick, self.hour, max_gap_seconds):
             if self.hour is not None:
@@ -529,11 +529,7 @@ def _mapping(raw: object) -> dict[str, object]:
 
 
 def _when(raw: object) -> datetime | None:
-    return (
-        ensure_utc_datetime(datetime.fromisoformat(raw))
-        if isinstance(raw, str)
-        else None
-    )
+    return to_utc(datetime.fromisoformat(raw)) if isinstance(raw, str) else None
 
 
 def _rows(raw: object, width: int) -> dict[str, list[float]]:
