@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import pytest
 
@@ -30,7 +30,7 @@ from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinato
 from custom_components.area_occupancy.data.decay import Decay
 from custom_components.area_occupancy.data.entity import Entity
 from custom_components.area_occupancy.data.entity_type import EntityType, InputType
-from custom_components.area_occupancy.data.purpose import AreaPurpose, Purpose
+from custom_components.area_occupancy.data.purpose import AreaPurpose
 from custom_components.area_occupancy.data.types import GaussianParams
 
 # ruff: noqa: SLF001
@@ -534,77 +534,57 @@ class TestGracefulDegradation:
         assert result.activity_id == ActivityId.IDLE
 
 
-# ─── Area.detected_activity() Caching ───────────────────────────────
+# ─── Area.detected_activity() ───────────────────────────────────────
 
 
-class TestAreaDetectedActivityCache:
-    """Test caching behavior of Area.detected_activity()."""
+class TestAreaDetectedActivity:
+    """Area.detected_activity() follows its inputs and the occupancy sensor."""
 
-    def test_cache_hit(self) -> None:
-        """Second call with same state returns cached result."""
-        area = Mock(spec=Area)
-        area.entities = Mock()
-        area.entities.active_entities = []
-        area._base_probability.return_value = 0.3
-        area.config = Mock()
-        area.config.threshold = 0.5
-        area.purpose = Mock()
-        area.purpose.purpose = AreaPurpose.SOCIAL
+    def test_an_environmental_reading_change_is_picked_up(
+        self, default_area: Area
+    ) -> None:
+        """Humidity climbing changes the answer at a pinned probability (#1208)."""
+        default_area.config.purpose = AreaPurpose.BATHROOM
+        motion = _make_entity("binary_sensor.motion", InputType.MOTION, evidence=True)
+        humidity = _make_entity(
+            "sensor.humidity",
+            InputType.HUMIDITY,
+            state="50",
+            gaussian_params=GaussianParams(
+                mean_occupied=80.0,
+                std_occupied=5.0,
+                mean_unoccupied=50.0,
+                std_unoccupied=5.0,
+            ),
+        )
+        default_area.entities._entities = {
+            motion.entity_id: motion,
+            humidity.entity_id: humidity,
+        }
 
-        # Initialize cache attributes.
-        area._activity_cache = None
-        area.activity_model = None
-        area._activity_cache_key = None
+        with (
+            patch.object(default_area, "_base_probability", return_value=0.99),
+            patch.object(default_area, "tick_occupied", return_value=True),
+        ):
+            assert default_area.detected_activity().activity_id != ActivityId.SHOWERING
+            humidity.state = "85"  # one spread past the occupied mean
+            assert default_area.detected_activity().activity_id == ActivityId.SHOWERING
 
-        # Call the real method by using the unbound method pattern.
-        result1 = Area.detected_activity(area)
-        assert result1.activity_id == ActivityId.UNOCCUPIED
+    def test_never_unoccupied_while_occupancy_is_on(
+        self, coordinator: AreaOccupancyCoordinator, default_area: Area
+    ) -> None:
+        """A held or tracked room is on below the threshold (#1208)."""
+        default_area.entities._entities = {}
+        coordinator.data = {
+            default_area.area_name: {"probability": 0.35, "occupied": True}
+        }
 
-        # Now set up a cached result.
-        # The last part is the learned model in use (#788): none here.
-        cache_key = (frozenset(), round(0.3, 4), frozenset(), None)
-        area._activity_cache_key = cache_key
-        area._activity_cache = result1
+        with patch.object(default_area, "_base_probability", return_value=0.35):
+            result = default_area.detected_activity()
 
-        # Second call should return the same cached object.
-        result2 = Area.detected_activity(area)
-        assert result2 is result1
+        assert result.activity_id != ActivityId.UNOCCUPIED
 
-    def test_cache_invalidated_on_change(self) -> None:
-        """Cache is invalidated when active entities change."""
-        area = Mock(spec=Area)
-        area.purpose = Mock()
-        area.purpose.purpose = AreaPurpose.SOCIAL
-        area.config = Mock()
-        area.config.threshold = 0.5
-
-        # First call: unoccupied.
-        area.entities = Mock()
-        area.entities.active_entities = []
-        area._base_probability.return_value = 0.3
-        area._activity_cache = None
-        area.activity_model = None
-        area._activity_cache_key = None
-
-        result1 = Area.detected_activity(area)
-        assert result1.activity_id == ActivityId.UNOCCUPIED
-
-        # Save cache state.
-        area._activity_cache = result1
-        area._activity_cache_key = (frozenset(), round(0.3, 4), frozenset())
-
-        # Change state: add an active entity.
-        mock_entity = Mock()
-        mock_entity.entity_id = "binary_sensor.motion"
-        area.entities.active_entities = [mock_entity]
-        area._base_probability.return_value = 0.7
-        area.entities.get_entities_by_input_type = Mock(return_value={})
-
-        result2 = Area.detected_activity(area)
-        # Cache key changed, so result should be recomputed.
-        assert result2 is not result1
-
-    def test_cache_invalidated_when_media_content_changes(
+    def test_a_change_of_media_content_is_picked_up(
         self, coordinator: AreaOccupancyCoordinator, default_area: Area
     ) -> None:
         """A playing player switching from music to a film is re-detected (#696).
@@ -634,9 +614,7 @@ class TestAreaDetectedActivityCache:
             hass=hass,
         )
         default_area.entities._entities = {entity_id: player, motion.entity_id: motion}
-        default_area._purpose = Purpose(purpose=AreaPurpose.SOCIAL)
-        default_area._activity_cache = None
-        default_area._activity_cache_key = None
+        default_area.config.purpose = AreaPurpose.SOCIAL
 
         first = default_area.detected_activity()
         assert first.activity_id == ActivityId.LISTENING_TO_MUSIC

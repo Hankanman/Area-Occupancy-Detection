@@ -160,17 +160,6 @@ class Area:
         # Learned from the area's tags (#788); None until a fit finds an
         # activity ready, and the rules alone decide.
         self.activity_model: ActivityModel | None = None
-        # Activity detection cache
-        self._activity_cache: DetectedActivity | None = None
-        self._activity_cache_key: (
-            tuple[
-                frozenset[str],
-                float,
-                frozenset[tuple[str, str | None, bool]],
-                tuple[int, frozenset[tuple[str, bool]]] | None,
-            ]
-            | None
-        ) = None
 
     @property
     def factory(self) -> EntityFactory:
@@ -608,46 +597,23 @@ class Area:
     def detected_activity(self) -> DetectedActivity:
         """Detect the current activity in this area.
 
-        Results are cached and recomputed only when the set of active
-        entity IDs, the base probability or what an active media player
-        says it is playing (which decides TV or music) changes.
+        Scored on the base probability, but occupied or not is the occupancy
+        sensor's answer: the closed-door hold and the room tracker can have
+        it on below the threshold (#1208).
 
         Returns:
             DetectedActivity with activity_id, confidence, and matching indicators.
         """
-        active = self.entities.active_entities
-        active_ids = frozenset(e.entity_id for e in active)
-        media = frozenset(
-            (e.entity_id, e.media_content_kind, e.media_is_tv_source)
-            for e in active
-            if e.type.input_type == InputType.MEDIA
-        )
-        base = self._base_probability()
-        prob = round(base, 4)
-        model = self.activity_model
-        # The learned model reads every sensor it knows, unknown left out:
-        # that whole snapshot is part of the key (an inactive sensor going
-        # unavailable changes the answer, not the active set).
-        evidence = self._learned_evidence(model) if model is not None else None
-        learned_key = (
-            (id(model), frozenset(evidence.items())) if evidence is not None else None
-        )
-        cache_key = (active_ids, prob, media, learned_key)
-
-        if self._activity_cache_key == cache_key and self._activity_cache is not None:
-            return self._activity_cache
-
         result = detect_activity(
-            self, base_probability=base, is_occupied=base >= self.config.threshold
+            self,
+            base_probability=self._base_probability(),
+            is_occupied=self.tick_occupied(),
         )
-        if (
-            model is not None
-            and evidence is not None
-            and result.activity_id != ActivityId.UNOCCUPIED
-        ):
-            result = self._learned_activity(model, evidence, result)
-        self._activity_cache = result
-        self._activity_cache_key = cache_key
+        model = self.activity_model
+        if model is not None and result.activity_id != ActivityId.UNOCCUPIED:
+            result = self._learned_activity(
+                model, self._learned_evidence(model), result
+            )
         return result
 
     def _learned_evidence(self, model: ActivityModel) -> dict[str, bool]:

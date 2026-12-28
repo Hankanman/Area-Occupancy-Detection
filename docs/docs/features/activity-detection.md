@@ -89,7 +89,7 @@ Activity detection creates two entities per area:
 
 *   **`sensor.<area>_detected_activity` (Detected Activity)**
     *   **Type:** Enum sensor
-    *   **Description:** Reports the currently detected activity as one of the values listed above.
+    *   **Description:** Reports the currently detected activity as one of the values listed above. It never reads `unoccupied` while the area's occupancy sensor is on, even where a closed-door hold or the room tracker keeps it on below the threshold.
     *   **Attributes:**
 
 | Attribute | Description |
