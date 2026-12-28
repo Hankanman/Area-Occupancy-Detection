@@ -30,7 +30,6 @@ from homeassistant.util import dt as dt_util
 
 # Local imports
 from .area import AllAreas, Area, AreaDeviceHandle, FloorAreas
-from .carried_sensor import register_known_sensors
 from .config_helpers import iter_area_subentries
 from .const import (
     CONF_AREA_ID,
@@ -51,6 +50,7 @@ from .data.entity_type import (
 from .errors import failed, not_ready_after, reason
 from .floor_devices import floors_of
 from .health.monitor import SensorHealthRepairs
+from .input_entity import register_known_sensors
 from .learning.analysis import run_full_analysis
 from .learning.area_accuracy import AreaAccuracy
 from .learning.area_fusion import AreaFusion
@@ -664,7 +664,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._prune_learned_state()
 
             self._validate_areas_configured()
-            register_known_sensors(self.hass, self.config_entry, self.areas.values())
+            register_known_sensors(self)
 
             await self.sensor_health_repairs.async_load()
 

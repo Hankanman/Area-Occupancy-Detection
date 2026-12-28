@@ -198,7 +198,7 @@ The full merged configuration (config entry data + options) as a dictionary. Eac
 
 ## `area_occupancy.purge_area_history`
 
-Deletes **all learned history** for a single configured area without removing the area itself. This clears the area's long-term statistics (prior and sensors), its saved learned state and its learned transitions, then refreshes the coordinator so the UI immediately reflects the purge. The next analysis learns the area again from the recorder's history (ten days by default).
+Deletes **all learned history** for a single configured area without removing the area itself. This clears the area's long-term statistics (prior and sensors), its saved learned state, learned transitions, away prior, learned sensor weights and accuracy history, then refreshes the coordinator so the UI immediately reflects the purge. The next analysis learns the area again from the recorder's history (ten days by default).
 
 Use this when a room's learned behaviour is no longer accurate — for example after significantly changing the sensor layout, swapping hardware, or repurposing a room — and you want the integration to re-learn from scratch.
 
@@ -231,7 +231,7 @@ data:
 - Calling the service with an unknown `area_id` raises a `ServiceValidationError` listing the currently configured area_ids.
 
 !!! warning "This is destructive"
-    All learned priors, likelihoods and transitions for the selected area are permanently deleted. The integration re-learns on the next analysis cycle (hourly by default), from the recorder's history and then live. Other areas are unaffected.
+    All learned priors, likelihoods, transitions, sensor weights and accuracy history for the selected area are permanently deleted. The integration re-learns on the next analysis cycle (hourly by default), from the recorder's history and then live. Other areas are unaffected.
 
 !!! tip "Resetting everything"
     To wipe learned history for *every* area, remove the integration entirely (which deletes its statistics, its Stores and, if there is one, the old database file) and reinstall. Use `purge_area_history` when you only want to reset one area.

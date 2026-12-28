@@ -342,3 +342,15 @@ async def test_an_unreadable_away_history_is_noted_and_skipped(
 
     assert coordinator.household.away_spans == []
     assert "the away-mode history" in coordinator.analysis_problems
+
+
+@pytest.mark.parametrize("ahead", [timedelta(seconds=10), timedelta(days=30)])
+def test_a_clock_that_was_ahead_does_not_stop_the_away_prior(
+    ahead: timedelta,
+) -> None:
+    """A small step back is waited out; after a larger one counting restarts."""
+    learner = AwayPrior()
+    learner.observe(now=_t(0) + ahead, away=True, present=False)
+    for seconds in (0, 30, 60):
+        learner.observe(now=_t(seconds), away=True, present=False)
+    assert learner.state.away_seconds == (60 if ahead.days else 50)

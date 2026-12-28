@@ -69,7 +69,7 @@ from .occupancy_statistics import (
     hourly_totals,
     seconds_per_hour,
 )
-from .transitions import Counts, TransitionShadow, TransitionShadowState
+from .transitions import Counts, TransitionShadow
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
@@ -277,7 +277,6 @@ def numeric_samples(
 def transition_counts(
     occupied: Mapping[str, Sequence[Span]],
     adjacency: dict[str, set[str]],
-    now: datetime,
 ) -> Counts:
     """Replay the areas' occupied spans through the live transition learner."""
     changes: dict[datetime, dict[str, bool]] = {}
@@ -285,8 +284,8 @@ def transition_counts(
         for start, end in spans:
             changes.setdefault(start, {})[area_name] = True
             changes.setdefault(end, {})[area_name] = False
-    # Anchored at now, so nothing decays: the first counts are taken whole.
-    learner = TransitionShadow(TransitionShadowState(last_decay=now))
+    # Without decay: the first counts are taken whole.
+    learner = TransitionShadow(decays=False)
     labels = dict.fromkeys(occupied, False)
     for at in sorted(changes):
         labels |= changes[at]
@@ -380,6 +379,9 @@ class RecorderSeed:
         """Start with nothing read."""
         self._coordinator = coordinator
         self._areas: dict[str, AreaHistory] = {}
+        # Taken here, on the event loop: the executor mustn't iterate the live
+        # entities, which change while it reads.
+        self._active_states = entity_active_states(coordinator)
 
     async def _async_run[**P, T](
         self, target: Callable[P, T], *args: P.args, **kwargs: P.kwargs
@@ -437,7 +439,7 @@ class RecorderSeed:
         is more likely stuck. What a sensor is learned from isn't capped, as
         it isn't live: a door can stand open for days.
         """
-        active = entity_active_states(self._coordinator).get(entity_id) or {STATE_ON}
+        active = self._active_states.get(entity_id) or {STATE_ON}
         return (
             state_rows(states, end, active),
             state_rows(states, end, active, MAX_INTERVAL_SECONDS),
@@ -610,4 +612,4 @@ class RecorderSeed:
     def _transitions(self, now: datetime) -> Counts:
         adjacency = self._coordinator.transitions.adjacency_index()
         occupied = {name: self._area(name, now).occupied for name in sorted(adjacency)}
-        return transition_counts(occupied, adjacency, now)
+        return transition_counts(occupied, adjacency)

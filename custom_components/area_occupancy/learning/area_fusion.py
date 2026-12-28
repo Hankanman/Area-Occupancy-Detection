@@ -22,6 +22,7 @@ from ..const import (
     ENVIRONMENTAL_DAMPING,
     FUSION_STORE_KEY_PREFIX,
     FUSION_STORE_VERSION,
+    MAX_TICK_GAP_SECONDS,
 )
 from ..data.entity import entity_signature
 from ..data.entity_type import (
@@ -29,10 +30,11 @@ from ..data.entity_type import (
     PRESENCE_INPUT_TYPES,
     InputType,
 )
-from ..time_utils import to_local
+from ..time_utils import to_local, to_utc
 from ..utils import evidence_value, fusion_logit
 from .fusion import FusionLearner, FusionState, FusionTick
 from .likelihood_statistics import rekey
+from .occupancy_statistics import clock_went_back
 
 if TYPE_CHECKING:
     from ..area.area import Area
@@ -70,9 +72,13 @@ class AreaFusion:
         )
         for area_name in self._coordinator.areas:
             if area_name in stored:
-                self._learners[area_name] = FusionLearner(
-                    FusionState.from_dict(stored[area_name])
-                )
+                state = FusionState.from_dict(stored[area_name])
+                if state.trained_through is not None:
+                    # Never later than now: a clock that was ahead (#1208).
+                    state.trained_through = min(
+                        to_utc(state.trained_through), dt_util.utcnow()
+                    )
+                self._learners[area_name] = FusionLearner(state)
             _ = self.apply(area_name)
 
     async def async_save(self) -> None:
@@ -84,6 +90,15 @@ class AreaFusion:
                 {n: f.state.to_dict() for n, f in self._learners.items()}
             )
         )
+
+    def forget(self, area_name: str) -> None:
+        """Drop the area's learner and ticks (a learning reset, #1208).
+
+        Its live sensors go back to their configured weights at once.
+        """
+        _ = self._learners.pop(area_name, None)
+        _ = self._ticks.pop(area_name, None)
+        _ = self.apply(area_name)
 
     def learner_for(self, area_name: str) -> FusionLearner | None:
         """Return the area's fusion learner, if any ticks/state exist."""
@@ -154,9 +169,21 @@ class AreaFusion:
             correlations,
             area.config.threshold,
         )
-        self._ticks.setdefault(
+        ticks = self._ticks.setdefault(
             area_name, deque(maxlen=ACCURACY_TICK_BUFFER_MAXLEN)
-        ).append(
+        )
+        # After the clock is set back (#1208), drop the ticks stamped with
+        # times still to come and train from the new time.
+        if ticks and clock_went_back(
+            now, ticks[-1].timestamp, None, MAX_TICK_GAP_SECONDS
+        ):
+            ticks.clear()
+        learner = self._learners.get(area_name)
+        if learner is not None and clock_went_back(
+            now, learner.state.trained_through, None, MAX_TICK_GAP_SECONDS
+        ):
+            learner.state.trained_through = now
+        ticks.append(
             FusionTick(
                 timestamp=now,
                 fixed_logit=live_logit - learnable,

@@ -77,6 +77,17 @@ def test_unknown_and_before_window_states_close_or_clip() -> None:
     assert intervals(points, start, end, zero) == [[base, base + 1200]]
 
 
+def test_a_stretch_over_the_autumn_change_does_not_end_before_it_starts() -> None:
+    """On at 01:50 summer time, off 20 minutes later at 01:10 winter time."""
+    opened = datetime(2026, 10, 25, 0, 50, tzinfo=UTC)
+    closed = opened + timedelta(minutes=20)
+    start = opened - timedelta(hours=1)
+    zero = week_zero(start)
+    for points in ([(opened, True), (closed, False)], [(opened, True)]):
+        ((on, off),) = intervals(points, start, closed, zero)
+        assert off == on
+
+
 def test_areas_and_sensors_become_numbered_types() -> None:
     start, end = WEDNESDAY, WEDNESDAY + timedelta(hours=1)
     areas = [

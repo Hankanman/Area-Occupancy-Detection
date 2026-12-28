@@ -227,6 +227,9 @@ class TestDetectTransitions:
         assert ("Bedroom|Hall" in counts) is chained
 
 
+YEAR = timedelta(days=365)
+
+
 class TestRobustness:
     """Bad stored data, out-of-order ticks and dead counts (#673)."""
 
@@ -247,12 +250,23 @@ class TestRobustness:
                 counts={"Hall|": {12: {"Kitchen": 4.0}}}, last_decay=_t(3600)
             )
         )
-        shadow.observe(now=_t(0), labels={}, adjacency=ADJACENCY)
+        shadow.observe(now=_t(3570), labels={}, adjacency=ADJACENCY)
         assert shadow.state.last_decay == _t(3600)
-        # Before: the anchor moved back an hour, so the next tick decayed
-        # that hour a second time.
+        # Before: the anchor moved back, so the next tick decayed that time a
+        # second time.
         shadow.observe(now=_t(3600), labels={}, adjacency=ADJACENCY)
         assert shadow.state.counts["Hall|"][12]["Kitchen"] == pytest.approx(4.0)
+
+    def test_a_clock_that_was_ahead_does_not_stop_the_decay(self) -> None:
+        shadow = TransitionShadow(
+            TransitionShadowState(
+                counts={"Hall|": {12: {"Kitchen": 4.0}}}, last_decay=_t(0) + YEAR
+            )
+        )
+        shadow.observe(now=_t(0), labels={}, adjacency=ADJACENCY)
+        assert shadow.state.last_decay == _t(0)
+        shadow.observe(now=_t(0) + YEAR, labels={}, adjacency=ADJACENCY)
+        assert shadow.state.counts["Hall|"][12]["Kitchen"] < 1.0
 
     def test_bad_parts_of_stored_state_are_dropped_one_by_one(self) -> None:
         state = TransitionShadowState.from_dict(

@@ -47,7 +47,8 @@ from .const import (
     NAME_SLEEP_PRESENCE,
     NAME_WASP_IN_BOX,
 )
-from .entity import AreaOccupancyCoordinatorEntity, AreaOccupancyEntity
+from .entity import AreaOccupancyCoordinatorEntity
+from .input_entity import SLEEP_INPUT, AreaInput, AreaInputEntity
 from .tracker.room_tracker import in_sleep_window
 
 if TYPE_CHECKING:
@@ -257,7 +258,7 @@ class WaspInBoxSensor(AreaOccupancyCoordinatorEntity, BinarySensorEntity):
         }
 
 
-class SleepPresenceSensor(AreaOccupancyEntity, RestoreEntity, BinarySensorEntity):
+class SleepPresenceSensor(AreaInputEntity, RestoreEntity, BinarySensorEntity):
     """Sleep Presence binary sensor implementation.
 
     This sensor detects sleep presence based on HA person entity state
@@ -267,6 +268,7 @@ class SleepPresenceSensor(AreaOccupancyEntity, RestoreEntity, BinarySensorEntity
     """
 
     _id_name: str = NAME_SLEEP_PRESENCE
+    _area_input: AreaInput = SLEEP_INPUT
 
     def __init__(
         self,
@@ -280,18 +282,13 @@ class SleepPresenceSensor(AreaOccupancyEntity, RestoreEntity, BinarySensorEntity
             area_handle.area_name,
             len(people),
         )
-        super().__init__()
+        super().__init__(area_handle)
 
-        self._handle: AreaDeviceHandle = area_handle
         self._coordinator = area_handle.coordinator
         self._area_name: str = area_handle.area_name
         self._people = people
 
-        if area_handle.resolve() is None:
-            raise ValueError(f"Area '{area_handle.area_name}' is not available")
-
         # Configure entity properties
-        self._belongs_to(area_handle)
         self._attr_translation_key = "sleeping"
         self._attr_device_class = BinarySensorDeviceClass.OCCUPANCY
         self._attr_available = True
@@ -300,28 +297,18 @@ class SleepPresenceSensor(AreaOccupancyEntity, RestoreEntity, BinarySensorEntity
         # State tracking
         self._remove_state_listener: Callable[[], None] | None = None
 
-    async def async_added_to_hass(self) -> None:
-        """Handle entity which will be added."""
-        _LOGGER.debug("SleepPresenceSensor async_added_to_hass for %s", self.unique_id)
-        await super().async_added_to_hass()
+    @override
+    async def _async_start(self) -> None:
+        """Restore the last state, then follow the people's sensors."""
+        _LOGGER.debug("Starting Sleep Presence sensor %s", self.unique_id)
 
         # Restore previous state
         if (last_state := await self.async_get_last_state()) is not None:
             # None for a state that says neither, such as "unknown".
             self._attr_is_on = {STATE_ON: True, STATE_OFF: False}.get(last_state.state)
 
-        # Register entity_id with the area and add to EntityManager
         if (area := self._get_area()) is not None:
-            area.sleep_entity_id = self.entity_id
             area.people_say_asleep = self._sleep_sensors_say_asleep
-
-            # Add sleep entity to EntityManager so it's tracked for occupancy
-            # calculation. EntityManager is created before platform setup, so
-            # sleep_entity_id is None at that point — we must register it now.
-            area.entities.register_entity(self.entity_id, "sleep")
-            _LOGGER.debug("Registered sleep entity %s in EntityManager", self.entity_id)
-            # The sensors AOD listens to were listed before this one existed.
-            await self._coordinator.source_entities.async_track_areas()
 
         # Set up state tracking for all person + sleep confidence entities
         self._setup_entity_tracking()
@@ -563,44 +550,16 @@ class SleepPresenceSensor(AreaOccupancyEntity, RestoreEntity, BinarySensorEntity
             ATTR_PEOPLE_DETAILS: person_details,
         }
 
-    async def async_will_remove_from_hass(self) -> None:
-        """Cleanup when entity is removed."""
+    @callback
+    @override
+    def _stop(self, area: Area | None) -> None:
+        """Stop following the people's sensors."""
         _LOGGER.debug("Removing Sleep Presence sensor: %s", self.entity_id)
         if self._remove_state_listener is not None:
             self._remove_state_listener()
             self._remove_state_listener = None
-
-        area = self._get_area()
-        if area is not None and area.sleep_entity_id == self.entity_id:
-            area.sleep_entity_id = None
+        if area is not None:
             area.people_say_asleep = None
-            area.entities.deregister_entity(self.entity_id)
-
-        await super().async_will_remove_from_hass()
-
-    @callback
-    @override
-    def async_entity_id_changed(self, old_entity_id: str) -> None:
-        """Move this sensor's input in its area after a rename (#614).
-
-        Without it a renamed sleep sensor stops feeding the area: its input is
-        keyed by the old id.
-        """
-        super().async_entity_id_changed(old_entity_id)
-        area = self._get_area()
-        if area is None or area.sleep_entity_id != old_entity_id:
-            return
-        area.entities.deregister_entity(old_entity_id)
-        # Set before registering: the "sleep" input factory reads it.
-        area.sleep_entity_id = self.entity_id
-        area.entities.register_entity(self.entity_id, "sleep")
-        self.hass.async_create_task(
-            self._handle.coordinator.source_entities.async_track_areas()
-        )
-
-    def _get_area(self) -> Area | None:
-        """Return the current Area backing this sensor."""
-        return self._handle.resolve()
 
 
 async def async_setup_entry(

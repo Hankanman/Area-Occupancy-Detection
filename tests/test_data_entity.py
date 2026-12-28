@@ -26,8 +26,14 @@ from custom_components.area_occupancy.data.entity_type import EntityType, InputT
 from custom_components.area_occupancy.data.purpose import AreaPurpose
 from custom_components.area_occupancy.data.types import GaussianParams
 from homeassistant.components.lock import LockState
-from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNAVAILABLE, STATE_UNKNOWN
-from homeassistant.core import HomeAssistant
+from homeassistant.const import (
+    ATTR_RESTORED,
+    STATE_OFF,
+    STATE_ON,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
+)
+from homeassistant.core import CoreState, HomeAssistant
 from homeassistant.util import dt as dt_util
 
 # ruff: noqa: SLF001
@@ -2858,6 +2864,30 @@ class TestSleepOverrideProviderUnit:
             caplog.clear()
             assert provider() is None
             assert [r.levelname for r in caplog.records] == ["WARNING"]
+
+    @pytest.mark.parametrize(
+        ("running", "state", "attributes"),
+        [
+            (False, None, {}),
+            (True, STATE_UNAVAILABLE, {ATTR_RESTORED: True}),
+        ],
+    )
+    def test_a_sensor_not_added_yet_isnt_warned_about(
+        self,
+        hass: HomeAssistant,
+        caplog: pytest.LogCaptureFixture,
+        running: bool,
+        state: str | None,
+        attributes: dict[str, bool],
+    ) -> None:
+        """It is an input before its platform adds it (#1208)."""
+        coord, _ = self._coordinator(hass, self.ENTITY)
+        hass.set_state(CoreState.running if running else CoreState.starting)
+        if state is not None:
+            hass.states.async_set(self.ENTITY, state, attributes)
+        with caplog.at_level("DEBUG", logger="custom_components.area_occupancy"):
+            assert SleepOverrideProvider(coord, "bedroom")() is None
+        assert [r.levelname for r in caplog.records] == ["DEBUG"]
 
     def test_no_sleep_sensor_is_silent(
         self, hass: HomeAssistant, caplog: pytest.LogCaptureFixture

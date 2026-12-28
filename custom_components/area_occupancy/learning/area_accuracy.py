@@ -20,8 +20,11 @@ from ..const import (
     ACCURACY_STORE_KEY_PREFIX,
     ACCURACY_STORE_VERSION,
     ACCURACY_TICK_BUFFER_MAXLEN,
+    MAX_TICK_GAP_SECONDS,
 )
+from ..time_utils import to_utc
 from .metrics import AccuracyMetrics, AccuracyTally, TickSample
+from .occupancy_statistics import clock_went_back
 
 if TYPE_CHECKING:
     from ..coordinator import AreaOccupancyCoordinator
@@ -86,7 +89,10 @@ class AreaAccuracy:
                 }
             scored_until = dt_util.parse_datetime(str(stored.get("scored_until") or ""))
             if scored_until is not None:
-                self._scored_until[area_name] = scored_until
+                # Never later than now: a clock that was ahead (#1208).
+                self._scored_until[area_name] = min(
+                    to_utc(scored_until), dt_util.utcnow()
+                )
 
     async def async_save(self) -> None:
         """Persist the daily accuracy tallies via the HA storage helper."""
@@ -108,11 +114,29 @@ class AreaAccuracy:
             )
         )
 
+    def forget(self, area_name: str) -> None:
+        """Drop the area's ticks, score and history (a learning reset, #1208)."""
+        _ = self._ticks.pop(area_name, None)
+        _ = self._metrics.pop(area_name, None)
+        _ = self._days.pop(area_name, None)
+        _ = self._scored_until.pop(area_name, None)
+
     def record(self, area_name: str, sample: TickSample) -> None:
         """Keep one tick for the hourly analysis to score."""
-        self._ticks.setdefault(
+        ticks = self._ticks.setdefault(
             area_name, deque(maxlen=ACCURACY_TICK_BUFFER_MAXLEN)
-        ).append(sample)
+        )
+        now = sample.timestamp
+        # After the clock is set back (#1208), drop the ticks stamped with
+        # times still to come and tally from the new time.
+        if ticks and clock_went_back(
+            now, ticks[-1].timestamp, None, MAX_TICK_GAP_SECONDS
+        ):
+            ticks.clear()
+        scored_until = self._scored_until.get(area_name)
+        if clock_went_back(now, scored_until, None, MAX_TICK_GAP_SECONDS):
+            self._scored_until[area_name] = now
+        ticks.append(sample)
 
     def samples_for(self, area_name: str) -> list[TickSample]:
         """Return the rolling tick observations for an area, oldest first."""

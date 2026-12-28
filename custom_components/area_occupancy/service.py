@@ -414,8 +414,9 @@ async def async_purge_area_data(
     """Purge the learned history and in-memory state of one configured area.
 
     Deletes the area's long-term statistics (prior and sensors), its saved
-    learned state and its transition counts, without removing the area
-    from configuration. The area's in-memory prior is cleared and a
+    learned state, transition counts, house context, room tracker, away prior,
+    learned fusion and accuracy history, without removing the area from
+    configuration. The area's in-memory prior is cleared and a
     coordinator refresh is requested so the UI immediately reflects the
     purge. The next analysis seeds the area again from the recorder's
     history (ten days by default).
@@ -447,6 +448,11 @@ async def async_purge_area_data(
     # The live sensors forget too, or the next save would write their
     # learned likelihoods straight back into the learned state.
     area.entities.forget_learned()
+    # The away prior, learned fusion and accuracy history too (#1208). The
+    # ground-truth labellers stay: they hold how the sensors behave.
+    coordinator.household.forget(area_name)
+    coordinator.fusion.forget(area_name)
+    coordinator.accuracy.forget(area_name)
     coordinator.forget_correlations(area_name)
     coordinator.learned_state.forget(area.statistics_key)
     # Saved now, so a crash before the next periodic save can't bring the

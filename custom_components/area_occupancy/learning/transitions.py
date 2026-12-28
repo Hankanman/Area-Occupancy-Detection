@@ -20,8 +20,10 @@ from ..const import (
     ADJACENCY_RECENCY_HALF_LIFE_DAYS,
     ADJACENCY_TRAJECTORY_WINDOW_S,
     ADJACENCY_TRANSITION_WINDOW_S,
+    MAX_TICK_GAP_SECONDS,
 )
 from ..time_utils import ensure_utc_datetime, to_local
+from .occupancy_statistics import clock_went_back
 
 #: Starts the key of an area that isn't configured. No area name has it, so
 #: its counts never merge with those of an area named like its id (#1052).
@@ -201,14 +203,26 @@ class TransitionShadowState:
 class TransitionShadow:
     """Detects area transitions from live labels."""
 
-    def __init__(self, state: TransitionShadowState | None = None) -> None:
-        """Initialize from persisted state (or empty)."""
+    def __init__(
+        self, state: TransitionShadowState | None = None, *, decays: bool = True
+    ) -> None:
+        """Initialize from persisted state (or empty).
+
+        Args:
+            state: The counts and memory to carry on from.
+            decays: False to count every transition whole, for a replay.
+        """
         self.state = state if state is not None else TransitionShadowState()
+        self._decays: bool = decays
 
     def _decay(self, now: datetime) -> None:
         state = self.state
         if state.last_decay is not None and now <= state.last_decay:
-            # Never move the decay anchor backwards on an out-of-order tick.
+            # A small step back keeps the anchor, or the next tick would
+            # decay that time twice. After a larger one (the clock was
+            # ahead) it starts again from the new time (#1208).
+            if clock_went_back(now, state.last_decay, None, MAX_TICK_GAP_SECONDS):
+                state.last_decay = now
             return
         if state.last_decay is not None:
             hours = (now - state.last_decay).total_seconds() / 3600
@@ -331,7 +345,8 @@ class TransitionShadow:
         """
         now = ensure_utc_datetime(now)
         state = self.state
-        self._decay(now)
+        if self._decays:
+            self._decay(now)
 
         transition_window = timedelta(seconds=ADJACENCY_TRANSITION_WINDOW_S)
         trajectory_window = timedelta(seconds=ADJACENCY_TRAJECTORY_WINDOW_S)

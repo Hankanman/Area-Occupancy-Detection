@@ -26,7 +26,11 @@ def test_the_names_in_unique_ids_never_change() -> None:
 
     Add a line for a new entity. Never edit one, whatever the entity is called.
     """
-    bases = {"AreaOccupancyCoordinatorEntity", "AreaOccupancySensorBase"}
+    bases = {
+        "AreaInputEntity",
+        "AreaOccupancyCoordinatorEntity",
+        "AreaOccupancySensorBase",
+    }
     # Each class needs a name of its own: an inherited one is another's id.
     found = {
         cls.__name__: vars(cls).get("_id_name")
