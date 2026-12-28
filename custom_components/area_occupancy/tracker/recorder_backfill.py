@@ -6,6 +6,7 @@ installs it if it holds more history than the live tracker.
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any, Self, cast
@@ -27,8 +28,12 @@ if TYPE_CHECKING:
     from ..data.entity import Entity
 
 
+#: Sensors' recorded states: entity id -> when each began, and what it was.
+type Changes = Mapping[str, Sequence[tuple[datetime, str]]]
+
+
 @dataclass(frozen=True)
-class _Room:
+class Room:
     """A room as it was when the backfill began.
 
     Reading the recorder takes a while, and the live room can change
@@ -58,6 +63,55 @@ class _Room:
             for entity_id, entity in self.entities.items()
             if entity.type.input_type in kinds
         ]
+
+
+def _active(room: Room, entity_id: str, changes: Changes) -> Series[bool | None]:
+    """When one of a room's sensors read as on."""
+    entity = room.entities[entity_id]
+    return Series[bool | None].from_changes(
+        ((at, channel_reading(entity, state)) for at, state in changes[entity_id]),
+        before=channel_reading(entity, None),
+    )
+
+
+def room_media(room: Room, changes: Changes) -> RoomMedia:
+    """A room's players and what must back them (#1106).
+
+    Args:
+        room: The room.
+        changes: Its sensors' recorded states: every motion sensor's and
+            door's. A player missing here is left out.
+    """
+    return RoomMedia(
+        motion={
+            entity_id: _active(room, entity_id, changes)
+            for entity_id in room.ids(InputType.MOTION)
+            if room.entities[entity_id].weight > 0
+        },
+        doors=[
+            Series[str].from_changes(changes[entity_id])
+            for entity_id in room.ids(InputType.DOOR)
+            if room.closed_door_hold
+        ],
+        limit=room.door_limit,
+        door_motion=room.door_motion,
+        players={
+            entity_id: Series[PlayerLook].from_changes(
+                (
+                    at,
+                    PlayerLook(
+                        on=channel_reading(room.entities[entity_id], state) is True,
+                        paused=state == STATE_PAUSED,
+                        changed=at,
+                    ),
+                )
+                for at, state in changes[entity_id]
+            )
+            for entity_id in room.ids(InputType.MEDIA)
+            # One weighted 0 isn't read for its own room.
+            if entity_id in changes
+        },
+    )
 
 
 async def async_backfill_room_tracker(
@@ -100,10 +154,10 @@ async def async_backfill_room_tracker(
             "history_days_before": round(days_before, 2),
         }
 
-    # From here on, only these and never the live rooms: see _Room.
-    room = _Room.of(area)
+    # From here on, only these and never the live rooms: see Room.
+    room = Room.of(area)
     neighbours = {
-        name: _Room.of(coordinator.areas[name])
+        name: Room.of(coordinator.areas[name])
         for name in coordinator.transitions.snapshot.adjacency_index.get(
             area_name, set()
         )
@@ -140,45 +194,8 @@ async def async_backfill_room_tracker(
         for entity_id in wanted
     }
 
-    def active(of: _Room, entity_id: str) -> Series[bool | None]:
-        entity = of.entities[entity_id]
-        return Series[bool | None].from_changes(
-            ((at, channel_reading(entity, state)) for at, state in changes[entity_id]),
-            before=channel_reading(entity, None),
-        )
-
-    def room_media(of: _Room) -> RoomMedia:
-        """A room's players and what must back them (#1106)."""
-        return RoomMedia(
-            motion={
-                entity_id: active(of, entity_id)
-                for entity_id in of.ids(InputType.MOTION)
-                if of.entities[entity_id].weight > 0
-            },
-            doors=[
-                Series[str].from_changes(changes[entity_id])
-                for entity_id in of.ids(InputType.DOOR)
-                if of.closed_door_hold
-            ],
-            limit=of.door_limit,
-            door_motion=of.door_motion,
-            players={
-                entity_id: Series[PlayerLook].from_changes(
-                    (
-                        at,
-                        PlayerLook(
-                            on=channel_reading(of.entities[entity_id], state) is True,
-                            paused=state == STATE_PAUSED,
-                            changed=at,
-                        ),
-                    )
-                    for at, state in changes[entity_id]
-                )
-                for entity_id in of.ids(InputType.MEDIA)
-                # One weighted 0 isn't read for its own room.
-                if entity_id in changes
-            },
-        )
+    def active(of: Room, entity_id: str) -> Series[bool | None]:
+        return _active(of, entity_id, changes)
 
     inputs = RoomInputs(
         channels=channels,
@@ -191,9 +208,10 @@ async def async_backfill_room_tracker(
             name: [active(neighbour, eid) for eid in neighbour.ids(InputType.MOTION)]
             for name, neighbour in neighbours.items()
         },
-        media=room_media(room),
+        media=room_media(room, changes),
         neighbour_media={
-            name: room_media(neighbour) for name, neighbour in neighbours.items()
+            name: room_media(neighbour, changes)
+            for name, neighbour in neighbours.items()
         },
         partial_override=partial_override,
     )

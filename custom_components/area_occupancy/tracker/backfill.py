@@ -23,11 +23,13 @@ from bisect import bisect_right
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from itertools import pairwise
 from typing import Generic, TypeVar
 
-from ..data.media_support import MediaSupport, PlayerLook, WayIn
+from ..data.media_support import PAUSED_SECONDS, MediaSupport, PlayerLook, WayIn
 from ..time_utils import ensure_utc_datetime
 from .room_tracker import (
+    DROPPED_SECONDS,
     KIND_PIR,
     STEP_SECONDS,
     RoomTracker,
@@ -190,6 +192,59 @@ class _MediaReplay:
             )
         motion = {eid: cursor.advance(at) for eid, cursor in self._motion.items()}
         self._support.see(at, motion, way_in)
+
+
+#: Just before a change: the last look at what it changed from.
+_INSTANT = timedelta(microseconds=1)
+
+
+def media_counts(
+    media: RoomMedia,
+    end: datetime,
+    doors_open: Callable[[Iterable[str]], bool | None],
+) -> dict[str, list[tuple[datetime, datetime]]]:
+    """When each of a room's players counted as someone there (#1201).
+
+    Looks only when an answer can change, not at every step: just before and
+    at each change, and when a pause or a sensor dropping out has lasted too
+    long.
+
+    Args:
+        media: The room's players and the sensors that must back them.
+        end: Where the history ends.
+        doors_open: How the doors' states read (:func:`.readings.read_doors`).
+
+    Returns:
+        Per player, its stretches, sorted and not overlapping.
+    """
+    end = ensure_utc_datetime(end)
+    counted: dict[str, list[tuple[datetime, datetime]]] = {
+        entity_id: [] for entity_id in media.players
+    }
+    seen = {at for series in media.motion.values() for at in series.times}
+    played = {at for series in media.players.values() for at in series.times}
+    changes = seen | played | {at for series in media.doors for at in series.times}
+    # A sensor with no history at all is unreadable from the first look.
+    dropped = seen | {min(changes, default=end)}
+    looks = sorted(
+        at
+        for at in changes
+        | {at - _INSTANT for at in changes}
+        | {at + timedelta(seconds=DROPPED_SECONDS) for at in dropped}
+        | {at + timedelta(seconds=PAUSED_SECONDS) + _INSTANT for at in played}
+        if at < end
+    )
+    replayed = _MediaReplay(media, doors_open)
+    for at, until in pairwise([*looks, end]):
+        for entity_id, says in replayed.look(at, timedelta(0)).items():
+            if not says:
+                continue
+            spans = counted[entity_id]
+            if spans and spans[-1][1] == at:
+                spans[-1] = (spans[-1][0], until)
+            else:
+                spans.append((at, until))
+    return counted
 
 
 @dataclass

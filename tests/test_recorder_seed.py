@@ -365,7 +365,12 @@ async def test_media_counts_in_its_configured_states_only(hass: HomeAssistant) -
     await record(
         hass,
         {
-            MOTION: [(ago(hours=6), "off")],
+            MOTION: [
+                (ago(hours=6), "off"),
+                # Someone puts it on (see the media rule's tests below).
+                (ago(hours=5, seconds=30), "on"),
+                (ago(hours=5), "off"),
+            ],
             TV: [
                 (ago(hours=5), "playing"),
                 (ago(hours=4), "paused"),
@@ -374,7 +379,127 @@ async def test_media_counts_in_its_configured_states_only(hass: HomeAssistant) -
         },
     )
     hours, _ = await RecorderSeed(house).async_prior("Lounge", NOW)
-    assert sum(h.occupied for h in hours.values()) == pytest.approx(3600.0)
+    assert sum(h.occupied for h in hours.values()) == pytest.approx(3630.0)
+
+
+@pytest.mark.parametrize(
+    ("motion", "occupied"),
+    [
+        # Nobody was there: a TV that wakes on a timer, a phone casting.
+        ([(6.0, "off")], 0),
+        # Someone put it on, then sat still for the rest.
+        ([(6.0, "off"), (5.05, "on"), (5.0, "off")], 2 * 3600 + 180),
+        # Someone came in an hour after it did.
+        ([(6.0, "off"), (4.0, "on"), (3.95, "off")], 3600),
+        # Someone left long before it came on.
+        ([(8.0, "on"), (7.0, "off")], 3600),
+        # The motion sensor was down all along: nothing else to go by.
+        ([(6.0, "unavailable")], 2 * 3600),
+    ],
+)
+async def test_media_counts_once_motion_backs_it(
+    hass: HomeAssistant, motion: list[tuple[float, str]], occupied: float
+) -> None:
+    """A TV on by itself taught the room it was occupied (#1201)."""
+    house = make_house(
+        hass, {"Lounge": {"motion_sensors": [MOTION], "media_devices": [TV]}}
+    )
+    await record(
+        hass,
+        {
+            MOTION: [(ago(hours=at), state) for at, state in motion],
+            TV: [(ago(hours=5), "playing"), (ago(hours=3), "off")],
+        },
+    )
+    hours, _ = await RecorderSeed(house).async_prior("Lounge", NOW)
+    assert sum(h.occupied for h in hours.values()) == pytest.approx(occupied, abs=1)
+
+
+async def test_a_stuck_motion_sensor_doesnt_back_a_tv(hass: HomeAssistant) -> None:
+    """It reads off once it's called stuck, as it does live (#1201)."""
+    house = make_house(
+        hass, {"Lounge": {"motion_sensors": [MOTION], "media_devices": [TV]}}
+    )
+    await record(
+        hass,
+        {
+            MOTION: [(ago(days=6), "on"), (ago(days=1), "off")],
+            TV: [(ago(days=2), "playing"), (ago(days=2, hours=-2), "off")],
+        },
+    )
+    hours, _ = await RecorderSeed(house).async_sensors(
+        "Lounge", {TV: ["playing"]}, [], NOW
+    )
+    rows = [h.binary[TV] for h in hours.values() if TV in h.binary]
+    assert sum(r.active_occupied for r in rows) == 0
+    assert sum(r.active_empty for r in rows) == 2 * 3600
+
+
+async def test_a_tv_on_by_itself_is_learned_as_on_in_an_empty_room(
+    hass: HomeAssistant,
+) -> None:
+    """So AOD learns that this TV says little about the room (#1201)."""
+    house = make_house(
+        hass, {"Lounge": {"motion_sensors": [MOTION], "media_devices": [TV]}}
+    )
+    await record(
+        hass,
+        {
+            MOTION: [(ago(hours=6), "off")],
+            TV: [(ago(hours=5), "playing"), (ago(hours=3), "off")],
+        },
+    )
+    hours, _ = await RecorderSeed(house).async_sensors(
+        "Lounge", {TV: ["playing"]}, [], NOW
+    )
+    rows = [h.binary[TV] for h in hours.values() if TV in h.binary]
+    assert sum(r.active_empty for r in rows) == 2 * 3600
+    assert sum(r.active_occupied for r in rows) == 0
+
+
+async def test_media_in_a_room_without_motion_always_counts(
+    hass: HomeAssistant,
+) -> None:
+    house = make_house(hass, {"Lounge": {"media_devices": [TV]}})
+    await record(hass, {TV: [(ago(hours=5), "playing"), (ago(hours=3), "off")]})
+    hours, _ = await RecorderSeed(house).async_sensors(
+        "Lounge", {TV: ["playing"]}, [], NOW
+    )
+    assert sum(h.occupied for h in hours.values()) == 2 * 3600
+
+
+@pytest.mark.parametrize(("hold", "occupied"), [(True, 3600), (False, 0)])
+async def test_someone_behind_a_shut_door_backs_a_later_tv(
+    hass: HomeAssistant, hold: bool, occupied: float
+) -> None:
+    """The closed-door hold's room, as live: still, but they can't have left."""
+    house = make_house(
+        hass,
+        {
+            "Lounge": {
+                "motion_sensors": [MOTION],
+                "door_sensors": [DOOR],
+                "media_devices": [TV],
+                "wasp_enabled": hold,
+            }
+        },
+    )
+    assert house.areas["Lounge"].config.closed_door_hold is hold
+    await record(
+        hass,
+        {
+            DOOR: [(ago(hours=6), "off")],
+            MOTION: [
+                (ago(hours=6), "off"),
+                (ago(hours=5, minutes=1), "on"),
+                (ago(hours=5), "off"),
+            ],
+            # Half an hour after they last moved.
+            TV: [(ago(hours=4, minutes=30), "playing"), (ago(hours=3.5), "off")],
+        },
+    )
+    hours, _ = await RecorderSeed(house).async_prior("Lounge", NOW)
+    assert sum(h.occupied for h in hours.values()) == pytest.approx(60 + occupied)
 
 
 async def test_a_zone_is_watched_while_every_room_is(hass: HomeAssistant) -> None:
@@ -521,7 +646,7 @@ async def test_a_door_open_for_days_counts_in_full(hass: HomeAssistant) -> None:
     await record(
         hass,
         {
-            MOTION: [(ago(hours=60), "off")],
+            MOTION: [(ago(hours=51), "on"), (ago(hours=50), "off")],
             DOOR: [(ago(hours=50), "on"), (ago(hours=4), "off")],
             TV: [(ago(hours=50), "playing"), (ago(hours=4), "off")],
         },
@@ -534,7 +659,7 @@ async def test_a_door_open_for_days_counts_in_full(hass: HomeAssistant) -> None:
     # A TV both tells occupancy (up to its limit) and is learned from.
     rows = [h.binary[TV] for h in hours.values() if TV in h.binary]
     assert sum(r.active_occupied + r.active_empty for r in rows) == 46 * 3600
-    assert 0 < sum(h.occupied for h in hours.values()) <= 13 * 3600
+    assert 3600 < sum(h.occupied for h in hours.values()) <= 14 * 3600
 
 
 async def test_a_repeated_state_is_read(hass: HomeAssistant) -> None:

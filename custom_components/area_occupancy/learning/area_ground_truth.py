@@ -80,9 +80,12 @@ class AreaGroundTruth:
         """This tick's ground-truth label for an area (learning.ground_truth).
 
         Motion sensors are tracked one by one (for the PIR-or-presence
-        call); media and sleep count as present while active. Sensors
-        flagged stuck active don't count.
+        call). Sleep counts as present while active, and a media player while
+        the room's sensors back it, as for the live probability: a TV that
+        comes on by itself is no one (#1201). Sensors flagged stuck active
+        don't count.
         """
+        players = self._coordinator.room_trackers.media_readings(area_name, area, now)
         motion: dict[str, bool] = {}
         other_present = False
         for entity_id, entity in area.entities.entities.items():
@@ -95,7 +98,7 @@ class AreaGroundTruth:
             )
             if input_type == InputType.MOTION:
                 motion[entity_id] = active
-            elif active:
+            elif active and players.get(entity_id, True) is True:
                 other_present = True
         labeler = self.labelers.setdefault(area_name, LiveLabeler())
         timeout = area.config.sensors.motion_timeout
