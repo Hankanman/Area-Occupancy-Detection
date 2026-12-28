@@ -17,13 +17,13 @@ suggestion becomes a tag only when it is accepted or corrected.
 
 from __future__ import annotations
 
-from bisect import bisect_right
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 import itertools
 from typing import Any, Final
 
+from ..time_utils import value_at
 from .detection import NON_ACTIVITY_STATES
 from .tags import ACTIVITIES, Tag
 
@@ -59,12 +59,6 @@ class Suggestion:
         }
 
 
-def _value_at(states: list[tuple[datetime, Any]], when: datetime) -> Any:
-    """The value in force at ``when``; ``states`` is sorted by time."""
-    i = bisect_right(states, when, key=lambda p: p[0])
-    return states[i - 1][1] if i else None
-
-
 def _cuts(
     series: Iterable[list[tuple[datetime, Any]]], start: datetime, end: datetime
 ) -> list[datetime]:
@@ -94,13 +88,13 @@ def suggest_tags(
     now = now or end
 
     def activity_label(when: datetime) -> tuple[bool, str | None]:
-        act = _value_at(activity, when)
+        act = value_at(activity, when)
         return True, (act if act in ACTIVITIES and act not in _NON_ACTIVITIES else None)
 
     # (start, end, label); label is None where occupancy was unknown.
     runs: list[list[Any]] = []
     for a, b, occ in _absorb_short(
-        _runs(occupied, start, end, lambda when: _value_at(occupied, when)), MIN_RUN
+        _runs(occupied, start, end, lambda when: value_at(occupied, when)), MIN_RUN
     ):
         if occ:
             # On its own, so an activity never merges into a clear stretch.
@@ -211,7 +205,7 @@ def _mean(
     total = weight = 0.0
     points = _cuts((series,), a, b)
     for p, q in itertools.pairwise(points):
-        value = _value_at(series, p)
+        value = value_at(series, p)
         if value is None:
             continue
         seconds = (q - p).total_seconds()

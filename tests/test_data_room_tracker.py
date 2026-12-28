@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 
 from custom_components.area_occupancy.const import ROOM_TRACKER_CLEAR_DEFAULT
+from custom_components.area_occupancy.time_utils import is_night
 from custom_components.area_occupancy.tracker import room_tracker as rt
 from custom_components.area_occupancy.tracker.backfill import RoomInputs, Series, replay
 from homeassistant.util import dt as dt_util
@@ -104,13 +105,13 @@ class Room:
 class TestNight:
     def test_an_overnight_window_wraps_midnight(self) -> None:
         local = dt_util.get_default_time_zone()
-        assert rt.is_night(
+        assert is_night(
             datetime(2026, 11, 20, 23, 30, tzinfo=local), "23:00:00", "07:00:00"
         )
-        assert rt.is_night(
+        assert is_night(
             datetime(2026, 11, 21, 6, 30, tzinfo=local), "23:00:00", "07:00:00"
         )
-        assert not rt.is_night(
+        assert not is_night(
             datetime(2026, 11, 20, 12, 0, tzinfo=local), "23:00:00", "07:00:00"
         )
 
@@ -119,7 +120,7 @@ class TestNight:
         [(None, "07:00:00"), ("x", "07:00:00"), ("07:00:00", "07:00:00")],
     )
     def test_no_valid_window_is_never_night(self, start: str | None, end: str) -> None:
-        assert not rt.is_night(datetime(2026, 11, 20, 2, 0, tzinfo=UTC), start, end)
+        assert not is_night(datetime(2026, 11, 20, 2, 0, tzinfo=UTC), start, end)
 
 
 class TestSignal:

@@ -30,8 +30,9 @@ from ..const import (
 from ..data.entity_type import InputType
 from ..health.monitor import HealthMonitor, delete_pipeline_repairs
 from ..learning.analysis import start_prior_analysis
+from ..time_utils import in_sleep_window
 from ..tracker.door_hold import DoorHold
-from ..tracker.room_tracker import RoomTracker, in_sleep_window
+from ..tracker.room_tracker import RoomTracker
 from ..utils import (
     activity_boost_fade,
     apply_activity_boost,

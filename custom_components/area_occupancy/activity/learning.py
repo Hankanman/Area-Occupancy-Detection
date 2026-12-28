@@ -22,7 +22,6 @@ rules (see :meth:`Area._probability_from_base`).
 
 from __future__ import annotations
 
-from bisect import bisect_right
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
@@ -38,6 +37,7 @@ from homeassistant.core import HomeAssistant, State
 from homeassistant.util import dt as dt_util
 
 from ..data.entity_type import InputType
+from ..time_utils import value_at
 from .detection import ACTIVITY_DEFINITIONS, ActivityId, activity_fits_purpose
 from .tags import SOURCE_ACCEPTED, SOURCE_CORRECTED, SOURCE_MANUAL, Tag, tag_store
 
@@ -293,11 +293,10 @@ def samples_from_history(
             evidence: dict[str, bool] = {}
             for entity_id, states in history.items():
                 reader = evidence_for.get(entity_id)
-                i = bisect_right(states, at, key=lambda p: p[0])
-                if reader is None or not i:
+                if reader is None:
                     continue
-                state = states[i - 1][1]
-                if state in _NO_OBSERVATION:
+                state = value_at(states, at)
+                if state is None or state in _NO_OBSERVATION:
                     continue
                 active = reader(state)
                 if active is not None:

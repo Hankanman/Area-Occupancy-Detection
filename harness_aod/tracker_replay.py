@@ -27,6 +27,7 @@ from custom_components.area_occupancy.const import (
     DEFAULT_SLEEP_END,
     DEFAULT_SLEEP_START,
 )
+from custom_components.area_occupancy.time_utils import is_night
 from custom_components.area_occupancy.tracker import room_tracker as rt
 
 Span = tuple[datetime, datetime]
@@ -155,7 +156,7 @@ def replay(config_dir: Path) -> list[RoomReplay]:
 
     night = np.zeros(total, dtype=np.int8)
     for t in range(0, total, 6):
-        night[t : t + 6] = rt.is_night(
+        night[t : t + 6] = is_night(
             start + timedelta(seconds=t * rt.STEP_SECONDS),
             DEFAULT_SLEEP_START,
             DEFAULT_SLEEP_END,

@@ -31,6 +31,7 @@ from homeassistant.util import dt as dt_util
 
 from ..const import DOMAIN, TAGS_STORE_KEY, TAGS_STORE_VERSION
 from ..data.purpose import AreaPurpose
+from ..time_utils import value_at
 
 # Per area; past this the oldest tags are dropped, accepted suggestions first.
 MAX_TAGS_PER_AREA: Final = 1000
@@ -688,7 +689,7 @@ def score_tags(
     for tag in tags:
         end = min(tag.ends(now), now)
         if tag.start == end:
-            state = _state_at(states, tag.start)
+            state = value_at(states, tag.start)
             if state is None:
                 continue
             moments += 1
@@ -761,23 +762,12 @@ def score_tags_by_source(
     return result
 
 
-def _state_at(
-    states: list[tuple[datetime, bool | None]], when: datetime
-) -> bool | None:
-    current: bool | None = None
-    for at, state in states:
-        if at > when:
-            break
-        current = state
-    return current
-
-
 def _segments(
     states: list[tuple[datetime, bool | None]], start: datetime, end: datetime
 ) -> list[tuple[datetime, datetime, bool | None]]:
     """``start``..``end`` cut where the state changes, with each piece's state."""
     pieces: list[tuple[datetime, datetime, bool | None]] = []
-    current = _state_at(states, start)
+    current = value_at(states, start)
     at = start
     for when, state in states:
         if when <= start:

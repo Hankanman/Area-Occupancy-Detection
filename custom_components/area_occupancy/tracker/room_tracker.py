@@ -65,7 +65,7 @@ from __future__ import annotations
 from collections import deque
 from collections.abc import Iterable
 from dataclasses import dataclass, field
-from datetime import datetime, time, timedelta
+from datetime import datetime, timedelta
 from functools import cache
 from itertools import pairwise
 import json
@@ -77,7 +77,7 @@ import numpy as np
 
 from ..const import DECAY_INTERVAL, ROOM_TRACKER_CLEAR_DEFAULT
 from ..learning.likelihood_statistics import rekey
-from ..time_utils import ensure_utc_datetime, to_local
+from ..time_utils import ensure_utc_datetime, is_night
 
 #: One step of the tracker: the coordinator's tick.
 STEP_SECONDS = float(DECAY_INTERVAL)
@@ -204,49 +204,6 @@ QUIET_EMPTY_HOURS_SLEEPING = 16.0
 _QUIET_MARGIN_STEPS = round(1800 / STEP_SECONDS)
 
 _DEFAULTS_FILE = Path(__file__).with_name("room_tracker_defaults.json")
-
-
-# --- Night -------------------------------------------------------------------
-
-
-@cache
-def parse_time(value: str | None) -> time | None:
-    """Parse an ``HH:MM:SS`` config string into a ``time``, or None.
-
-    Cached: it runs for every step (twice), and there are only ever a
-    couple of distinct values (the sleep window's ends).
-    """
-    if not value:
-        return None
-    try:
-        return datetime.strptime(value, "%H:%M:%S").time()
-    except TypeError, ValueError:
-        return None
-
-
-def is_night(now: datetime, sleep_start: str | None, sleep_end: str | None) -> bool:
-    """Whether ``now`` falls in the configured sleep window (wraps midnight).
-
-    No valid window (missing, unparseable or empty) means never night: the
-    distinction would be invented, not learned.
-    """
-    start, end = parse_time(sleep_start), parse_time(sleep_end)
-    if start is None or end is None or start == end:
-        return False
-    current = to_local(ensure_utc_datetime(now)).time()
-    if start < end:
-        return start <= current < end
-    return current >= start or current < end
-
-
-def in_sleep_window(
-    now: datetime, sleep_start: str | None, sleep_end: str | None
-) -> bool:
-    """Whether people may be asleep now: always, if no valid window is set."""
-    start, end = parse_time(sleep_start), parse_time(sleep_end)
-    if start is None or end is None or start == end:
-        return True
-    return is_night(now, sleep_start, sleep_end)
 
 
 # --- Parameters ----------------------------------------------------------------
