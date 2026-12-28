@@ -11,7 +11,6 @@ from custom_components.area_occupancy.const import CONF_THRESHOLD
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.number import Threshold, async_setup_entry
 from homeassistant.components.number import NumberMode
-from homeassistant.components.sensor import SensorStateClass
 from homeassistant.const import PERCENTAGE, EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
@@ -112,7 +111,6 @@ class TestThreshold:
         assert threshold_entity._attr_mode == NumberMode.BOX
         assert threshold_entity._attr_native_unit_of_measurement == PERCENTAGE
         assert threshold_entity._attr_entity_category == EntityCategory.CONFIG
-        assert threshold_entity._attr_state_class == SensorStateClass.MEASUREMENT
         assert threshold_entity._attr_device_info is not None
         assert threshold_entity.unique_id is not None
 

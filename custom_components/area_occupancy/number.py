@@ -5,12 +5,10 @@ from __future__ import annotations
 import logging
 
 from homeassistant.components.number import NumberEntity, NumberMode
-from homeassistant.components.sensor import SensorStateClass
 from homeassistant.const import PERCENTAGE, EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .area import AreaDeviceHandle
 from .config_helpers import (
     THRESHOLD_MAX,
     THRESHOLD_MIN,
@@ -35,24 +33,13 @@ class Threshold(AreaOccupancyCoordinatorEntity, NumberEntity):
 
     _id_name: str = NAME_THRESHOLD_NUMBER
 
-    def __init__(
-        self,
-        area_handle: AreaDeviceHandle,
-    ) -> None:
-        """Initialize the threshold entity.
-
-        Args:
-            area_handle: Stable reference to the parent Area.
-        """
-        super().__init__(area_handle)
-        self._attr_translation_key = "threshold"
-        self._attr_native_min_value = float(THRESHOLD_MIN)
-        self._attr_native_max_value = float(THRESHOLD_MAX)
-        self._attr_native_step = 1.0
-        self._attr_mode = NumberMode.BOX
-        self._attr_native_unit_of_measurement = PERCENTAGE
-        self._attr_entity_category = EntityCategory.CONFIG
-        self._attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_translation_key = "threshold"
+    _attr_native_min_value = float(THRESHOLD_MIN)
+    _attr_native_max_value = float(THRESHOLD_MAX)
+    _attr_native_step = 1.0
+    _attr_mode = NumberMode.BOX
+    _attr_native_unit_of_measurement = PERCENTAGE
+    _attr_entity_category = EntityCategory.CONFIG
 
     @property
     def native_value(self) -> float | None:

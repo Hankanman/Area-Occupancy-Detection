@@ -81,3 +81,11 @@ class AreaOccupancyCoordinatorEntity(
     def _get_area(self) -> Area | None:
         """The area as it is now; None for a floor, All Areas or a gone area."""
         return self._area_handle.resolve() if self._area_handle else None
+
+
+def aggregate_sources(
+    coordinator: AreaOccupancyCoordinator,
+) -> list[AllAreas | FloorAreas]:
+    """What has aggregate entities: All Areas, if there is an area, and the floors."""
+    all_areas = [coordinator.get_all_areas()] if coordinator.get_area_names() else []
+    return [*all_areas, *coordinator.get_floor_aggregators().values()]
