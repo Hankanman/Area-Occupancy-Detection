@@ -17,11 +17,13 @@ Store so it isn't offered again.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 import math
 import re
 from typing import Any, Final, Literal, cast
+
+from ..geometry import contains, finite, signed_area
 
 # How far past a door's wall to look for the next room: NeonPlan's outside
 # wall thickness, within the bounds the page draws walls with.
@@ -48,42 +50,6 @@ class Link:
     areas: tuple[str, str]
     floor: str
     openings: tuple[str, ...]
-
-
-def contains(points: list[list[float]], x: float, z: float) -> bool:
-    """Whether the point is inside the outline (even-odd)."""
-    inside = False
-    j = len(points) - 1
-    for i, (xi, zi) in enumerate(points):
-        xj, zj = points[j]
-        if (zi > z) != (zj > z) and x < (xj - xi) * (z - zi) / (zj - zi) + xi:
-            inside = not inside
-        j = i
-    return inside
-
-
-def finite(value: object) -> float | None:
-    """A finite number, or None: never a bool, nor an int past float's range."""
-    if isinstance(value, bool) or not isinstance(value, int | float):
-        return None
-    try:
-        result = float(value)
-    except OverflowError:
-        return None
-    return result if math.isfinite(result) else None
-
-
-def signed_area(points: Sequence[Sequence[float]]) -> float:
-    """Positive when the outline runs clockwise on the plan (z down)."""
-    return (
-        sum(
-            x1 * z2 - x2 * z1
-            for (x1, z1), (x2, z2) in zip(
-                points, (*points[1:], *points[:1]), strict=True
-            )
-        )
-        / 2
-    )
 
 
 def dicts(value: object) -> list[dict[str, Any]]:

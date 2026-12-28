@@ -18,8 +18,9 @@ from typing import Any, Final, cast
 
 from homeassistant.core import valid_entity_id
 
+from ..geometry import signed_area
 from .building import DEFAULT_FLOOR_HEIGHT, MAX_COORD
-from .links import dicts, room_beyond, signed_area, wall_reach
+from .links import dicts, room_beyond, wall_reach
 from .openings import opening_line
 from .placements import number, text
 

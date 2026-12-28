@@ -25,13 +25,11 @@ alone: each change returns a new one.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
 import math
 from typing import Any, Final, cast
 
-from .links import dicts, finite, room_beyond, signed_area, wall_reach
-
-type Points = Sequence[Sequence[float]]
+from ..geometry import Points, Wall, finite, wall_of
+from .links import dicts, room_beyond, wall_reach
 
 OPENING_TYPES: Final = ("door", "window", "garage")
 # NeonPlan's looks for a door or window; "passage" is a gap with no door.
@@ -75,62 +73,16 @@ _ON_LINE: Final = 0.002
 _SAME_WAY: Final = 0.7
 
 
-@dataclass(frozen=True)
-class _Wall:
-    """One wall of a room: its start, length, direction and inward normal."""
-
-    start: tuple[float, float]
-    length: float
-    along: tuple[float, float]
-    inward: tuple[float, float]
-
-    def project(self, x: float, z: float) -> float:
-        """How far along the wall's line the point is, from its start."""
-        dx, dz = x - self.start[0], z - self.start[1]
-        return dx * self.along[0] + dz * self.along[1]
-
-    def depth(self, x: float, z: float) -> float:
-        """How far the point is from the wall's line, into the room."""
-        dx, dz = x - self.start[0], z - self.start[1]
-        return dx * self.inward[0] + dz * self.inward[1]
-
-    def at(self, offset: float) -> tuple[float, float]:
-        return (
-            self.start[0] + self.along[0] * offset,
-            self.start[1] + self.along[1] * offset,
-        )
-
-    def fit(self, offset: float, width: float) -> float:
-        """The offset nearest this one that keeps the whole width on the wall."""
-        half = min(width, self.length) / 2
-        return round(min(self.length - half, max(half, offset)), 3) + 0.0
-
-
-def _wall(points: Points, edge: object) -> _Wall | None:
-    if isinstance(edge, bool) or not isinstance(edge, int):
-        return None
-    if not 0 <= edge < len(points):
-        return None
-    (ax, az), (bx, bz) = points[edge], points[(edge + 1) % len(points)]
-    length = math.hypot(bx - ax, bz - az)
-    if length <= 0:
-        return None
-    ux, uz = (bx - ax) / length, (bz - az) / length
-    # Clockwise on the plan (z down), the room is to the wall's right.
-    inward = (-uz, ux) if signed_area(points) > 0 else (uz, -ux)
-    return _Wall((ax, az), length, (ux, uz), inward)
-
-
 def _dot(a: tuple[float, float], b: tuple[float, float]) -> float:
     return a[0] * b[0] + a[1] * b[1]
 
 
 def _edge_after(old: Points, new: Points, edge: int, middle: float) -> int | None:
     """Which of the new outline's walls the old one's wall ``edge`` became."""
-    was = _wall(old, edge)
+    was = wall_of(old, edge)
     if was is None:
         return None
-    walls = [(i, w) for i in range(len(new)) if (w := _wall(new, i)) is not None]
+    walls = [(i, w) for i in range(len(new)) if (w := wall_of(new, i)) is not None]
     facing = [(i, w) for i, w in walls if _dot(was.inward, w.inward) > _SAME_WAY]
     # A wall that hasn't moved is itself, wherever the list now starts.
     ends = {tuple(old[edge]), tuple(old[(edge + 1) % len(old)])}
@@ -150,7 +102,7 @@ def _edge_after(old: Points, new: Points, edge: int, middle: float) -> int | Non
     if len(old) == len(new) and any(i == edge for i, _ in facing):
         return edge
 
-    def badness(item: tuple[int, _Wall]) -> tuple[bool, float]:
+    def badness(item: tuple[int, Wall]) -> tuple[bool, float]:
         _, wall = item
         t = wall.project(x, z)
         px, pz = wall.at(min(wall.length, max(0.0, t)))
@@ -195,7 +147,7 @@ def carry_openings(
             continue
         opening, was, offset, _ = found
         edge = _edge_after(old, new, opening["edge"], offset)
-        wall = _wall(new, edge)
+        wall = wall_of(new, edge)
         if wall is None:
             carried.append(item)
             continue
@@ -214,7 +166,7 @@ def carry_openings(
 
 def _placed(
     item: object, outlines: Mapping[str, Points]
-) -> tuple[dict[str, Any], _Wall, float, float] | None:
+) -> tuple[dict[str, Any], Wall, float, float] | None:
     """An opening on one of these rooms' walls: it, the wall, offset, width.
 
     None for one in a free-standing wall, on another room, or malformed.
@@ -223,7 +175,7 @@ def _placed(
         room_id = opening.get("room_id")
         if opening.get("wall") or not isinstance(room_id, str):
             return None
-        wall = _wall(outlines.get(room_id, ()), opening.get("edge"))
+        wall = wall_of(outlines.get(room_id, ()), opening.get("edge"))
         offset, width = finite(opening.get("offset")), finite(opening.get("width"))
         if wall is None or offset is None or width is None or width <= 0:
             return None
@@ -253,11 +205,11 @@ def opening_line(
             if x is None or z is None or max(abs(x), abs(z)) > _FAR:
                 return None
             points.append([x, z])
-        wall = _wall(points, 0)
+        wall = wall_of(points, 0)
     else:
         room_id = opening.get("room_id")
         outline = outlines.get(room_id, ()) if isinstance(room_id, str) else ()
-        wall = _wall(outline, opening.get("edge"))
+        wall = wall_of(outline, opening.get("edge"))
     offset, width = finite(opening.get("offset")), finite(opening.get("width"))
     if wall is None or offset is None or width is None or width <= 0:
         return None
@@ -276,8 +228,8 @@ def opening_line(
 
 
 def _clash(
-    mine: tuple[dict[str, Any], _Wall, float, float],
-    other: tuple[dict[str, Any], _Wall, float, float],
+    mine: tuple[dict[str, Any], Wall, float, float],
+    other: tuple[dict[str, Any], Wall, float, float],
     reach: float,
 ) -> bool:
     """Whether two openings take up the same stretch of the same wall."""
@@ -345,7 +297,7 @@ def set_opening(
     if before is None or before.get("type") != opening["type"]:
         opening["sill"], opening["height"] = _UPRIGHT[opening["type"]]
     outlines: dict[str, Points] = {r["id"]: r["points"] for r in floor["rooms"]}
-    wall = _wall(outlines[opening["room_id"]], opening.get("edge"))
+    wall = wall_of(outlines[opening["room_id"]], opening.get("edge"))
     if wall is None:
         return building, None, "That wall isn't on the plan any more"
     if before is not None and all(
@@ -512,7 +464,7 @@ def _assume(
             if item.get("room_id") == one["id"] and leads(item, one) == two["id"]:
                 return building
     walls = [
-        (i, w) for i in range(len(room["points"])) if (w := _wall(room["points"], i))
+        (i, w) for i in range(len(room["points"])) if (w := wall_of(room["points"], i))
     ]
     on = [
         (abs(w.depth(x, z)), i, w.project(x, z))

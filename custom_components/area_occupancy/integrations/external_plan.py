@@ -38,7 +38,8 @@ from typing import Any, Final, Literal, cast
 from homeassistant.core import valid_entity_id
 
 from ..floor_plan.building import clean_building
-from ..floor_plan.links import dicts, finite
+from ..floor_plan.links import dicts
+from ..geometry import finite
 
 # The versions this reader knows: the Store's major version and the
 # building's own.
