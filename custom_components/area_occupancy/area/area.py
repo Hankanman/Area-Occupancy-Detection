@@ -563,6 +563,14 @@ class Area:
             self.area_name
         ) and probability >= (coordinator.room_trackers.clear_threshold(self.area_name))
 
+    def button_press_counts(self) -> bool:
+        """Whether a button press is evidence right now.
+
+        Not while the room reads occupied, which on its room tracker it can
+        well below the threshold: the press adds nothing there (#1208).
+        """
+        return not self.occupied()
+
     def _tick_entry(self) -> dict[str, Any] | None:
         """This area's figures from the coordinator's latest refresh, if any."""
         # None until the first refresh, whatever the coordinator's type says.

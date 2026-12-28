@@ -597,6 +597,44 @@ class TestAreaOccupancyCoordinator:
         second_button.has_new_evidence.assert_called_once_with(count_button_press=False)
         mock_refresh.assert_called_once()
 
+    async def test_decay_timer_ignores_a_press_while_the_tracker_holds_the_room(
+        self,
+        hass: HomeAssistant,
+        mock_realistic_config_entry: Mock,
+    ) -> None:
+        """Held occupied below the threshold is still occupied (#1208)."""
+        coordinator = AreaOccupancyCoordinator(hass, mock_realistic_config_entry)
+        coordinator._global_decay_timer = Mock()
+        area = create_test_area(coordinator, area_name="Test Area")
+        coordinator.areas = {area.area_name: area}
+        area.config.decay.enabled = False
+        area.probability = Mock(return_value=0.2)
+        area.room_tracker = Mock(return_value=Mock())
+        coordinator.room_trackers.latch[area.area_name] = True
+
+        button = Mock()
+        button.type.input_type = InputType.BUTTON
+        button.weight = 0.0
+        button.learned_fusion = None
+        button.has_new_evidence.return_value = False
+        area.entities._entities = {"button.exit": button}
+
+        with (
+            patch.object(coordinator.room_trackers, "on_threshold", return_value=0.5),
+            patch.object(
+                coordinator.room_trackers, "clear_threshold", return_value=0.03
+            ),
+            patch.object(coordinator.room_trackers, "observe"),
+            patch.object(coordinator, "async_refresh", new=AsyncMock()),
+            patch(
+                "custom_components.area_occupancy.coordinator.async_track_point_in_time",
+                return_value=None,
+            ),
+        ):
+            await coordinator._handle_decay_timer(dt_util.utcnow())
+
+        button.has_new_evidence.assert_called_once_with(count_button_press=False)
+
     async def test_run_analysis(
         self, hass: HomeAssistant, mock_realistic_config_entry: Mock
     ) -> None:

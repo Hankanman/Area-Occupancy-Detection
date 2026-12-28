@@ -1430,12 +1430,12 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 gates_changed = self.fusion.refresh_gates(dt_util.utcnow())
                 button_expired = False
                 for area in self.areas.values():
-                    area_occupied = area.probability() >= area.threshold()
+                    press_counts = area.button_press_counts()
                     for entity in area.entities.entities.values():
                         if entity.type.input_type is not InputType.BUTTON:
                             continue
                         button_expired |= entity.has_new_evidence(
-                            count_button_press=not area_occupied
+                            count_button_press=press_counts
                         )
                 if button_expired:
                     await self.async_refresh()

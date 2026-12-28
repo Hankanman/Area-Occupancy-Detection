@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 from typing import Any
-from unittest.mock import AsyncMock, PropertyMock, patch
+from unittest.mock import AsyncMock, Mock, PropertyMock, patch
 
 import pytest
 
 from custom_components.area_occupancy.const import DOMAIN
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
+from custom_components.area_occupancy.data.entity_type import InputType
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -192,3 +193,37 @@ async def test_statistics_that_cant_move_dont_stop_the_rename(
     assert "binary_sensor.renamed" in area.entities.entity_ids
     rewrite.assert_called_once_with(old, "binary_sensor.renamed")
     save.assert_awaited_once()
+
+
+@pytest.mark.parametrize("held", [True, False])
+async def test_a_press_in_a_room_held_occupied_is_ignored(
+    hass: HomeAssistant, coordinator: AreaOccupancyCoordinator, held: bool
+) -> None:
+    """A room tracker holds a room on well below its threshold (#1208)."""
+    area = next(iter(coordinator.areas.values()))
+    button = "input_button.exit"
+    entity = Mock()
+    entity.type.input_type = InputType.BUTTON
+    entity.has_new_evidence.return_value = False
+    trackers = coordinator.room_trackers
+    trackers.latch[area.area_name] = held
+    with (
+        _set_up(coordinator),
+        patch.object(area.entities, "get_entity", return_value=entity),
+        patch.object(
+            type(coordinator.integration_config),
+            "health_enabled",
+            new_callable=PropertyMock,
+            return_value=False,
+        ),
+        patch.object(area, "probability", return_value=0.2),
+        patch.object(area, "room_tracker", return_value=Mock()),
+        patch.object(trackers, "on_threshold", return_value=0.5),
+        patch.object(trackers, "clear_threshold", return_value=0.03),
+    ):
+        await coordinator.source_entities.async_track([button])
+        hass.states.async_set(button, "2026-01-01T00:00:00+00:00")
+        await hass.async_block_till_done()
+    coordinator.source_entities.stop()
+
+    entity.has_new_evidence.assert_called_once_with(not held)
