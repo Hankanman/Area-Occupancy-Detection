@@ -34,6 +34,8 @@ from custom_components.area_occupancy.learning.intervals import (
 )
 from custom_components.area_occupancy.learning.likelihood_statistics import (
     CORRELATION_FAILURE_ERRORS,
+    BinaryHour,
+    binary_likelihood,
 )
 from custom_components.area_occupancy.learning.metrics import TickSample
 from custom_components.area_occupancy.learning.occupancy_statistics import (
@@ -565,6 +567,17 @@ def test_no_correlation_is_a_result_not_a_failure() -> None:
     """A sensor that doesn't follow occupancy isn't a broken pipeline (#843)."""
     assert "no_correlation" not in CORRELATION_FAILURE_ERRORS
     assert "too_few_samples" in CORRELATION_FAILURE_ERRORS
+
+
+def test_a_sensor_never_on_is_not_a_failure() -> None:
+    """A working sensor with nothing to teach yet raises no repair (#1202).
+
+    A carried devices sensor in a room no phone has visited reports "off"
+    all the time, which read as "1 of 1 sensors failed".
+    """
+    never_on = binary_likelihood(BinaryHour(0, 0, 50), 100, 86400).analysis_error
+    assert never_on is not None
+    assert never_on not in CORRELATION_FAILURE_ERRORS
 
 
 class TestHealthEnabledToggle:

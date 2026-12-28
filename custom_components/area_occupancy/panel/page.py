@@ -92,7 +92,7 @@ from ..const import (
     SIGNAL_LOADED,
     SIGNAL_PLAN_SAVED,
 )
-from ..data.entity_type import AnalysisStatus
+from ..data.entity_type import BINARY_INPUT_TYPES, NUMERIC_INPUT_TYPES, AnalysisStatus
 from ..data.purpose import get_default_decay_half_life
 from ..diagnostics import area_snapshot
 from ..floor_plan.api import ws_floor_plan_get
@@ -101,6 +101,7 @@ from ..integrations.bermuda.distance_repair import distance_problem
 from ..learning.analysis import warnable_peak_prior
 from ..learning.forecast import build_area_time_priors
 from ..learning.house_context import NEIGHBOUR_BIN_LABELS, parse_cell
+from ..learning.likelihood_statistics import NOTHING_LEARNED_ERRORS
 from ..learning.metrics import (
     ACCURACY_MIN_CLASS_SECONDS,
     accuracy_summary,
@@ -705,11 +706,12 @@ def area_health(hass: HomeAssistant, area: Area) -> dict[str, Any]:
                 "suggested_threshold": issue.suggested_threshold,
             }
         )
-    # Motion and sleep sensors are the ground truth, not learned.
+    # Only the kinds that are learned: motion and sleep sensors are the ground
+    # truth, and covers and buttons count only as they're used (#1202).
     entities = [
         e
         for e in area.entities.entities.values()
-        if e.analysis_error != AnalysisStatus.MOTION_EXCLUDED
+        if e.type.input_type in BINARY_INPUT_TYPES | NUMERIC_INPUT_TYPES
     ]
     return {
         "area_name": area.area_name,
@@ -725,10 +727,15 @@ def area_health(hass: HomeAssistant, area: Area) -> dict[str, Any]:
                 1 for e in entities if e.likelihood_source == "statistics"
             ),
             # Learned by either route: the statistics runtime or an analysis.
+            # The runtime also marks sensors it had nothing to learn from,
+            # which stay on their defaults (#1202).
             "learned": sum(
                 1
                 for e in entities
-                if e.likelihood_source == "statistics"
+                if (
+                    e.likelihood_source == "statistics"
+                    and e.analysis_error not in NOTHING_LEARNED_ERRORS
+                )
                 or e.analysis_error == AnalysisStatus.ANALYZED
             ),
             "not_learned": sum(

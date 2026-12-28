@@ -3624,7 +3624,7 @@ class AreaOccupancyPanel extends HTMLElement {
       .join("");
     return `
       <ha-card class="span-all">
-        ${headerHtml("Learning", helpHtml("learning", "learning", "Sensors learned counts those that have learned how they behave when the area is occupied and when it's empty; motion and sleep sensors are what they learn from, so they aren't counted. The issues on this tab are also listed under <a href=\"/config/repairs\" data-navigate>Repairs</a>.", this._open))}
+        ${headerHtml("Learning", helpHtml("learning", "learning", "Sensors learned counts those that have learned how they behave when the area is occupied and when it's empty; motion and sleep sensors are what they learn from, so they aren't counted. Nor are covers and buttons, which aren't learned. The issues on this tab are also listed under <a href=\"/config/repairs\" data-navigate>Repairs</a>.", this._open))}
         <div class="card-content">
           <div class="table-scroll"><table class="data-table">
             <thead><tr><th>Area</th><th>Sensors learned</th><th>Routine</th><th class="wide">Last checked</th></tr></thead>
