@@ -19,12 +19,12 @@ from homeassistant.util import dt as dt_util
 
 from ..const import DOOR_HOLD_STORE_KEY_PREFIX, DOOR_HOLD_STORE_VERSION
 from ..data.entity_type import InputType
-from ..data.sensor_kind import has_fixed_tail
 from ..learning.recorder_seed import async_clear_times
 from ..utils import rekey
 from .door_hold import DOOR_HOLD_CONFIRMING_TYPES, DoorHold, DoorHoldState
 from .readings import door_motion_of, doors_of, read_doors
 from .room_tracker import KIND_PRESENCE
+from .sensor_kind import has_fixed_tail
 
 if TYPE_CHECKING:
     from ..area import Area

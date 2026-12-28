@@ -388,7 +388,7 @@ class Area:
         """The area's entities, without the ones that don't count for now.
 
         A media player on by itself in a room whose own sensors have seen no
-        one, or paused for long (#1106, ``data/media_support.py``), nor its
+        one, or paused for long (#1106, ``tracker/media_support.py``), nor its
         fade after it goes off. On the room tracker, a sleep sensor that is no
         longer on, unless :meth:`_fading_sleep_counts`.
         """

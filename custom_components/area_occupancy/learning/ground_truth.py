@@ -5,14 +5,14 @@ trained against the same definition: an area is occupied while one of its
 motion, media or sleep sensors is active, plus, for PIR-style motion
 sensors only, the area's motion timeout after each activation. A media player
 counts only while the area's motion sensors back it, as it does live
-(:mod:`..data.media_support`, #1201).
+(:mod:`..tracker.media_support`, #1201).
 
 The timeout exists for PIR sensors: they pulse "on" for a few seconds per
 detection and go quiet while someone sits still, so without it a person
 reading in a chair looks like a string of separate visits with empty gaps.
 mmWave and other presence sensors hold "on" while someone is there, so
 extending them would count time after the person left. Which kind a sensor
-is comes from what the device is (:mod:`..data.sensor_kind`). Only where nothing
+is comes from what the device is (:mod:`..tracker.sensor_kind`). Only where nothing
 says, its own history decides (:func:`holds_like_presence`).
 
 The rule is shared by the recorder seed (:mod:`.recorder_seed`, applied
@@ -92,7 +92,7 @@ class LabelerState:
     on_since: dict[str, datetime] = field(default_factory=dict)
     last_off: dict[str, datetime] = field(default_factory=dict)
     durations: dict[str, list[float]] = field(default_factory=dict)
-    # Whether each sensor is a PIR, as last decided (data.sensor_kind).
+    # Whether each sensor is a PIR, as last decided (tracker.sensor_kind).
     pulse: dict[str, bool] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

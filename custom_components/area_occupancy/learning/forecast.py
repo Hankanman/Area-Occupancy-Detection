@@ -16,7 +16,7 @@ from ..utils import combine_priors, logit
 
 if TYPE_CHECKING:
     from ..area.area import Area
-    from ..data.types import ZonePriors
+    from .analysis import ZonePriors
 
 # Decimal places used when rounding forecast priors in service responses.
 FORECAST_RESPONSE_PRECISION = 4

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import calendar
 from collections.abc import Callable, Coroutine
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from functools import partial
 import logging
@@ -20,7 +21,6 @@ from ..const import (
     DEFAULT_LOOKBACK_DAYS,
     PRIOR_WARMUP_MIN_SPAN_HOURS,
 )
-from ..data.types import ZonePriors
 from ..errors import failed
 from ..time_utils import to_local
 from .likelihood_statistics import CORRELATION_FAILURE_ERRORS
@@ -32,6 +32,29 @@ if TYPE_CHECKING:
     from ..coordinator import AreaOccupancyCoordinator
 
 _LOGGER = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class ZonePriors:
+    """Empirical priors for an aggregate zone ("All Areas" or a floor) (#557).
+
+    Measured from the union of the member rooms' occupied intervals, so they
+    answer "how often was anyone in this zone", which an average of the
+    rooms' own priors understates.
+
+    Attributes:
+        global_prior: Fraction of the observation window in which any member
+            room was occupied, bounded like a room's global prior.
+        time_priors: ``(day_of_week, hour)`` to the same fraction per weekly
+            slot, bounded like a room's time priors.
+        data_points: ``(day_of_week, hour)`` to the weeks observed.
+        computed_at: When these were computed.
+    """
+
+    global_prior: float
+    time_priors: dict[tuple[int, int], float]
+    data_points: dict[tuple[int, int], int]
+    computed_at: datetime
 
 
 async def run_full_analysis(

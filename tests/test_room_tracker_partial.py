@@ -19,9 +19,12 @@ from custom_components.area_occupancy.const import (
     CONF_PARTIAL_COVERAGE_SENSORS,
     CONF_WHOLE_ROOM_SENSORS,
 )
-from custom_components.area_occupancy.data.media_support import MediaSupport, PlayerLook
 from custom_components.area_occupancy.tracker import room_tracker as rt
 from custom_components.area_occupancy.tracker.door_holds import DoorHolds
+from custom_components.area_occupancy.tracker.media_support import (
+    MediaSupport,
+    PlayerLook,
+)
 from custom_components.area_occupancy.tracker.room_trackers import RoomTrackers
 
 T0 = datetime(2026, 12, 6, 11, 0, 0, tzinfo=UTC)

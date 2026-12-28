@@ -28,10 +28,9 @@ from custom_components.area_occupancy.const import (
 )
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.data.decay import Decay
-from custom_components.area_occupancy.data.entity import Entity
+from custom_components.area_occupancy.data.entity import Entity, GaussianParams
 from custom_components.area_occupancy.data.entity_type import EntityType, InputType
 from custom_components.area_occupancy.data.purpose import AreaPurpose
-from custom_components.area_occupancy.data.types import GaussianParams
 
 # ruff: noqa: SLF001
 

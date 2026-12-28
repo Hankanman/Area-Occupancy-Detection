@@ -25,8 +25,8 @@ from ..const import (
     ROOM_TRACKER_STORE_VERSION,
 )
 from ..data.entity_type import InputType
-from ..data.media_support import MediaSupport, PlayerLook, WayIn
 from ..time_utils import is_night
+from .media_support import MediaSupport, PlayerLook, WayIn
 from .readings import channel_on, door_motion_of, doors_of, raw_activity, read_doors
 from .room_tracker import (
     KIND_MEDIA,
@@ -228,7 +228,7 @@ class RoomTrackers:
         Channels are its motion sensors and media players. A motion sensor
         whose device says it holds "on" while someone is there (mmWave, a
         pressure pad, a PC "in use") is a presence channel, otherwise PIR
-        (data.sensor_kind).
+        (tracker.sensor_kind).
         """
         channels: list[str] = []
         kinds: list[str] = []

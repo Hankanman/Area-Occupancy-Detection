@@ -68,7 +68,7 @@ class DeviceFacts:
 
     ``entities`` are the (domain, device class) of its enabled entities
     that aren't diagnostic or configuration. ``sensing`` is what
-    data.sensor_kind makes of its movement and occupancy sensors: "presence"
+    tracker.sensor_kind makes of its movement and occupancy sensors: "presence"
     when any of them is, else "motion", and None without one.
     """
 

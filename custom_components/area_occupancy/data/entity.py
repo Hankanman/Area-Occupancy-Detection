@@ -38,7 +38,6 @@ from .entity_type import (
     weight_key,
 )
 from .purpose import AreaPurpose, get_default_decay_half_life
-from .types import GaussianParams
 
 if TYPE_CHECKING:
     from ..coordinator import AreaOccupancyCoordinator
@@ -53,6 +52,16 @@ MEDIA_CONTENT_TYPES_TV: frozenset[str] = frozenset(
 MEDIA_CONTENT_TYPES_MUSIC: frozenset[str] = frozenset(
     {"music", "track", "album", "artist", "podcast"}
 )
+
+
+@dataclass(frozen=True)
+class GaussianParams:
+    """Learned Gaussian distribution parameters for numeric sensor likelihoods."""
+
+    mean_occupied: float
+    std_occupied: float
+    mean_unoccupied: float
+    std_unoccupied: float
 
 
 class SleepOverrideProvider:

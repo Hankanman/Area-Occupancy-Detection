@@ -29,7 +29,7 @@ from ..learning.forecast import forecast_prior
 if TYPE_CHECKING:
     from ..area.area import Area
     from ..coordinator import AreaOccupancyCoordinator
-    from ..data.types import ZonePriors
+    from ..learning.analysis import ZonePriors
 
 
 def area_device_info(identifier: str, name: str) -> DeviceInfo:
