@@ -76,6 +76,7 @@ from typing import Any, cast
 import numpy as np
 
 from ..const import DECAY_INTERVAL
+from ..learning.likelihood_statistics import rekey
 from ..time_utils import ensure_utc_datetime, to_local
 
 #: One step of the tracker: the coordinator's tick.
@@ -1962,6 +1963,16 @@ class RoomTracker:
             self._defaults = None
             # A fit running now used the old kinds' defaults and labels.
             self._generation += 1
+
+    def rename_entity(self, old: str, new: str) -> None:
+        """Follow a channel's new entity id, keeping its column and history."""
+        state = self.state
+        state.channels = [new if c == old else c for c in state.channels]
+        # What was found and set for it goes with it: a part-of-the-room
+        # sensor that lost its flag would let its "off" empty the room.
+        rekey(state.partial_learned, old, new)
+        rekey(state.partial_override, old, new)
+        rekey(self._read_on, old, new)
 
     @property
     def defaults(self) -> TrackerParams:
