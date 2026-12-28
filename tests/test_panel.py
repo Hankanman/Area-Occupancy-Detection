@@ -23,7 +23,7 @@ from custom_components.area_occupancy.const import (
     SIGNAL_LOADED,
 )
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
-from custom_components.area_occupancy.data.entity_type import AnalysisStatus
+from custom_components.area_occupancy.data.entity_type import AnalysisStatus, InputType
 from custom_components.area_occupancy.health.monitor import HealthIssue, HealthIssueType
 from custom_components.area_occupancy.integrations.external_plan import NEONPLAN
 from custom_components.area_occupancy.learning.metrics import AccuracyTally
@@ -773,11 +773,12 @@ def test_area_health_lists_issues_and_learning(
     assert data["threshold"] == pytest.approx(area.threshold(), abs=1e-4)
     learning = data["learning"]
     assert learning["prior_source"] in {"none", "database", "statistics"}
-    # Motion and sleep sensors are the ground truth, not counted as learnable.
+    # Motion and sleep sensors are the ground truth, and covers and buttons
+    # are never learned, so none of them counts as learnable (#1202).
     assert learning["learnable"] == sum(
         1
         for e in area.entities.entities.values()
-        if e.type.input_type.value not in {"motion", "sleep"}
+        if e.type.input_type.value not in {"motion", "sleep", "cover", "button"}
     )
 
 
@@ -806,6 +807,24 @@ def test_area_health_counts_a_sensor_learned_by_either_route(
 
     assert learning["learned"] == 2
     assert learning["from_statistics"] == 1
+
+
+@pytest.mark.parametrize("kind", [InputType.COVER, InputType.BUTTON])
+def test_area_health_leaves_out_sensors_that_are_never_learned(
+    hass: HomeAssistant, coordinator: AreaOccupancyCoordinator, kind: InputType
+) -> None:
+    """A room with a blind could never show "7 of 7" (#1202)."""
+    area = coordinator.areas[coordinator.get_area_names()[0]]
+    before = area_health(hass, area)["learning"]["learnable"]
+    learnable = next(
+        e
+        for e in area.entities.entities.values()
+        if e.type.input_type is InputType.APPLIANCE
+    )
+
+    learnable.type.input_type = kind
+
+    assert area_health(hass, area)["learning"]["learnable"] == before - 1
 
 
 @pytest.mark.parametrize(
