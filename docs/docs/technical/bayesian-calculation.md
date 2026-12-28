@@ -104,7 +104,7 @@ Consider an area with prior `0.3` and three sensors:
 | Sensor | State | Weight | `prob_given_true` | `strength_multiplier` |
 |---|---|---|---|---|
 | Motion | Active | 1.0 | 0.95 | 3.0 |
-| Media player | Inactive (not decaying) | 0.85 | 0.65 | 2.0 |
+| Media player | Inactive (not decaying) | 0.7 | 0.65 | 2.0 |
 | Door | Active | 0.3 | 0.2 | 2.0 |
 
 Assume no learned correlations yet (`c_i = 1.0` for all), an information gain of 1 for every sensor (each `prob_given_false` is 0, so `effective_weight` equals the configured weight) and a threshold of 50%. The motion sensor's ground-truth floor is then max(`logit(0.75) − logit(0.3)` ≈ 1.95, hold `(0 + 0.85) × 2` ≈ 1.69) ≈ 1.95, below its 2.85, so the floor doesn't change the motion term. With a real `prob_given_false` the gain is below 1 (0.79 for a 0.95/0.2 motion sensor), which scales each term down.
@@ -124,7 +124,7 @@ z = \text{logit}(0.3) = \ln(0.3 / 0.7) \approx -0.8473
 **Step 3 — media player (inactive, not decaying → evidence = 0):**
 
 \[
-0.85 \times 0.0 \times 1.0 \times (0.65 \times 2.0) = 0 \qquad z \approx 2.0027 \text{ (unchanged)}
+0.7 \times 0.0 \times 1.0 \times (0.65 \times 2.0) = 0 \qquad z \approx 2.0027 \text{ (unchanged)}
 \]
 
 **Step 4 — door (active):**

@@ -300,7 +300,7 @@ read the file for all ~20 types, including the environmental sub-types' `active_
 |---|---:|---:|---:|---:|
 | MOTION | 1.0 | 0.95 | 0.005 | 3.0 |
 | SLEEP | 0.9 | 0.95 | 0.02 | 3.0 |
-| MEDIA | 0.85 | 0.65 | 0.02 | 2.0 |
+| MEDIA | 0.7 | 0.65 | 0.02 | 2.0 |
 | COVER | 0.5 | 0.35 | 0.02 | 2.0 |
 | APPLIANCE | 0.4 | 0.2 | 0.02 | 2.0 |
 | POWER | 0.3 | 0.2 | 0.02 | 2.0 |

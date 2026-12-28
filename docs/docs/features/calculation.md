@@ -151,8 +151,8 @@ Default weights by entity type:
 
 - Motion sensors: 1.00 (highest reliability, ground truth)
 - Sleep: 0.90 (very high reliability)
-- Media players: 0.85 (high reliability)
 - Wasp in Box: 0.80 (high reliability)
+- Media players: 0.70 (high reliability)
 - Wi-Fi client count: 0.35 (moderate reliability)
 - Cover sensors: 0.50 (moderate reliability)
 - Appliances: 0.40 (moderate reliability)
@@ -197,7 +197,7 @@ Consider an area with:
 
 - Prior: 0.3 (30% baseline occupancy)
 - Motion sensor: Active, weight 1.0, `prob_given_true=0.95`, `strength_multiplier=3.0`
-- Media player: Inactive (not decaying), weight 0.85, `prob_given_true=0.65`, `strength_multiplier=2.0`
+- Media player: Inactive (not decaying), weight 0.7, `prob_given_true=0.65`, `strength_multiplier=2.0`
 - Door sensor: Active, weight 0.3, `prob_given_true=0.2`, `strength_multiplier=2.0`
 
 Assume no learned correlations yet (multiplier `1.0` for all).
@@ -218,7 +218,7 @@ z ≈ 2.0027
 Step 3: Media player (inactive, not decaying → evidence = 0)
 
 ```
-0.85 * 0.0 * 1.0 * (0.65 * 2.0) = 0
+0.7 * 0.0 * 1.0 * (0.65 * 2.0) = 0
 z ≈ 2.0027 (unchanged) — the inactive sensor drops out entirely, it does not count against occupancy
 ```
 

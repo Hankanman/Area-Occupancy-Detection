@@ -60,8 +60,8 @@ Weights allow you to adjust the influence of different _types_ of sensors on the
 | -------------------- | -------------- |
 | Motion Sensor        | 1.00           |
 | Sleep                | 0.90           |
-| Media Device         | 0.85           |
 | Wasp in Box          | 0.80           |
+| Media Device         | 0.70           |
 | Cover Sensor         | 0.50           |
 | Appliance            | 0.40           |
 | Presence Button      | 0.70           |

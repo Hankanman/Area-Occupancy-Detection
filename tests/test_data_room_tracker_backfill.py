@@ -22,10 +22,16 @@ from custom_components.area_occupancy.tracker import (
     model as rt_model,
     room_tracker as rt,
 )
-from custom_components.area_occupancy.tracker.backfill import RoomInputs, Series, replay
+from custom_components.area_occupancy.tracker.backfill import (
+    RoomInputs,
+    Series,
+    away_series,
+    replay,
+)
 from custom_components.area_occupancy.tracker.readings import read_doors
 from custom_components.area_occupancy.tracker.recorder_backfill import (
     async_backfill_room_tracker,
+    home_series,
 )
 from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant, ServiceCall, State
@@ -150,6 +156,73 @@ def test_replay_matches_live_ticks() -> None:
     # The outage is a break, not quiet: 15 minutes of the 2 hours unseen.
     unseen = rebuilt.state.history.length - rebuilt.state.history.observed_steps
     assert unseen == pytest.approx(15 * 60 / rt_model.STEP_SECONDS, abs=1)
+
+
+def test_a_player_left_on_while_everyone_is_out_reads_off() -> None:
+    """As live (#831, #1227): away masks the player, and only the player."""
+    end = T0 + timedelta(minutes=60)
+    inputs = _inputs(end)
+    left_on = replay(inputs, T0, end, sleep_start=None, sleep_end=None)
+    inputs.away = Series(times=[T0 + timedelta(minutes=20)], values=[True])
+    out = replay(inputs, T0, end, sleep_start=None, sleep_end=None)
+
+    def on(tracker: rt.RoomTracker) -> np.ndarray:
+        return tracker.state.history.steps(2, None, None).on
+
+    pir, media = 0, 1
+    before = int(timedelta(minutes=19) / STEP)
+    assert (on(out)[:, :before] == on(left_on)[:, :before]).all()
+    assert (on(out)[pir] == on(left_on)[pir]).all()
+    assert on(left_on)[media, before + 12 : before + 100].all()
+    assert not on(out)[media, before + 12 :].any()
+
+
+def test_away_series_follows_the_live_rule() -> None:
+    """Phones out is away, until motion in two areas shows someone in (#584)."""
+
+    def at(minutes: float) -> datetime:
+        return T0 + timedelta(minutes=minutes)
+
+    home = Series(times=[at(0), at(10), at(200)], values=["home", "away", "home"])
+    hall = Series(times=[at(100), at(100.5)], values=[True, False])
+    room = Series(times=[at(101), at(101.5)], values=[True, False])
+    cat = Series(times=[at(50), at(50.5)], values=[True, False])
+
+    away = away_series(home, {"Hall": [hall], "Room": [room, cat]})
+
+    assert not away.at(at(5))
+    assert away.at(at(11))
+    assert away.at(at(51))  # one room moving is a cat
+    assert not away.at(at(102))  # the hall, then the room: someone came in
+    assert away.at(at(140))  # half an hour with nothing
+    assert not away.at(at(201))
+    assert not away_series(Series(), {"Hall": [hall]}).values
+
+
+def test_home_series_reads_people_and_the_away_entity() -> None:
+    """As ``anyone_home`` reads them live; nothing recorded is unknown."""
+
+    def at(minutes: float) -> datetime:
+        return T0 + timedelta(minutes=minutes)
+
+    changes = {
+        "person.alex": [(at(0), "home"), (at(10), "not_home"), (at(40), "home")],
+        "person.sam": [(at(0), "not_home"), (at(20), "unavailable")],
+        "input_boolean.away": [(at(0), "off"), (at(50), "on")],
+    }
+    people = ["person.alex", "person.sam"]
+    home = home_series(changes, people, "input_boolean.away")
+
+    assert [home.at(at(m)) for m in (-1, 5, 15, 25, 45, 55)] == [
+        None,
+        "home",
+        "away",
+        "away",
+        "home",
+        "away",
+    ]
+    assert home_series(changes, people, None).at(at(55)) == "home"
+    assert not home_series({}, [], None).values
 
 
 def test_replay_keeps_wall_clock_steps() -> None:

@@ -8,11 +8,9 @@ replaying them through the same :meth:`RoomTracker.observe` the coordinator
 calls on each tick.
 
 The replay sees raw states only: a sensor AOD flagged as stuck on counted as
-off live, but reads as active here. Nor is the away hold-off applied: a media
-player left playing while the household was away read off live (#831), but
-counts here. Unreadable sensors stay unknown and unreadable media players read
+off live, but reads as active here. Unreadable sensors stay unknown and unreadable media players read
 as off, both as live. A player counts by the live rule (``media_support``,
-#1106).
+#1106), and not at all while the household was away (#831).
 
 :func:`replay` is pure (no Home Assistant) and runs in an executor;
 ``recorder_backfill`` reads the recorder and turns each state into the
@@ -22,16 +20,18 @@ values it needs (:class:`Series`) before handing them over.
 from __future__ import annotations
 
 from bisect import bisect_right
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from itertools import pairwise
 from typing import Generic, TypeVar
 
+from ..const import AWAY_MOTION_GRACE_SECONDS
+from ..learning.away import Home, HouseholdAway
 from ..time_utils import is_night, to_utc
 from .history import any_reading, step_grid_from
 from .media_support import PAUSED_SECONDS, MediaSupport, PlayerLook, WayIn
-from .model import KIND_PIR, STEP_SECONDS
+from .model import KIND_MEDIA, KIND_PIR, STEP_SECONDS
 from .readings import read_doors
 from .room_tracker import DROPPED_SECONDS, RoomTracker
 
@@ -267,6 +267,43 @@ class RoomInputs:
     #: The room's own media players, and each adjacent room's (#1106).
     media: RoomMedia = field(default_factory=RoomMedia)
     neighbour_media: dict[str, RoomMedia] = field(default_factory=dict)
+    #: When the household read away (:func:`away_series`).
+    away: Series[bool] = field(default_factory=Series[bool])
+
+
+def away_series(
+    home: Series[Home], motion: Mapping[str, list[Series[bool | None]]]
+) -> Series[bool]:
+    """When the household read away, by the live rule (#584).
+
+    Args:
+        home: What the phones and the away-mode entity said.
+        motion: Each area's motion sensors.
+    """
+    if "away" not in home.values:
+        return Series()
+    override = HouseholdAway()
+    areas = {name: [_Cursor(s) for s in series] for name, series in motion.items()}
+    cursor = _Cursor(home)
+    changes = {at for series in motion.values() for s in series for at in s.times}
+    first = min(changes | set(home.times))
+    last = max(changes | set(home.times)) + timedelta(seconds=AWAY_MOTION_GRACE_SECONDS)
+    step = timedelta(seconds=STEP_SECONDS)
+    # Motion that stays on is seen at every tick, so look at each tick too.
+    ticks: set[datetime] = set()
+    at = step_grid_from(first)
+    while at <= last + step:
+        ticks.add(at)
+        at += step
+    away: list[tuple[datetime, bool]] = []
+    for at in sorted(ticks | changes | set(home.times)):
+        for name, cursors in areas.items():
+            if any(sensor.advance(at) is True for sensor in cursors):
+                override.saw_motion(name, at)
+        reads = override.away(cursor.advance(at) or "unknown", at)
+        if not away or away[-1][1] != reads:
+            away.append((at, reads))
+    return Series[bool].from_changes(away)
 
 
 def replay(
@@ -318,6 +355,12 @@ def replay(
     neighbour_media = {
         name: _MediaReplay(room) for name, room in inputs.neighbour_media.items()
     }
+    away = _Cursor(inputs.away)
+    players = {
+        entity_id
+        for entity_id, kind in zip(inputs.channels, inputs.kinds, strict=False)
+        if kind == KIND_MEDIA
+    }
     step = timedelta(seconds=STEP_SECONDS)
 
     pir = {
@@ -350,6 +393,13 @@ def replay(
         for entity_id, says in media.look(now, half).items():
             if entity_id in values:
                 values[entity_id] = says
+        # A player left on while everyone is out reads off, as live (#831).
+        held_off = (
+            {entity_id for entity_id in players if values[entity_id]}
+            if away.advance(now)
+            else set[str]()
+        )
+        values.update(dict.fromkeys(held_off, False))
         door_states = [cursor.advance(now) for cursor in doors]
         open_now = (
             read_doors(
@@ -380,6 +430,7 @@ def replay(
             observed=observed,
             has_doors=bool(inputs.doors),
             whole_step=True,
+            masked=bool(held_off),
         )
         now += step
     return tracker
