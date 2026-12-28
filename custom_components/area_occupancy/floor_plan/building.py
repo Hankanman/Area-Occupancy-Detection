@@ -28,10 +28,10 @@ AOD's own additions ride along the same way: a room's ``measured`` and
 from __future__ import annotations
 
 from dataclasses import dataclass
-import math
 import re
 from typing import Any, Final, cast
 
+from ..geometry import MAX_COORD, finite
 from .image import IMAGE_KEY, clean_image
 from .links import dicts
 from .openings import DECIDED_KEY, carry_openings, decided_doors, drop_stray_guesses
@@ -43,7 +43,6 @@ PLAN_VERSION: Final = 1
 # The default storey height (m), as NeonPlan's.
 DEFAULT_FLOOR_HEIGHT: Final = 2.5
 # Lengths beyond a kilometre from the origin are no home's.
-MAX_COORD: Final = 1000.0
 MAX_ROOM_POINTS: Final = 200
 # Free-standing walls sent to the page: far more than a home has.
 MAX_PAGE_WALLS: Final = 1000
@@ -85,19 +84,8 @@ def to_mm(value: float) -> float:
     return round(value, 3) + 0.0
 
 
-def _number(value: object) -> float | None:
-    # bool is an int to Python, never a length.
-    if isinstance(value, bool) or not isinstance(value, int | float):
-        return None
-    try:
-        number = float(value)
-    except OverflowError:  # an int past float's range
-        return None
-    return number if math.isfinite(number) else None
-
-
 def _coord(value: object) -> float | None:
-    number = _number(value)
+    number = finite(value)
     if number is None or abs(number) > MAX_COORD:
         return None
     return to_mm(number)
@@ -156,7 +144,7 @@ def _floor(raw: object) -> dict[str, Any] | None:
     floor.pop("elevation_assumed", None)
     if assumed:
         floor["elevation_assumed"] = True
-    height = _number(floor.get("height"))
+    height = finite(floor.get("height"))
     floor["height"] = (
         to_mm(height)
         if height is not None and 1 <= height <= 20
@@ -201,7 +189,7 @@ def clean_building(raw: object) -> dict[str, Any]:
     raw_settings: object = building.get("settings")
     if isinstance(raw_settings, dict):
         for key, value in cast("dict[str, object]", raw_settings).items():
-            number = _number(value)
+            number = finite(value)
             if key not in DEFAULT_SETTINGS:
                 settings[key] = value
             elif number is not None:
@@ -224,7 +212,7 @@ def clean_building(raw: object) -> dict[str, Any]:
     geo: object = building.get("geo")
     if geo is not None:
         anchor = cast("dict[str, object]", geo) if isinstance(geo, dict) else {}
-        lat, lon = _number(anchor.get("lat")), _number(anchor.get("lon"))
+        lat, lon = finite(anchor.get("lat")), finite(anchor.get("lon"))
         if lat is None or lon is None or abs(lat) > 90 or abs(lon) > 180:
             del building["geo"]
         else:

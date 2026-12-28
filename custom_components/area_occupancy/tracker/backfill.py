@@ -29,7 +29,7 @@ from itertools import pairwise
 from typing import Generic, TypeVar
 
 from ..data.media_support import PAUSED_SECONDS, MediaSupport, PlayerLook, WayIn
-from ..time_utils import ensure_utc_datetime, is_night
+from ..time_utils import is_night, to_utc
 from .readings import read_doors
 from .room_tracker import (
     DROPPED_SECONDS,
@@ -63,7 +63,7 @@ class Series(Generic[T]):
     ) -> Series[T]:
         """Build from ``(when, value)`` pairs in any order."""
         ordered = sorted(
-            ((ensure_utc_datetime(at), value) for at, value in changes),
+            ((to_utc(at), value) for at, value in changes),
             key=lambda pair: pair[0],
         )
         return cls(
@@ -213,7 +213,7 @@ def media_counts(
     Returns:
         Per player, its stretches, sorted and not overlapping.
     """
-    end = ensure_utc_datetime(end)
+    end = to_utc(end)
     counted: dict[str, list[tuple[datetime, datetime]]] = {
         entity_id: [] for entity_id in media.players
     }
@@ -300,7 +300,7 @@ def replay(
     # of its step as a live tick does (#879). Rounded up: a look before the
     # window would find the sensors unread.
     start = step_grid_from(start)
-    end = ensure_utc_datetime(end)
+    end = to_utc(end)
     tracker = RoomTracker()
     tracker.configure(
         list(inputs.channels),

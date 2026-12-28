@@ -58,7 +58,7 @@ class AreaTransitions:
         if not stored:
             return
         shadow = TransitionShadow(TransitionShadowState.from_dict(stored))
-        ids = self._coordinator.area_statistics_keys()
+        ids = self._coordinator.area_ids()
         names = {key: name for name, key in ids.items()}
 
         def name_of(key: str) -> str:

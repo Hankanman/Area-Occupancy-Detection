@@ -3,7 +3,7 @@
 
 import { shortName } from "./device-dialog.js";
 import { automatic, domainOf, guardedBy, tappable } from "./live-devices.js";
-import { escape } from "./floor-plan-shared.js";
+import { escape, option } from "./html.js";
 
 const verb = (id) => (domainOf(id) === "media_player" ? "plays or pauses" : "switches");
 
@@ -24,7 +24,7 @@ export function tapParts(hass, placement) {
   if (placement.tap_lost) options.unshift(["lost", "Chosen entity is gone"]);
   const picked = placement.tap_lost ? "lost" : (placement.tap ?? "");
   const listed = options
-    .map(([value, label]) => `<option value="${escape(value)}"${value === picked ? " selected" : ""}>${escape(label)}</option>`)
+    .map(([value, label]) => option(value, label, picked))
     .join("");
   const guard = guardedBy(hass, placement);
   const hint = placement.tap_lost

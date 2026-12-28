@@ -11,12 +11,13 @@ prevent the rest of the diagnostic from being produced.
 
 from __future__ import annotations
 
+from collections.abc import Generator
+import contextlib
+from dataclasses import asdict, fields
 from datetime import datetime, timedelta
 import logging
 import math
 from typing import TYPE_CHECKING, Any
-
-from sqlalchemy.exc import SQLAlchemyError
 
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
@@ -42,15 +43,6 @@ if TYPE_CHECKING:
     from .data.entity import Entity
 
 _LOGGER = logging.getLogger(__name__)
-
-# What reading learned state for the snapshot may raise.
-_READ_EXCEPTIONS: tuple[type[BaseException], ...] = (
-    SQLAlchemyError,
-    ValueError,
-    TypeError,
-    RuntimeError,
-    OSError,
-)
 
 
 def _isoformat(value: datetime | None) -> str | None:
@@ -111,29 +103,11 @@ def _area_config_snapshot(area: Area) -> dict[str, Any]:
     decay = config.decay
     wasp = config.wasp_in_box
     sensor_counts = {
-        "motion": len(sensors.motion),
-        "media": len(sensors.media),
-        "appliance": len(sensors.appliance),
-        "button": len(sensors.button),
-        "door": len(sensors.door),
-        "lock": len(sensors.lock),
-        "window": len(sensors.window),
-        "cover": len(sensors.cover),
-        "power": len(sensors.power),
-        "wifi_clients": len(sensors.wifi_clients),
-        "custom_binary": len(sensors.custom_binary),
-        "custom_numeric": len(sensors.custom_numeric),
-        "illuminance": len(sensors.illuminance),
-        "humidity": len(sensors.humidity),
-        "temperature": len(sensors.temperature),
-        "co2": len(sensors.co2),
-        "co": len(sensors.co),
-        "sound_pressure": len(sensors.sound_pressure),
-        "pressure": len(sensors.pressure),
-        "air_quality": len(sensors.air_quality),
-        "voc": len(sensors.voc),
-        "pm25": len(sensors.pm25),
-        "pm10": len(sensors.pm10),
+        field.name: len(value)  # pyright: ignore[reportUnknownArgumentType]
+        for field in fields(sensors)
+        # The coverage overrides are subsets of the motion sensors, not a type.
+        if field.name not in ("partial_coverage", "whole_room")
+        and isinstance(value := getattr(sensors, field.name), list)
     }
     return {
         "decay": {"enabled": decay.enabled, "half_life": decay.half_life},
@@ -141,21 +115,7 @@ def _area_config_snapshot(area: Area) -> dict[str, Any]:
             "enabled": config.closed_door_hold,
             "max_duration": wasp.max_duration,
         },
-        "weights": {
-            "motion": weights.motion,
-            "media": weights.media,
-            "appliance": weights.appliance,
-            "button": weights.button,
-            "door": weights.door,
-            "lock": weights.lock,
-            "window": weights.window,
-            "cover": weights.cover,
-            "environmental": weights.environmental,
-            "power": weights.power,
-            "wifi_clients": weights.wifi_clients,
-            "custom_binary": weights.custom_binary,
-            "custom_numeric": weights.custom_numeric,
-        },
+        "weights": asdict(weights),
         "min_prior_override": getattr(config, "min_prior_override", None),
         "motion_timeout": sensors.motion_timeout,
         "sensor_counts": sensor_counts,
@@ -190,6 +150,18 @@ def _health_snapshot(area: Area) -> dict[str, Any]:
     }
 
 
+def _series_state(series: Any) -> dict[str, Any]:
+    """How far an hourly statistics series has got; ``series`` may be None."""
+    return {
+        "seeded": series.seeded if series else False,
+        "ready": series.ready if series else False,
+        "last_hour_written": series.last_written.isoformat()
+        if series and series.last_written
+        else None,
+        "pending_hours": series.waiting if series else 0,
+    }
+
+
 def _prior_statistics(
     coordinator: AreaOccupancyCoordinator, area_name: str, area: Area
 ) -> dict[str, Any]:
@@ -203,12 +175,7 @@ def _prior_statistics(
         if prior.global_prior is not None
         else None,
         "statistics_key": area.statistics_key,
-        "seeded": series.seeded if series else False,
-        "ready": series.ready if series else False,
-        "last_hour_written": series.last_written.isoformat()
-        if series and series.last_written
-        else None,
-        "pending_hours": series.waiting if series else 0,
+        **_series_state(series),
         "current_hour_occupied_seconds": round(occupied, 1),
         "current_hour_observed_seconds": round(observed, 1),
     }
@@ -249,35 +216,50 @@ def _accuracy_days(
     }
 
 
+@contextlib.contextmanager
+def _section(
+    snapshot: dict[str, Any],
+    area_name: str,
+    key: str,
+    what: str,
+    errors: type[Exception] | tuple[type[Exception], ...] = Exception,
+) -> Generator[None]:
+    """Keep a failing part of an area's snapshot from losing the rest.
+
+    The failure is logged with its stack trace and noted as ``<key>_error``.
+    """
+    try:
+        yield
+    except errors as err:
+        _LOGGER.warning(
+            "Diagnostics: failed to %s for '%s': %s",
+            what,
+            area_name,
+            err,
+            exc_info=True,
+        )
+        snapshot[f"{key}_error"] = repr(err)
+
+
 def area_snapshot(
     coordinator: AreaOccupancyCoordinator, area_name: str, area: Area
 ) -> dict[str, Any]:
     """Capture a snapshot for a single area, defending each subsection.
 
-    Each subsection is wrapped in a broad ``except Exception`` because the
-    underlying calls touch a wide surface (probability math, state lookups,
-    cache reads, sub-property access on lazily-initialized components) and
-    we don't want a single failure to discard the rest of the diagnostic.
-    Failures are surfaced both in the diagnostic dump (as a
-    ``<section>_error`` key) and in the HA log with a stack trace, so a
-    triager can act on them.
+    The calls below touch a wide surface (probability maths, state lookups,
+    cache reads, lazily-initialised components), so each subsection is
+    guarded on its own (see :func:`_section`).
     """
     snapshot: dict[str, Any] = {"area_name": area_name}
 
-    try:
+    with _section(
+        snapshot, area_name, "config", "read area config", (AttributeError, KeyError)
+    ):
         snapshot["area_id"] = area.config.area_id
         snapshot["purpose"] = area.config.purpose
         snapshot["threshold"] = area.config.threshold
-    except (AttributeError, KeyError) as err:
-        _LOGGER.warning(
-            "Diagnostics: failed to read area config for '%s': %s",
-            area_name,
-            err,
-            exc_info=True,
-        )
-        snapshot["config_error"] = repr(err)
 
-    try:
+    with _section(snapshot, area_name, "current", "compute current state"):
         current: dict[str, Any] = {
             "probability": area.probability(),
             "occupied": area.occupied(),
@@ -298,12 +280,7 @@ def area_snapshot(
         current["prior_statistics"] = _prior_statistics(coordinator, area_name, area)
         sensors = coordinator.sensor_statistics.area(area_name)
         current["sensor_statistics"] = {
-            "seeded": sensors.seeded if sensors else False,
-            "ready": sensors.ready if sensors else False,
-            "last_hour_written": sensors.last_written.isoformat()
-            if sensors and sensors.last_written
-            else None,
-            "pending_hours": sensors.waiting if sensors else 0,
+            **_series_state(sensors),
             "from_statistics": sorted(
                 entity_id
                 for entity_id, entity in area.entities.entities.items()
@@ -355,62 +332,34 @@ def area_snapshot(
             }
             current["fusion"] = fusion.snapshot(fusion_defaults, dt_util.utcnow())
         snapshot["current"] = current
-    except Exception as err:
-        _LOGGER.warning(
-            "Diagnostics: failed to compute current state for '%s': %s",
-            area_name,
-            err,
-            exc_info=True,
-        )
-        snapshot["current_error"] = repr(err)
 
-    try:
+    with _section(snapshot, area_name, "prior", "read prior snapshot"):
         snapshot["prior"] = area.prior.diagnostic_snapshot()
-    except Exception as err:
-        _LOGGER.warning(
-            "Diagnostics: failed to read prior snapshot for '%s': %s",
-            area_name,
-            err,
-            exc_info=True,
-        )
-        snapshot["prior_error"] = repr(err)
 
-    try:
+    with _section(
+        snapshot,
+        area_name,
+        "config_snapshot",
+        "capture config snapshot",
+        (AttributeError, TypeError),
+    ):
         snapshot["config"] = _area_config_snapshot(area)
-    except (AttributeError, TypeError) as err:
-        _LOGGER.warning(
-            "Diagnostics: failed to capture config snapshot for '%s': %s",
-            area_name,
-            err,
-            exc_info=True,
-        )
-        snapshot["config_snapshot_error"] = repr(err)
 
-    try:
+    with _section(snapshot, area_name, "entities", "capture entity snapshots"):
         correlations = coordinator.get_cached_correlations(area_name)
         snapshot["entities"] = [
             _entity_snapshot(entity, correlations.get(entity.entity_id))
             for entity in area.entities.entities.values()
         ]
-    except Exception as err:
-        _LOGGER.warning(
-            "Diagnostics: failed to capture entity snapshots for '%s': %s",
-            area_name,
-            err,
-            exc_info=True,
-        )
-        snapshot["entities_error"] = repr(err)
 
-    try:
+    with _section(
+        snapshot,
+        area_name,
+        "health",
+        "capture health snapshot",
+        (AttributeError, TypeError),
+    ):
         snapshot["health"] = _health_snapshot(area)
-    except (AttributeError, TypeError) as err:
-        _LOGGER.warning(
-            "Diagnostics: failed to capture health snapshot for '%s': %s",
-            area_name,
-            err,
-            exc_info=True,
-        )
-        snapshot["health_error"] = repr(err)
 
     return snapshot
 

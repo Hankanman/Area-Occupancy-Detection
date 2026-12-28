@@ -17,11 +17,12 @@ Store so it isn't offered again.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
-import math
 import re
 from typing import Any, Final, Literal, cast
+
+from ..geometry import contains, finite, wall_of
 
 # How far past a door's wall to look for the next room: NeonPlan's outside
 # wall thickness, within the bounds the page draws walls with.
@@ -48,42 +49,6 @@ class Link:
     areas: tuple[str, str]
     floor: str
     openings: tuple[str, ...]
-
-
-def contains(points: list[list[float]], x: float, z: float) -> bool:
-    """Whether the point is inside the outline (even-odd)."""
-    inside = False
-    j = len(points) - 1
-    for i, (xi, zi) in enumerate(points):
-        xj, zj = points[j]
-        if (zi > z) != (zj > z) and x < (xj - xi) * (z - zi) / (zj - zi) + xi:
-            inside = not inside
-        j = i
-    return inside
-
-
-def finite(value: object) -> float | None:
-    """A finite number, or None: never a bool, nor an int past float's range."""
-    if isinstance(value, bool) or not isinstance(value, int | float):
-        return None
-    try:
-        result = float(value)
-    except OverflowError:
-        return None
-    return result if math.isfinite(result) else None
-
-
-def signed_area(points: Sequence[Sequence[float]]) -> float:
-    """Positive when the outline runs clockwise on the plan (z down)."""
-    return (
-        sum(
-            x1 * z2 - x2 * z1
-            for (x1, z1), (x2, z2) in zip(
-                points, (*points[1:], *points[:1]), strict=True
-            )
-        )
-        / 2
-    )
 
 
 def dicts(value: object) -> list[dict[str, Any]]:
@@ -117,27 +82,17 @@ def _beyond(
     reach: float,
 ) -> Mapping[str, Any] | None:
     """The room on the far side of the opening's wall, if one is within reach."""
-    points: list[list[float]] = room["points"]
-    edge = opening.get("edge")
-    if isinstance(edge, bool) or not isinstance(edge, int):
-        return None
-    if not 0 <= edge < len(points):
-        return None
-    (ax, az), (bx, bz) = points[edge], points[(edge + 1) % len(points)]
-    length = math.hypot(bx - ax, bz - az)
+    wall = wall_of(room["points"], opening.get("edge"))
     offset = finite(opening.get("offset"))
-    if length <= 0 or offset is None:
+    if wall is None or offset is None:
         return None
     width = finite(opening.get("width"))
-    half = min(width, length) / 2 if width is not None and width > 0 else 0.0
-    ux, uz = (bx - ax) / length, (bz - az) / length
     # ``offset`` is the opening's middle; kept far enough from the corners
     # that the whole opening is on its own wall.
-    along = min(length - half, max(half, offset))
-    cx, cz = ax + ux * along, az + uz * along
+    cx, cz = wall.at(wall.clamp(offset, max(width or 0.0, 0.0)))
     # Into the room, from the outline's winding: a probe beside the wall
     # can land on the next wall when the door sits in a corner.
-    nx, nz = (-uz, ux) if signed_area(points) > 0 else (uz, -ux)
+    nx, nz = wall.inward
     steps = round(reach / _STEP)
     for step in range(1, steps + 1):
         x, z = cx - nx * step * _STEP, cz - nz * step * _STEP

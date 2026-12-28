@@ -6,7 +6,9 @@ from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
+# Import helper functions from conftest
 from custom_components.area_occupancy.area.area import Area
 from custom_components.area_occupancy.const import (
     ALL_AREAS_IDENTIFIER,
@@ -31,11 +33,13 @@ from custom_components.area_occupancy.tracker.readings import (
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady, HomeAssistantError
-from homeassistant.helpers import area_registry as ar
+from homeassistant.helpers import (
+    area_registry as ar,
+    device_registry as dr,
+    entity_registry as er,
+)
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
-
-# Import helper functions from conftest
 from tests.conftest import create_test_area, make_area_subentries
 
 # ruff: noqa: SLF001
@@ -99,14 +103,7 @@ class TestAreaOccupancyCoordinator:
             )
 
             area_data = result[area_name]
-            expected_keys = {
-                "probability",
-                "occupied",
-                "threshold",
-                "prior",
-                "decay",
-                "last_updated",
-            }
+            expected_keys = {"probability", "occupied"}
             assert set(area_data.keys()) == expected_keys, (
                 f"Area {area_name} data should contain all expected keys"
             )
@@ -117,24 +114,10 @@ class TestAreaOccupancyCoordinator:
 
             assert isinstance(area_data["occupied"], bool)
 
-            assert isinstance(area_data["threshold"], float)
-            assert 0.0 <= area_data["threshold"] <= 1.0
-
-            assert isinstance(area_data["prior"], float)
-            assert 0.0 <= area_data["prior"] <= 1.0
-
-            assert isinstance(area_data["decay"], float)
-            assert 0.0 <= area_data["decay"] <= 1.0
-
-            assert isinstance(area_data["last_updated"], datetime)
-
             # Verify values match actual area properties
             area = coordinator.get_area(area_name)
             assert area_data["probability"] == area.probability()
             assert area_data["occupied"] == area.occupied()
-            assert area_data["threshold"] == area.threshold()
-            assert area_data["prior"] == area.area_prior()
-            assert area_data["decay"] == area.decay()
 
     async def test_timer_lifecycle(
         self, hass: HomeAssistant, mock_realistic_config_entry: Mock
@@ -171,16 +154,6 @@ class TestAreaOccupancyCoordinator:
             assert coordinator._global_decay_timer is not None
 
             await coordinator.async_shutdown()
-            assert coordinator._global_decay_timer is None
-
-    def test_timer_start_with_missing_hass(
-        self, hass: HomeAssistant, mock_realistic_config_entry: Mock
-    ) -> None:
-        """Test timer start when hass is missing/invalid."""
-        coordinator = AreaOccupancyCoordinator(hass, mock_realistic_config_entry)
-
-        with patch.object(coordinator, "hass", None):
-            coordinator._start_decay_timer()
             assert coordinator._global_decay_timer is None
 
     async def test_setup_scenarios(
@@ -415,7 +388,6 @@ class TestAreaOccupancyCoordinator:
                 "_global_decay_timer",
                 "_start_decay_timer",
             ),
-            ("decay", "no_hass", False, "_global_decay_timer", "_start_decay_timer"),
             ("analysis", "normal", True, "_analysis_timer", "_start_analysis_timer"),
             (
                 "analysis",
@@ -424,7 +396,6 @@ class TestAreaOccupancyCoordinator:
                 "_analysis_timer",
                 "_start_analysis_timer",
             ),
-            ("analysis", "no_hass", False, "_analysis_timer", "_start_analysis_timer"),
         ],
     )
     async def test_timer_start_handling(
@@ -443,8 +414,6 @@ class TestAreaOccupancyCoordinator:
         # Set up initial state based on condition
         if condition == "existing_timer":
             setattr(coordinator, timer_attr_name, Mock())
-        elif condition == "no_hass":
-            coordinator.hass = None
 
         with patch(
             "custom_components.area_occupancy.coordinator.async_track_point_in_time",
@@ -1462,7 +1431,7 @@ class TestAreaOccupancyCoordinator:
         coordinator._is_master = True  # Enable master-specific cleanup
 
         # Get area from fixture
-        area = coordinator.get_area()
+        area = coordinator.get_area(coordinator.get_area_names()[0])
         assert area is not None
 
         # Set up all timers
@@ -1501,9 +1470,7 @@ class TestAreaOccupancyCoordinator:
     def test_get_area(self, coordinator: AreaOccupancyCoordinator) -> None:
         """Test get_area method."""
         # Areas are already loaded by coordinator fixture
-
-        # Should return first area when None is passed
-        area = coordinator.get_area()
+        area = coordinator.get_area(coordinator.get_area_names()[0])
         assert area is not None
         assert hasattr(area, "area_name")
         assert hasattr(area, "config")
@@ -1521,10 +1488,6 @@ class TestAreaOccupancyCoordinator:
         # Should return None for non-existent area
         non_existent = coordinator.get_area("NonExistentArea")
         assert non_existent is None
-
-        first_area = coordinator.get_area()
-        assert first_area is not None
-        assert first_area.area_name in coordinator.get_area_names()
 
     def test_load_areas_from_config(
         self, hass: HomeAssistant, mock_realistic_config_entry: Mock
@@ -1603,27 +1566,6 @@ class TestAreaOccupancyCoordinator:
                 )
         finally:
             mock_realistic_config_entry.subentries = original_subentries
-
-    def test_load_areas_from_config_with_target_dict(
-        self, hass: HomeAssistant, mock_realistic_config_entry: Mock
-    ) -> None:
-        """Test _load_areas_from_config() with target_dict parameter."""
-        coordinator = AreaOccupancyCoordinator(hass, mock_realistic_config_entry)
-
-        # Load into a target dict instead of self.areas
-        target_dict: dict[str, Area] = {}
-        coordinator._load_areas_from_config(target_dict=target_dict)
-
-        # Verify areas were loaded into target_dict
-        assert len(target_dict) > 0
-
-        # Verify self.areas was not modified
-        assert len(coordinator.areas) == 0
-
-        # Verify target_dict contains correct areas
-        for area_name, area in target_dict.items():
-            assert area.area_name == area_name
-            assert area.coordinator == coordinator
 
     def test_get_area_handle(self, coordinator: AreaOccupancyCoordinator) -> None:
         """Test get_area_handle() returns stable handles."""
@@ -1804,21 +1746,16 @@ class TestCoordinatorOrphanedAreaCleanup:
     ) -> None:
         """Test _cleanup_orphaned_areas removes device, entities, and config entry."""
         orphaned_area_id = "deleted_ha_area_id"
-
-        # Mock device registry with a device for the orphaned area
-        mock_device = Mock()
-        mock_device.id = "device_123"
-        mock_device_registry = Mock()
-        mock_device_registry.async_get_device_by_identifier.return_value = mock_device
-        mock_device_registry.async_remove_device = Mock()
-
-        # Mock entity registry with an entity belonging to that device
-        mock_entity_entry = Mock()
-        mock_entity_entry.config_entry_id = coordinator.entry_id
-        mock_entity_entry.device_id = "device_123"
-        mock_entity_registry = Mock()
-        mock_entity_registry.entities = {"sensor.orphaned_entity": mock_entity_entry}
-        mock_entity_registry.async_remove = Mock()
+        entry = MockConfigEntry(domain=DOMAIN, entry_id=coordinator.entry_id)
+        entry.add_to_hass(hass)
+        device_registry = dr.async_get(hass)
+        entity_registry = er.async_get(hass)
+        device = device_registry.async_get_or_create(
+            config_entry_id=entry.entry_id, identifiers={(DOMAIN, orphaned_area_id)}
+        )
+        entity_id = entity_registry.async_get_or_create(
+            "sensor", DOMAIN, "orphaned", config_entry=entry, device_id=device.id
+        ).entity_id
 
         # The area's name and sensors, as last saved (keyed by area id).
         coordinator.learned_state.areas[orphaned_area_id] = {
@@ -1827,14 +1764,6 @@ class TestCoordinatorOrphanedAreaCleanup:
         }
         mock_update_entry = Mock()
         with (
-            patch(
-                "custom_components.area_occupancy.coordinator.dr.async_get",
-                return_value=mock_device_registry,
-            ),
-            patch(
-                "custom_components.area_occupancy.coordinator.er.async_get",
-                return_value=mock_entity_registry,
-            ),
             patch.object(coordinator.sensor_statistics, "remove") as sensor_remove,
             patch.object(
                 hass.config_entries,
@@ -1852,21 +1781,18 @@ class TestCoordinatorOrphanedAreaCleanup:
 
             try:
                 await coordinator._cleanup_orphaned_areas([orphaned_area_id])
+                await hass.async_block_till_done()
 
-                # Verify entity was removed
-                mock_entity_registry.async_remove.assert_called_once_with(
-                    "sensor.orphaned_entity"
-                )
-                # Verify device was removed
-                mock_device_registry.async_remove_device.assert_called_once_with(
-                    "device_123"
-                )
+                assert device_registry.async_get(device.id) is None
+                assert entity_registry.async_get(entity_id) is None
                 # Its sensors' statistics go, found from the saved state
                 sensor_remove.assert_called_once_with(
                     "Deleted Room",
                     orphaned_area_id,
                     ["binary_sensor.deleted_room_door"],
                 )
+                # Pruning, which setup runs next, forgets what it learned.
+                coordinator._prune_learned_state()
                 assert orphaned_area_id not in coordinator.learned_state.areas
                 # Verify the orphaned area's subentry was removed
                 mock_update_entry.assert_called_once()
@@ -1901,18 +1827,11 @@ class TestCoordinatorOrphanedAreaCleanup:
         mock_device_registry = Mock()
         mock_device_registry.async_get_device_by_identifier.return_value = None
 
-        mock_entity_registry = Mock()
-        mock_entity_registry.entities = {}
-
         mock_update_entry = Mock()
         with (
             patch(
                 "custom_components.area_occupancy.coordinator.dr.async_get",
                 return_value=mock_device_registry,
-            ),
-            patch(
-                "custom_components.area_occupancy.coordinator.er.async_get",
-                return_value=mock_entity_registry,
             ),
             patch.object(coordinator.prior_statistics, "remove") as prior_remove,
             patch.object(

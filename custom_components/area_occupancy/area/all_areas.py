@@ -23,6 +23,7 @@ from ..const import (
     DOMAIN,
     MIN_PROBABILITY,
 )
+from ..floor_devices import floor_key
 from ..learning.forecast import forecast_prior
 from ..learning.prior import PRIOR_FACTOR
 
@@ -233,7 +234,7 @@ class FloorAreas(_Zone):
         self.floor_id = floor_id
         self.floor_name = floor_name
         self.name = floor_name
-        self.identifier = f"floor_{floor_id}"
+        self.identifier = floor_key(floor_id)
 
     @override
     def areas(self) -> list[Area]:

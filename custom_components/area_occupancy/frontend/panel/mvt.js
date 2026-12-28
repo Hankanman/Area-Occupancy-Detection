@@ -3,6 +3,10 @@
 // winding. The bytes come from outside, so every read is bounded, and anything
 // that doesn't add up makes the whole tile unreadable.
 
+import { signedArea } from "./plan-geometry.js";
+
+export { signedArea };
+
 export const LIMITS = { bytes: 4 * 1024 * 1024, rings: 40_000, points: 400_000 };
 /** No coordinate is further out than this, many extents beyond any buffer. */
 const MAX_COORDINATE = 1 << 20;
@@ -44,16 +48,6 @@ function* fields(reader) {
 }
 
 const zigzag = (n) => (n % 2 ? -(n + 1) / 2 : n / 2);
-
-/** Twice the area: positive for an outer ring, in the tile's y-down frame. */
-export function signedArea(ring) {
-  let sum = 0;
-  for (let i = 0; i < ring.length; i += 1) {
-    const [a, b] = [ring[i], ring[(i + 1) % ring.length]];
-    sum += a[0] * b[1] - b[0] * a[1];
-  }
-  return sum;
-}
 
 /** One feature's geometry as polygons of [outer, ...holes]. */
 function polygons(reader, budget) {

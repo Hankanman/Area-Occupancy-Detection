@@ -22,24 +22,22 @@
 // (floor-plan-openings.js, and floor-plan-outline.js's shape editor);
 // floor-plan-styles.js and floor-plan-shared.js serve them all.
 
-import { savedDoors, toSaved } from "./floor-layout.js";
+import { savedDoors, toSaved, floorsOf } from "./floor-layout.js";
 import { layoutHandles } from "./floor-plan-coverage.js";
 import { ended, kept, recheck, stop } from "./floor-plan-trace.js";
 import { drawnEvent, drawnStates, drawnUpdate, renderDrawn } from "./floor-plan-drawn.js";
 import { focusedHandle } from "./floor-plan-outline.js";
 import { unwatchPositions } from "./floor-plan-position.js";
 import { startMoving } from "./floor-plan-osm-move.js";
-import { GAP, PX_PER_M, centre, roomState } from "./floor-plan-shared.js";
+import { GAP, PX_PER_M, centre } from "./floor-plan-shared.js";
 import { NARROW, floorClick, floorKey, goToFloor, showFloor } from "./floor-plan-floors.js";
 import { STACK, slotted } from "./floor-plan-frame.js";
 import { layoutLabels, layoutTiles } from "./floor-plan-labels.js";
 import { fitScale, placeZoom, shortScreen, wireZoom, zoomKey, zoomScale } from "./floor-plan-zoom.js";
-import { floorsOf, renderSketch, sketchClick, sketchKey, sketchPointerDown, updateSketch } from "./floor-plan-sketch.js";
+import { renderSketch, sketchClick, sketchKey, sketchPointerDown, updateSketch } from "./floor-plan-sketch.js";
 import { liveStyle } from "./floor-plan-live-styles.js";
 import { planStyle } from "./floor-plan-styles.js";
 import { drawnBy, isDrawn } from "./plan-geometry.js";
-
-export { roomState };
 
 // A room entering occupied within this long of a neighbour being occupied
 // counts as someone moving between them.

@@ -35,7 +35,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from ..learning.likelihood_statistics import rekey
-from ..time_utils import ensure_utc_datetime
+from ..time_utils import to_utc
 from ..tracker.room_tracker import DROPPED_SECONDS, any_reading
 
 #: Someone seen this long before a player came on counts as being there for it.
@@ -122,7 +122,7 @@ class MediaSupport:
                 back long after says nothing about who was there before.
             players: Its players, without those on but not counting then.
         """
-        self._resumed_at = ensure_utc_datetime(at)
+        self._resumed_at = to_utc(at)
         self._resumed = frozenset(players)
 
     def observe(
@@ -157,7 +157,7 @@ class MediaSupport:
         way_in: WayIn | None = None,
     ) -> None:
         """Note what the room's sensors and doors say (see :meth:`observe`)."""
-        now = ensure_utc_datetime(now)
+        now = to_utc(now)
         before, self._motion = self._motion, dict(motion)
         reading = any_reading(motion.values())
         if reading is not None or self._readable_at is None:
@@ -182,7 +182,7 @@ class MediaSupport:
         self, now: datetime, players: Mapping[str, PlayerLook]
     ) -> dict[str, bool | None]:
         """What each player tells the room, by what was seen so far."""
-        now = ensure_utc_datetime(now)
+        now = to_utc(now)
         # Sensors dropping out for a moment don't make it a room without any.
         ruled = (
             bool(self._motion)
@@ -207,7 +207,7 @@ class MediaSupport:
 
     def _counts(self, entity_id: str, player: PlayerLook, now: datetime) -> bool:
         """Whether a player that is on has the room's sensors behind it."""
-        changed = ensure_utc_datetime(player.changed or now)
+        changed = to_utc(player.changed or now)
         if player.paused and (now - changed).total_seconds() > PAUSED_SECONDS:
             return False
         counted = self._counted_at.get(entity_id)

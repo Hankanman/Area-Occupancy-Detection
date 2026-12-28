@@ -27,10 +27,10 @@ from homeassistant.helpers.typing import VolDictType
 
 from ..const import DOMAIN
 from ..integrations.external_plan import TOOLS
-from ..panel.devices import placements_view
-from ..panel.floor_plan import async_load_plans
-from ..utils import loaded_coordinator
+from ..websocket import loaded_or_refuse
 from .document import plan_document, select_floors
+from .registry import placements_view
+from .store import async_load_plans, drawn_plan
 
 
 class UnknownFloor(ServiceValidationError):
@@ -76,8 +76,7 @@ async def async_floor_plan(
     Raises UnknownFloor when there is a plan and no such floor on it.
     """
     own, external = await async_load_plans(hass)
-    building = own if external.building is None else external.building
-    source = external.tool.source if external.tool else "aod"
+    building, source = drawn_plan(own, external)
     floors: list[dict[str, Any]] = building["floors"]
     if not floors:
         source = "none"
@@ -125,8 +124,7 @@ async def ws_floor_plan_get(
     msg: dict[str, Any],
 ) -> None:
     """The floor plan document (#939), for cards and other integrations."""
-    if loaded_coordinator(hass) is None:
-        connection.send_error(msg["id"], "not_loaded", "Area Occupancy is not loaded")
+    if loaded_or_refuse(hass, connection, msg) is None:
         return
     try:
         document = await async_floor_plan(

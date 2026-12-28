@@ -32,6 +32,7 @@ from homeassistant.helpers.event import async_track_state_change_event
 
 from ..config_helpers import flatten_sectioned_input
 from ..const import (
+    CONF_AREA_ID,
     CONF_MOTION_PROB_GIVEN_FALSE,
     CONF_MOTION_PROB_GIVEN_TRUE,
     CONF_THRESHOLD,
@@ -45,7 +46,6 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from ..area.area import Area
-    from ..coordinator import AreaOccupancyCoordinator
     from ..data.entity import Entity
 
 _LOGGER = logging.getLogger(__name__)
@@ -242,15 +242,58 @@ def unregister_preview_context(hass: HomeAssistant, flow_id: str) -> None:
     hass.data.get(PREVIEW_DATA_KEY, {}).pop(flow_id, None)
 
 
-def _find_area(
-    coordinator: AreaOccupancyCoordinator | None, area_id: str | None
-) -> Area | None:
-    if coordinator is None or not area_id:
-        return None
-    for area in coordinator.areas.values():
-        if area.config.area_id == area_id:
-            return area
-    return None
+class PreviewFlowMixin:
+    """The live estimate beside a flow's sensor and behaviour forms.
+
+    For the flows of a set-up integration: a preview reads a loaded area. It
+    goes first among a flow's bases, ahead of Home Assistant's own no-op
+    ``async_setup_preview`` and ``async_remove``.
+    """
+
+    if TYPE_CHECKING:
+        hass: HomeAssistant
+        flow_id: str
+        _area_being_edited: str | None
+        _area_config_draft: dict[str, Any]
+
+    def _preview_entry_id(self) -> str:
+        """The entry whose area is previewed. Defined by each flow."""
+        raise NotImplementedError
+
+    @staticmethod
+    async def async_setup_preview(hass: HomeAssistant) -> None:
+        """Register the preview websocket command on first use.
+
+        Home Assistant calls this once per flow *class* that shows a form
+        with a preview, so each flow needs it: without it the forms advertise
+        a preview the frontend can't subscribe to, and the panel reads
+        "Unknown command" unless another flow registered it first.
+        """
+        await async_setup_preview(hass)
+
+    def _preview_component(self) -> str | None:
+        """Show the live estimate next to the sensor and behaviour forms."""
+        return PREVIEW_COMPONENT
+
+    def _publish_preview_context(self) -> None:
+        """Hand the draft to the preview handler under this flow's id."""
+        flow_id = getattr(self, "flow_id", None)
+        if not flow_id or not self.hass:
+            return
+        register_preview_context(
+            self.hass,
+            flow_id,
+            self._preview_entry_id(),
+            self._area_config_draft.get(CONF_AREA_ID) or self._area_being_edited,
+            self._area_config_draft,
+        )
+
+    @callback
+    def async_remove(self) -> None:
+        """Drop the preview context when the flow ends."""
+        flow_id = getattr(self, "flow_id", None)
+        if flow_id and self.hass:
+            unregister_preview_context(self.hass, flow_id)
 
 
 # ── Websocket API ────────────────────────────────────────────────────
@@ -296,7 +339,8 @@ def ws_start_preview(
 
     entry = hass.config_entries.async_get_entry(context["entry_id"])
     coordinator = getattr(entry, "runtime_data", None) if entry is not None else None
-    area = _find_area(coordinator, context["area_id"])
+    area_id = context["area_id"]
+    area = coordinator.area_by_id(area_id) if coordinator and area_id else None
 
     try:
         candidate = {**context["draft"], **flatten_sectioned_input(msg["user_input"])}

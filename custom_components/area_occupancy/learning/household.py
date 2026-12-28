@@ -161,7 +161,7 @@ class Household:
         """Persist the house-wide context, keyed by each area's id (#690)."""
         if not self._coordinator.can_save:
             return
-        await self.context.async_save(self._coordinator.area_statistics_keys())
+        await self.context.async_save(self._coordinator.area_ids())
 
     def record(self, area_name: str, area: Area, now: datetime, *, away: bool) -> None:
         """Feed this tick into the area's away prior.

@@ -6,7 +6,8 @@
 // The panel builds what goes in the column and the section; this is the frame
 // round them, its tabs, and what has to survive a redraw.
 
-import { sheet } from "./styles.js";
+import { escape } from "./html.js";
+import { sheet, narrowFigures } from "./styles.js";
 
 export const SECTIONS = [
   ["timeline", "Timeline"],
@@ -15,12 +16,6 @@ export const SECTIONS = [
   ["tracker", "Room tracker"],
   ["details", "Details"],
 ];
-
-const escape = (text) =>
-  String(text ?? "").replace(
-    /[&<>"']/g,
-    (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]
-  );
 
 /** A card holding one short line, for a section this room has nothing in. */
 export const emptySection = (title, text) =>
@@ -208,13 +203,7 @@ export const areaViewCss = `
 .strip-tail { flex: 0 1 auto; min-width: 0; }
 .strip-end { flex: none; white-space: pre; }
 .area-section .tooltip { max-width: min(360px, 100vw - 64px); }
-@container section (max-width: 559px) {
-  .driver:has(.sensor-figures) { grid-template-rows: auto auto; }
-  .driver .sensor-figures {
-    grid-column: 2 / -1; flex-direction: row; flex-wrap: wrap; align-items: baseline;
-    column-gap: var(--ha-space-2, 8px); text-align: start; white-space: normal;
-  }
-  .driver:has(.sensor-figures) .driver-type { white-space: normal; }
+@container section (max-width: 559px) {${narrowFigures("")}
 }
 
 /* Two columns (a panel about 760px wide or more) */

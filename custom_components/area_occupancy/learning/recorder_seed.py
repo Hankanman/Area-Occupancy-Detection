@@ -39,7 +39,7 @@ from ..const import (
 )
 from ..data.entity_type import InputType
 from ..health.monitor import stuck_active_threshold
-from ..time_utils import ensure_utc_datetime
+from ..time_utils import to_utc
 from ..tracker.backfill import media_counts
 from ..tracker.door_hold import clear_time
 from ..tracker.recorder_backfill import Room, room_media
@@ -134,14 +134,14 @@ def zone_hours(
     Returns:
         The completed hours, and the hour in progress.
     """
-    begin = ensure_utc_datetime(start)
-    end = ensure_utc_datetime(now)
+    begin = to_utc(start)
+    end = to_utc(now)
     union = merge_overlapping_intervals(
         [
-            (max(ensure_utc_datetime(a), begin), min(ensure_utc_datetime(b), end))
+            (max(to_utc(a), begin), min(to_utc(b), end))
             for spans in member_occupied
             for a, b in spans
-            if ensure_utc_datetime(b) > begin and ensure_utc_datetime(a) < end
+            if to_utc(b) > begin and to_utc(a) < end
         ]
     )
     shared: list[Span] = [(begin, end)]

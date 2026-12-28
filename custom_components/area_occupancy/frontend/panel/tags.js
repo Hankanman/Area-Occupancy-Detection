@@ -11,6 +11,9 @@
 // It sends `tag-save` (detail: the tags/save payload), `tag-delete`
 // (detail: { tag_id }) and `tag-close`.
 
+import { escape } from "./html.js";
+import { clock24, localValue, percent } from "./format.js";
+import { AodSheet, sameSet, sheetBaseStyle } from "./sheet-element.js";
 import { sheet } from "./styles.js";
 
 /** Names for the activities activity/tags.py offers (ids from the backend). */
@@ -55,11 +58,15 @@ export const ACTIVITY_LABELS = {
 export const activityLabel = (id) =>
   ACTIVITY_LABELS[id] || String(id).replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
 
-const escape = (value) =>
-  String(value ?? "").replace(
-    /[&<>"']/g,
-    (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]
-  );
+/** The editor's draft of one of AOD's suggestions (#788). */
+export const draftFrom = (s) => ({
+  start: Date.parse(s.start),
+  end: Date.parse(s.end),
+  occupied: s.occupied,
+  activities: [...(s.activities || [])],
+  note: "",
+  suggestion: s,
+});
 
 /** What a tag says, in words: "Occupied · Sleeping, Watching TV". */
 export function tagSummary(tag) {
@@ -109,7 +116,7 @@ export function tagRowHtml(tags, start, end, now = Date.now(), suggestions = [])
       const unsure = s.confidence !== null && s.confidence !== undefined && s.confidence < 0.5;
       const label = unsure ? "What was this?" : tagSummary(s);
       const confidence = s.confidence !== null && s.confidence !== undefined
-        ? ` · AOD ${Math.round(s.confidence * 100)}% sure` : "";
+        ? ` · AOD ${percent(s.confidence)}% sure` : "";
       return `<button type="button" class="tag-pill suggested ${s.occupied ? "occupied" : "clear"}${unsure ? " unsure" : ""}"
         data-suggestion="${i}" title="Suggested: ${escape(tagSummary(s))}${confidence}. Click to accept or correct."
         style="inset-inline-start: ${left.toFixed(3)}%; width: max(6px, ${width.toFixed(3)}%); --z: ${depth(width)}">
@@ -139,12 +146,6 @@ export function tagRowHtml(tags, start, end, now = Date.now(), suggestions = [])
   return `<div class="tag-row" aria-label="Tags">${all || `<span class="tag-empty">${hint}</span>`}</div>`;
 }
 
-// <input type="datetime-local"> works in local time, without a zone.
-const pad = (n) => String(n).padStart(2, "0");
-export const localValue = (ms) => {
-  const d = new Date(ms);
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
-};
 export const fromLocalValue = (value) => {
   const t = new Date(value).getTime();
   return Number.isFinite(t) ? t : null;
@@ -224,13 +225,13 @@ export function nearestPoint(t, points, tolerance) {
   return best;
 }
 
+/** How far from an end the editor offers snap points. */
+export const NEAR_WITHIN = 2 * 3600e3;
+
 /**
  * The snap points within `within` ms of `t`, nearest first, at most `limit`,
  * and none at `t` itself (it is already there).
  */
-/** How far from an end the editor offers snap points. */
-export const NEAR_WITHIN = 2 * 3600e3;
-
 export function nearbyPoints(t, points, within = NEAR_WITHIN, limit = 4, field = "start") {
   if (t === null || t === undefined || !Number.isFinite(t)) return [];
   // Hidden only where choosing it would change nothing: a start snaps to a
@@ -292,15 +293,11 @@ export function overlapOptions(clashes, draft) {
   return { combine: true, why: "" };
 }
 
-const clock = (ms, seconds) => {
-  const d = new Date(ms);
-  return `${pad(d.getHours())}:${pad(d.getMinutes())}${seconds ? `:${pad(d.getSeconds())}` : ""}`;
-};
 const dayOf = (ms) => new Date(ms).toDateString();
 /** "18:42", with the day when it isn't `relativeTo`'s day: "Sat 18:42". */
 export function shortTime(ms, relativeTo = ms, seconds = false) {
-  if (dayOf(ms) === dayOf(relativeTo)) return clock(ms, seconds);
-  return `${new Date(ms).toLocaleDateString(undefined, { weekday: "short" })} ${clock(ms, seconds)}`;
+  if (dayOf(ms) === dayOf(relativeTo)) return clock24(ms, seconds);
+  return `${new Date(ms).toLocaleDateString(undefined, { weekday: "short" })} ${clock24(ms, seconds)}`;
 }
 
 /** "18:42–19:10"; a period of under two minutes shows its seconds (#841). */
@@ -346,20 +343,8 @@ export function contextBandHtml(tags, draft, now = Date.now()) {
 }
 
 const editorCss = `
-:host { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center; }
-.backdrop { position: absolute; inset: 0; background: rgb(0 0 0 / .32); }
-.sheet {
-  position: relative; box-sizing: border-box;
-  width: min(560px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow: auto;
-  padding: var(--ha-space-6, 24px);
-  background: var(--card-background-color, #fff);
-  color: var(--primary-text-color, #141414);
-  border-radius: var(--ha-border-radius-lg, 12px);
-  box-shadow: 0 8px 32px rgb(0 0 0 / .3);
-  font-family: var(--ha-font-family-body, Roboto, sans-serif);
-  font-size: var(--ha-font-size-m, 14px);
-}
-h2 { margin: 0 0 var(--ha-space-1, 4px); font-size: var(--ha-font-size-xl, 20px); font-weight: var(--ha-font-weight-normal, 400); }
+.sheet { width: min(560px, calc(100vw - 32px)); overflow: auto; padding: var(--ha-space-6, 24px); }
+h2 { margin: 0 0 var(--ha-space-1, 4px); }
 .secondary { margin: 0 0 var(--ha-space-4, 16px); color: var(--secondary-text-color, #5e5e5e); }
 fieldset { border: none; margin: 0 0 var(--ha-space-4, 16px); padding: 0; }
 legend, label.field { display: block; margin-block-end: var(--ha-space-1, 4px); font-weight: var(--ha-font-weight-medium, 500); }
@@ -415,7 +400,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px
   background: color-mix(in srgb, var(--divider-color, #0000001f) 35%, transparent);
 }
 .ctx-tag, .ctx-draft { position: absolute; inset-block: 2px; box-sizing: border-box; border-radius: 3px; }
-.ctx-tag { --tag-c: var(--state-binary_sensor-occupancy-on-color, var(--state-binary_sensor-active-color, var(--state-active-color, #43a047))); border: 1px solid var(--tag-c); background: color-mix(in srgb, var(--tag-c) 30%, var(--card-background-color, #fff)); }
+.ctx-tag { --tag-c: var(--success-color, #43a047); border: 1px solid var(--tag-c); background: color-mix(in srgb, var(--tag-c) 30%, var(--card-background-color, #fff)); }
 .ctx-tag.clear { --tag-c: var(--secondary-text-color, #5e5e5e); }
 .ctx-tag.clash { --tag-c: var(--error-color, #db4437); }
 .ctx-draft { inset-block: 0; border: 2px solid var(--primary-color, #009ac7); background: color-mix(in srgb, var(--primary-color, #009ac7) 14%, transparent); }
@@ -423,7 +408,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px
 .clash { color: var(--error-color, #db4437); margin: var(--ha-space-2, 8px) 0 0; }
 .overlap-choice { margin-block-start: var(--ha-space-2, 8px); }
 .choice button:disabled { opacity: .45; cursor: not-allowed; }
-.actions { display: flex; align-items: center; gap: var(--ha-space-2, 8px); margin-block-start: var(--ha-space-4, 16px); }
+.actions { align-items: center; margin-block-start: var(--ha-space-4, 16px); }
 .actions .spacer { flex: 1; }
 `;
 const editorStyle = sheet(editorCss);
@@ -438,22 +423,16 @@ const nearOf = (context) =>
     : [];
 
 /** The tag editor: a sheet over the page, for one new or existing tag. */
-class TagEditor extends HTMLElement {
+class TagEditor extends AodSheet {
   constructor() {
-    super();
-    this.attachShadow({ mode: "open" });
-    this.shadowRoot.adoptedStyleSheets = [editorStyle];
+    super([sheetBaseStyle, editorStyle], "tag-close");
     this._draft = null;
     this._activities = [];
     this._context = { tags: [], points: [], from: null, to: null, near: [], load: null, loading: false };
     this._showAll = false;
     this._busy = false;
     this._error = "";
-    this.shadowRoot.addEventListener("click", (e) => this._onClick(e));
     this.shadowRoot.addEventListener("input", (e) => this._onInput(e));
-    this.addEventListener("keydown", (e) => {
-      if (e.key === "Escape") this._close();
-    });
   }
 
   /**
@@ -498,22 +477,17 @@ class TagEditor extends HTMLElement {
     this._render();
   }
 
-  _close() {
-    this.dispatchEvent(new CustomEvent("tag-close", { bubbles: true, composed: true }));
-  }
-
   /** Whether a suggestion's draft differs from what AOD said (#788). */
   _corrected() {
     const d = this._draft;
     const s = d.suggestion;
     if (!s) return false;
     // Exact: an untouched time is the parsed original; any edit changes it.
-    const same = (a, b) => a.length === b.length && a.every((x) => b.includes(x));
     return (
       d.start !== Date.parse(s.start) ||
       d.end === null || d.end !== Date.parse(s.end) ||
       d.occupied !== s.occupied ||
-      !same(d.activities, s.activities || [])
+      !sameSet(d.activities, s.activities || [])
     );
   }
 
@@ -522,7 +496,7 @@ class TagEditor extends HTMLElement {
     const editing = Boolean(d.tag_id);
     const suggestion = d.suggestion;
     const sure = suggestion && suggestion.confidence !== null && suggestion.confidence !== undefined
-      ? ` AOD was ${Math.round(suggestion.confidence * 100)}% sure of the activity.` : "";
+      ? ` AOD was ${percent(suggestion.confidence)}% sure of the activity.` : "";
     const title = editing ? "Edit tag" : suggestion ? "Suggested tag" : "Tag a period";
     const intro = suggestion
       ? `Detected in ${escape(this._areaName)}.${escape(sure)}`
@@ -783,7 +757,7 @@ class TagEditor extends HTMLElement {
       const attr = ["data-occupied", "data-activity", "data-overlap"].find((a) => pressed.hasAttribute(a));
       this._refocus = attr ? `[${attr}="${pressed.getAttribute(attr)}"]` : ".chip";
     }
-    if (t.closest("[data-close]")) return this._close();
+    if (t.closest("[data-close]")) return this._emit("tag-close");
     const snap = t.closest("[data-snap-field]");
     if (snap) {
       const field = snap.dataset.snapField;
@@ -824,9 +798,7 @@ class TagEditor extends HTMLElement {
     if (t.closest("[data-delete]") && !this._busy) {
       this._busy = true;
       this._render();
-      this.dispatchEvent(
-        new CustomEvent("tag-delete", { bubbles: true, composed: true, detail: { tag_id: this._draft.tag_id } })
-      );
+      this._emit("tag-delete", { tag_id: this._draft.tag_id });
       return;
     }
     if (t.closest("[data-save]") && !this._busy) this._save();
@@ -862,7 +834,7 @@ class TagEditor extends HTMLElement {
       if (d.start === Date.parse(s.start)) payload.start = s.start;
       if (d.end !== null && s.end && d.end === Date.parse(s.end)) payload.end = s.end;
     }
-    this.dispatchEvent(new CustomEvent("tag-save", { bubbles: true, composed: true, detail: payload }));
+    this._emit("tag-save", payload);
   }
 }
 if (!customElements.get("aod-tag-editor")) customElements.define("aod-tag-editor", TagEditor);

@@ -3,7 +3,7 @@
 // floor_plan/openings.py); these keep it sensible while it's being placed.
 
 import { GRID, snapTo } from "./outline-edit.js";
-import { drawnFloors, placeOpenings, wallThickness } from "./plan-geometry.js";
+import { drawnFloors, placeOpenings, wallThickness, mm, ARROWS } from "./plan-geometry.js";
 
 /**
  * What can be put on a wall, by the name the editor uses. A gap with no door
@@ -21,8 +21,6 @@ export const kindOf = (o) =>
   o.type === "window" || o.type === "garage" ? o.type : o.style === "passage" ? "passage" : "door";
 
 const SLACK = 0.0005;
-const mm = (v) => Math.round(v * 1000) / 1000 + 0;
-
 /** The nearest offset that keeps the whole width on a wall this long. */
 const fit = (length, width, offset) => {
   const half = Math.min(width, length) / 2;
@@ -39,7 +37,7 @@ export function slide(length, width, offset, grid = GRID) {
 
 /** Which way an arrow key moves an opening along its wall: 1, -1 or 0. */
 export function alongWall(key, u) {
-  const move = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[key];
+  const move = ARROWS[key];
   if (!move) return 0;
   const along = move[0] * u[0] + move[1] * u[1];
   // Across the wall (or nearly): not a move along it.

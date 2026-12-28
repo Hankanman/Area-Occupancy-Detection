@@ -305,7 +305,7 @@ const FACTORS = { in: 1.6, out: 1 / 1.6, all: 0 };
 
 /** + - 0 with the focus on the plan; the trace editor keeps its keys. */
 export function zoomKey(el, event) {
-  const factor = { "+": 1.6, "=": 1.6, "-": 1 / 1.6, 0: 0 }[event.key];
+  const factor = { "+": FACTORS.in, "=": FACTORS.in, "-": FACTORS.out, 0: FACTORS.all }[event.key];
   if (factor === undefined || event.ctrlKey || event.metaKey || event.altKey || el._trace) return false;
   if (!event.target.closest?.(".floors") || event.target.closest("input, select, textarea")) return false;
   event.preventDefault();

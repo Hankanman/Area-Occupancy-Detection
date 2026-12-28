@@ -77,7 +77,7 @@ import numpy as np
 
 from ..const import DECAY_INTERVAL, ROOM_TRACKER_CLEAR_DEFAULT
 from ..learning.likelihood_statistics import rekey
-from ..time_utils import ensure_utc_datetime, is_night
+from ..time_utils import is_night, to_utc
 
 #: One step of the tracker: the coordinator's tick.
 STEP_SECONDS = float(DECAY_INTERVAL)
@@ -1063,7 +1063,7 @@ def on_step_grid(at: datetime) -> datetime:
     it puts every tick in the middle of its step, whatever the handler's
     latency, and no tick is ever rounded into the next step.
     """
-    at = ensure_utc_datetime(at)
+    at = to_utc(at)
     # Half up, as ``History.slot_of`` rounds, not ``round``'s half-to-even.
     seconds = math.floor(at.timestamp() / STEP_SECONDS + 0.5) * STEP_SECONDS
     return datetime.fromtimestamp(seconds, tz=at.tzinfo)
@@ -1071,7 +1071,7 @@ def on_step_grid(at: datetime) -> datetime:
 
 def step_grid_from(at: datetime) -> datetime:
     """The first point of the shared 10 s clock at or after ``at``."""
-    at = ensure_utc_datetime(at)
+    at = to_utc(at)
     seconds = math.ceil(at.timestamp() / STEP_SECONDS) * STEP_SECONDS
     return datetime.fromtimestamp(seconds, tz=at.tzinfo)
 
@@ -1389,9 +1389,7 @@ class TrackerState:
             group=str(data.get("group", GROUP_OTHER)),
             history=History.from_dict(data.get("history") or {}),
             params=TrackerParams.from_dict(params, len(channels)) if params else None,
-            fitted_at=ensure_utc_datetime(datetime.fromisoformat(fitted))
-            if fitted
-            else None,
+            fitted_at=to_utc(datetime.fromisoformat(fitted)) if fitted else None,
             engaged=bool(data.get("engaged", False)),
             reason=str(data.get("reason", "collecting history")),
             empty_agreement=float(agreement) if agreement is not None else None,
@@ -2029,7 +2027,7 @@ class RoomTracker:
                 over the whole step (a replay, which reads the recorder), so
                 a PIR isn't carried over from the last look (#841).
         """
-        now = ensure_utc_datetime(now)
+        now = to_utc(now)
         self._night = night
         if doors_open is None:
             doors_open = self._doors_open
@@ -2413,7 +2411,7 @@ class RoomTracker:
         state = self.state
         if result.params is not None:
             state.params = result.params
-        state.fitted_at = ensure_utc_datetime(now)
+        state.fitted_at = to_utc(now)
         state.empty_agreement = result.empty_agreement
         state.engaged = result.engaged
         state.reason = result.reason

@@ -239,7 +239,7 @@ class TestWaspInBoxSensor:
     @staticmethod
     def _sensor(coordinator: AreaOccupancyCoordinator) -> WaspInBoxSensor:
         area_name = coordinator.get_area_names()[0]
-        sensor = WaspInBoxSensor(coordinator.get_area_handle(area_name), Mock())
+        sensor = WaspInBoxSensor(coordinator.get_area_handle(area_name))
         sensor.entity_id = "binary_sensor.test_wasp_in_box"
         return sensor
 
@@ -420,9 +420,7 @@ class TestSleepPresenceSensor:
     ) -> SleepPresenceSensor:
         area_name = coordinator.get_area_names()[0]
         handle = coordinator.get_area_handle(area_name)
-        sensor = SleepPresenceSensor(
-            area_handle=handle, config_entry=Mock(), people=[person]
-        )
+        sensor = SleepPresenceSensor(area_handle=handle, people=[person])
         sensor.hass = hass
         # In the sleep window unless a test says otherwise, so these don't
         # depend on the time of day they run at (#895).
@@ -573,7 +571,6 @@ class TestSleepPresenceSensor:
         area_name = coordinator.get_area_names()[0]
         sensor = SleepPresenceSensor(
             area_handle=coordinator.get_area_handle(area_name),
-            config_entry=Mock(),
             people=[person],
         )
         config = Mock(sleep_start="23:00:00", sleep_end="07:00:00")
@@ -868,7 +865,6 @@ class TestEntityIdChangedInPlace:
         area = coordinator.get_area(area_name)
         sensor = SleepPresenceSensor(
             area_handle=coordinator.get_area_handle(area_name),
-            config_entry=Mock(),
             people=[
                 PersonConfig(
                     person_entity="person.test",
@@ -939,12 +935,11 @@ class TestSensorsAtTheirEdges:
     ) -> None:
         handle = coordinator.get_area_handle(coordinator.get_area_names()[0])
         build = (
-            partial(WaspInBoxSensor, area_handle=handle, config_entry=Mock())
+            partial(WaspInBoxSensor, area_handle=handle)
             if kind == "wasp"
             else partial(
                 SleepPresenceSensor,
                 area_handle=handle,
-                config_entry=Mock(),
                 people=[self._person()],
             )
         )
@@ -1021,7 +1016,7 @@ class TestSensorsAtTheirEdges:
         caplog: pytest.LogCaptureFixture,
     ) -> None:
         handle = coordinator.get_area_handle(coordinator.get_area_names()[0])
-        sensor = SleepPresenceSensor(area_handle=handle, config_entry=Mock(), people=[])
+        sensor = SleepPresenceSensor(area_handle=handle, people=[])
         sensor.hass = hass
 
         sensor._setup_entity_tracking()

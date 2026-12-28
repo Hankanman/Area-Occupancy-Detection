@@ -10,12 +10,12 @@ from typing import Any
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
+from custom_components.area_occupancy.floor_plan.registry import placements_view
 from custom_components.area_occupancy.integrations.external_plan import (
     NEONPLAN,
     NEXTFLOOR,
     parse_plan,
 )
-from custom_components.area_occupancy.panel.devices import placements_view
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 

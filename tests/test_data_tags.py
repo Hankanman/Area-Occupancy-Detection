@@ -757,11 +757,11 @@ async def test_websocket_tags_suggest_from_history(
     recorder.async_add_executor_job = hass.async_add_executor_job
     with (
         patch(
-            "custom_components.area_occupancy.panel.page.get_instance",
+            "custom_components.area_occupancy.activity.recorded.get_instance",
             return_value=recorder,
         ),
         patch(
-            "custom_components.area_occupancy.panel.page.history.get_significant_states",
+            "custom_components.area_occupancy.activity.recorded.history.get_significant_states",
             return_value=history_by_id,
         ),
     ):
@@ -822,11 +822,11 @@ async def test_websocket_prompts_pick_unsure_moments_from_the_last_day(
     recorder.async_add_executor_job = hass.async_add_executor_job
     with (
         patch(
-            "custom_components.area_occupancy.panel.page.get_instance",
+            "custom_components.area_occupancy.activity.recorded.get_instance",
             return_value=recorder,
         ),
         patch(
-            "custom_components.area_occupancy.panel.page.history.get_significant_states",
+            "custom_components.area_occupancy.activity.recorded.history.get_significant_states",
             return_value=history_by_id,
         ),
     ):

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 # Standard library imports
 from collections.abc import Awaitable, Callable, Mapping
-import contextlib
 from datetime import UTC, datetime, timedelta
 import logging
 import math
@@ -17,11 +16,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import (
-    area_registry as ar,
-    device_registry as dr,
-    entity_registry as er,
-)
+from homeassistant.helpers import area_registry as ar, device_registry as dr
 from homeassistant.helpers.event import async_track_point_in_time
 from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.storage import Store
@@ -32,6 +27,7 @@ from homeassistant.util import dt as dt_util
 from .area import AllAreas, Area, AreaDeviceHandle, FloorAreas
 from .config_helpers import iter_area_subentries
 from .const import (
+    ALL_AREAS_IDENTIFIER,
     CONF_AREA_ID,
     DEFAULT_NAME,
     DOMAIN,
@@ -40,14 +36,9 @@ from .const import (
     SAVE_INTERVAL,
 )
 from .data.config import IntegrationConfig
-from .data.entity_type import (
-    BINARY_INPUT_TYPES,
-    NUMERIC_INPUT_TYPES,
-    PRESENCE_INPUT_TYPES,
-    InputType,
-)
+from .data.entity_type import PRESENCE_INPUT_TYPES, InputType
 from .errors import failed, not_ready_after, reason
-from .floor_devices import floors_of
+from .floor_devices import floor_key, floors_of
 from .health.monitor import SensorHealthRepairs
 from .input_entity import register_known_sensors
 from .learning.analysis import run_full_analysis
@@ -234,7 +225,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         taken = set(names_then.values())
         found: dict[str, Any] = {}
         lookup: str | None
-        for name, key in self.area_statistics_keys().items():
+        for name, key in self.area_ids().items():
             if keyed:
                 lookup = key
             else:
@@ -267,12 +258,18 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
 
     def area_ids(self) -> dict[str, str]:
-        """Each loaded area's name to its area id."""
+        """Each loaded area's name to its area id, its stable statistics key."""
         return {
             name: area.config.area_id
             for name, area in self.areas.items()
             if area.config.area_id
         }
+
+    def area_by_id(self, area_id: str) -> Area | None:
+        """The loaded area with this Home Assistant area id."""
+        return next(
+            (a for a in self.areas.values() if a.config.area_id == area_id), None
+        )
 
     async def _async_restore_learned_state(self) -> None:
         """Put back what was learned before this start (#721).
@@ -367,23 +364,16 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """
         return self._cached_correlations.get(area_name, {})
 
-    def _load_areas_from_config(
-        self, target_dict: dict[str, Area] | None = None
-    ) -> list[str]:
+    def _load_areas_from_config(self) -> list[str]:
         """Load areas from the config entry's area subentries.
 
         Reads one area configuration per ``SUBENTRY_TYPE_AREA`` subentry;
         the ``CONF_AREAS`` list it used to read is gone as of CONF_VERSION 19.
 
-        Args:
-            target_dict: Optional dict to load areas into. If None, loads into self.areas.
-
         Returns:
             List of area_ids that were not found in the Home Assistant registry
             (orphaned areas whose HA area was deleted).
         """
-        # Use target_dict if provided, otherwise use self.areas
-        areas_dict = target_dict if target_dict is not None else self.areas
         orphaned_area_ids: list[str] = []
 
         area_reg = ar.async_get(self.hass)
@@ -410,18 +400,18 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             area_name = area_entry.name
 
             # Check for duplicate area names.
-            if area_name in areas_dict:
+            if area_name in self.areas:
                 _LOGGER.warning("Duplicate area name %s, skipping", area_name)
                 continue
 
             # Create Area for this area.
-            areas_dict[area_name] = Area(
+            self.areas[area_name] = Area(
                 coordinator=self,
                 area_name=area_name,
                 area_data=area_data,
                 subentry_id=subentry_id,
             )
-            self.get_area_handle(area_name).attach(areas_dict[area_name])
+            self.get_area_handle(area_name).attach(self.areas[area_name])
             _LOGGER.debug("Loaded area: %s (ID: %s)", area_name, area_id)
 
         return orphaned_area_ids
@@ -434,22 +424,8 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._area_handles[area_name] = handle
         return handle
 
-    def get_area(self, area_name: str | None = None) -> Area | None:
-        """Get area by name, or return first area if None.
-
-        Args:
-            area_name: Optional area name, None returns first area
-
-        Returns:
-            Area instance (always returns first area when area_name is None),
-            or None if the specified area_name doesn't exist or no areas exist
-        """
-        if area_name is None:
-            # Return first area (at least one area always exists in normal operation)
-            # Handle empty case for tests/edge cases
-            if not self.areas:
-                return None
-            return next(iter(self.areas.values()))
+    def get_area(self, area_name: str) -> Area | None:
+        """The area of this name, or None if there is none."""
         return self.areas.get(area_name)
 
     def get_area_names(self) -> list[str]:
@@ -491,13 +467,16 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Each zone with its member area names, by zone key (#557).
 
         The key names the zone's statistics and survives renaming it:
-        ``all_areas``, or ``floor_<floor id>``.
+        ``all_areas``, or ``floor_<floor id>`` (``floor_devices.floor_key``).
         """
         zones: dict[str, tuple[AllAreas | FloorAreas, list[str]]] = {}
         all_areas = self.get_all_areas()
-        zones["all_areas"] = (all_areas, [a.area_name for a in all_areas.areas()])
+        zones[ALL_AREAS_IDENTIFIER] = (
+            all_areas,
+            [a.area_name for a in all_areas.areas()],
+        )
         for floor_id, floor in self._floor_aggregators.items():
-            zones[f"floor_{floor_id}"] = (floor, [a.area_name for a in floor.areas()])
+            zones[floor_key(floor_id)] = (floor, [a.area_name for a in floor.areas()])
         return {key: zone for key, zone in zones.items() if zone[1]}
 
     def zone_statistics_key(self, zone_key: str) -> str:
@@ -509,7 +488,8 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def _prune_learned_state(self) -> None:
         """Forget saved state of areas no longer configured.
 
-        An area removed while AOD wasn't running would otherwise get its old
+        An area whose Home Assistant area was deleted, or one removed while AOD
+        wasn't running would otherwise get its old
         state back if it were added again. Keyed by area id, so an area that
         was only renamed keeps its state.
         """
@@ -559,17 +539,8 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         rearming and from starting new executor work).
         """
         self._stop_requested = True
-        if self._analysis_timer is not None:
-            self._analysis_timer()
-            self._analysis_timer = None
-        if self._global_decay_timer is not None:
-            self._global_decay_timer()
-            self._global_decay_timer = None
-        # Cancel the periodic save too, and have ``_handle_save_timer``
-        # return early on the flag: the final save is made here.
-        if self._save_timer is not None:
-            self._save_timer()
-            self._save_timer = None
+        # The periodic save too: the final save is made here.
+        self._cancel_timers()
         # HA does not unload config entries when it stops, so this is the
         # only chance to keep what was learned since the last periodic save.
         await self.async_save_stores()
@@ -621,7 +592,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     key: str(saved["name"])
                     for key, saved in self.learned_state.areas.items()
                     if saved.get("name")
-                } or {key: name for name, key in self.area_statistics_keys().items()}
+                } or {key: name for name, key in self.area_ids().items()}
             names_then = self.learned_state.legacy_names
 
             # Clean up areas whose HA area was deleted (removes config, device,
@@ -635,17 +606,15 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
             await self.sensor_health_repairs.async_load()
 
-            # The online prior and shadow likelihoods were removed in
-            # 2026.12.1 (#745): statistics are the only source. Delete
-            # their Stores.
+            # Delete the Stores of learning removed since (#745).
             await self._async_remove_retired_stores()
 
             # Restore the prior statistics' hours in progress (#500)
             # Keyed by each area's id, so a rename keeps them (#892).
-            await self.prior_statistics.async_load(self.area_statistics_keys())
-            await self.sensor_statistics.async_load(self.area_statistics_keys())
+            await self.prior_statistics.async_load(self.area_ids())
+            await self.sensor_statistics.async_load(self.area_ids())
             # The house-wide context counts and hour in progress (#690)
-            await self.household.context.async_load(self.area_statistics_keys())
+            await self.household.context.async_load(self.area_ids())
 
             await self.accuracy.async_restore(names_then)
 
@@ -677,14 +646,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._capture_learned_state()
             await self.transitions.async_load_snapshot()
 
-            # Track entity state changes for all areas
-            all_entity_ids: list[str] = []
-            for area in self.areas.values():
-                all_entity_ids.extend(area.entities.entity_ids)
-
-            # Remove duplicates
-            all_entity_ids = list(set(all_entity_ids))
-            await self.source_entities.async_track(all_entity_ids)
+            await self.source_entities.async_track_areas()
 
             # Start timers only after everything is ready
             self._start_decay_timer()
@@ -789,14 +751,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 area_name, area, probability
             )
             self._record_tick(area_name, area, now, probability, is_occupied)
-            result[area_name] = {
-                "probability": probability,
-                "occupied": is_occupied,
-                "threshold": area.threshold(),
-                "prior": area.area_prior(),
-                "decay": area.decay(),
-                "last_updated": now,
-            }
+            result[area_name] = {"probability": probability, "occupied": is_occupied}
         # Once, with every area labelled: a move between two rooms in one
         # tick, and the memory restored after a restart, need the whole
         # picture (#1208).
@@ -888,32 +843,31 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self, area_name: str, area: Area, now: datetime, truth: bool
     ) -> None:
         """Feed this tick into the area's likelihood statistics (#500)."""
-        binary: dict[str, bool] = {}
-        numeric: dict[str, float] = {}
-        for entity_id, entity in area.entities.entities.items():
-            input_type = entity.type.input_type
-            if input_type in BINARY_INPUT_TYPES:
-                binary[entity_id] = entity.evidence is True
-            elif input_type in NUMERIC_INPUT_TYPES:
-                if entity.state is None:
-                    continue
-                try:
-                    numeric[entity_id] = float(entity.state)
-                except TypeError, ValueError:
-                    continue
-        # The learnable sensors only, labelled with away time included.
-        learnable = learnable_sensors(area.entities.entities)
         entities = area.entities.entities
+        # The learnable sensors only, labelled with away time included.
+        learnable = learnable_sensors(entities)
+        numeric: dict[str, float] = {}
+        for entity_id in learnable.numeric:
+            state = entities[entity_id].state
+            if state is None:
+                continue
+            try:
+                numeric[entity_id] = float(state)
+            except TypeError, ValueError:
+                continue
         self.sensor_statistics.observe(
             area_name,
             area.statistics_key,
             now,
             occupied=truth,
             binary={
-                entity_id: (binary.get(entity_id, False), entities[entity_id].available)
+                entity_id: (
+                    entities[entity_id].evidence is True,
+                    entities[entity_id].available,
+                )
                 for entity_id in learnable.binary
             },
-            numeric={k: v for k, v in numeric.items() if k in learnable.numeric},
+            numeric=numeric,
             max_gap_seconds=OBSERVED_GAP_TOLERANCE_SECONDS,
         )
 
@@ -1042,8 +996,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def _async_remove_retired_stores(self) -> None:
         """Delete the Stores of learning removed in 2026.12.1 (#745).
 
-        The online prior and the shadow likelihoods duplicated what the
-        statistics (#500) learn live. A missing file is fine; a failure is
+        A missing file is fine; a failure is
         logged and tried again at the next start.
         """
         for version, prefix in RETIRED_STORES:
@@ -1054,19 +1007,13 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             except (HomeAssistantError, OSError) as err:
                 _LOGGER.debug("Could not remove the retired Store %s: %s", prefix, err)
 
-    def area_statistics_keys(self) -> dict[str, str]:
-        """Each area's name to its stable statistics key (its area id)."""
-        return {name: area.statistics_key for name, area in self.areas.items()}
-
     async def async_save_stores(self) -> None:
         """Save every learned state kept in Home Assistant Stores.
 
         Runs on Home Assistant's stop event, on the periodic save timer and
-        on unload. HA does not unload config entries when it stops, so
-        ``async_shutdown`` alone never ran on a restart and everything
-        learned since the last hourly save was lost (the shadow likelihoods,
-        saved nowhere else, were never kept at all). Each Store is saved on
-        its own, so one failure doesn't stop the rest.
+        on unload: HA does not unload config entries when it stops, so
+        ``async_shutdown`` alone never runs on a restart. Each Store is saved
+        on its own, so one failure doesn't stop the rest.
         """
         if not self.can_save:
             return
@@ -1119,44 +1066,39 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._at_started_remove()
             self._at_started_remove = None
         self.source_entities.stop()
-        for attr in ("_save_timer", "_global_decay_timer", "_analysis_timer"):
-            cancel = cast("CALLBACK_TYPE | None", getattr(self, attr))
+        self._cancel_timers()
+
+    def _cancel_timers(self) -> None:
+        """Cancel the save, decay and analysis timers, whichever are waiting."""
+        for cancel in (self._save_timer, self._global_decay_timer):
             if cancel is not None:
                 cancel()
-                setattr(self, attr, None)
+        self._save_timer = self._global_decay_timer = None
+        self._disarm_analysis()
 
     async def async_shutdown(self) -> None:
         """Shutdown the coordinator.
 
-        Cleanup order is important to prevent circular references and memory leaks:
-        1. Cancel timers and listeners first, so nothing runs after the save
-        2. Save final state
-        3. Clean up areas (which clears their internal caches and references)
-        4. Reset aggregators
-        5. Drop what seeding read
-        6. Call parent shutdown
+        The order matters: timers and listeners first, so nothing runs after
+        the final save; then the areas, the aggregators that refer to them,
+        and what seeding read.
         """
         _LOGGER.info(
             "Starting coordinator shutdown for areas: %s",
             format_area_names(self),
         )
 
-        # Mark stop requested so any analysis run that races shutdown bails
-        # at the next loop boundary. Idempotent with the EVENT_HOMEASSISTANT_STOP
-        # listener — config-entry unloads (e.g. options-flow reload) reach this
-        # path without ever firing the bus event.
-        self._stop_requested = True
-
-        # Step 1: Cancel every timer and listener before the final save, so
-        # no state change or timer runs work the save would miss (#881).
+        # Cancel every timer and listener before the final save, so no state
+        # change or timer runs work the save would miss (#881). This also sets
+        # ``stop_requested``: a reload unloads without the stop event, and a
+        # racing analysis must still bail.
         self._cancel_timers_and_listeners()
 
-        # Step 2: Persist the learned state kept in HA Stores. The areas go
-        # below, so nothing may be saved after this.
+        # Persist the learned state kept in HA Stores. The areas go below, so
+        # nothing may be saved after this.
         await self.async_save_stores()
         self._stores_loaded = False
 
-        # Step 7: Clean up all areas (clears caches, entities, and internal references)
         # Unloading is not area removal: retain shared repairs and their Ignore
         # choices, including choices archived after a problem changed type.
         try:
@@ -1166,17 +1108,13 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         for area in list(self.areas.values()):
             await area.async_cleanup()
 
-        # Step 8: Reset AllAreas and floor aggregators to release references to old areas
-        # This must be done after areas are cleaned up to break circular references
+        # After the areas, to break the circular references to them.
         self._all_areas = None
         self._floor_aggregators.clear()
 
-        # Step 9: Drop what seeding read
         await self.async_close_seed_source()
 
-        # Step 10: Clear areas dict to release all area references
-        # This helps break any remaining circular references
-        # Format area names before clearing (since we need them for logging)
+        # Named before they are cleared, for the log.
         area_names_str = format_area_names(self)
         self.areas.clear()
 
@@ -1203,7 +1141,6 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
 
         device_registry = dr.async_get(self.hass)
-        entity_registry = er.async_get(self.hass)
 
         for area_id in orphaned_area_ids:
             # The area's name and sensors, as last saved (keyed by area id).
@@ -1217,21 +1154,11 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 else []
             )
 
-            # Clean up device and entities from registries
+            # Home Assistant removes the device's entities with it.
             device = device_registry.async_get_device_by_identifier(
                 (DOMAIN, area_id), self.entry_id
             )
             if device:
-                # Remove entities belonging to this device
-                for entity_id, entity_entry in list(entity_registry.entities.items()):
-                    if (
-                        entity_entry.config_entry_id == self.entry_id
-                        and entity_entry.device_id == device.id
-                    ):
-                        with contextlib.suppress(ValueError, KeyError, AttributeError):
-                            entity_registry.async_remove(entity_id)
-
-                # Remove the device itself
                 try:
                     device_registry.async_remove_device(device.id)
                     _LOGGER.debug("Removed device for orphaned area_id '%s'", area_id)
@@ -1246,10 +1173,6 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # The saved sensors: an orphan is never loaded, so an area of its
             # name in ``self.areas`` is a different one (#1208).
             self.sensor_statistics.remove(area_name or area_id, area_id, entity_ids)
-            if area_name:
-                self.transitions.shadow.forget_area(area_name)
-                self.household.context.forget_area(area_name)
-            self.learned_state.forget(area_id)
 
             _LOGGER.info(
                 "Cleaned up orphaned area (area_id: %s, name: %s)",
@@ -1284,7 +1207,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     # --- Save Timer Handling ---
     def _start_save_timer(self) -> None:
         """Start the periodic save timer (runs every 10 minutes)."""
-        if self._save_timer is not None or not self.hass:
+        if self._save_timer is not None:
             return
 
         next_save = dt_util.utcnow() + timedelta(seconds=SAVE_INTERVAL)
@@ -1324,7 +1247,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     # --- Decay Timer Handling ---
     def _start_decay_timer(self) -> None:
         """Start the global decay timer (always-on implementation)."""
-        if self._global_decay_timer is not None or not self.hass:
+        if self._global_decay_timer is not None:
             return
 
         # On the clock, not now + interval: re-arming after the handler ran
@@ -1416,7 +1339,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         Note: No staggering needed with single-instance architecture.
         """
-        if self._analysis_timer is not None or not self.hass:
+        if self._analysis_timer is not None:
             return
 
         async def _schedule_first_analysis(_: HomeAssistant) -> None:
@@ -1484,7 +1407,6 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Prevent concurrent analysis runs
         if self._analysis_running:
             _LOGGER.debug("Analysis already running, skipping this trigger")
-            self._disarm_analysis()
             # Reschedule to try again later
             next_update = _now + timedelta(minutes=5)
             self._arm_analysis(next_update)
