@@ -55,6 +55,42 @@ async def test_a_door_going_unreadable_matters_only_to_wasp_in_box(
     assert refresh.await_count == int(hold)
 
 
+@pytest.mark.parametrize(
+    ("states", "refreshes"),
+    [
+        (("on", "unknown"), 1),
+        (("on", "off"), 1),
+        (("off", "unknown"), 0),
+        (("on", "unknown", "off"), 1),
+        (("on", "unknown", "on"), 2),
+    ],
+)
+async def test_the_sleep_sensor_going_unknown_refreshes_as_off_does(
+    hass: HomeAssistant,
+    coordinator: AreaOccupancyCoordinator,
+    states: tuple[str, ...],
+    refreshes: int,
+) -> None:
+    """With decay off nothing else would let go of the room (#1157)."""
+    sleeping = "binary_sensor.room_sleeping"
+    area = next(iter(coordinator.areas.values()))
+    area.sleep_entity_id = sleeping
+    hass.states.async_set(sleeping, states[0])
+    area.entities.register_entity(sleeping, "sleep")
+    area.entities.get_entity(sleeping).has_new_evidence()
+    with (
+        _set_up(coordinator),
+        patch.object(coordinator, "async_refresh", AsyncMock()) as refresh,
+    ):
+        await coordinator.source_entities.async_track([sleeping])
+        for state in states[1:]:
+            hass.states.async_set(sleeping, state)
+            await hass.async_block_till_done()
+    coordinator.source_entities.stop()
+
+    assert refresh.await_count == refreshes
+
+
 async def test_a_change_during_shutdown_is_ignored(
     hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
 ) -> None:

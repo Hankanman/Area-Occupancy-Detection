@@ -113,7 +113,17 @@ class SourceEntities:
                         entity.type.input_type is InputType.BUTTON
                         and area.probability() >= area.threshold()
                     )
+                    was_active = entity.previous_evidence is True
                     changed = entity.has_new_evidence(count_button_press)
+                    # AOD's own sleep sensor going from on to unknown (#1157)
+                    # ends its evidence as off does. With decay off, nothing
+                    # else would refresh the room.
+                    if (
+                        was_active
+                        and entity_id == area.sleep_entity_id
+                        and entity.evidence is None
+                    ):
+                        changed = True
                     # Wasp in Box (#705): a door going open, closed or
                     # unreadable matters to the hold even when its evidence
                     # doesn't change (unavailable -> open is None -> False

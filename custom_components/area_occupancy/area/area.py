@@ -152,8 +152,9 @@ class Area:
         # Entity IDs for platform entities (set by platform modules)
         self.occupancy_entity_id: str | None = None
         self.sleep_entity_id: str | None = None
-        # Whether the people who sleep here read asleep, from the sleep sensor.
-        self.people_say_asleep: Callable[[], bool] | None = None
+        # Whether the people who sleep here read asleep, from the sleep sensor
+        # (None: it can't tell).
+        self.people_say_asleep: Callable[[], bool | None] | None = None
         self.carried_entity_id: str | None = None
 
         # Learned from the area's tags (#788); None until a fit finds an

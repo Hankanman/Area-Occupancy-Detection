@@ -77,7 +77,7 @@ The IDs below are the defaults in an English-language Home Assistant: the device
         *   `people_here`: Entity ids of the [people](https://www.home-assistant.io/integrations/person/) probably in the area, sorted; empty unless the area is occupied. Not kept in the recorder's history. A person is listed when a ticked device that has been there for 10 seconds uses one of their trackers, even a device whose Area sensor you added to the room by hand. Nobody is listed for a device several people share, or while they are out: any state but `home`, `unknown` or `unavailable`, so a named zone such as `Work` counts as out. With devices in different rooms, a person is listed only where one arrived last (if several arrived together, where the one with the highest device id is). A device back within 5 minutes in the room it last counted in hasn't newly arrived, so a phone left behind whose signal flickers doesn't take the name back.
 
 *   **`binary_sensor.<area_name>_sleeping` (Sleeping)**
-    *   **State:** `on` / `off`
+    *   **State:** `on` / `off`, or `unknown` while a person's sleep sensors can't be read
     *   **Description:** Turns `on` when one or more people assigned to this area are detected as sleeping. Supports multiple sleep sensors per person (both numeric and binary). Only created for areas that have people configured via the **Manage People** option. See [Sleep Presence](sleep-presence.md) for details.
     *   **Device Class:** `occupancy`
     *   **Icon:** `mdi:sleep`
