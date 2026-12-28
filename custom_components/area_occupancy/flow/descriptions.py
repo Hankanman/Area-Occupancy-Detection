@@ -101,6 +101,14 @@ def resolve_area_id_to_name(hass: HomeAssistant, area_id: str) -> str:
     return area_entry.name
 
 
+def area_display_name(hass: HomeAssistant | None, area_id: str) -> str:
+    """The area's name, else its ID: one deleted in Home Assistant (#1185)."""
+    if hass:
+        with contextlib.suppress(ValueError):
+            return resolve_area_id_to_name(hass, area_id)
+    return str(area_id)
+
+
 def _get_purpose_display_name(purpose: str) -> str:
     """Get display name for a purpose value.
 
@@ -152,15 +160,13 @@ def build_area_description_placeholders(
         Dictionary of placeholders for form/menu descriptions
     """
 
-    def _name(some_area_id: str) -> str:
-        if hass:
-            with contextlib.suppress(ValueError):
-                return resolve_area_id_to_name(hass, some_area_id)
-        return some_area_id
-
     purpose = area_config.get(CONF_PURPOSE, DEFAULT_PURPOSE)
     adjacent_ids = normalize_adjacent_areas(area_config.get(CONF_ADJACENT_AREAS))
-    adjacent = ", ".join(_name(a) for a in adjacent_ids) if adjacent_ids else "none"
+    adjacent = (
+        ", ".join(area_display_name(hass, a) for a in adjacent_ids)
+        if adjacent_ids
+        else "none"
+    )
 
     decay_enabled = area_config.get(CONF_DECAY_ENABLED, DEFAULT_DECAY_ENABLED)
     half_life = int(area_config.get(CONF_DECAY_HALF_LIFE, DEFAULT_DECAY_HALF_LIFE) or 0)
@@ -174,7 +180,7 @@ def build_area_description_placeholders(
     threshold = area_config.get(CONF_THRESHOLD, DEFAULT_THRESHOLD)
 
     return {
-        "area_name": _name(area_id),
+        "area_name": area_display_name(hass, area_id),
         "purpose": _get_purpose_display_name(purpose),
         "adjacent": adjacent,
         **{name: str(n) for name, n in _sensor_counts(area_config).items()},

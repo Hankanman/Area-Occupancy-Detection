@@ -210,6 +210,32 @@ async def test_a_deleted_room_is_listed_so_it_can_be_removed(
     assert "office" in stored(entry)
 
 
+@pytest.mark.parametrize(
+    "steps",
+    [
+        ("edit_basics",),
+        ("edit_motion",),
+        ("edit_behavior",),
+        ("edit_sensors",),
+        ("edit_sensors", "edit_sensors_media"),
+    ],
+)
+async def test_a_deleted_room_is_named_by_its_id_on_every_edit_page(
+    home: HomeAssistant,  # noqa: F811
+    steps: tuple[str, ...],
+) -> None:
+    """Never "New Area", which reads as if another area were being added (#1185)."""
+    entry = await set_up(home, area("office"), area("kitchen"))
+    ar.async_get(home).async_delete("kitchen")
+    await home.async_block_till_done()
+
+    result = await open_area(home, entry, "kitchen")
+    for step in steps:
+        result = await pick(home, result, step)
+
+    assert result["description_placeholders"]["area_name"] == "kitchen"
+
+
 async def test_an_area_removed_during_a_learning_reset_is_not_reset(
     home: HomeAssistant,  # noqa: F811
 ) -> None:
