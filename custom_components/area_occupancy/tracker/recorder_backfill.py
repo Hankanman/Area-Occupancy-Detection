@@ -6,9 +6,11 @@ installs it if it holds more history than the live tracker.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from copy import copy
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from functools import cache, partial
 from typing import TYPE_CHECKING, Any, Self, cast
 
 from homeassistant.const import STATE_PAUSED
@@ -17,8 +19,8 @@ from homeassistant.util import dt as dt_util
 from ..data.entity_type import InputType
 from ..data.media_support import PlayerLook
 from .backfill import RoomInputs, RoomMedia, Series, replay
-from .readings import channel_reading, door_motion_of, read_doors
-from .room_tracker import STEP_SECONDS, RoomTracker, run_adapt
+from .readings import channel_reading, door_motion_of
+from .room_tracker import RoomTracker, run_adapt
 
 if TYPE_CHECKING:
     from homeassistant.core import State
@@ -48,9 +50,16 @@ class Room:
 
     @classmethod
     def of(cls, area: Area) -> Self:
-        """Note what the replay needs of an area."""
+        """Note what the replay needs of an area.
+
+        The entities are copies: they are read off the event loop, while the
+        live ones go on changing.
+        """
         return cls(
-            entities=dict(area.entities.entities),
+            entities={
+                entity_id: copy(entity)
+                for entity_id, entity in area.entities.entities.items()
+            },
             closed_door_hold=area.config.closed_door_hold,
             door_limit=float(area.config.wasp_in_box.max_duration),
             door_motion=door_motion_of(area),
@@ -74,17 +83,29 @@ def _active(room: Room, entity_id: str, changes: Changes) -> Series[bool | None]
     )
 
 
-def room_media(room: Room, changes: Changes) -> RoomMedia:
+def _reader(room: Room, changes: Changes) -> Callable[[str], Series[bool | None]]:
+    """:func:`_active` for one room, building each sensor's series once."""
+    return cache(partial(_active, room, changes=changes))
+
+
+def room_media(
+    room: Room,
+    changes: Changes,
+    active: Callable[[str], Series[bool | None]] | None = None,
+) -> RoomMedia:
     """A room's players and what must back them (#1106).
 
     Args:
         room: The room.
         changes: Its sensors' recorded states: every motion sensor's and
             door's. A player missing here is left out.
+        active: The room's :func:`_reader` over ``changes``, if the caller
+            has one.
     """
+    active = active or _reader(room, changes)
     return RoomMedia(
         motion={
-            entity_id: _active(room, entity_id, changes)
+            entity_id: active(entity_id)
             for entity_id in room.ids(InputType.MOTION)
             if room.entities[entity_id].weight > 0
         },
@@ -144,7 +165,7 @@ async def async_backfill_room_tracker(
         live = trackers.trackers.get(area_name)
         if live is None or live.state.channels != channels:
             return 0.0
-        return live.state.history.observed_steps * STEP_SECONDS / 86400
+        return live.state.history.observed_days
 
     days_before = live_days()
     if not channels:
@@ -186,47 +207,43 @@ async def async_backfill_room_tracker(
             coordinator.hass, start, end, wanted, minimal_response=False
         )
     )
-    changes: dict[str, list[tuple[datetime, str]]] = {
-        entity_id: [
-            (st.last_changed, st.state)
-            for st in cast("list[State]", (history or {}).get(entity_id, []))
-        ]
-        for entity_id in wanted
-    }
-
-    def active(of: Room, entity_id: str) -> Series[bool | None]:
-        return _active(of, entity_id, changes)
-
-    inputs = RoomInputs(
-        channels=channels,
-        kinds=kinds,
-        group=group,
-        channel_on={eid: active(room, eid) for eid in channels},
-        motion=[active(room, eid) for eid in motion],
-        doors=[Series[str].from_changes(changes[eid]) for eid in doors],
-        neighbours={
-            name: [active(neighbour, eid) for eid in neighbour.ids(InputType.MOTION)]
-            for name, neighbour in neighbours.items()
-        },
-        media=room_media(room, changes),
-        neighbour_media={
-            name: room_media(neighbour, changes)
-            for name, neighbour in neighbours.items()
-        },
-        partial_override=partial_override,
-    )
     sleep_start = coordinator.integration_config.sleep_start
     sleep_end = coordinator.integration_config.sleep_end
     slider = area.threshold()
 
     def _build() -> RoomTracker:
+        # Off the event loop: all of this walks days of recorded states.
+        changes: dict[str, list[tuple[datetime, str]]] = {
+            entity_id: [
+                (st.last_changed, st.state)
+                for st in cast("list[State]", (history or {}).get(entity_id, []))
+            ]
+            for entity_id in wanted
+        }
+        active = _reader(room, changes)
+        near = {
+            name: _reader(neighbour, changes) for name, neighbour in neighbours.items()
+        }
+        inputs = RoomInputs(
+            channels=channels,
+            kinds=kinds,
+            group=group,
+            channel_on={eid: active(eid) for eid in channels},
+            motion=[active(eid) for eid in motion],
+            doors=[Series[str].from_changes(changes[eid]) for eid in doors],
+            neighbours={
+                name: [near[name](eid) for eid in neighbour.ids(InputType.MOTION)]
+                for name, neighbour in neighbours.items()
+            },
+            media=room_media(room, changes, active),
+            neighbour_media={
+                name: room_media(neighbour, changes, near[name])
+                for name, neighbour in neighbours.items()
+            },
+            partial_override=partial_override,
+        )
         tracker = replay(
-            inputs,
-            start,
-            end,
-            doors_open=read_doors,
-            sleep_start=sleep_start,
-            sleep_end=sleep_end,
+            inputs, start, end, sleep_start=sleep_start, sleep_end=sleep_end
         )
         if not tracker.state.history.observed_steps:
             return tracker  # nothing to fit (and it won't be installed)
@@ -256,8 +273,7 @@ async def async_backfill_room_tracker(
         # under the old kind doesn't belong to the room as it is now.
         or trackers.inputs(area_name, coordinator.areas[area_name])[:2]
         != (channels, kinds)
-        or trackers.partial_override(coordinator.areas[area_name])
-        != inputs.partial_override
+        or trackers.partial_override(coordinator.areas[area_name]) != partial_override
     ):
         return {
             "backfilled": False,
@@ -266,7 +282,7 @@ async def async_backfill_room_tracker(
             "history_days_before": round(days_before, 2),
         }
     days_before = live_days()
-    new_days = tracker.state.history.observed_steps * STEP_SECONDS / 86400
+    new_days = tracker.state.history.observed_days
     if new_days <= days_before:
         # The live tracker stays: show its state, so the response still
         # says whether the room is engaged and how (its fit, coverage).

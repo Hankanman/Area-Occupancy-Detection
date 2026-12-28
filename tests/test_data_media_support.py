@@ -291,7 +291,6 @@ def _replay(inputs: RoomInputs, minutes: float) -> rt.RoomTracker:
         inputs,
         T0,
         _at(minutes),
-        doors_open=read_doors,
         sleep_start=None,
         sleep_end=None,
     )
@@ -801,7 +800,6 @@ def test_history_counts_players_as_live_ticks_do(seed: int) -> None:
     counted = media_counts(
         RoomMedia(motion=motion, doors=doors, limit=limit, players=players),
         end,
-        read_doors,
     )
 
     # Live: every tick, and every change as it happens.
@@ -847,7 +845,6 @@ def test_history_counts_a_player_once_the_sensors_have_dropped_out(
             players={TV: Series(times=[_at(0)], values=[_playing(0)])},
         ),
         _at(60),
-        read_doors,
     )
     out = motion.times[-1] if motion.times else _at(0)
     [(start, end)] = counted[TV]

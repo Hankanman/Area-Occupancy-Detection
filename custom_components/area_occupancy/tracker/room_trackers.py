@@ -26,17 +26,13 @@ from ..const import (
 )
 from ..data.entity_type import InputType
 from ..data.media_support import MediaSupport, PlayerLook, WayIn
-from ..data.purpose import AreaPurpose
 from .readings import channel_on, door_motion_of, doors_of, raw_activity, read_doors
 from .room_tracker import (
-    GROUP_BATHROOM,
-    GROUP_OTHER,
-    GROUP_PASSAGEWAY,
-    GROUP_SLEEPING,
     KIND_MEDIA,
     RoomTracker,
     TrackerState,
     is_night,
+    purpose_group,
     run_adapt,
 )
 
@@ -187,8 +183,9 @@ class RoomTrackers:
     def on_threshold(self, area_name: str, area: Area) -> float:
         """The level at which the area switches on.
 
-        For an area on its room tracker, the learned level (#499) once it
-        has one (within 0.15 of the slider); otherwise the slider.
+        For an area on its room tracker, a learned level (#499) if it holds
+        one; otherwise the slider. Nothing learns one at present (see
+        ``run_adapt``), so only an older store has it.
         """
         tracker = self.trackers.get(area_name)
         if (
@@ -254,16 +251,7 @@ class RoomTrackers:
             elif entity.type.input_type == InputType.MEDIA:
                 channels.append(entity_id)
                 kinds.append(KIND_MEDIA)
-        purpose = area.purpose.purpose
-        if purpose == AreaPurpose.SLEEPING:
-            group = GROUP_SLEEPING
-        elif purpose == AreaPurpose.PASSAGEWAY:
-            group = GROUP_PASSAGEWAY
-        elif purpose == AreaPurpose.BATHROOM:
-            group = GROUP_BATHROOM
-        else:
-            group = GROUP_OTHER
-        return channels, kinds, group
+        return channels, kinds, purpose_group(area.purpose.purpose)
 
     @staticmethod
     def partial_override(area: Area) -> dict[str, bool]:
@@ -332,7 +320,7 @@ class RoomTrackers:
         entities = area.entities.entities.values()
         # None when a door can't be read: the tracker keeps the last known
         # state rather than see an opening when it comes back.
-        doors = [e for e in entities if e.type.input_type == InputType.DOOR]
+        doors = doors_of(area)
         doors_open = read_doors(str(e.state) for e in doors)
         # Motion that can't be read is unseen, not quiet. Media players are
         # often unavailable when off, so they don't count here.
