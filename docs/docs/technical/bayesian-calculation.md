@@ -124,7 +124,7 @@ z = \text{logit}(0.3) = \ln(0.3 / 0.7) \approx -0.8473
 **Step 3 — media player (inactive, not decaying → evidence = 0):**
 
 \[
-0.85 \times 0.0 \times 1.0 \times (0.65 \times 2.0) = 0 \qquad z \approx 2.0027 \text{ (unchanged)}
+0.7 \times 0.0 \times 1.0 \times (0.65 \times 2.0) = 0 \qquad z \approx 2.0027 \text{ (unchanged)}
 \]
 
 **Step 4 — door (active):**
