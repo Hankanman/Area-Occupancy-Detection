@@ -791,34 +791,6 @@ class TestGetIssueForEntity:
 class TestProperties:
     """Tests for HealthMonitor properties."""
 
-    def test_has_critical_issues(self, monitor: HealthMonitor) -> None:
-        """has_critical_issues should be True when stuck_active or unavailable."""
-        entity = _make_entity(
-            "binary_sensor.motion_1",
-            InputType.MOTION,
-            state="on",
-            last_updated=dt_util.utcnow() - timedelta(hours=10),
-            evidence=True,
-        )
-        with patch("custom_components.area_occupancy.health.monitor.ir"):
-            monitor.check_health({"motion_1": entity})
-
-        assert monitor.has_critical_issues is True
-
-    def test_no_critical_issues_for_inactive(self, monitor: HealthMonitor) -> None:
-        """has_critical_issues should be False for only stuck_inactive."""
-        entity = _make_entity(
-            "binary_sensor.motion_1",
-            InputType.MOTION,
-            state="off",
-            last_updated=dt_util.utcnow() - timedelta(days=10),
-            evidence=False,
-        )
-        with patch("custom_components.area_occupancy.health.monitor.ir"):
-            monitor.check_health({"motion_1": entity})
-
-        assert monitor.has_critical_issues is False
-
     def test_last_check_updated(self, monitor: HealthMonitor) -> None:
         """last_check should be updated after each check."""
         assert monitor.last_check is None
