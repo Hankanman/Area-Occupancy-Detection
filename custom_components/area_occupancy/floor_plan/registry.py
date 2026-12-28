@@ -199,6 +199,15 @@ class Registry:
                     found.append(str(one.serial_number))
         return tuple(found)
 
+    def name_of(self, device: dr.AnyDeviceEntry) -> str | None:
+        """The device's name, cleaned of what it is known by."""
+        return public_name(device.name_by_user or device.name, *self.private(device))
+
+    def receiver_name(self, device_id: str) -> str:
+        """What a receiver is called on the page."""
+        device = self.devices.async_get(device_id)
+        return (device and self.name_of(device)) or "Bluetooth proxy"
+
     def describe(
         self, device: dr.AnyDeviceEntry, entity_id: str | None = None
     ) -> tuple[str, list[str], str | None]:
@@ -245,8 +254,7 @@ class Registry:
             zigbee_coordinator=coordinator,
             sensing=_sensing(self.hass, working),
         )
-        name = public_name(device.name_by_user or device.name, *self.private(device))
-        return suggest_kind(facts), sorted(radios), name
+        return suggest_kind(facts), sorted(radios), self.name_of(device)
 
     def link_rank(self, entity_id: str) -> int | None:
         """How telling a model's link is, lowest most, or None not to show it.

@@ -226,6 +226,15 @@ async def async_load_plans(
     return await load_building(hass), await external_plan(hass)
 
 
+def drawn_plan(
+    own: dict[str, Any], external: ExternalPlan
+) -> tuple[dict[str, Any], str]:
+    """The plan that is drawn and its source: another tool's, else AOD's own."""
+    if external.tool is not None and external.building is not None:
+        return external.building, external.tool.source
+    return own, "aod"
+
+
 async def external_refusal(hass: HomeAssistant) -> str | None:
     """Why AOD's plan can't be edited, when another tool's is drawn."""
     tool = (await external_plan(hass)).tool

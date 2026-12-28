@@ -30,7 +30,7 @@ from ..integrations.external_plan import TOOLS
 from ..websocket import loaded_or_refuse
 from .document import plan_document, select_floors
 from .registry import placements_view
-from .store import async_load_plans
+from .store import async_load_plans, drawn_plan
 
 
 class UnknownFloor(ServiceValidationError):
@@ -76,8 +76,7 @@ async def async_floor_plan(
     Raises UnknownFloor when there is a plan and no such floor on it.
     """
     own, external = await async_load_plans(hass)
-    building = own if external.building is None else external.building
-    source = external.tool.source if external.tool else "aod"
+    building, source = drawn_plan(own, external)
     floors: list[dict[str, Any]] = building["floors"]
     if not floors:
         source = "none"

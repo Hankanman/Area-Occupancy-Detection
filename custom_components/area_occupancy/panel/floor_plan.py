@@ -28,7 +28,6 @@ from homeassistant.helpers import (
 from homeassistant.helpers.typing import VolDictType
 
 from ..const import ALL_AREAS_IDENTIFIER, CONF_CARRIED_DEVICES, DOMAIN
-from ..floor_plan import store
 from ..floor_plan.building import (
     MAX_ROOM_POINTS,
     OSM_OUTLINE_KEY,
@@ -78,6 +77,8 @@ from ..floor_plan.registry import (
     unplaced_devices,
 )
 from ..floor_plan.store import (
+    async_load_plans,
+    drawn_plan,
     external_refusal,
     load_building,
     plan_change,
@@ -203,17 +204,14 @@ def _add_receivers(hass: HomeAssistant, result: dict[str, Any]) -> None:
     }
     if not receivers:
         return
-    rows: list[dict[str, Any]] = []
-    for device_id, receiver in receivers.items():
-        device = registry.devices.async_get(device_id)
-        name = registry.describe(device)[2] if device else None
-        rows.append(
-            {
-                "device_id": device_id,
-                "name": name or "Bluetooth proxy",
-                "area_id": receiver.area_id,
-            }
-        )
+    rows: list[dict[str, Any]] = [
+        {
+            "device_id": device_id,
+            "name": registry.receiver_name(device_id),
+            "area_id": receiver.area_id,
+        }
+        for device_id, receiver in receivers.items()
+    ]
     result["receivers"] = sorted(
         rows, key=lambda row: (row["name"].casefold(), row["device_id"])
     )
@@ -275,7 +273,7 @@ def _other_areas(
     taken: set[str | None] = {
         room["area_id"] for floor in building["floors"] for room in floor["rooms"]
     }
-    taken.update(a.config.area_id for a in coordinator.areas.values())
+    taken.update(coordinator.area_ids().values())
     floor_reg = fr.async_get(hass)
     found: list[dict[str, Any]] = []
     for area in ar.async_get(hass).areas.values():
@@ -341,65 +339,53 @@ async def ws_floor_plan(
     coordinator = loaded_or_refuse(hass, connection, msg)
     if coordinator is None:
         return
-    external = await store.external_plan(hass)
-    building = await load_building(hass)
+    own, external = await async_load_plans(hass)
+    building, source = drawn_plan(own, external)
+    admin = connection.user.is_admin
     # Dismissed suggestions are AOD's, kept in its own plan Store even
     # while another tool's plan is the one drawn.
-    skip = dismissed(building)
+    skip = dismissed(own)
     neighbours = {
         area.config.area_id: area.config.adjacent_areas
         for area in coordinator.areas.values()
         if area.config.area_id and area.config.area_id != ALL_AREAS_IDENTIFIER
     }
-    reasons = {f"{source}_reason": why for source, why in external.problems.items()}
-    if external.tool is not None and external.building is not None:
-        source = external.tool.source
-        result = floor_plan(hass, coordinator, {}, []) | reasons
-        if carried := _carried(hass, coordinator):
-            result["carried"] = carried
-        result["building"] = _named_by_ha(hass, for_page(external.building))
-        result["placements"] = placements_view(hass, external.building, source=source)
-        result["source"] = source
-        # AOD's own plan may still hold the home's position, from an outline:
-        # an admin is told so, never where, to be able to remove it.
-        if connection.user.is_admin and OSM_OUTLINE_KEY in building:
-            result["location_held"] = True
-        result["revision"] = external.revision
-        if connection.user.is_admin:
-            _add_receivers(hass, result)
-        _add_positions(hass, result, connection.user.is_admin)
-        result["neighbour_suggestions"] = neighbour_suggestions(
-            external.building, neighbours, skip
-        )
-        connection.send_result(msg["id"], result)
-        return
     # Only rectangles the editor can hold: an imported room far from the
     # origin waits for the polygon editor (#931).
-    rooms, measured = rects_of(building)
+    rooms, measured = rects_of(own) if source == "aod" else ({}, [])
     result = floor_plan(hass, coordinator, rooms, measured)
     result["building"] = _named_by_ha(hass, for_page(building))
-    if areas_taken_off(building, {a["area_id"] for a in result["areas"]}):
-        # The page draws the plan: its sketch would show those areas again.
-        result["areas_removed"] = True
-    result["placements"] = placements_view(hass, building)
-    result["source"] = "aod"
+    result["placements"] = placements_view(hass, building, source=source)
+    result["source"] = source
     if carried := _carried(hass, coordinator):
         result["carried"] = carried
-    # Where the sketch must draw no door: a person has settled it (#1013).
-    if decided := decided_doors(building):
-        result["decided_doors"] = decided
     result["neighbour_suggestions"] = neighbour_suggestions(building, neighbours, skip)
-    if connection.user.is_admin:
-        result["other_areas"] = _other_areas(hass, coordinator, building)
-        result["neighbour_suggestions"] += floor_suggestions(
-            building, plan_context(hass), skip
-        )
-        with_pictures(result["building"], building)
+    if source == "aod":
+        if areas_taken_off(own, {a["area_id"] for a in result["areas"]}):
+            # The page draws the plan: its sketch would show those areas again.
+            result["areas_removed"] = True
+        # Where the sketch must draw no door: a person has settled it (#1013).
+        if decided := decided_doors(own):
+            result["decided_doors"] = decided
+        if admin:
+            result["other_areas"] = _other_areas(hass, coordinator, own)
+            result["neighbour_suggestions"] += floor_suggestions(
+                own, plan_context(hass), skip
+            )
+            with_pictures(result["building"], own)
         # With no room there's only the sketch, which holds no devices.
-        if any(floor["rooms"] for floor in building["floors"]):
+        if admin and any(floor["rooms"] for floor in own["floors"]):
             _add_receivers(hass, result)
-    _add_positions(hass, result, connection.user.is_admin)
-    result |= reasons
+    else:
+        result["revision"] = external.revision
+        # AOD's own plan may still hold the home's position, from an outline:
+        # an admin is told so, never where, to be able to remove it.
+        if admin and OSM_OUTLINE_KEY in own:
+            result["location_held"] = True
+        if admin:
+            _add_receivers(hass, result)
+    _add_positions(hass, result, admin)
+    result |= {f"{tool}_reason": why for tool, why in external.problems.items()}
     connection.send_result(msg["id"], result)
 
 
@@ -495,7 +481,7 @@ async def ws_floor_plan_save(
     measured = sorted(set(msg["measured"]) & set(rooms))
     # The editor shows AOD's areas only: rooms of other areas (from an
     # import) are not its to remove.
-    shown = {a.config.area_id for a in coordinator.areas.values() if a.config.area_id}
+    shown = set(coordinator.area_ids().values())
     async with plan_change(hass) as building:
         context = plan_context(hass)
         # The sketch goes by Home Assistant's floors, so the plan does too,
@@ -571,7 +557,7 @@ async def ws_floor_plan_save_outline(
         room_id is None
         and area_id is not None
         and ar.async_get(hass).async_get_area(area_id) is None
-        and area_id not in {a.config.area_id for a in coordinator.areas.values()}
+        and area_id not in coordinator.area_ids().values()
     ):
         connection.send_error(msg["id"], "not_found", "No such area")
         return
@@ -637,7 +623,7 @@ async def ws_floor_plan_delete_room(
     coordinator = await own_plan(hass, connection, msg)
     if coordinator is None:
         return
-    tracked = {a.config.area_id for a in coordinator.areas.values() if a.config.area_id}
+    tracked = set(coordinator.area_ids().values())
     async with plan_change(hass) as plan:
         removed = remove_room(plan, msg["room_id"], tracked)
         if removed is not None:
@@ -728,7 +714,7 @@ async def ws_floor_plan_resketch_floor(
             )
             return
         outlines[room_id] = points
-    tracked = {a.config.area_id for a in coordinator.areas.values() if a.config.area_id}
+    tracked = set(coordinator.area_ids().values())
     code = "invalid_format"
     async with plan_change(hass) as before:
         building, problem = resketch_floor(before, msg["floor_id"], outlines, tracked)
@@ -1048,11 +1034,7 @@ async def ws_floor_plan_dismiss(
     coordinator = loaded_coordinator(hass)
     # Dismissals of areas AOD no longer has are let go; mid-reload, with no
     # areas to tell, none is.
-    known = (
-        {a.config.area_id for a in coordinator.areas.values() if a.config.area_id}
-        if coordinator is not None
-        else None
-    )
+    known = set(coordinator.area_ids().values()) if coordinator is not None else None
     async with plan_change(hass) as plan:
         try:
             building = with_dismissed(plan, msg["key"], known)

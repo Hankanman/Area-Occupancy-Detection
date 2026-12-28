@@ -17,7 +17,7 @@ from homeassistant.loader import async_get_custom_components
 
 from ...const import CARRIED_SETTLE_SECONDS
 from ...floor_plan.registry import Registry, placements_view
-from ...floor_plan.store import async_load_plans
+from ...floor_plan.store import async_load_plans, drawn_plan
 from ...radio.position import MIN_RECEIVERS
 from .devices import (
     BERMUDA_PLATFORM,
@@ -99,13 +99,12 @@ def _receiver_rows(
     areas = ar.async_get(hass)
     rows: list[dict[str, Any]] = []
     for device_id in known | scanning:
-        device = registry.devices.async_get(device_id)
         area_id = receiver_area(registry.devices, device_id, registry.shadows)
         at = placed.get(device_id)
         rows.append(
             {
                 "device_id": device_id,
-                "name": (device and registry.describe(device)[2]) or "Bluetooth proxy",
+                "name": registry.receiver_name(device_id),
                 "area_id": area_id,
                 "known_from": [
                     name
@@ -239,10 +238,7 @@ async def bermuda_setup(hass: HomeAssistant, ticked: list[str]) -> dict[str, Any
     """
     state, entry_id = await _bermuda(hass)
     own, external = await async_load_plans(hass)
-    if external.tool is not None and external.building is not None:
-        building, source = external.building, external.tool.source
-    else:
-        building, source = own, "aod"
+    building, source = drawn_plan(own, external)
     plan = source if any(floor["rooms"] for floor in building["floors"]) else "none"
 
     registry = Registry(hass)
