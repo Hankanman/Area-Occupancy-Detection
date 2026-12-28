@@ -726,13 +726,13 @@ class TestPurgeAreaHistory:
         assert saved["prior"]["global_prior"] is None
         assert learned.areas["other_id"] == other
 
-    async def test_purge_reloads_adjacency_snapshot(
+    async def test_purge_drops_the_areas_transitions(
         self,
         hass: HomeAssistant,
         mock_config_entry: Mock,
         coordinator: AreaOccupancyCoordinator,
     ) -> None:
-        """The purge drops the area's learned transitions from the snapshot."""
+        """The purge drops the area's learned transitions."""
         _setup_coordinator_test(hass, mock_config_entry, coordinator)
         target_name = coordinator.get_area_names()[0]
         target_area = coordinator.get_area(target_name)
@@ -740,16 +740,14 @@ class TestPurgeAreaHistory:
         coordinator.transitions.shadow.seed(
             {"Hallway|": {0: {target_name: 4.0}}}, dt_util.utcnow()
         )
-        await coordinator.transitions.async_load_snapshot()
-        snapshot = coordinator.transitions.snapshot
-        assert snapshot.counts == {("Hallway", ""): {0: {target_name: 4.0}}}
+        shadow = coordinator.transitions.shadow
+        assert shadow.snapshot_counts() == {("Hallway", ""): {0: {target_name: 4.0}}}
 
         coordinator.async_request_refresh = AsyncMock()
         call = _create_service_call(area_id=target_area.config.area_id)
         await _purge_area_history(hass, call)
 
-        snapshot = coordinator.transitions.snapshot
-        assert snapshot.counts == {}
+        assert shadow.snapshot_counts() == {}
 
     async def test_purge_removes_only_the_target_rooms_tracker(
         self,

@@ -361,7 +361,7 @@ class TestSeedAndSwitch:
         )
         assert "Hall" not in shadow.state.occupied
 
-    async def test_coordinator_seeds_once_and_the_snapshot_uses_live_counts(
+    async def test_coordinator_seeds_the_live_counts_once(
         self, coordinator: AreaOccupancyCoordinator
     ) -> None:
         history = {"A|": {5: {"B": 3.0}}}
@@ -374,7 +374,5 @@ class TestSeedAndSwitch:
         seed.assert_awaited_once()
         assert coordinator.transitions.shadow.state.seeded
 
-        coordinator.transitions.shadow.state.counts["A|"][5]["B"] = 5.0
-        await coordinator.transitions.async_load_snapshot()
-        snapshot = coordinator.transitions.snapshot
-        assert snapshot.counts[("A", "")][5]["B"] == 5.0
+        counts = coordinator.transitions.shadow.snapshot_counts()
+        assert counts[("A", "")][5]["B"] == 3.0

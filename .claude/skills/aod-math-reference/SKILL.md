@@ -1,6 +1,6 @@
 ---
 name: aod-math-reference
-description: Load when you need the actual math behind Area Occupancy Detection's probability engine — logit-space evidence combination, prior composition (global/time/purpose-floor), exponential decay half-lives, the sleep awake/asleep half-life switch, wasp-in-box state logic, adjacent-areas Bayesian boost/decay-modifier, or the transition-lookup smoothing fallback. Use before touching utils.py, learning/prior.py, data/decay.py, data/purpose.py, learning/adjacency.py, learning/trajectory.py, learning/occupancy_statistics.py, or learning/likelihood_statistics.py, or before answering "why does this area's probability say X" / "why is decay too fast/slow" / "why is the prior pinned near 0.99" questions. Also use when you are about to touch, review, or debug any probability/statistics math in Area Occupancy Detection (priors, likelihoods, decay half-lives, logit-space boosts, correlation confidence, timezone/interval bucketing) and need to hand-verify the numbers BEFORE trusting a PR, a bug report, or your own patch. Trigger on tasks like "does this prior look right", "is this decay curve correct", "why did the prior pin at 0.99", "check this ratio/denominator", "audit this new coupling between areas for feedback loops", or any request to prove a calculation from first principles rather than just running the test suite.
+description: Load when you need the actual math behind Area Occupancy Detection's probability engine — logit-space evidence combination, prior composition (global/time/purpose-floor), exponential decay half-lives, the sleep awake/asleep half-life switch, wasp-in-box state logic, or adjacent-area transition counts. Use before touching utils.py, learning/prior.py, data/decay.py, data/purpose.py, learning/transitions.py, learning/occupancy_statistics.py, or learning/likelihood_statistics.py, or before answering "why does this area's probability say X" / "why is decay too fast/slow" / "why is the prior pinned near 0.99" questions. Also use when you are about to touch, review, or debug any probability/statistics math in Area Occupancy Detection (priors, likelihoods, decay half-lives, logit-space boosts, correlation confidence, timezone/interval bucketing) and need to hand-verify the numbers BEFORE trusting a PR, a bug report, or your own patch. Trigger on tasks like "does this prior look right", "is this decay curve correct", "why did the prior pin at 0.99", "check this ratio/denominator", "audit this new coupling between areas for feedback loops", or any request to prove a calculation from first principles rather than just running the test suite.
 ---
 
 # AOD Math Reference
@@ -10,8 +10,7 @@ description: Load when you need the actual math behind Area Occupancy Detection'
 The exact formulas this repo uses to turn sensor evidence into an occupancy probability —
 logit-space evidence combination, the three-part prior (global + time + purpose floor),
 exponential decay with purpose half-lives and the sleep awake/asleep switch, wasp-in-box state
-logic, the adjacent-areas Bayesian boost and decay modifier, and the six-level transition
-smoothing fallback. Every formula is quoted from the file/line it lives in, with one
+logic, and what the adjacent-area transition counts are. Every formula is quoted from the file/line it lives in, with one
 hand-computed worked example each. Read this before changing any of these files — the
 maintainer's unwritten law #1 is **no silent math changes**.
 
@@ -124,7 +123,6 @@ After `_base_probability()`, `Area.probability()` (`area/area.py:245-274`) appli
    strong activity (TV, shower, cooking), `z = logit(base) + activity_boost × activity_confidence`,
    then sigmoid back. Boost magnitudes are `ACTIVITY_BOOST_HIGH=1.5` (showering/bathing/sleeping),
    `_STRONG=1.2` (TV), `_MODERATE=1.0` (cooking/working), `_MILD=0.8` (music/eating) — const.py:167-170.
-2. **Adjacency boost** (`apply_logit_boost`, see §6) — merged 2026-07-06 (PR #454), always applied.
 
 #### Worked example — motion sensor lifts a low prior
 
@@ -351,121 +349,12 @@ state, for rooms (typically bathrooms) where a single motion sensor can't see th
   that forces the sensor back off), `verification_delay` (0 = disabled by default), `weight` (0.8
   default) — all under `AreaConfig.wasp_in_box` (`data/config.py`, `const.py:363-366`).
 
-### 6. Adjacent-areas math — Bayesian boost + decay modifier
+### 6. Adjacent areas: counts only
 
-**MERGED to `main` 2026-07-06 (PR #454, main HEAD `17b71d2`).** `feat/adjacent-areas` is complete
-and live: `learning/adjacency.py`, `learning/trajectory.py`, `learning/transitions.py` all exist on `main`, and
-`Area.probability()` (`area/area.py`) calls `apply_logit_boost()` unconditionally as step 2 after
-the activity boost — no feature flag or unmerged-branch caveat remains. Adjacency itself is still
-labeled a **candidate**, not validated against real households, pending real-data tuning of the
-gain/threshold constants below. Design rationale: discussion #431 (PR #456 was closed as merged
-into #454).
-
-#### Boost — `compute_adjacency_boost()` (`learning/adjacency.py:127-200`)
-
-```
-boost = gain × max(0, logit(P(target_area | trajectory, hour_of_week)))     # gain = ADJACENCY_BOOST_GAIN = 0.5
-```
-Applied post-Bayesian, pre-decay, via `apply_logit_boost()` (`learning/adjacency.py:203-218`):
-`new_probability = sigmoid(logit(base_probability) + boost)`. `trajectory` is the household's
-2-hop recent-departure history (`learning/trajectory.py::TrajectoryTracker`); `P(target|trajectory,hour)`
-comes from the six-level lookup in §7. The boost is zero, or not computed at all, when:
-
-- there's no recent departure (`trajectory.prev_area is None`);
-- the target's own presence sensors didn't turn on within `ADJACENCY_TRANSITION_WINDOW_S` (60 s)
-  after that departure, or have turned off again (`coordinator.py::_arrived_after`). That is the
-  learner's definition of a transition, so only the area actually entered is boosted;
-- the lookup fell through to `LEVEL_STATIC_DEFAULT`, i.e. nothing is learned for the chain yet;
-- `P ≤ 0.5`. This includes every area not adjacent to `prev_area`: transitions are only recorded
-  between adjacent areas, so their learned `P` is exactly 0.
-
-A departure is an area's motion, media and sleep evidence going from active to inactive
-(`coordinator.py::_ground_truth_present`), the same area end `_detect_transitions` learns from.
-It is not the area's probability falling below its threshold, which happens minutes later.
-**Before #565 (2026.9.2 and earlier)** departures were threshold crossings and the boost was
-two-sided and applied to every area in the house. In an empty house each fading area then pushed
-its likely next areas up and every other area down, by `0.5 × logit(0.01) = −2.3` logits for a
-learned zero or `0.5 × logit(0.3) = −0.42` with nothing learned, for the 300 s trajectory window.
-If a report from those versions shows probabilities rising back over the threshold after everyone
-left, this is the likely cause.
-
-**Worked example**: `gain=0.5`, learned `P(target|trajectory,hour) = 0.7` (specific chain, well
-observed), base sensor-only probability `= 0.50`:
-```
-contribution = 0.5 × logit(0.7) = 0.5 × ln(0.7/0.3) = 0.5 × 0.8473 = 0.4237
-new_logit = logit(0.50) + 0.4237 = 0 + 0.4237
-new_probability = sigmoid(0.4237) ≈ 0.6042
-```
-The area's probability is nudged from 0.50 to **≈ 0.604** purely from "the household usually comes
-here next." With `P = 0.3` the contribution is `0.5 × max(0, −0.8473) = 0` and the area keeps its
-0.50; before #565 it was −0.4237, pulling it down to ≈ 0.396.
-
-#### Decay modifier — `compute_decay_modifier()` (`learning/adjacency.py:224-331`)
-
-```
-silence_score = Σ_{X ∈ adjacent(target)} (1 − P_X_lagged) × P(target → X | trajectory, hour)
-decay_modifier = min(1 + gain × silence_score, cap)     # gain = 0.75, cap = 1.75
-effective_half_life = base_half_life × decay_modifier
-```
-`P_X_lagged` is neighbour X's probability from the *previous* tick (`coordinator.py::update()`,
-`lagged_probabilities`). `silence_score` clamps to `[0,1]` after summing (`learning/adjacency.py:323`).
-An exit answered by `LEVEL_STATIC_DEFAULT` counts as `P = 0`, so with nothing learned the modifier
-is 1.0 (before #565 the 0.3 default stretched decay up to 1.45× with two quiet neighbours).
-Intuition: an area whose only learned exit has gone quiet gets decay stretched toward the `1.75×`
-cap (they probably didn't leave, just went still); many divergent exits → smaller stretch.
-
-The modifier is recomputed every tick and applied through `Decay.set_modifier_factor()`, which,
-while the entity is decaying, moves `decay_start` so that `age / half_life` is unchanged: a new
-modifier changes the decay *rate* from then on, not the factor already reached. So `decay_start`
-is not necessarily when the evidence went off. Before #565 a change re-scaled the whole elapsed
-decay, and the factor jumped whenever a neighbour's lagged probability moved.
-
-**Worked example**: target area has two adjacent neighbours: hallway (`P_lagged=0.1`,
-`P(target→hallway)=0.6`) and kitchen (`P_lagged=0.05`, `P(target→kitchen)=0.2`):
-```
-silence_score = (1−0.1)×0.6 + (1−0.05)×0.2 = 0.54 + 0.19 = 0.73
-decay_modifier = min(1 + 0.75×0.73, 1.75) = min(1.5475, 1.75) = 1.5475
-effective_half_life = 520s (Living Room base) × 1.5475 ≈ 805s
-```
-The room's decay half-life is stretched from 520s to **≈ 805s** because both learned exits have
-been quiet since the room's last evidence.
-
-Constants (`const.py:189-221`, all first-pass values pending real-data tuning per the file's own
-comment): `ADJACENCY_TRANSITION_WINDOW_S=60`, `ADJACENCY_RECENCY_HALF_LIFE_DAYS=30`,
-`ADJACENCY_TRAJECTORY_WINDOW_S=300`, `ADJACENCY_BOOST_GAIN=0.5`,
-`ADJACENCY_DECAY_MODIFIER_GAIN=0.75`, `ADJACENCY_DECAY_MODIFIER_MAX=1.75`.
-
-### 7. Six-level smoothing fallback for transition lookups
-
-`AdjacencySnapshot.lookup()` (`learning/adjacency.py`; reads a snapshot of the live counts) answers "`P(to_area | from_area,
-mid_area, hour_of_week)`" by walking progressively wider (less-specific, more-populated) scopes
-until one has enough observations to trust. The threshold is on **total observations at that
-level**, not the specific `to_area` count — once trusted, an unobserved destination is a real
-learned zero, not "no data yet."
-
-| # | Level constant | Scope | Threshold constant | Value |
-|---|---|---|---|---:|
-| 1 | `LEVEL_2HOP_HOUR_OF_WEEK` | specific `W→X→Y` chain at exact (weekday,hour) | `ADJACENCY_N_SPECIFIC` | 5 |
-| 2 | `LEVEL_2HOP_HOUR_OF_DAY` | same chain, weekdays collapsed to hour-of-day | `ADJACENCY_N_HOUR` | 20 |
-| 3 | `LEVEL_2HOP_UNBUCKETED` | same chain, all time collapsed | `ADJACENCY_N_CHAIN` | 50 |
-| 4 | `LEVEL_1HOP_HOUR_OF_WEEK` | fallback to 1-hop `X→Y` at exact (weekday,hour) | `ADJACENCY_N_SPECIFIC` | 5 |
-| 5 | `LEVEL_1HOP_UNBUCKETED` | 1-hop `X→Y`, all time collapsed | `ADJACENCY_N_PAIR` | 20 |
-| 6 | `LEVEL_STATIC_DEFAULT` | no threshold — always available | — | `ADJACENT_INFLUENCE = 0.3` (`learning/adjacency.py`) |
-
-If `mid_area=""` is passed (no 2-hop trajectory known yet), levels 1-3 are skipped entirely and the
-lookup starts at level 4.
-
-**Worked example**: querying a specific 2-hop chain at the exact hour-of-week finds only 3 total
-observations (below the level-1 threshold of 5) → falls through to level 2 (hour-of-day collapsed
-across weekdays), which finds `observed=10` out of `total=25` (≥ 20, trusted):
-`probability = 10/25 = 0.4`, `level = "2hop_hour_of_day"`, `observed_count=10`, `total_count=25`.
-
-Storage convention: chain `W → X → Y` stores
-`from_area=W` (oldest hop), `mid_area=X`, `to_area=Y` (target) — `mid_area=""` marks a 1-hop chain.
-Counts decay exponentially by `0.5 ^ (hours_since_last_run / (24 × ADJACENCY_RECENCY_HALF_LIFE_DAYS))`
-(`learning/transitions.py` — same half-life mechanic as §3
-but on transition *counts*), so the model adapts as household patterns change instead of
-accumulating forever.
+`learning/transitions.py` counts room-to-room moves (1-hop and 2-hop, by hour of week, decayed
+with a `ADJACENCY_RECENCY_HALF_LIFE_DAYS = 30` half-life). Nothing reads them into a probability:
+the boost and decay modifier were retired for house context (#690), and the lookup and departure
+tracker that fed them were removed (#1208). See `docs/docs/technical/transition-learning.md`.
 
 ### 8. Correlation analysis — basics
 
@@ -506,9 +395,8 @@ grep -n "_base_half_life != self._purpose.half_life" custom_components/area_occu
 # Sensor-type likelihood defaults (§4)
 sed -n '/^DEFAULT_TYPES/,/^}/p' custom_components/area_occupancy/data/entity_type.py
 
-# Adjacent-areas constants and wiring (§6, §7)
+# Adjacent-areas constants (§6)
 grep -n "^ADJACENCY_" custom_components/area_occupancy/const.py
-grep -n "apply_logit_boost" custom_components/area_occupancy/area/area.py
 
 # Correlation sample-size floor (§8)
 grep -n "MIN_CORRELATION_SAMPLES" custom_components/area_occupancy/const.py
@@ -605,19 +493,8 @@ near `p=0.5` than near `p=0.9`.
 5. Compare against the code's own diagnostic field (e.g. `logit_contribution` in the
    `BoostContribution` dataclass) if you have a live diagnostics dump.
 
-**Worked example — adjacent-areas Bayesian boost** (`custom_components/area_occupancy/learning/adjacency.py:127-218`,
-constant `ADJACENCY_BOOST_GAIN = 0.5` at `const.py:206`). **This feature (PR #454, merged to `main`
-2026-07-06) is now on `main` — the adjacency feature remains unvalidated on real homes, so treat
-its constants as candidates, not settled tuning.**
-
-The formula is `logit_contribution = gain × max(0, logit(P) − logit(0.5))`. Since
-`logit(0.5) = 0`, this reduces to `gain × max(0, logit(P))` (the centring term is documented as a
-deliberate no-op, kept for clarity — see the comment at `adjacency.py:120-122`). The contribution
-is 0 for `P ≤ 0.5` and for a `static_default` lookup; since #565 the adjacency boost only raises
-a probability (see § 6 for when it is computed at all).
-
-Say the learned transition probability `P` (that the household moves into this area from its
-neighbour) is `0.9`, and the area's own base probability before the boost is `0.5`:
+**Worked example — activity boost**: an `activity_boost` of 1.5 at confidence 0.8 on a base
+probability of 0.5:
 
 ```python
 import math
@@ -631,24 +508,15 @@ def sigmoid(z):
     return 1 / (1 + math.exp(-z))
 
 
-gain = 0.5
-P = 0.9
-contribution = gain * logit(P)  # 0.5 * ln(9) = 0.5 * 2.19722 = 1.09861
-
-base = 0.5
-new_prob = sigmoid(logit(base) + contribution)  # sigmoid(0 + 1.09861)
-print(contribution, new_prob)  # 1.0986122886681098  0.75
+contribution = 1.5 * 0.8  # 1.2
+print(sigmoid(logit(0.5) + contribution))  # 0.7685
+print(sigmoid(logit(0.9) + contribution))  # 0.9676
 ```
 
-Result: `logit(0.9) ≈ 2.1972`, gain-scaled contribution `≈ 1.0986`, and a `0.5` base probability
-is pushed to exactly `0.75` — a fixed ~1.0986 logit-space nudge is a big swing at `p=0.5` (25
-points) but shrinks fast near the clamped edges (`p=0.9 → ~0.947`, only +4.7 points) because
-sigmoid saturates. **This nonlinearity is the whole point of doing it in logit space** — it means
-the same boost can never push a confident "occupied" reading past ~0.99 or a confident "empty"
-reading below ~0.01, but it can meaningfully swing an uncertain 0.5.
+The same nudge is worth 27 points at `p=0.5` and under 7 at `p=0.9`, because sigmoid saturates.
 
 **When to run this**: before merging any change to a gain/weight constant that's applied in
-logit space (`ADJACENCY_BOOST_GAIN`, `strength_multiplier`, activity `occupancy_boost`, the
+logit space (`strength_multiplier`, activity `occupancy_boost`, the
 `0.8/0.2` combined-probability weighting in `combined_probability()`); whenever a bug report says
 "the boost seems too strong/weak" — hand-compute the actual percentage-point shift at the
 probabilities in question, don't reason about the gain number in isolation; before trusting any
@@ -705,14 +573,11 @@ between 258s (still non-zero) and 260s (floored). **This 4.32-half-life constant
 `const.py:144-146`): Wasp-in-Box entities use `half_life = 0.1s` (effectively no decay — clears
 in under half a second); sleep-presence virtual entities use `SLEEP_PRESENCE_HALF_LIFE = 7200s`
 (2 hours, "persistent presence"); both bypass purpose/sleep-window switching entirely
-(`purpose=None` is passed to `Decay`). The `SLEEPING` purpose additionally multiplies its
-resolved half-life by an adjacency `_modifier_factor` (clamped ≥ 1.0, cap `ADJACENCY_DECAY_MODIFIER_MAX
-= 1.75` — see Recipe 7) — when auditing a *reported* half-life against the *configured* one,
-check `Decay.half_life` (the multiplied, effective value) vs `Decay._base_half_life` (what the
-user actually set), since PR #493 (merged 2026-07-06, fixed issue #481) exists precisely
-because this distinction was collapsed for Bedroom areas outside the sleep window — `main` now
-carries the `_resolve_purpose_half_life()` guard (`!= purpose default → return base`) plus the
-adjacency `modifier_factor` multiplying on top.
+(`purpose=None` is passed to `Decay`). When auditing a
+*reported* half-life against the *configured* one, check `Decay.half_life` (the effective value)
+against `Decay._base_half_life` (what the user set): PR #493 (issue #481) exists because this
+distinction was collapsed for Bedroom areas outside the sleep window, and
+`_resolve_purpose_half_life()` now guards it (`!= purpose default → return base`).
 
 **When to run this**: whenever a user reports a room "clearing" (occupancy flipping to
 unoccupied) faster or slower than expected; before changing any purpose's default half-life in
@@ -820,47 +685,9 @@ integration hard-codes that floor in **two structurally identical places**:
   print(confidence(0.8, 1000))  # 0.76  -- close to the raw 0.8
   ```
 
-**B. Adjacency transition smoothing — the same idea, four thresholds gating six fallback levels**
-(`custom_components/area_occupancy/learning/adjacency.py`, constants at `const.py:216-221`
-— **PR #454, merged to `main` 2026-07-06**): `AdjacencySnapshot.lookup()` walks from most-specific to least-specific,
-using the first level whose **total observation count** clears its threshold:
-
-| Level | Scope | Threshold constant | Value |
-|---|---|---|---|
-| 1 | 2-hop chain, exact hour-of-week | `ADJACENCY_N_SPECIFIC` | 5 |
-| 2 | 2-hop chain, hour-of-day (weekdays collapsed) | `ADJACENCY_N_HOUR` | 20 |
-| 3 | 2-hop chain, un-bucketed | `ADJACENCY_N_CHAIN` | 50 |
-| 4 | 1-hop chain, exact hour-of-week | `ADJACENCY_N_SPECIFIC` | 5 |
-| 5 | 1-hop chain, un-bucketed | `ADJACENCY_N_PAIR` | 20 |
-| 6 | static default | — | no threshold (0 observations signalled) |
-
-This is the *same* sufficiency principle as correlation's single 50-sample floor, just applied
-per-bucket-width instead of globally: a narrower bucket (exact hour-of-week) needs fewer total
-observations to be "specific enough to matter" (5) because a false read there is cheap and
-gets diluted quickly by the wider fallback; a wider un-bucketed pool needs more (50) before
-you'll trust it over falling all the way back to a static default, because there's no narrower
-level left to catch an error.
-
-**How to judge "is this learned number trustworthy" in general** — apply this order of checks:
-1. **Count check (hard floor)**: is `sample_count`/`observed_count`/`total_count` at or above the
-   relevant constant? If below, don't trust the number at all — it should already be gated out
-   in code; if you see a raw learned value being used *despite* a sub-floor count, that's a bug.
-2. **Confidence/discount check (soft floor)**: even above the hard floor, is the discount factor
-   (e.g. correlation's `1 - 50/n`) still heavily attenuating the value? A value with n=52 and a
-   raw correlation of 0.9 still only carries confidence `0.9 * (1 - 50/52) ≈ 0.035` — technically
-   "computed" but practically noise.
-3. **Variance/spread check**: for numeric (Gaussian) correlations, look at
-   `std_occupied`/`std_unoccupied` relative to the gap between `mean_occupied` and
-   `mean_unoccupied` — if the two distributions overlap heavily (means within ~1 std of each
-   other), no sample count fixes that; plot the recorder history
-   directly rather than trusting `correlation_strength` blind.
-4. **Time-coverage check** (weekly slots specifically): each slot's data points are the distinct
-   weeks behind it. `shrink_slot_prior` (`learning/forecast.py`) mixes a thin slot with the global
-   prior, so one week's data can't dominate; no minimum is enforced beyond that.
-
-**When to run this**: whenever a bug report or PR claims "the learned prior/correlation/adjacency
-influence is wrong" — first ask how many samples/observations back it, using the table above,
-before assuming the math is broken; before lowering any `MIN_*`/`ADJACENCY_N_*` threshold (lowering
+**When to run this**: whenever a bug report or PR claims "the learned prior or correlation
+is wrong" — first ask how many samples/observations back it, using the table above,
+before assuming the math is broken; before lowering any `MIN_*` threshold (lowering
 it trades stability for responsiveness — quantify the confidence at the new floor using the
 formula above); when reviewing a PR that adds a new learned-from-history feature — it needs an
 explicit sufficiency floor of its own, not an implicit "well it'll average out."
@@ -909,9 +736,7 @@ answers a different question than its name claims to answer.
 `abs_correlation × (1 − MIN_CORRELATION_SAMPLES/sample_count)` (Recipe 5 — numerator's
 `abs_correlation` and denominator's `sample_count` must be computed over the same filtered sample
 set); `information_gain = |pgt − pgf| / max(pgt, pgf, 0.01)` (`data/entity.py:309-327` — both
-`pgt`/`pgf` must come from the same correlation run, not one stale and one fresh); the adjacency
-`silence_score` sum (Recipe 7 — every neighbour's lagged probability and transition probability
-must be from the *same* tick).
+`pgt`/`pgf` must come from the same correlation run, not one stale and one fresh).
 
 **When to run this**: before merging any change that computes a ratio/rate/percentage from two
 independently-sourced quantities; whenever a learned value looks systematically biased in one
@@ -926,31 +751,12 @@ tell of a window mismatch, not randomness; as a mandatory step when reviewing an
 **What it proves**: that a new coupling between areas (or between an area and its own history)
 cannot amplify itself into a runaway loop within a single computation tick.
 
-**Why this matters here specifically**: the adjacency feature (PR #454, merged to `main`
-2026-07-06) is the first place this integration lets one area's probability influence another's —
-it remains unvalidated on real homes, so treat it as a candidate feature under active scrutiny,
-not settled behavior. Any coupling of this shape is a feedback-loop risk by
-construction: if area A's boost depends on area B's *current* probability, and area B's boost
-depends on area A's *current* probability, a single tick could see both areas inflate each other
-before either settles — worse, over multiple ticks this could compound instead of converge.
-
-**How this codebase avoids it — the lagged-snapshot pattern** (`coordinator.py:643-705`
-`update()`, `:841-887` `_compute_adjacency_state`): every coordinator tick first snapshots the
-**previous** tick's per-area probability into `self._lagged_probabilities` *before* computing
-anything new for the current tick, and `compute_decay_modifier()`'s `silence_score` reads only
-that snapshot — never an in-flight, still-being-recomputed value. All areas' adjacency boosts and
-decay modifiers are precomputed together in one pass (`_compute_adjacency_state`) before any
-area's `probability()`/`half_life` is recomputed for the tick, so no area's own recompute can feed
-back into its neighbours' inputs within that same tick.
-
-Lagging only stops *same-tick* feedback. Up to 2026.9.2, `TrajectoryTracker.observe()` recorded a
-departure whenever an area's `occupied` flag went from true on the previous tick to false on this
-one, so a boost that lifted a fading area back over its threshold produced a fresh departure when
-the area fell below it again, which boosted its neighbours in turn: a loop across ticks, seen as
-spiking decay in empty houses (#565). The tracker now reads motion/media/sleep sensor evidence
-(`_ground_truth_present`, compared with the previous tick's value in `_ground_truth_presence`),
-which nothing in the adjacency path can change, so the boost's output no longer reaches its own
-trigger.
+**Why this matters here specifically**: the retired adjacency boost (#454, removed in #690) is
+the cautionary case. Up to 2026.9.2 a departure was an area falling below its threshold, so a
+boost that lifted a fading area back over it produced a fresh departure when it fell again,
+which boosted its neighbours in turn: a loop across ticks, seen as spiking decay in empty houses
+(#565). Reading only the previous tick's values stops *same-tick* feedback, not this: the trigger
+must be something the output cannot change.
 
 **Checklist for auditing any new coupling (between areas, or between an entity and its own
 derived state) for self-reinforcement**:
@@ -961,13 +767,11 @@ derived state) for self-reinforcement**:
       directly or via a later pipeline step in the *same* run — into the value it just read?
 - [ ] **Is the read lagged or live?** If it's live (this tick's freshly-computed value), you have
       a same-tick feedback risk. Change it to read the previous tick/previous pipeline-step's
-      snapshot instead, mirroring the `_lagged_probabilities` pattern.
+      snapshot instead.
 - [ ] **Is there a cap on the output regardless of input?** Even with lagging, an unbounded gain
-      could let cross-tick oscillation grow slowly. Check for an explicit ceiling — the decay
-      modifier's `cap = ADJACENCY_DECAY_MODIFIER_MAX = 1.75` (`const.py:214`) and the boost path's
-      implicit ceiling (logit-space additions saturate through `sigmoid`/`clamp_probability` at
-      `[0.01, 0.99]`, so no additive boost can push a probability outside that band — see Recipe
-      2) are the two examples here. A new coupling without an analogous cap is under-specified.
+      could let cross-tick oscillation grow slowly. Check for an explicit ceiling (logit-space
+      additions saturate through `sigmoid`/`clamp_probability` at `[0.01, 0.99]`, see Recipe 2).
+      A new coupling without a cap is under-specified.
 - [ ] **Simulate two ticks by hand**: pick two coupled areas, assign starting probabilities, run
       one tick of your new formula using "tick 0" values for both, then run "tick 1" using the
       lagged "tick 0" outputs. Confirm the values move toward a fixed point, not away from one. If
@@ -985,8 +789,7 @@ derived state) for self-reinforcement**:
 (current or historical); before merging any coupling between a value and its own past output
 (e.g. a rolling average, an exponential smoother); whenever a bug report describes probability
 "oscillating," "climbing without bound," or "two rooms bouncing off each other"; as a mandatory
-design-review step for any future extension of the adjacency feature (multi-hop chains beyond
-2-hop, weighted multi-neighbour boosts, etc.) or any other cross-area feature the roadmap adds
+design-review step for any cross-area feature the roadmap adds
 (e.g. "Occupancy Zone Hierarchies" from the README's Planned Features).
 
 ---
@@ -998,14 +801,6 @@ Date-stamped: 2026-07-06, integration version 2026.5.17 (`custom_components/area
 merge wave; this is still main's HEAD version). All facts in this skill were verified directly
 against the repository at `main` HEAD (`17b71d2`, post-merge-wave of 2026-07-06) unless marked
 "unverified."
-
-Adjacency-feature facts (Recipes 2, 5-table-B, 7) describe code that merged to `main` via PR #454
-on 2026-07-06 (#456 closed as merged into it). The feature is complete on `main` but remains
-**unvalidated on real homes** — still a candidate for future tuning, not settled behavior.
-Re-verify current state before relying on exact file paths:
-```bash
-git show main:custom_components/area_occupancy/const.py | grep -c ADJACENCY_   # >0 = merged, present
-```
 
 Prior quiet-tail fix (Recipe 1, 6) is PR #491, merged 2026-07-06 (closed issue #483):
 ```bash
@@ -1022,10 +817,8 @@ Re-verification commands for this skill's volatile facts:
 | Decay floor / formula | `sed -n '140,155p' custom_components/area_occupancy/data/decay.py` |
 | Prior period-truncation bug | `sed -n '510,525p' custom_components/area_occupancy/learning/analysis.py` |
 | Decay-curve test table | `grep -n "60.0" tests/test_data_decay.py` |
-| PR #454 (adjacency) merge confirmation | `gh pr view 454 --json state,mergeable` |
 | PR #491 (prior fix) merge confirmation | `gh pr view 491 --json state,mergeable` |
 | PR #493 (bedroom half-life) merge confirmation | `gh pr view 493 --json state,mergeable` |
 | Timezone policy doc | `sed -n '1,10p' custom_components/area_occupancy/time_utils.py` |
-| Six-level transition fallback | `grep -n "LEVEL_" custom_components/area_occupancy/learning/adjacency.py` |
 | Issue #301 (timezone precedent) | `gh issue view 301 --json state,comments` |
 </content>

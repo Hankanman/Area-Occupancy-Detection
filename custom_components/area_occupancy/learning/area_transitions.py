@@ -1,15 +1,13 @@
 """How people move between areas: the live counts, and who is next to whom.
 
-Holds the live transition learner (#603) with its Store, the recent ends of
-occupancy that make a trajectory, and the snapshot of neighbours and counts
-that is read on every sensor change. The learning itself is in
-``transitions``, ``trajectory`` and ``adjacency``.
+Holds the live transition learner (#603) with its Store, and the snapshot of
+neighbours that is read on every sensor change. The learning itself is in
+``transitions``.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
-from datetime import datetime
 import logging
 from typing import TYPE_CHECKING, Any
 
@@ -20,10 +18,8 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from ..const import TRANSITION_SHADOW_STORE_KEY_PREFIX, TRANSITION_SHADOW_STORE_VERSION
-from ..time_utils import to_local
-from .adjacency import AdjacencySnapshot, Trajectory
+from .adjacency import AdjacencySnapshot
 from .prior_statistics import KEYED_BY_STATISTICS_KEY, KEYED_MARKER, keyed_store_data
-from .trajectory import TrajectoryTracker
 from .transitions import UNCONFIGURED, TransitionShadow, TransitionShadowState
 
 if TYPE_CHECKING:
@@ -45,13 +41,10 @@ class AreaTransitions:
             TRANSITION_SHADOW_STORE_VERSION,
             f"{TRANSITION_SHADOW_STORE_KEY_PREFIX}.{coordinator.entry_id}",
         )
-        # Departures across the household: where each person was before the
-        # area they're in now.
-        self.tracker: TrajectoryTracker = TrajectoryTracker()
-        # In-memory adjacency index + transition counts. The coordinator's
-        # ``update`` runs on every sensor state change, so it is kept ready
-        # here; ``async_load_snapshot`` rebuilds it whenever it can change
-        # (setup, options update, area purge, hourly analysis).
+        # In-memory adjacency index. The coordinator's ``update`` runs on
+        # every sensor state change, so it is kept ready here;
+        # ``async_load_snapshot`` rebuilds it (setup, options update, area
+        # purge, hourly analysis).
         self.snapshot: AdjacencySnapshot = AdjacencySnapshot()
 
     async def async_restore(self, names_then: Mapping[str, str]) -> None:
@@ -123,8 +116,7 @@ class AreaTransitions:
 
         From the recorder's history, current to now, unless the live counts
         already hold more: an upgrade from 2026.12 that never finished has
-        weeks of them, and the recorder usually keeps ten days. The snapshot
-        picks them up when it is rebuilt at the end of the analysis.
+        weeks of them, and the recorder usually keeps ten days.
         """
         if self.shadow.state.seeded:
             return
@@ -171,26 +163,9 @@ class AreaTransitions:
         return index
 
     async def async_load_snapshot(self) -> None:
-        """Rebuild the in-memory adjacency index and transition counts.
+        """Rebuild the in-memory adjacency index from the config.
 
-        The index comes from the config, the counts from the live learner
-        (#500). Called at setup, after an options update or an area purge, and
-        after each analysis.
+        Called at setup, after an options update or an area purge, and after
+        each analysis.
         """
-        self.snapshot = AdjacencySnapshot(
-            adjacency_index=self.adjacency_index(),
-            counts=self.shadow.snapshot_counts(),
-        )
-
-    def trajectory_for(self, target_area: str, *, now: datetime) -> Trajectory:
-        """Return the trajectory describing recent ends excluding target.
-
-        Hour-of-week is computed from ``now`` in the user's local
-        timezone — matches the bucketing convention in
-        ``learning.transitions``.
-        """
-        local = to_local(now)
-        hour_of_week = local.weekday() * 24 + local.hour
-        return self.tracker.trajectory_for(
-            target_area, hour_of_week=hour_of_week, now=now
-        )
+        self.snapshot = AdjacencySnapshot(adjacency_index=self.adjacency_index())

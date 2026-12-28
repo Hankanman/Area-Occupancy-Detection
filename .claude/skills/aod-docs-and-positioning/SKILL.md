@@ -251,15 +251,10 @@ upstream thread (#25), not a rivalry.
 3. **Wasp-in-Box.** Virtual sensor purpose-built for single-entry/exit rooms
    (bathrooms) where motion sensors can't see the whole space: door-close
    with no motion still holds high occupancy. On `main` today.
-4. **Adjacency / transition learning (learned neighbor influence).** Learns
-   room-to-room transition probabilities from observed history (not a
-   hand-tuned "if kitchen occupied, boost dining room by X%" static rule) and
-   applies both a Bayesian logit-space boost and a decay-half-life stretch to
-   neighboring areas. This is PR #454 — **merged 2026-07-06, now on `main`**
-   (squash merge, main HEAD `17b71d2`). It directly answers community
-   discussion #431 (a user request for exactly this feature, unanswered by
-   the requester's own suggested static-config approach — AOD's design
-   instead learns influence from data).
+4. **Learned neighbour influence.** Each room learns from its own history how much a recently
+   occupied neighbour shifts its prior (house context, #690), rather than a hand-tuned "if the
+   kitchen is occupied, boost the dining room by X%" rule. It replaced the adjacency boost of
+   PR #454 (community discussion #431).
 
 **No-oversell rule for #4 specifically:** every constant driving the
 adjacency boost/decay-modifier math (`ADJACENCY_BOOST_GAIN=0.5`,
@@ -349,7 +344,7 @@ a specific kind of proof first:
 | **Reliability king (primary)** | AOD's occupancy calls are more trustworthy than raw motion/naive automations across real, messy households — this is the maintainer's stated #1 priority | A multi-household measured comparison (precision/recall or false-trigger rate) of AOD vs. a documented naive-motion-sensor baseline, using the PR #486-standard method (§4). No such measurement exists in the repo today — this is the single most important gap; see `aod-debugging-and-history` |
 | **Learned-model research** | Priors/likelihoods/adjacency learned from data, not hand-tuned, is a research contribution worth publishing/citing | Needs a written methodology (sampling, validation split, real-household data) that survives scrutiny — not just "we learn from history" as a slogan. The current adjacency tunables are explicitly first-pass/unvalidated (§3) — this ambition is blocked on the same accuracy-measurement gap as reliability king |
 | **HA-core quality** | Code quality, test coverage, config-migration discipline on par with what HA core requires of built-in integrations | Concretely measurable today: 85% coverage gate (`pyproject.toml`, enforced by `scripts/test`), full type annotations, Google-style docstrings, ruff-enforced style (see `aod-build-run-and-release`) — this ambition is the closest to already being true and is the easiest to defend externally with a number (current coverage %, run `scripts/test` to reverify) |
-| **Predictive occupancy** | Not just detecting current occupancy but predicting near-future occupancy/transitions (the adjacency trajectory work is a first step toward this) | Needs an explicit prediction-vs-outcome evaluation (e.g., "predicted transition to area X within N minutes, did it happen") — no such evaluation exists yet; adjacency's trajectory tracking computes a *boost signal*, not a scored prediction, so today's code is an ingredient, not a demonstrated predictive-occupancy result |
+| **Predictive occupancy** | Not just detecting current occupancy but predicting near-future occupancy/transitions (the learned transition counts are a first step toward this) | Needs an explicit prediction-vs-outcome evaluation (e.g., "predicted transition to area X within N minutes, did it happen") — no such evaluation exists yet; the transition counts are read by nothing yet, so today's code is an ingredient, not a demonstrated predictive-occupancy result |
 
 None of these four should appear in README/release notes as accomplished
 facts. They are legitimate *direction* statements (roadmap language is fine:

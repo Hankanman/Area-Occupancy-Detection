@@ -17,11 +17,11 @@ The complete configuration surface of Area Occupancy Detection: every `CONF_*`/`
 - Reproducing/fixing a specific bug, or prior/likelihood accuracy work → `aod-debugging-and-history`
 - Whether a change is safe to ship / needs a version bump philosophy and review process → `aod-change-and-validation`
 - Debugging a *running* instance's config (inspecting a live entry) → `aod-diagnostics-and-tooling` or `aod-debugging-and-history`
-- Adjacent-areas' Bayesian boost/decay-modifier math itself (not the config keys) → `aod-research-frontier` (feature merged 2026-07-06, PR #454; still unvalidated on real homes)
+- Adjacent-area transition counts (not the config keys) → `aod-math-reference` § 6
 
-## Status: PR #454 (adjacent-areas) merged 2026-07-06
+## Status: adjacent areas
 
-PR #454 merged into `main` on 2026-07-06 (main HEAD `17b71d2`); the working tree is now on `main`. Adjacency (phase-3 boost + decay-modifier) is **current on `main`**, not a pending branch — described as such throughout this file. It remains functionally unvalidated against real-home data (see "Known weak points" below), which is a maturity caveat, not a merge-status one. Re-verify with `gh pr view 454 --json state,mergedAt` if in doubt.
+PR #454 added adjacent areas in 2026. Since then the adjacency boost, decay modifier, transition lookup and departure tracker are gone (#690, #1208); only the transition counts and the configured neighbours remain.
 
 ## The core design: one coordinator, many areas
 
@@ -63,10 +63,6 @@ Every probability value is clamped through `clamp_probability()` (`utils.py::cla
 ### Resolved dead-code trap: `bayesian_probability()` is gone (PR #529, 2026.8.1)
 
 `utils.py` used to also define a classic naive-Bayes log-odds function, `bayesian_probability()`, left in place as a revert safety net after the sigmoid/logit pipeline above superseded it (PR #353, "Add sigmoid-based occupancy detection framework"). It had zero production call sites for that entire window and was deleted in PR #529 (2026.8.1) along with its three private helpers, once the deprecation window the maintainer asked for had elapsed. AGENTS.md's "Modifying Probability Calculation" workflow now points at the real entry points: `presence_probability()`, `environmental_confidence()`, `combined_probability()`, `apply_activity_boost()` in `utils.py`, plus `Area._base_probability()`/`Area.probability()` in `area/area.py`. If you're reading old context (a stale docstring, an old PR, a previous session's notes) that references `bayesian_probability()`, treat it as historical — the function no longer exists.
-
-### Phase 3 (merged PR #454, 2026-07-06): adjacency boost
-
-After activity boost, a **phase 3** now runs on `main`: `boost = coordinator.adjacency_boost_for(area)`; if present, `result = sigmoid(logit(result) + boost.logit_contribution)`. Its invariants are covered in their own subsection below.
 
 ## The three timers
 
@@ -120,7 +116,7 @@ Each step is wrapped by an internal `_run_step()` helper that times it independe
 | `learning/statistics_store.py` | Read and write HA long-term statistics |
 | `learning/occupancy_statistics.py`, `learning/prior_statistics.py` | Occupied and observed time per hour; priors from them |
 | `learning/likelihood_statistics.py`, `learning/sensor_statistics.py` | Each sensor's hourly sums; likelihoods from them |
-| `learning/transitions.py`, `learning/adjacency.py` | Live transition counts, and the lookup snapshot |
+| `learning/transitions.py`, `learning/adjacency.py` | Live transition counts, and the snapshot of neighbours |
 | `learning/learned_state.py` | The Store that restores priors, likelihoods, decay and evidence at startup |
 | `learning/recorder_seed.py` | Seeds a new series from the recorder's history |
 | `learning/old_database.py` | The paths of the pre-2026.12 `area_occupancy.db`: never read, deleted only with the last config entry |
@@ -141,9 +137,8 @@ Read `docs/docs/technical/learning-storage.md` before changing any of these.
 | Correlation analysis requires ≥50 samples before it's trusted | `const.py: MIN_CORRELATION_SAMPLES = 50`; used in `learning/likelihood_statistics.py` (sample-count gate, confidence discount) and `learning/learned_state.py` (re-check on restore) |
 | A configured/purpose prior floor can never by itself push probability above the occupancy threshold | `learning/prior.py`; floor capped at `max(MIN_PRIOR, threshold - 0.01)` — fix for issue #435, don't regress it |
 | Purpose half-life matching only compares against the **selected** purpose's own default, never "any purpose whose default happens to match" | `data/purpose.py::Purpose.is_purpose_half_life` — fix for issue #439/#440; the same bug class recurred for Bedroom/SLEEPING (#481, fixed in PR #493, merged 2026-07-06: `data/decay.py::_resolve_purpose_half_life()` now guards `_base_half_life != purpose.half_life → return base` before applying the adjacency modifier) |
-| Decay-modifier is clamped to `≥1.0` — adjacency silence can only *slow* decay, never speed it up (merged PR #454, 2026-07-06) | `data/decay.py::set_modifier_factor` — `max(1.0, float(factor))`, current on `main` |
-| Adjacency math reads the *previous* tick's lagged probability snapshot, never the in-flight recompute, to avoid a same-tick feedback loop between neighbouring areas (merged PR #454, 2026-07-06) | `coordinator.py::_lagged_probabilities` — current on `main`; verify with `grep -n lagged custom_components/area_occupancy/coordinator.py` |
-| The adjacency boost only ever raises a probability, needs learned data, and applies only to the area whose own presence sensor turned on within 60 s of a departure. Departures are motion/media/sleep sensors going quiet, never threshold crossings, so no boost can cause the next departure (#565 — before it, decay spiked in empty houses) | `learning/adjacency.py::compute_adjacency_boost` (`max(0.0, …)`, early return at `LEVEL_STATIC_DEFAULT`); `coordinator.py::_ground_truth_present` / `_arrived_after`; `tests/test_coordinator_adjacency.py::TestHouse` |
+| Decay-modifier is clamped to `≥1.0` | `data/decay.py::set_modifier_factor` — `max(1.0, float(factor))` |
+| The live transition learner is shown every area's label once per tick, never part of them (#1208) | `coordinator.py::_tick_areas`; `tests/test_coordinator_adjacency.py::TestMovesBetweenRooms` |
 | A decay-modifier change alters the decay rate from then on, never the decay already made (#565) | `data/decay.py::set_modifier_factor` moves `decay_start` while decaying; `tests/test_data_decay.py::TestDecayModifierFactor` |
 
 ## Purpose system as the config-surface strategy
@@ -154,7 +149,6 @@ This is directly relevant to "config surface is sacred" (an unwritten law per pr
 
 ## Known weak points (stated plainly, don't oversell)
 
-- **Adjacency (merged PR #454) remains functionally unvalidated on real homes.** Its tunables (`ADJACENCY_BOOST_GAIN`, `ADJACENCY_DECAY_MODIFIER_GAIN`, `ADJACENCY_DECAY_MODIFIER_MAX`, the `ADJACENCY_N_*` sample-count thresholds, all in `const.py`) are explicit first-pass guesses — the code comment above them still reads "First-pass values; tune from real data once Phase 3 is collecting transitions." Merged status is not the same as validated status: no commit or test exercises them against real HA recorder data (only synthetic/mocked entities in the 4 adjacency test files). Treat any adjacency boost/decay-modifier number as a hypothesis, not a tuned constant, until real-world data says otherwise.
 - **SETTLED (2026-11-28): the Flask simulator is gone.** `simulator/`, `main.py`, its docs page and the docs' include-markdown plugin were removed in 2026.11.2 (it added nothing for users). Its hosted IBM Code Engine backend is no longer called by anything.
 - **SETTLED (2026-07-06, PR #496): the Python 3.13-local vs 3.14-CI interpreter skew is resolved.** Historically, CI ran Python 3.14 while the documented/devcontainer dev environment was 3.13, with no `.python-version` file to pin either and `pyproject.toml` only setting a floor — a bug reproducing on one minor version could pass locally and fail in CI or vice versa. PR #496 bumped the toolchain in lockstep: `requires-python = ">=3.14.2"`, `.python-version = 3.14`, devcontainer image `python:3.14`, so CI and local now run the same interpreter. Keep this as a dated cautionary story for the "silent version skew" failure class — the trap itself no longer exists.
 - **SETTLED (2026-07-06, PR #496): ruff's three-way version pin skew is resolved.** Historically `pyproject.toml` floor `>=0.13.0`, `.pre-commit-config.yaml` pin `v0.14.2`, and `uv.lock`'s resolved `0.15.2` could silently disagree, letting pre-commit and CI/local diverge on lint behavior after a ruff release. Both `pyproject.toml` (`ruff==0.15.2` dev dependency) and `.pre-commit-config.yaml` (`rev: v0.15.2`) are now pinned to the same exact version. Keep this as a dated cautionary story; re-check both files together on any future ruff bump.
@@ -297,20 +291,16 @@ When False, `learning/analysis.py` short-circuits both sensor-health and pipelin
 
 ### Adjacency (config keys) — still experimental pending real-home validation
 
-Merge status (PR #454, merged 2026-07-06) is stated once, in "Status: PR #454 (adjacent-areas) merged 2026-07-06" above — refer to that section for the merge fact; this section covers only the config keys themselves.
+See "Status: adjacent areas" above; this section covers only the config keys themselves.
 
 | Key | Default | Stability |
 |---|---|---|
 | `CONF_ADJACENT_AREAS` ("adjacent_areas") | `[]` | On `main` since PR #454 (see Status section above). Confirmed present: `grep -c CONF_ADJACENT_AREAS custom_components/area_occupancy/const.py` → 1. Behavior itself is still a candidate — unvalidated on real homes, not just unmerged code. |
 | `ADJACENCY_TRANSITION_WINDOW_S` | 60 | experimental, hardcoded (not a `CONF_*`, no UI) |
 | `ADJACENCY_RECENCY_HALF_LIFE_DAYS` | 30 | experimental, hardcoded |
-| `ADJACENCY_TRAJECTORY_WINDOW_S` | 300 | experimental, hardcoded |
-| `ADJACENCY_BOOST_GAIN` | 0.5 | experimental, hardcoded |
-| `ADJACENCY_DECAY_MODIFIER_GAIN` | 0.75 | experimental, hardcoded |
-| `ADJACENCY_DECAY_MODIFIER_MAX` | 1.75 | experimental, hardcoded |
-| `ADJACENCY_N_SPECIFIC` / `ADJACENCY_N_HOUR` / `ADJACENCY_N_CHAIN` / `ADJACENCY_N_PAIR` | 5 / 20 / 50 / 20 | experimental, hardcoded (min-observation thresholds for a 6-level smoothing fallback) |
+| `ADJACENCY_TRAJECTORY_WINDOW_S` | 300 | longest gap between the two ends of a 2-hop move |
 
-All ten `ADJACENCY_*` constants carry the in-code comment "First-pass values; tune from real data once Phase 3 is collecting transitions" (`const.py:189-221` on `main`) — there is still no real-recorder validation. None are user-configurable; only `CONF_ADJACENT_AREAS` (the neighbour list itself) has a config-flow UI. Treat any specific numeric claim about adjacency behavior as provisional — the code is now on `main`, but the tuning is not validated — see `aod-research-frontier` for the candidate-status tracking.
+The `ADJACENCY_*` constants are first-pass values, hardcoded. Only `CONF_ADJACENT_AREAS` (the neighbour list itself) has a config-flow UI.
 
 **adjacent_areas symmetric-write**: the config flow enforces mutual adjacency as a pure-function transform over the flat `CONF_AREAS` list (`config_flow.py:1614-1780`, on `main` since PR #454). `_normalize_adjacent_areas()` coerces any stored shape (None/str/list/tuple/set/other) to `list[str]`, defensively handling hand-edited storage JSON. `_apply_symmetric_adjacency(areas, updated_area)`: when area A saves neighbours `[B, C]`, it rewrites A's own row (self-reference stripped, sorted), adds A to B's and C's lists if missing, and removes A from any other area that used to list A but no longer should. `_strip_adjacency_references()` removes a deleted area's id from every surviving area when that area is removed. This mirroring is pure Python at config-flow save time — `AreaConfig._load_config` (`data/config.py:485-493`) just reads and string-filters the list; it does **not** itself enforce symmetry, so any other write path (e.g. a future service call) that touches `adjacent_areas` directly must replicate the mirror logic or symmetry will silently drift.
 

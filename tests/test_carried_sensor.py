@@ -22,7 +22,6 @@ from custom_components.area_occupancy.const import (
 from custom_components.area_occupancy.coordinator import (
     _STANDING_STATE_INPUT_TYPES,
     AreaOccupancyCoordinator,
-    _ground_truth_present,
 )
 from custom_components.area_occupancy.data.entity import entity_signature
 from custom_components.area_occupancy.data.entity_type import (
@@ -227,7 +226,9 @@ async def test_follows_a_device_between_rooms(
     entity = office.entities.get_entity(carried(hass, "office"))
     assert entity.type.input_type is InputType.CARRIED_DEVICES
     assert entity.evidence is True
-    assert not _ground_truth_present(office)
+    assert not entry.runtime_data.ground_truth.label(
+        office.area_name, office, dt_util.utcnow()
+    )
 
     # Leaving is at once, and the evidence only fades to nothing.
     await move(hass, sensor, "den")

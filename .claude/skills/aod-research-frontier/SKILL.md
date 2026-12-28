@@ -44,10 +44,10 @@ prove (or falsify) the idea — without re-deriving any of this from scratch.
 | Test coverage gate | `fail_under = 85` in pyproject, comment now reads "Enforced global minimum; aim for 90%+ on core calculation modules" — the old stale-comment mismatch was fixed by #495 (CI hygiene) | `grep -n fail_under pyproject.toml` |
 | Live probability engine | sigmoid/logit pipeline in `utils.py` (`sigmoid_probability`, `presence_probability`, `environmental_confidence`, `combined_probability`), driven from `area/area.py::Area._base_probability/probability` | `grep -n "def sigmoid_probability\|def presence_probability\|def combined_probability" custom_components/area_occupancy/utils.py` |
 | Legacy engine, now removed | `utils.py::bayesian_probability()` (classic log-odds accumulator) had zero production call sites for its whole life and was deleted in PR #529 (2026.8.1), one release after the codebase audit (#506) flagged it and the maintainer chose to keep it dormant as a revert safety net first. AGENTS.md's "Modifying Probability Calculation" workflow now starts from `sigmoid_probability`/`presence_probability` directly. | `grep -rn "bayesian_probability(" custom_components/area_occupancy/` (should return nothing) |
-| Adjacent-areas feature (frontier #2 asset) | **Merged 2026-07-06** — PR #454 merged into `main` (squash), superseding PR #456 which was closed as merged into it. `learning/adjacency.py`, `learning/trajectory.py`, `learning/transitions.py`, and all `ADJACENCY_*` constants are on `main` now. Still **unvalidated on real homes** — candidate/open labeling for the research question stays even though the code shipped. | `gh pr view 454 --json state,mergeStateStatus` |
+| Adjacent areas (frontier #2 asset) | PR #454 merged 2026-07-06. Since then the adjacency boost, decay modifier, transition lookup and departure tracker are gone (#690, #1208); only the transition counts and the configured neighbours remain. | `ls custom_components/area_occupancy/learning/` |
 | Prior/decay/sleep accuracy fixes | PRs #491 (prior quiet-tail), #492 (sleep unknown-presence), #493 (bedroom half-life), #494 (README link) — **all merged 2026-07-06, on `main`** | `gh pr view 491` / `492` / `493` / `494` |
 
-`main` HEAD is now `17b71d2`. The `learning/adjacency.py`, `learning/trajectory.py`,
+`main` HEAD is now `17b71d2`. The `learning/adjacency.py` and
 `learning/transitions.py` code paths described under Frontier #2 exist on `main`
 today — confirm with
 `git show main:custom_components/area_occupancy/const.py | grep -c ADJACENCY_`
@@ -144,57 +144,12 @@ dataset: it records observed `(from_area, mid_area, to_area, hour_of_week)`
 transition counts with exponential recency decay
 (`ADJACENCY_RECENCY_HALF_LIFE_DAYS = 30`), supporting both 1-hop
 (`mid_area = ""` sentinel) and 2-hop chains, bucketed into the same 168
-day-of-week × hour-of-day grid as the existing time-priors. The lookup
-(`learning/adjacency.py::AdjacencySnapshot.lookup`) already implements a
-6-level specificity-with-minimum-sample-size smoothing fallback
-(`ADJACENCY_N_SPECIFIC=5` for a specific 2-hop/hour-of-week chain, down to
-`ADJACENCY_N_PAIR=20` for an un-bucketed 1-hop pair, down to a static
-default). The boost is applied in logit space
-(`learning/adjacency.py::compute_adjacency_boost`, gain
-`ADJACENCY_BOOST_GAIN=0.5`) and a matching decay-modifier
-(`compute_decay_modifier`, gain `ADJACENCY_DECAY_MODIFIER_GAIN=0.75`, capped
-at `ADJACENCY_DECAY_MODIFIER_MAX=1.75`) slows decay when an adjacent area's
-trajectory suggests the person is still nearby.
+day-of-week × hour-of-day grid as the existing time-priors.
 
-**The built-in A/B toggle:** adjacency influence is **zero unless the user
-has configured adjacent-area pairs for that area** (`CONF_ADJACENT_AREAS`
-empty → no transitions recorded into it → `AdjacencySnapshot.lookup`
-returns a learned 0 for it, or the static default with `observed/total`
-forced to 0 when nothing is learned, and the boost treats both as no
-effect; no neighbours → no decay modifier). That means every home with
-*some* areas configured with neighbors and some without already has a
-natural, per-area, config-driven control group — no separate feature flag
-needed. **This only holds since #565.** On 2026.9.2 and earlier the boost
-was two-sided and household-wide, so unconfigured areas were pushed down
-(−0.42 logits from the static default, −2.3 from a learned 0) for five
-minutes after any area's occupancy ended; don't use data from those
-versions as a control group.
-
-**First three concrete steps in this repo (#454 merged 2026-07-06, code is
-live on `main`):**
-1. Pull the full test suite for the feature:
-   `uv run pytest tests/test_data_adjacency.py tests/test_data_trajectory.py
-   tests/test_coordinator_adjacency.py tests/test_data_transition_shadow.py -v`
-   (all four files exist on `main` and pass as of this writing).
-2. Instrument a calibration comparison: for areas with adjacency configured,
-   compare predicted-probability calibration (e.g. reliability diagram —
-   see **aod-math-reference** for how probability outputs are
-   already clamped/computed) against otherwise-similar areas with no
-   adjacency configured, using the same recorder-history replay approach as
-   Frontier 1's harness.
-3. Because `ADJACENCY_*` constants in `const.py` (lines 194–221) are
-   explicitly commented as "first-pass values; tune from real data once
-   Phase 3 is collecting transitions" — treat them as hypotheses, not
-   defaults to trust. Any tuning must go through **aod-change-and-validation**
-   (no silent math changes) since they affect every configured-adjacent
-   area's live probability.
-
-**You have a result when:** on real per-home data, calibration (not just
-raw accuracy) for adjacency-enabled areas is demonstrably better than for
-otherwise-comparable adjacency-disabled areas — the config toggle *is* the
-A/B split, so state which areas were in which arm and why they're
-comparable (similar purpose, similar sensor count) before reporting a
-delta.
+**Where it stands:** the adjacency boost, decay modifier, transition lookup and departure tracker are gone (#690, #1208); only the transition counts and the configured neighbours remain. Nothing turns these counts into a probability today: what a
+neighbour does to a room is learned by house context (#690). A transition-based signal would
+need its own lookup, and an offline evaluation on a temporally held-out split before it touches
+any probability (see **aod-change-and-validation**: no silent math changes).
 
 ---
 
@@ -294,9 +249,7 @@ Compiled 2026-07-06, integration version 2026.5.17 (per
 shipped today's merge wave yet, so "shipped in release" language should
 still say "on `main`, not yet released"). Swept post-merge-wave 2026-07-06:
 `feat/adjacent-areas` (PR #454) has merged into `main`; `main` HEAD is now
-`17b71d2`. Frontier 2's code paths (`learning/adjacency.py`, `learning/trajectory.py`,
-`learning/transitions.py`, all `ADJACENCY_*`
-constants) are live on `main` today — the *research question* (is adjacency
+`17b71d2`. Frontier 2's transition counts (`learning/transitions.py`) are live on `main` — the *research question* (is adjacency
 actually helping) remains open/unvalidated even though the code shipped.
 
 Re-verification commands, by volatile fact category:

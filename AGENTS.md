@@ -184,7 +184,7 @@ Home Assistant looks for some files by name (`config_flow.py`, `diagnostics.py`,
 - `data/config.py`: Configuration management for both integration-level and area-level settings
 - `data/decay.py`: Time-based probability decay implementation
 - `data/purpose.py`: Room purpose definitions (social, work, sleep, etc.) with default decay settings
-- `learning/adjacency.py` + `learning/trajectory.py` + `learning/transitions.py`: Adjacent-areas transition learning — Bayesian boost and decay modifier from learned room-to-room movement
+- `learning/transitions.py` + `learning/adjacency.py`: Live room-to-room transition counts, and the snapshot of configured neighbours
 - `learning/recorder_seed.py`, `learning/prior_statistics.py`, `learning/sensor_statistics.py`: What is learned and where it is kept
 - `utils.py`: Sigmoid/logit-space probability calculations, state mapping utilities
 
