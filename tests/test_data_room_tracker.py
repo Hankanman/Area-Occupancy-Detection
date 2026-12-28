@@ -1807,6 +1807,57 @@ class TestFitCoastsAcrossGaps:
         assert signal[2:].tolist() == [0, 0, 0]
 
 
+class TestSignalSeries:
+    """The fit's whole-array signal is the live one, step for step (#1208)."""
+
+    def test_matches_signal_at_over_random_histories(self) -> None:
+        rng = np.random.default_rng(1208)
+        total = 600
+        fired = 0
+        for case in range(60):
+            channels = case % 4
+            # Long runs of on and off, so onsets have something to end.
+            rate = rng.uniform(0.02, 0.3)
+            flips = rng.random((channels, total)) < rate
+            on = (np.cumsum(flips, axis=1) % 2).astype(np.int8)
+            observed = np.ones(total, dtype=np.int8)
+            for start in rng.integers(0, total, size=case % 5):
+                observed[start : start + int(rng.integers(1, 90))] = 0
+            known = None
+            if case % 3:
+                # Single unreadable looks, and a channel out for a stretch.
+                known = rng.random((channels, total)) > 0.1
+                if channels:
+                    known[0, 100 : 100 + int(rng.integers(1, 300))] = False
+            steps = rt.Steps(
+                on=on,
+                edge=(rng.random(total) < rng.uniform(0.005, 0.2)).astype(np.int8),
+                neighbour=np.zeros(total, dtype=np.int8),
+                night=np.zeros(total, dtype=np.int8),
+                observed=observed,
+                known=known,
+            )
+            readable = steps.readable
+            width = rt.SIGNAL_WINDOW_STEPS
+            expected = [
+                bool(observed[t])
+                and rt.signal_at(
+                    on[:, max(t + 1 - width, 0) : t + 1].astype(bool),
+                    steps.edge[max(t + 1 - width, 0) : t + 1].astype(bool),
+                    readable[:, max(t + 1 - width, 0) : t + 1],
+                )
+                for t in range(total)
+            ]
+            series = rt.signal_series(steps)
+            assert series.dtype == np.int8
+            assert series.tolist() == [int(v) for v in expected], case
+            fired += int(series.sum())
+        assert fired > 1000
+
+    def test_empty_history(self) -> None:
+        assert rt.signal_series(_steps([[]], [])).tolist() == []
+
+
 OTHER = "binary_sensor.room_motion_2"
 
 
