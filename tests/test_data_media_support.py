@@ -7,6 +7,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 import json
+import random
 from unittest.mock import patch
 
 import numpy as np
@@ -29,6 +30,7 @@ from custom_components.area_occupancy.tracker.backfill import (
     RoomInputs,
     RoomMedia,
     Series,
+    media_counts,
     replay,
 )
 from custom_components.area_occupancy.tracker.readings import raw_activity, read_doors
@@ -757,3 +759,97 @@ async def test_backfill_and_live_ticks_agree(
     assert not ours.on[media, int(225 * step) + 1 : int(226 * step) - 1].any()
     assert ours.on[media, int(256 * step) :].all()  # moved behind it at 230
     assert not ours.readable[media].all()
+
+
+def _random_changes[T](
+    rng: random.Random, states: list[T], mean_minutes: float, hours: float
+) -> list[tuple[datetime, T]]:
+    """A sensor's states at random whole seconds, off the 10 s ticks."""
+    changes: list[tuple[datetime, T]] = []
+    at = 0.0
+    while at < hours * 3600:
+        changes.append((T0 + timedelta(seconds=at), rng.choice(states)))
+        at += max(1, round(rng.expovariate(1 / (mean_minutes * 60))))
+    return changes
+
+
+@pytest.mark.parametrize("seed", range(12))
+def test_history_counts_players_as_live_ticks_do(seed: int) -> None:
+    """The recorder seed looks only at changes; live looks every tick (#1201)."""
+    rng = random.Random(seed)
+    hours = 24.0
+    motion = {
+        f"binary_sensor.m{n}": Series[bool | None].from_changes(
+            _random_changes(rng, [True, False, False, None], 25, hours)
+        )
+        for n in range(2)
+    }
+    doors = [
+        Series[str].from_changes(_random_changes(rng, ["on", "off", "off"], 90, hours))
+    ]
+    players = {
+        f"media_player.p{n}": Series[PlayerLook].from_changes(
+            (at, PlayerLook(on=on, paused=paused, changed=at))
+            for at, (on, paused) in _random_changes(
+                rng, [(True, False), (True, True), (False, False)], 20, hours
+            )
+        )
+        for n in range(2)
+    }
+    limit = rng.choice([0.0, 3600.0])
+    end = T0 + timedelta(hours=hours)
+    counted = media_counts(
+        RoomMedia(motion=motion, doors=doors, limit=limit, players=players),
+        end,
+        read_doors,
+    )
+
+    # Live: every tick, and every change as it happens.
+    support = MediaSupport()
+    ticks = {T0 + timedelta(seconds=s) for s in range(0, int(hours * 3600), 10)}
+    changes = {
+        at for one in (*motion.values(), *doors, *players.values()) for at in one.times
+    }
+    wrong = 0
+    looks = sorted(at for at in ticks | changes if at < end)
+    for at in looks:
+        live = support.observe(
+            at,
+            {e: one.at(at) for e, one in motion.items()},
+            {e: one.at(at) or OFF for e, one in players.items()},
+            WayIn(read_doors([doors[0].at(at) or "unknown"]), limit),
+        )
+        for player, says in live.items():
+            then = any(start <= at < until for start, until in counted[player])
+            wrong += then is not (says is True)
+
+    assert any(counted.values())
+    # Live reads a pause or a dead sensor running out up to a tick late.
+    assert wrong / (len(looks) * len(players)) < 0.005
+
+
+def test_live_learning_leaves_out_a_tv_on_by_itself(
+    coordinator: AreaOccupancyCoordinator,
+) -> None:
+    """Its label, and so everything learned live, follows the media rule (#1201)."""
+    area_name = coordinator.get_area_names()[0]
+    area = coordinator.areas[area_name]
+    entities = area.entities.entities.values()
+    now = dt_util.utcnow()
+    tv = next(e for e in entities if e.type.input_type is InputType.MEDIA)
+    others = [e for e in entities if e is not tv]
+
+    def label(says: bool | None) -> bool:
+        with (
+            patch.object(type(tv), "evidence", property(lambda self: self is tv)),
+            patch.object(
+                coordinator.room_trackers,
+                "media_readings",
+                return_value={tv.entity_id: says},
+            ),
+        ):
+            return coordinator.ground_truth.label(area_name, area, now)
+
+    assert others
+    assert label(True) is True
+    assert label(None) is False

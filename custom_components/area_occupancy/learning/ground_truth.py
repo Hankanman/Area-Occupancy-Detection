@@ -3,7 +3,9 @@
 Every learner (priors, likelihoods, transitions, the shadow metrics) is
 trained against the same definition: an area is occupied while one of its
 motion, media or sleep sensors is active, plus, for PIR-style motion
-sensors only, the area's motion timeout after each activation.
+sensors only, the area's motion timeout after each activation. A media player
+counts only while the area's motion sensors back it, as it does live
+(:mod:`..data.media_support`, #1201).
 
 The timeout exists for PIR sensors: they pulse "on" for a few seconds per
 detection and go quiet while someone sits still, so without it a person

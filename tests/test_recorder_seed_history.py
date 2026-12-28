@@ -363,7 +363,16 @@ async def test_the_seed_equals_the_old_databases(
             if known.get(entity_id, len(lengths) < 10 or median(lengths) < 120)
         }
 
-    with patch.object(house.ground_truth, "learn_activations", side_effect=pirs):
+    # Nor did it ask whether anyone was there for a media player (#1201).
+    def always(
+        _self: RecorderSeed, _area: object, states: Mapping[str, object], now: datetime
+    ) -> dict[str, list[tuple[datetime, datetime]]]:
+        return {entity_id: [(now - timedelta(days=30), now)] for entity_id in states}
+
+    with (
+        patch.object(house.ground_truth, "learn_activations", side_effect=pirs),
+        patch.object(RecorderSeed, "_media_counts", always),
+    ):
         found = await measure(house, RecorderSeed(house), now)
 
     expected = json.loads(EXPECTED.read_text())[str(seed)]

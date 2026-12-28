@@ -23,8 +23,7 @@ The final prior used for real-time detection is a combination of these two, givi
 
 The Global Prior is determined by analyzing the history of your sensors over a lookback period (default: 60 days).
 
-- **Motion Analysis**: First, it calculates the percentage of time motion sensors were active.
-- **Fallback for Low Activity**: If motion sensors show very low activity (less than 10% of the time), the system assumes people might be sitting still (e.g., watching TV or working). It then checks **Media Players** and **Appliances** to supplement the occupancy data.
+- **Occupied time**: It calculates the percentage of time the room was occupied, by its motion, media and sleep sensors (see [Ground Truth](#ground-truth-defining-occupancy) below).
 - **Result**: This produces a single probability value (e.g., 0.35 or 35%) that serves as the general baseline for the room.
 
 ### 2. Time-Based Prior Calculation
@@ -49,7 +48,8 @@ See [Time Prior Flow](../technical/time-prior-flow.md) for complete implementati
 
 To learn from history, the system needs to know when the room was _actually_ occupied. It uses the room's **motion sensors, media players and sleep sensors** as the "Ground Truth": the room counts as occupied while any of them is active.
 
-- **Why these?**: They are the most direct indicators of someone being there (moving, watching, sleeping) and rarely report presence when no one is there. Other inputs, such as doors or humidity, are learned against this truth rather than defining it.
+- **A media player needs someone there**: In a room with a motion or presence sensor, a player counts only once that sensor has seen someone, as it does [live](room-tracker.md#media-players). A TV that wakes on a timer in an empty room isn't learned as time you spent there. In a room without one, a player always counts.
+- **Why these?**: They are the most direct indicators of someone being there (moving, watching, sleeping). Other inputs, such as doors or humidity, are learned against this truth rather than defining it.
 - **Motion Timeout**: For PIR-style sensors, the area's Motion Timeout (default 90 seconds) after each detection counts as occupied time (see "PIR Pulses Are Bridged" above). Every learner uses the same rule, so priors, likelihoods and transitions all agree on when the room was occupied.
 
 ## Real-Time Probability Adjustment

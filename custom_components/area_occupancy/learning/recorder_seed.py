@@ -38,7 +38,10 @@ from ..const import (
 from ..data.entity_type import InputType
 from ..health.monitor import stuck_active_threshold
 from ..time_utils import ensure_utc_datetime
+from ..tracker.backfill import media_counts
 from ..tracker.door_hold import clear_time
+from ..tracker.readings import read_doors
+from ..tracker.recorder_backfill import Room, room_media
 from .ground_truth import extend_pulses
 from .intervals import (
     Row,
@@ -69,6 +72,7 @@ from .transitions import Counts, TransitionShadow, TransitionShadowState
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
 
+    from ..area import Area
     from ..coordinator import AreaOccupancyCoordinator
 
 _LOGGER = logging.getLogger(__name__)
@@ -400,25 +404,55 @@ class RecorderSeed:
 
     # Everything below runs in the recorder's executor.
 
-    def _rows(self, entity_id: str, end: datetime) -> tuple[list[Row], list[Row]]:
-        """One sensor's rows: as recorded, and as evidence of occupancy.
-
-        Evidence stops after ``MAX_INTERVAL_SECONDS``: a sensor on for longer
-        is more likely stuck. What a sensor is learned from isn't capped, as
-        it isn't live: a door can stand open for days.
-        """
-        states = _read_states(
+    def _states(self, entity_id: str, end: datetime) -> list[tuple[datetime, str]]:
+        """One sensor's recorded states."""
+        return _read_states(
             self._coordinator.hass,
             entity_id,
             end - timedelta(days=HA_RECORDER_DAYS),
             end,
             state_at_start=True,
         )
+
+    def _rows(
+        self, entity_id: str, states: Sequence[tuple[datetime, str]], end: datetime
+    ) -> tuple[list[Row], list[Row]]:
+        """One sensor's rows: as recorded, and as evidence of occupancy.
+
+        Evidence stops after ``MAX_INTERVAL_SECONDS``: a sensor on for longer
+        is more likely stuck. What a sensor is learned from isn't capped, as
+        it isn't live: a door can stand open for days.
+        """
         active = entity_active_states(self._coordinator).get(entity_id) or {STATE_ON}
         return (
             state_rows(states, end, active),
             state_rows(states, end, active, MAX_INTERVAL_SECONDS),
         )
+
+    def _media_counts(
+        self,
+        area: Area,
+        states: Mapping[str, Sequence[tuple[datetime, str]]],
+        now: datetime,
+    ) -> dict[str, list[Span]]:
+        """When each media player counted as someone there, as live (#1201)."""
+        # It reads the device registry, so on the event loop.
+        room = run_callback_threadsafe(
+            self._coordinator.hass.loop, Room.of, area
+        ).result()
+        doors = room.ids(InputType.DOOR) if room.closed_door_hold else []
+        changes = {
+            # A sensor added since the others were read has nothing to say yet.
+            entity_id: states.get(entity_id, [])
+            for entity_id in room.ids(InputType.MOTION)
+        }
+        changes |= {entity_id: self._states(entity_id, now) for entity_id in doors}
+        changes |= {
+            entity_id: states[entity_id]
+            for entity_id in room.ids(InputType.MEDIA)
+            if entity_id in states
+        }
+        return media_counts(room_media(room, changes), now, read_doors)
 
     def _area(self, area_name: str, now: datetime) -> AreaHistory:
         """Read the area's occupancy sensors, once per analysis."""
@@ -438,10 +472,12 @@ class RecorderSeed:
         )
         rows: dict[str, list[Row]] = {}
         media: dict[str, list[Row]] = {}
+        states = {entity_id: self._states(entity_id, now) for entity_id in kinds}
         for entity_id, kind in kinds.items():
-            recorded, rows[entity_id] = self._rows(entity_id, now)
+            recorded, rows[entity_id] = self._rows(entity_id, states[entity_id], now)
             if kind is InputType.MEDIA:
                 media[entity_id] = recorded
+        counts = self._media_counts(area, states, now) if media else {}
         motion: dict[str, list[Span]] = {}
         present: list[Span] = []
         for entity_id, kind in kinds.items():
@@ -460,6 +496,10 @@ class RecorderSeed:
             ]
             if kind is InputType.MOTION:
                 motion[entity_id] = spans
+            elif kind is InputType.MEDIA:
+                present += intersect_intervals(
+                    merge_overlapping_intervals(spans), counts.get(entity_id, [])
+                )
             else:
                 present += spans
         # The coordinator's call on which sensors are PIRs, so the seed and
@@ -530,7 +570,7 @@ class RecorderSeed:
             for entity_id, active_states in binary.items():
                 rows = area.media.get(entity_id)
                 if rows is None:
-                    rows, _ = self._rows(entity_id, end)
+                    rows, _ = self._rows(entity_id, self._states(entity_id, end), end)
                 active = [
                     (start, end)
                     for state, start, end in rows

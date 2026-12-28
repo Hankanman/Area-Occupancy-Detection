@@ -15,7 +15,9 @@ Both are summed over the last 60 days, the hour in progress included:
 
 - **Occupied**: the area's live ground-truth label
   (`learning/ground_truth.py`) was on. It comes from the motion, media and sleep
-  sensors, with the area's motion timeout added to PIR-style motion sensors.
+  sensors, with the area's motion timeout added to PIR-style motion sensors. A
+  media player counts only while the motion sensors back it, by the same rule as
+  [live](room-tracker.md) (#1201).
 - **Observed**: a motion sensor was reporting (gaps under
   `OBSERVED_GAP_TOLERANCE_SECONDS`, 600 s, are bridged) or the area was
   occupied, minus the time the away-mode entity was on. An outage counts as

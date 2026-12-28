@@ -28,7 +28,7 @@ Never let AOD's own answer, or something AOD causes, come back in as evidence.
 
 - **A copy of AOD's sensor.** Say a template, group or another integration has a room sensor that turns on when AOD's does, and you add it to that room's motion sensors. AOD turns on, the copy turns on, and the copy then tells AOD someone is there. The room can stay occupied for as long as they feed each other. AOD leaves its own sensors out of its motion and custom sensor lists. [Sensor health](../features/sensor-health.md) warns you about a copy made with a group, a helper from Home Assistant's settings or Magic Areas, but it can't recognise a template in YAML or another integration's own logic.
 - **A light AOD switches.** Lights can be chosen under **Appliances**. If your automation turns the hall light on because the hall is occupied, and that light is also a hall appliance, the light now counts as a sign of someone being there. When the person leaves, the light helps keep the room occupied, which keeps the light on.
-- **A TV that plays by itself.** AOD learns your habits from motion sensors, media players and sleep. If a presence simulation or a timer plays the living room TV while you're away, AOD learns that as time you were in the room.
+- **A TV that plays by itself.** AOD learns your habits from motion sensors, media players and sleep. A TV that a presence simulation or a timer plays counts only once the room's motion or presence sensor has seen someone. In a room without one, AOD learns it as time you were there.
 - **Readings your automations change.** Lights raise illuminance and heating raises temperature. Both are weak signals in AOD, but if a room clears late, check whether you've given AOD a reading that your own automation drives.
 
 ### Counting the same thing twice
@@ -386,7 +386,7 @@ With either, tell AOD you're away so the simulation doesn't count as time you we
 
 Pitfalls:
 
-- Without it, a **media player** that the simulation plays is learned as time in the room. Lights aren't, unless they set off a motion sensor.
+- Without it, a **media player** that the simulation plays is learned as time in the room if the room has no motion or presence sensor. Lights aren't, unless they set off a motion sensor.
 - A simulated light that is also one of the room's **Appliances** raises that room's probability, so the room may read as occupied while you're away. Don't let heating or an alarm depend on that room alone.
 
 ## NextFloor or NeonPlan 3D
