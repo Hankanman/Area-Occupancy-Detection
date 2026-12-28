@@ -24,7 +24,7 @@ from ..const import MIN_PROBABILITY
 from ..data.config import AreaConfig
 from ..data.entity import EntityFactory, EntityManager
 from ..data.entity_type import InputType
-from ..data.purpose import Purpose
+from ..data.purpose import Purpose, get_purpose
 from ..health.monitor import HealthMonitor
 from ..learning.analysis import start_prior_analysis
 from ..learning.prior import Prior
@@ -137,7 +137,6 @@ class Area:
         # This avoids circular dependency issues during initialization
         self._factory: EntityFactory | None = None
         self._prior: Prior | None = None
-        self._purpose: Purpose | None = None
         self._entities: EntityManager | None = None
         self._health_monitor: HealthMonitor | None = None
 
@@ -173,13 +172,10 @@ class Area:
     def purpose(self) -> Purpose:
         """The area's Purpose, as its settings have it now.
 
-        A settings edit updates the config in place, without a reload, so the
-        cached one is rebuilt when the config no longer agrees (#1208).
+        Looked up each time: a settings edit updates the config in place,
+        without a reload (#1208).
         """
-        purpose_value = getattr(self.config, "purpose", None)
-        if self._purpose is None or self._purpose.purpose != purpose_value:
-            self._purpose = Purpose(purpose=purpose_value)
-        return self._purpose
+        return get_purpose(getattr(self.config, "purpose", None))
 
     @property
     def entities(self) -> EntityManager:
@@ -231,7 +227,6 @@ class Area:
             # accessed. Withdraw any findings its previous instance reported.
             self.coordinator.sensor_health_repairs.remove_area(self.statistics_key)
         await self.entities.cleanup()
-        self.purpose.cleanup()
 
     def device_info(self) -> DeviceInfo:
         """Return device info for this area.

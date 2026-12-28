@@ -7,6 +7,7 @@ from custom_components.area_occupancy.data.purpose import (
     AreaPurpose,
     Purpose,
     get_default_decay_half_life,
+    get_purpose,
     get_purpose_options,
 )
 
@@ -20,7 +21,7 @@ class TestPurpose:
     @pytest.mark.parametrize("purpose_enum", ALL_PURPOSES)
     def test_purpose_creation_from_enum(self, purpose_enum):
         """Test creating a Purpose instance from enum."""
-        purpose = Purpose(purpose=purpose_enum)
+        purpose = get_purpose(purpose_enum)
         definition = PURPOSE_DEFINITIONS[purpose_enum]
         assert purpose.purpose == purpose_enum
         assert purpose.name == definition.name
@@ -33,7 +34,7 @@ class TestPurpose:
     )
     def test_purpose_creation_from_string(self, purpose_string, expected_enum):
         """Test creating a Purpose instance from string."""
-        purpose = Purpose(purpose=purpose_string)
+        purpose = get_purpose(purpose_string)
         definition = PURPOSE_DEFINITIONS[expected_enum]
         assert purpose.purpose == expected_enum
         assert purpose.name == definition.name
@@ -78,7 +79,7 @@ class TestPurposeInitialization:
 
     def test_initialization_with_none_defaults_to_social(self):
         """Test Purpose initialization with None defaults to SOCIAL."""
-        purpose = Purpose(purpose=None)
+        purpose = get_purpose(None)
         definition = PURPOSE_DEFINITIONS[AreaPurpose.SOCIAL]
         assert purpose.purpose == AreaPurpose.SOCIAL
         assert purpose.name == definition.name
@@ -96,42 +97,12 @@ class TestPurposeInitialization:
         self, invalid_purpose, expected_fallback
     ):
         """Test initialization with invalid purpose falls back to SOCIAL."""
-        purpose = Purpose(purpose=invalid_purpose)
+        purpose = get_purpose(invalid_purpose)
         definition = PURPOSE_DEFINITIONS[expected_fallback]
         assert purpose.purpose == expected_fallback
         assert purpose.name == definition.name
         assert purpose.description == definition.description
         assert purpose.half_life == definition.half_life
-
-    @pytest.mark.parametrize(
-        ("purpose_input", "expected_enum"),
-        [
-            (AreaPurpose.SOCIAL, AreaPurpose.SOCIAL),
-            ("social", AreaPurpose.SOCIAL),
-        ],
-    )
-    def test_direct_creation_with_parameters(self, purpose_input, expected_enum):
-        """Test Purpose creation with direct creation parameters (enum and string)."""
-        purpose = Purpose(
-            purpose=purpose_input,
-            _name="Test Name",
-            _description="Test Description",
-            _half_life=123.45,
-        )
-        assert purpose.purpose == expected_enum
-        assert purpose.name == "Test Name"
-        assert purpose.description == "Test Description"
-        assert purpose.half_life == 123.45
-
-    def test_direct_creation_with_none_purpose_raises_error(self):
-        """Test that direct creation with None purpose raises ValueError."""
-        with pytest.raises(ValueError, match="purpose must be provided"):
-            Purpose(
-                purpose=None,
-                _name="Test Name",
-                _description="Test Description",
-                _half_life=123.45,
-            )
 
 
 class TestGetDefaultDecayHalfLife:

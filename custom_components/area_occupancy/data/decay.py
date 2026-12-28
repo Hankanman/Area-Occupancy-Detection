@@ -9,7 +9,7 @@ import logging
 from homeassistant.util import dt as dt_util
 
 from ..time_utils import parse_time, to_local, to_utc
-from .purpose import Purpose
+from .purpose import Purpose, get_purpose
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -55,7 +55,7 @@ class Decay:
 
         self._base_half_life = half_life
         self.is_decaying = is_decaying
-        self._purpose = Purpose(purpose) if purpose is not None else None
+        self._purpose = get_purpose(purpose) if purpose is not None else None
         self.sleep_start = sleep_start
         self.sleep_end = sleep_end
         self.sleep_override_provider = sleep_override_provider

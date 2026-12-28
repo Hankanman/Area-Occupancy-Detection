@@ -6,11 +6,11 @@ from unittest.mock import patch
 import pytest
 
 from custom_components.area_occupancy.data.decay import Decay
-from custom_components.area_occupancy.data.purpose import AreaPurpose, Purpose
+from custom_components.area_occupancy.data.purpose import AreaPurpose, get_purpose
 from homeassistant.util import dt as dt_util
 
 # Get decay values from purpose definitions for use in tests
-SLEEPING_PURPOSE = Purpose(AreaPurpose.SLEEPING)
+SLEEPING_PURPOSE = get_purpose(AreaPurpose.SLEEPING)
 SLEEPING_HALF_LIFE = SLEEPING_PURPOSE.half_life
 RELAXING_HALF_LIFE = SLEEPING_PURPOSE.awake_half_life
 

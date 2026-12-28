@@ -81,7 +81,11 @@ from custom_components.area_occupancy.data.config import (
 from custom_components.area_occupancy.data.decay import Decay as DecayClass
 from custom_components.area_occupancy.data.entity import Entity, EntityManager
 from custom_components.area_occupancy.data.entity_type import EntityType, InputType
-from custom_components.area_occupancy.data.purpose import AreaPurpose, Purpose
+from custom_components.area_occupancy.data.purpose import (
+    AreaPurpose,
+    Purpose,
+    get_purpose,
+)
 from custom_components.area_occupancy.flow.options import AreaOccupancyOptionsFlow
 from custom_components.area_occupancy.learning.prior import Prior as PriorClass
 from homeassistant.config_entries import (
@@ -417,7 +421,7 @@ def mock_entity_type() -> EntityType:
 @pytest.fixture
 def mock_purpose_manager() -> Purpose:
     """Create a real Purpose for testing."""
-    return Purpose(AreaPurpose.SOCIAL)
+    return get_purpose(AreaPurpose.SOCIAL)
 
 
 class MockAsyncContextManager:
