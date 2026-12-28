@@ -5,10 +5,7 @@ from unittest.mock import Mock, PropertyMock, patch
 
 import pytest
 
-from custom_components.area_occupancy.const import (
-    ALL_AREAS_IDENTIFIER,
-    DEFAULT_SENSOR_PRECISION,
-)
+from custom_components.area_occupancy.const import ALL_AREAS_IDENTIFIER
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.sensor import (
     AccuracySensor,
@@ -1782,12 +1779,3 @@ def test_the_sleep_sensor_is_left_out_of_health(
     status = {d["id"]: d["health_status"] for d in details}
     assert status.pop("binary_sensor.asleep") == "excluded"
     assert "excluded" not in status.values()
-
-
-def test_precision_falls_back_before_the_settings_are_there(
-    coordinator: AreaOccupancyCoordinator,
-) -> None:
-    handle = coordinator.get_area_handle(coordinator.get_area_names()[0])
-    sensor = PriorsSensor(area_handle=handle)
-    with patch.object(coordinator, "integration_config", object()):
-        assert sensor._get_sensor_precision() == DEFAULT_SENSOR_PRECISION

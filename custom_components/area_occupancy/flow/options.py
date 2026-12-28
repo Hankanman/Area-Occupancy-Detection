@@ -3,12 +3,11 @@
 from __future__ import annotations
 
 import logging
-from typing import Any, cast
+from typing import Any, cast, final, override
 
 import probatio as vol
 
 from homeassistant.config_entries import ConfigFlowResult, OptionsFlow
-from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.selector import (
     AreaSelector,
@@ -25,7 +24,6 @@ from homeassistant.helpers.selector import (
 )
 
 from ..config_helpers import (
-    find_area_by_id,
     iter_area_subentries,
     remove_area_from_list,
     validate_person_input,
@@ -36,8 +34,6 @@ from ..const import (
     CONF_ACTION_MANAGE_PEOPLE,
     CONF_AREA_ID,
     CONF_AWAY_MODE_ENTITY,
-    CONF_HEALTH_ENABLED,
-    CONF_OPTION_PREFIX_AREA,
     CONF_PEOPLE,
     CONF_PERSON_CONFIDENCE_THRESHOLD,
     CONF_PERSON_DEVICE_TRACKER,
@@ -45,76 +41,43 @@ from ..const import (
     CONF_PERSON_SLEEP_AREA,
     CONF_PERSON_SLEEP_SENSOR,
     CONF_PERSON_SLEEP_SENSORS,
-    CONF_SENSOR_PRECISION,
-    CONF_SLEEP_END,
-    CONF_SLEEP_START,
-    DEFAULT_HEALTH_ENABLED,
-    DEFAULT_SENSOR_PRECISION,
     DEFAULT_SLEEP_CONFIDENCE_THRESHOLD,
-    DEFAULT_SLEEP_END,
-    DEFAULT_SLEEP_START,
 )
-from . import preview
-from .base import AREA_EDIT_SPOKES, BaseOccupancyFlow, handle_step_error
-from .descriptions import (
-    area_display_name,
-    build_area_description_placeholders,
-    create_area_selector_schema,
-    find_area_by_sanitized_id,
-)
+from .base import AreaListSteps, async_write_area_rows, handle_step_error
+from .descriptions import area_display_name
+from .preview import PreviewFlowMixin
 from .schemas import create_global_settings_schema
 
 _LOGGER = logging.getLogger(__name__)
 
 
-class AreaOccupancyOptionsFlow(OptionsFlow, BaseOccupancyFlow):
+@final
+class AreaOccupancyOptionsFlow(PreviewFlowMixin, OptionsFlow, AreaListSteps):
     """Handle options flow for global settings, area management, and people management."""
 
     def __init__(self) -> None:
         """Initialize options flow."""
         super().__init__()
-        self._area_being_edited: str | None = None
-        self._area_to_remove: str | None = None
+        self._reset_wizard_state()
         self._area_to_reset: str | None = None  # area_id pending learning reset
-        self._area_config_draft: dict[str, Any] = {}
-        self._area_edit_section: str | None = None
-        self._sensor_group_being_edited: str | None = None
         self._person_being_edited: int | None = None  # Index into people list
         self._person_to_remove: int | None = None  # Index into people list for removal
 
-    @staticmethod
-    async def async_setup_preview(hass: HomeAssistant) -> None:
-        """Register the preview websocket command on first use."""
-        await preview.async_setup_preview(hass)
+    _area_menu_extras: tuple[str, ...] = ("reset_learning_confirm",)
 
-    def _preview_component(self) -> str | None:
-        """Show the live estimate next to the sensor and behaviour forms."""
-        return preview.PREVIEW_COMPONENT
+    def _preview_entry_id(self) -> str:
+        return self.config_entry.entry_id
 
-    def _publish_preview_context(self) -> None:
-        """Hand the draft to the preview handler under this flow's id."""
-        flow_id = getattr(self, "flow_id", None)
-        if not flow_id or not self.hass:
-            return
-        preview.register_preview_context(
-            self.hass,
-            flow_id,
-            self.config_entry.entry_id,
-            self._area_config_draft.get(CONF_AREA_ID) or self._area_being_edited,
-            self._area_config_draft,
-        )
-
-    @callback
-    def async_remove(self) -> None:
-        """Drop the preview context when the flow ends."""
-        flow_id = getattr(self, "flow_id", None)
-        if flow_id and self.hass:
-            preview.unregister_preview_context(self.hass, flow_id)
+    @override
+    async def _async_root_step(self) -> ConfigFlowResult:
+        """Return to the options menu."""
+        return await self.async_step_init()
 
     def _get_areas_from_config(self) -> list[dict[str, Any]]:
         """Get each configured area's data from its config subentry."""
         return [data for _, data in iter_area_subentries(self.config_entry)]
 
+    @override
     def _get_wizard_areas(self) -> list[dict[str, Any]]:
         """Get areas list for duplicate checking."""
         return self._get_areas_from_config()
@@ -150,76 +113,7 @@ class AreaOccupancyOptionsFlow(OptionsFlow, BaseOccupancyFlow):
     ) -> ConfigFlowResult:
         """Add a new area via the wizard."""
         self._area_being_edited = None
-        self._area_config_draft = {}
-        self._init_area_wizard()
-        return await self.async_step_area_basics()
-
-    async def async_step_manage_areas(
-        self, user_input: dict[str, Any] | None = None
-    ) -> ConfigFlowResult:
-        """Show list of areas to manage."""
-        errors: dict[str, str] = {}
-        areas = self._get_areas_from_config()
-
-        if user_input is not None:
-            selected_option = user_input.get("selected_option", "")
-            if selected_option.startswith(CONF_OPTION_PREFIX_AREA):
-                sanitized_id = selected_option.replace(CONF_OPTION_PREFIX_AREA, "", 1)
-                area = find_area_by_sanitized_id(areas, sanitized_id)
-                if area:
-                    self._area_being_edited = area.get(CONF_AREA_ID)
-                    return await self.async_step_area_action()
-                errors["base"] = "area_not_found"
-
-        return self.async_show_form(
-            step_id="manage_areas",
-            data_schema=create_area_selector_schema(areas, hass=self.hass),
-            errors=errors,
-        )
-
-    async def async_step_area_action(
-        self, user_input: dict[str, Any] | None = None
-    ) -> ConfigFlowResult:
-        """Handle action selection for a specific area via menu."""
-        area_id = self._area_being_edited
-        if not area_id:
-            return await self.async_step_init()
-
-        areas = self._get_areas_from_config()
-        area_config = find_area_by_id(areas, area_id)
-        if not area_config:
-            return await self.async_step_init()
-
-        description_placeholders = build_area_description_placeholders(
-            area_config, area_id, self.hass
-        )
-
-        return self.async_show_menu(
-            step_id="area_action",
-            menu_options=[
-                *AREA_EDIT_SPOKES,
-                "edit_area",
-                "reset_learning_confirm",
-                "remove_area_confirm",
-                "cancel_area_action",
-            ],
-            description_placeholders=description_placeholders,
-        )
-
-    async def async_step_edit_area(
-        self, user_input: dict[str, Any] | None = None
-    ) -> ConfigFlowResult:
-        """Edit the selected area."""
-        self._prepare_area_action_edit()
-        self._init_area_wizard()
-        return await self.async_step_area_basics()
-
-    async def async_step_remove_area_confirm(
-        self, user_input: dict[str, Any] | None = None
-    ) -> ConfigFlowResult:
-        """Initiate area removal."""
-        self._prepare_area_action_remove()
-        return await self.async_step_remove_area()
+        return await self._start_wizard()
 
     async def async_step_reset_learning_confirm(
         self, user_input: dict[str, Any] | None = None
@@ -227,26 +121,6 @@ class AreaOccupancyOptionsFlow(OptionsFlow, BaseOccupancyFlow):
         """Initiate learning reset for the area being edited."""
         self._area_to_reset = self._area_being_edited
         return await self.async_step_reset_learning()
-
-    async def async_step_cancel_area_action(
-        self, user_input: dict[str, Any] | None = None
-    ) -> ConfigFlowResult:
-        """Cancel area action and return to main menu."""
-        self._prepare_area_action_cancel()
-        return await self.async_step_init()
-
-    async def async_step_remove_area(
-        self, user_input: dict[str, Any] | None = None
-    ) -> ConfigFlowResult:
-        """Confirm removal of an area via menu."""
-        area_id = self._area_to_remove
-        if not area_id:
-            return await self.async_step_init()
-
-        return self.async_show_menu(
-            step_id="remove_area",
-            menu_options=["confirm_remove_area", "cancel_remove_area"],
-        )
 
     async def async_step_confirm_remove_area(
         self, user_input: dict[str, Any] | None = None
@@ -256,40 +130,20 @@ class AreaOccupancyOptionsFlow(OptionsFlow, BaseOccupancyFlow):
         if not area_id:
             return await self.async_step_init()
 
-        areas = self._get_areas_from_config()
-        surviving = remove_area_from_list(areas, area_id)
+        surviving = remove_area_from_list(self._get_wizard_areas(), area_id)
         if not surviving:
             return self.async_abort(reason="cannot_remove_last_area")
 
-        # Strip the removed area from its neighbours before dropping it, so
-        # no adjacency reference is left dangling.
-        by_area_id = {
-            data.get(CONF_AREA_ID): data for data in surviving if data.get(CONF_AREA_ID)
-        }
         for subentry_id, existing in iter_area_subentries(self.config_entry):
-            existing_area_id = existing.get(CONF_AREA_ID)
-            if existing_area_id == area_id:
+            if existing.get(CONF_AREA_ID) == area_id:
                 self.hass.config_entries.async_remove_subentry(
                     self.config_entry, subentry_id
                 )
-                continue
-            new_data = by_area_id.get(existing_area_id)
-            if new_data is not None and new_data != existing:
-                self.hass.config_entries.async_update_subentry(
-                    self.config_entry,
-                    self.config_entry.subentries[subentry_id],
-                    data=new_data,
-                )
+        # Its neighbours lose it too, so no adjacency reference is left dangling.
+        async_write_area_rows(self.hass, self.config_entry, surviving)
 
         self._area_to_remove = None
         return self.async_create_entry(title="", data=dict(self.config_entry.options))
-
-    async def async_step_cancel_remove_area(
-        self, user_input: dict[str, Any] | None = None
-    ) -> ConfigFlowResult:
-        """Cancel area removal."""
-        self._area_to_remove = None
-        return await self.async_step_init()
 
     async def async_step_reset_learning(
         self, user_input: dict[str, Any] | None = None
@@ -308,9 +162,9 @@ class AreaOccupancyOptionsFlow(OptionsFlow, BaseOccupancyFlow):
     ) -> ConfigFlowResult:
         """Execute the per-area learning reset.
 
-        Wipes the area's learned history (intervals, priors, correlations,
-        cache) without removing the area from the configuration. Returns to
-        the area_action menu so the user can continue editing.
+        Wipes what was learned about the area without removing it from the
+        configuration. Returns to the area_action menu so the user can
+        continue editing.
         """
         # Lazy import to avoid pulling service.py into the config-flow load path.
         from ..service import (  # noqa: PLC0415
@@ -390,27 +244,19 @@ class AreaOccupancyOptionsFlow(OptionsFlow, BaseOccupancyFlow):
 
             return self.async_create_entry(title="", data=new_options)
 
-        # Get current values
-        defaults = {
-            CONF_SLEEP_START: self.config_entry.options.get(
-                CONF_SLEEP_START, DEFAULT_SLEEP_START
-            ),
-            CONF_SLEEP_END: self.config_entry.options.get(
-                CONF_SLEEP_END, DEFAULT_SLEEP_END
-            ),
-            CONF_HEALTH_ENABLED: self.config_entry.options.get(
-                CONF_HEALTH_ENABLED, DEFAULT_HEALTH_ENABLED
-            ),
-            CONF_SENSOR_PRECISION: self.config_entry.options.get(
-                CONF_SENSOR_PRECISION, DEFAULT_SENSOR_PRECISION
-            ),
-            CONF_AWAY_MODE_ENTITY: self.config_entry.options.get(CONF_AWAY_MODE_ENTITY),
-        }
-
         return self.async_show_form(
             step_id="global_settings",
-            data_schema=create_global_settings_schema(defaults),
+            data_schema=create_global_settings_schema(self.config_entry.options),
         )
+
+    def _save_people(self, people: list[dict[str, Any]]) -> ConfigFlowResult:
+        """Store the people and reload, which rebuilds the Sleeping sensors."""
+        options = {**self.config_entry.options, CONF_PEOPLE: people}
+        result = self.async_create_entry(title="", data=options)
+        _ = self.hass.async_create_task(
+            self.hass.config_entries.async_reload(self.config_entry.entry_id)
+        )
+        return result
 
     def _get_person_display_name(self, person_entity: str) -> str:
         """Get friendly display name for a person entity."""
@@ -564,14 +410,8 @@ class AreaOccupancyOptionsFlow(OptionsFlow, BaseOccupancyFlow):
             return await self.async_step_init()
 
         updated_people = [p for i, p in enumerate(people) if i != idx]
-        config_data = dict(self.config_entry.options)
-        config_data[CONF_PEOPLE] = updated_people
-        result = self.async_create_entry(title="", data=config_data)
-        self.hass.async_create_task(
-            self.hass.config_entries.async_reload(self.config_entry.entry_id)
-        )
         self._person_to_remove = None
-        return result
+        return self._save_people(updated_people)
 
     async def async_step_cancel_remove_person(
         self, user_input: dict[str, Any] | None = None
@@ -624,20 +464,10 @@ class AreaOccupancyOptionsFlow(OptionsFlow, BaseOccupancyFlow):
                     else:
                         updated_people.append(person_data)
 
-                    config_data = dict(self.config_entry.options)
-                    config_data[CONF_PEOPLE] = updated_people
-                    result = self.async_create_entry(title="", data=config_data)
-                    # Trigger integration reload to update sleep presence sensors
-                    self.hass.async_create_task(
-                        self.hass.config_entries.async_reload(
-                            self.config_entry.entry_id
-                        )
-                    )
-
                 except (vol.Invalid, ValueError, TypeError) as err:
                     errors["base"] = handle_step_error(err)
                 else:
-                    return result
+                    return self._save_people(updated_people)
 
         base_schema = vol.Schema(
             {
@@ -671,13 +501,8 @@ class AreaOccupancyOptionsFlow(OptionsFlow, BaseOccupancyFlow):
 
         # Use suggested values for edit mode
         suggested = user_input if user_input is not None else defaults
-        if suggested:
-            data_schema = self.add_suggested_values_to_schema(base_schema, suggested)
-        else:
-            data_schema = base_schema
-
         return self.async_show_form(
             step_id="person_config",
-            data_schema=data_schema,
+            data_schema=self.add_suggested_values_to_schema(base_schema, suggested),
             errors=errors,
         )

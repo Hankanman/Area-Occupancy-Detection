@@ -17,19 +17,20 @@ from homeassistant.helpers.event import async_track_time_change
 from homeassistant.util import dt as dt_util
 
 from .activity.detection import ActivityId
-from .area import AllAreas, AreaDeviceHandle, FloorAreas
+from .area import AllAreas, FloorAreas
 from .area_devices import suggest_matching_ids
 from .config_helpers import areas_to_set_up
-from .const import DEFAULT_SENSOR_PRECISION
 from .data.entity_type import InputType
-from .entity import AreaOccupancyCoordinatorEntity
+from .entity import AreaOccupancyCoordinatorEntity, aggregate_sources
 from .health.monitor import EXCLUDED_TYPES
 from .learning.forecast_hours import ForecastEntry, hourly_forecast, next_hour
 from .learning.metrics import AccuracyMetrics, suggest_threshold
 from .utils import format_float, format_percentage
 
 if TYPE_CHECKING:
+    from .area import Area
     from .coordinator import AreaOccupancyConfigEntry, AreaOccupancyCoordinator
+    from .learning.prior import Prior
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -56,27 +57,20 @@ class AreaOccupancySensorBase(AreaOccupancyCoordinatorEntity, SensorEntity):
 
     _attr_suggested_display_precision: int | None = 1
 
-    def __init__(
-        self,
-        area_handle: AreaDeviceHandle | None = None,
-        all_areas: AllAreas | FloorAreas | None = None,
-    ) -> None:
-        """Initialize the sensor."""
-        super().__init__(area_handle, all_areas)
-        self._sensor_option_display_precision = 1
-
-    def set_enabled_default(self, enabled: bool) -> None:
-        """Set whether the entity should be enabled by default."""
-        self._attr_entity_registry_enabled_default = enabled
-
     def _get_sensor_precision(self) -> int:
-        """Return configured sensor precision with safe fallback."""
-        try:
-            return self.coordinator.integration_config.sensor_precision
-        except AttributeError:
-            return DEFAULT_SENSOR_PRECISION
+        """Return the configured sensor precision."""
+        return self.coordinator.integration_config.sensor_precision
+
+    def _percent(self, fraction: float) -> float:
+        """A fraction as a percentage, at the configured precision."""
+        return format_float(fraction * 100, self._get_sensor_precision())
+
+    def _source(self) -> Area | AllAreas | FloorAreas | None:
+        """What the figures come from: the floor or All Areas, else the area."""
+        return self._all_areas if self._all_areas is not None else self._get_area()
 
 
+@final
 class PriorsSensor(AreaOccupancySensorBase):
     """The learned prior, in whole percent.
 
@@ -93,19 +87,12 @@ class PriorsSensor(AreaOccupancySensorBase):
     # Each area's own prior sensor keeps its history.
     _unrecorded_attributes: frozenset[str] = frozenset({"areas"})
 
-    def __init__(
-        self,
-        area_handle: AreaDeviceHandle | None = None,
-        all_areas: AllAreas | FloorAreas | None = None,
-    ) -> None:
-        """Initialize the priors sensor."""
-        super().__init__(area_handle, all_areas)
-        self._attr_translation_key = "prior_probability"
-        self._attr_suggested_display_precision: int | None = 0
-        self._attr_native_unit_of_measurement = PERCENTAGE
-        self._attr_state_class = SensorStateClass.MEASUREMENT
-        self._attr_entity_category = EntityCategory.DIAGNOSTIC
-        self.set_enabled_default(False)
+    _attr_translation_key = "prior_probability"
+    _attr_suggested_display_precision: int | None = 0
+    _attr_native_unit_of_measurement = PERCENTAGE
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_entity_registry_enabled_default = False
 
     @property
     def native_value(self) -> int | None:
@@ -129,34 +116,41 @@ class PriorsSensor(AreaOccupancySensorBase):
         def rounded(value: float | None) -> float | None:
             return None if value is None else round(float(value), digits)
 
-        attrs: dict[str, Any]
+        def prior_attrs(prior: Prior) -> dict[str, float | None]:
+            return {
+                "global_prior": rounded(prior.global_prior),
+                "combined_prior": rounded(prior.value),
+                "time_prior": rounded(prior.time_prior),
+                "day_of_week": prior.day_of_week,
+                "time_slot": prior.time_slot,
+            }
+
         try:
             # For aggregate entities (All Areas / Floor), return aggregated priors.
             if self._all_areas is not None:
-                area_attrs: dict[str, dict[str, float | None]] = {}
-                for each in self._all_areas.areas():
-                    area_attrs[each.area_name] = {
-                        "global_prior": rounded(each.prior.global_prior),
-                        "combined_prior": rounded(each.prior.value),
-                        "time_prior": rounded(each.prior.time_prior),
-                        "day_of_week": each.prior.day_of_week,
-                        "time_slot": each.prior.time_slot,
+                return {
+                    "areas": {
+                        each.area_name: prior_attrs(each.prior)
+                        for each in self._all_areas.areas()
                     }
-                attrs = {"areas": area_attrs}
-            else:
-                area = self._get_area()
-                attrs = {
-                    "global_prior": rounded(area.prior.global_prior) if area else None,
-                    "combined_prior": rounded(area.prior.value) if area else None,
-                    "time_prior": rounded(area.prior.time_prior) if area else None,
-                    "day_of_week": area.prior.day_of_week if area else None,
-                    "time_slot": area.prior.time_slot if area else None,
                 }
+            area = self._get_area()
+            if area is None:
+                return dict.fromkeys(
+                    (
+                        "global_prior",
+                        "combined_prior",
+                        "time_prior",
+                        "day_of_week",
+                        "time_slot",
+                    )
+                )
+            return prior_attrs(area.prior)
         except TypeError, AttributeError, KeyError:
             return {}
-        return attrs
 
 
+@final
 class ProbabilitySensor(AreaOccupancySensorBase):
     """Probability sensor for current area occupancy."""
 
@@ -167,28 +161,19 @@ class ProbabilitySensor(AreaOccupancySensorBase):
     # a week for one room). Still on the entity; not kept in history.
     _unrecorded_attributes: frozenset[str] = frozenset({"decaying_entities"})
 
-    def __init__(
-        self,
-        area_handle: AreaDeviceHandle | None = None,
-        all_areas: AllAreas | FloorAreas | None = None,
-    ) -> None:
-        """Initialize the probability sensor."""
-        super().__init__(area_handle, all_areas)
-        self._attr_translation_key = "occupancy_probability"
-        self._attr_native_unit_of_measurement = PERCENTAGE
-        self._attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_translation_key = "occupancy_probability"
+    _attr_native_unit_of_measurement = PERCENTAGE
+    _attr_state_class = SensorStateClass.MEASUREMENT
 
     @property
     def native_value(self) -> float | None:
         """Return the current occupancy probability as a percentage."""
-        precision = self._get_sensor_precision()
-
         if self._all_areas is not None:
-            return format_float(self._all_areas.probability() * 100, precision)
+            return self._percent(self._all_areas.probability())
         area = self._get_area()
         if area is None:
             return None
-        return format_float(area.tick_probability() * 100, precision)
+        return self._percent(area.tick_probability())
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
@@ -220,6 +205,7 @@ class ProbabilitySensor(AreaOccupancySensorBase):
         }
 
 
+@final
 class EvidenceSensor(AreaOccupancySensorBase):
     """Sensor for all evidence."""
 
@@ -227,16 +213,9 @@ class EvidenceSensor(AreaOccupancySensorBase):
 
     _unrecorded_attributes = frozenset({"evidence", "no_evidence", "total", "details"})
 
-    def __init__(
-        self,
-        area_handle: AreaDeviceHandle | None = None,
-        all_areas: AllAreas | FloorAreas | None = None,
-    ) -> None:
-        """Initialize the entities sensor."""
-        super().__init__(area_handle, all_areas)
-        self._attr_translation_key = "evidence"
-        self._attr_entity_category = EntityCategory.DIAGNOSTIC
-        self.set_enabled_default(False)
+    _attr_translation_key = "evidence"
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_entity_registry_enabled_default = False
 
     @property
     def native_value(self) -> int | None:
@@ -266,12 +245,9 @@ class EvidenceSensor(AreaOccupancySensorBase):
                 ]
             )
             health_monitor = area.health_monitor
-            excluded_ids: set[str] = (
-                {area.sleep_entity_id} if area.sleep_entity_id else set()
-            )
 
             def _health_status(entity_id: str, input_type: InputType) -> str:
-                if entity_id in excluded_ids or input_type in EXCLUDED_TYPES:
+                if input_type in EXCLUDED_TYPES:
                     return "excluded"
                 issue = health_monitor.get_issue_for_entity(entity_id)
                 return issue.issue_type if issue else "healthy"
@@ -307,6 +283,7 @@ class EvidenceSensor(AreaOccupancySensorBase):
             return {}
 
 
+@final
 class DecaySensor(AreaOccupancySensorBase):
     """Decay status sensor for area occupancy."""
 
@@ -316,118 +293,80 @@ class DecaySensor(AreaOccupancySensorBase):
     # state, so its history is kept.
     _unrecorded_attributes: frozenset[str] = frozenset({"decaying"})
 
-    def __init__(
-        self,
-        area_handle: AreaDeviceHandle | None = None,
-        all_areas: AllAreas | FloorAreas | None = None,
-    ) -> None:
-        """Initialize the decay sensor."""
-        super().__init__(area_handle, all_areas)
-        self._attr_translation_key = "decay_status"
-        self._attr_native_unit_of_measurement = PERCENTAGE
-        self._attr_state_class = SensorStateClass.MEASUREMENT
-        self._attr_entity_category = EntityCategory.DIAGNOSTIC
-        self.set_enabled_default(False)
+    _attr_translation_key = "decay_status"
+    _attr_native_unit_of_measurement = PERCENTAGE
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_entity_registry_enabled_default = False
 
     @property
     def native_value(self) -> float | None:
         """Return the decay status as a percentage."""
-        precision = self._get_sensor_precision()
-
-        if self._all_areas is not None:
-            decay_value = self._all_areas.decay()
-        else:
-            area = self._get_area()
-            if area is None:
-                return None
-            decay_value = area.decay()
-        return format_float((1 - decay_value) * 100, precision)
+        source = self._source()
+        return None if source is None else self._percent(1 - source.decay())
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         """Return entity specific state attributes."""
+
+        def decaying(area: Area) -> list[dict[str, Any]]:
+            return [
+                {
+                    "id": entity.entity_id,
+                    "decay": format_percentage(entity.decay.decay_factor),
+                    "half_life": entity.decay.half_life,
+                }
+                for entity in area.entities.decaying_entities
+            ]
+
         try:
             # For aggregate entities (All Areas / Floor), aggregate decaying entities.
             if self._all_areas is not None:
-                all_decaying = []
-                for each in self._all_areas.areas():
-                    all_decaying.extend(
-                        [
-                            {
-                                "area": each.area_name,
-                                "id": entity.entity_id,
-                                "decay": format_percentage(entity.decay.decay_factor),
-                                "half_life": entity.decay.half_life,
-                            }
-                            for entity in each.entities.decaying_entities
-                        ]
-                    )
-                return {"decaying": all_decaying}
+                return {
+                    "decaying": [
+                        {"area": each.area_name, **row}
+                        for each in self._all_areas.areas()
+                        for row in decaying(each)
+                    ]
+                }
             area = self._get_area()
-            if area is None:
-                return {}
-            return {
-                "decaying": [
-                    {
-                        "id": entity.entity_id,
-                        "decay": format_percentage(entity.decay.decay_factor),
-                        "half_life": entity.decay.half_life,
-                    }
-                    for entity in area.entities.decaying_entities
-                ]
-            }
+            return {} if area is None else {"decaying": decaying(area)}
         except TypeError, AttributeError, KeyError:
             return {}
 
 
+@final
 class PresenceProbabilitySensor(AreaOccupancySensorBase):
     """Presence probability sensor showing probability from strong binary indicators."""
 
     _id_name: str = NAME_PRESENCE_PROBABILITY_SENSOR
 
-    def __init__(
-        self,
-        area_handle: AreaDeviceHandle | None = None,
-        all_areas: AllAreas | FloorAreas | None = None,
-    ) -> None:
-        """Initialize the presence probability sensor."""
-        super().__init__(area_handle, all_areas)
-        self._attr_translation_key = "presence_confidence"
-        self._attr_native_unit_of_measurement = PERCENTAGE
-        self._attr_state_class = SensorStateClass.MEASUREMENT
-        self._attr_entity_category = EntityCategory.DIAGNOSTIC
-        self.set_enabled_default(False)
+    _attr_translation_key = "presence_confidence"
+    _attr_native_unit_of_measurement = PERCENTAGE
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_entity_registry_enabled_default = False
 
     @property
     def native_value(self) -> float | None:
         """Return the presence probability as a percentage."""
-        precision = self._get_sensor_precision()
-
-        if self._all_areas is not None:
-            return format_float(self._all_areas.presence_probability() * 100, precision)
-        area = self._get_area()
-        if area is None:
+        source = self._source()
+        if source is None:
             return None
-        return format_float(area.presence_probability() * 100, precision)
+        return self._percent(source.presence_probability())
 
 
+@final
 class EnvironmentalConfidenceSensor(AreaOccupancySensorBase):
     """Environmental confidence sensor showing support from environmental sensors."""
 
     _id_name: str = NAME_ENVIRONMENTAL_CONFIDENCE_SENSOR
 
-    def __init__(
-        self,
-        area_handle: AreaDeviceHandle | None = None,
-        all_areas: AllAreas | FloorAreas | None = None,
-    ) -> None:
-        """Initialize the environmental confidence sensor."""
-        super().__init__(area_handle, all_areas)
-        self._attr_translation_key = "environmental_confidence"
-        self._attr_native_unit_of_measurement = PERCENTAGE
-        self._attr_state_class = SensorStateClass.MEASUREMENT
-        self._attr_entity_category = EntityCategory.DIAGNOSTIC
-        self.set_enabled_default(False)
+    _attr_translation_key = "environmental_confidence"
+    _attr_native_unit_of_measurement = PERCENTAGE
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_entity_registry_enabled_default = False
 
     @property
     def native_value(self) -> float | None:
@@ -437,18 +376,13 @@ class EnvironmentalConfidenceSensor(AreaOccupancySensorBase):
         >50% means environmental data supports occupancy.
         <50% means environmental data opposes occupancy.
         """
-        precision = self._get_sensor_precision()
-
-        if self._all_areas is not None:
-            return format_float(
-                self._all_areas.environmental_confidence() * 100, precision
-            )
-        area = self._get_area()
-        if area is None:
+        source = self._source()
+        if source is None:
             return None
-        return format_float(area.environmental_confidence() * 100, precision)
+        return self._percent(source.environmental_confidence())
 
 
+@final
 class DetectedActivitySensor(AreaOccupancySensorBase):
     """Enum sensor reporting the detected activity in an area."""
 
@@ -461,15 +395,9 @@ class DetectedActivitySensor(AreaOccupancySensorBase):
     # "all_scores" is no longer an attribute and so has no effect.
     _unrecorded_attributes: frozenset[str] = frozenset({"all_scores", "confidence"})
 
-    def __init__(
-        self,
-        area_handle: AreaDeviceHandle,
-    ) -> None:
-        """Initialize the detected activity sensor."""
-        super().__init__(area_handle=area_handle)
-        self._attr_device_class = SensorDeviceClass.ENUM
-        self._attr_options = [a.value for a in ActivityId]
-        self._attr_translation_key = "detected_activity"
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = [a.value for a in ActivityId]
+    _attr_translation_key = "detected_activity"
 
     @property
     def native_value(self) -> str | None:
@@ -481,7 +409,7 @@ class DetectedActivitySensor(AreaOccupancySensorBase):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        """Return confidence, matching indicators, and all scored activities."""
+        """Return the confidence and the matching indicators."""
         try:
             area = self._get_area()
             if area is None:
@@ -495,34 +423,28 @@ class DetectedActivitySensor(AreaOccupancySensorBase):
             return {}
 
 
+@final
 class ActivityConfidenceSensor(AreaOccupancySensorBase):
     """Percentage sensor reporting confidence in the detected activity."""
 
     _id_name: str = NAME_ACTIVITY_CONFIDENCE_SENSOR
 
-    def __init__(
-        self,
-        area_handle: AreaDeviceHandle,
-    ) -> None:
-        """Initialize the activity confidence sensor."""
-        super().__init__(area_handle=area_handle)
-        self._attr_native_unit_of_measurement = PERCENTAGE
-        self._attr_state_class = SensorStateClass.MEASUREMENT
-        self._attr_entity_category = EntityCategory.DIAGNOSTIC
-        self._attr_translation_key = "activity_confidence"
-        self.set_enabled_default(False)
+    _attr_translation_key = "activity_confidence"
+    _attr_native_unit_of_measurement = PERCENTAGE
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_entity_registry_enabled_default = False
 
     @property
     def native_value(self) -> float | None:
         """Return the activity confidence as a percentage."""
-        precision = self._get_sensor_precision()
-
         area = self._get_area()
         if area is None:
             return None
-        return format_float(area.detected_activity().confidence * 100, precision)
+        return self._percent(area.detected_activity().confidence)
 
 
+@final
 class SensorHealthSensor(AreaOccupancySensorBase):
     """Diagnostic sensor reporting sensor health issues for an area."""
 
@@ -530,16 +452,10 @@ class SensorHealthSensor(AreaOccupancySensorBase):
 
     _unrecorded_attributes = frozenset({"issues"})
 
-    def __init__(
-        self,
-        area_handle: AreaDeviceHandle,
-    ) -> None:
-        """Initialize the sensor health sensor."""
-        super().__init__(area_handle=area_handle)
-        self._attr_translation_key = "sensor_health"
-        self._attr_entity_category = EntityCategory.DIAGNOSTIC
-        self._attr_state_class = SensorStateClass.MEASUREMENT
-        self.set_enabled_default(False)
+    _attr_translation_key = "sensor_health"
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_entity_registry_enabled_default = False
 
     @property
     def native_value(self) -> int | None:
@@ -584,6 +500,7 @@ class SensorHealthSensor(AreaOccupancySensorBase):
             return {}
 
 
+@final
 class AccuracySensor(AreaOccupancySensorBase):
     """Diagnostic sensor exposing the shadow accuracy metrics (#499 phase 2).
 
@@ -604,17 +521,11 @@ class AccuracySensor(AreaOccupancySensorBase):
 
     _unrecorded_attributes = frozenset({"calibration_bins"})
 
-    def __init__(
-        self,
-        area_handle: AreaDeviceHandle,
-    ) -> None:
-        """Initialize the accuracy sensor."""
-        super().__init__(area_handle=area_handle)
-        self._attr_translation_key = "accuracy"
-        self._attr_native_unit_of_measurement = PERCENTAGE
-        self._attr_state_class = SensorStateClass.MEASUREMENT
-        self._attr_entity_category = EntityCategory.DIAGNOSTIC
-        self.set_enabled_default(False)
+    _attr_translation_key = "accuracy"
+    _attr_native_unit_of_measurement = PERCENTAGE
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_entity_registry_enabled_default = False
 
     def _metrics(self) -> AccuracyMetrics | None:
         return self.coordinator.accuracy.metrics_for(self._area_name)
@@ -625,7 +536,7 @@ class AccuracySensor(AreaOccupancySensorBase):
         metrics = self._metrics()
         if metrics is None or metrics.agreement is None:
             return None
-        return format_float(metrics.agreement * 100, self._get_sensor_precision())
+        return self._percent(metrics.agreement)
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
@@ -686,11 +597,8 @@ class ForecastSensor(AreaOccupancySensorBase):
     # 24 entries that shift every hour; the state keeps the history (#894).
     _unrecorded_attributes: frozenset[str] = frozenset({"forecast"})
 
-    def __init__(self, area_handle: AreaDeviceHandle) -> None:
-        """Initialize the forecast sensor."""
-        super().__init__(area_handle=area_handle)
-        self._attr_translation_key = "occupancy_forecast"
-        self._attr_native_unit_of_measurement = PERCENTAGE
+    _attr_translation_key = "occupancy_forecast"
+    _attr_native_unit_of_measurement = PERCENTAGE
 
     @override
     async def async_added_to_hass(self) -> None:
@@ -724,7 +632,7 @@ class ForecastSensor(AreaOccupancySensorBase):
         forecast = self._forecast()
         if not forecast or (probability := forecast[0]["probability"]) is None:
             return None
-        return format_float(probability * 100, self._get_sensor_precision())
+        return self._percent(probability)
 
     @property
     @override
@@ -767,31 +675,16 @@ async def async_setup_entry(
             config_subentry_id=subentry_id,
         )
 
-    # Create "All Areas" aggregation sensors.
-    if len(coordinator.get_area_names()) >= 1:
-        _LOGGER.debug("Creating All Areas aggregation sensors")
-        all_areas = coordinator.get_all_areas()
+    # "All Areas" and the floors.
+    for source in aggregate_sources(coordinator):
+        _LOGGER.debug("Creating aggregation sensors for %s", type(source).__name__)
         async_add_entities(
             [
-                ProbabilitySensor(all_areas=all_areas),
-                DecaySensor(all_areas=all_areas),
-                PriorsSensor(all_areas=all_areas),
-                PresenceProbabilitySensor(all_areas=all_areas),
-                EnvironmentalConfidenceSensor(all_areas=all_areas),
-            ],
-            update_before_add=False,
-        )
-
-    # Create floor-based aggregation sensors.
-    for floor_agg in coordinator.get_floor_aggregators().values():
-        _LOGGER.debug("Creating floor aggregation sensors for %s", floor_agg.floor_name)
-        async_add_entities(
-            [
-                ProbabilitySensor(all_areas=floor_agg),
-                DecaySensor(all_areas=floor_agg),
-                PriorsSensor(all_areas=floor_agg),
-                PresenceProbabilitySensor(all_areas=floor_agg),
-                EnvironmentalConfidenceSensor(all_areas=floor_agg),
+                ProbabilitySensor(all_areas=source),
+                DecaySensor(all_areas=source),
+                PriorsSensor(all_areas=source),
+                PresenceProbabilitySensor(all_areas=source),
+                EnvironmentalConfidenceSensor(all_areas=source),
             ],
             update_before_add=False,
         )

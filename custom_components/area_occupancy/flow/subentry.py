@@ -2,19 +2,19 @@
 
 from __future__ import annotations
 
-from typing import Any, cast
+from typing import Any, cast, final, override
 
 from homeassistant.config_entries import ConfigSubentryFlow, SubentryFlowResult
-from homeassistant.core import HomeAssistant, callback
 
 from ..config_helpers import iter_area_subentries
 from ..const import CONF_AREA_ID
-from . import preview
 from .base import AREA_EDIT_SPOKES, BaseOccupancyFlow
 from .descriptions import build_area_description_placeholders
+from .preview import PreviewFlowMixin
 
 
-class AreaSubentryFlowHandler(ConfigSubentryFlow, BaseOccupancyFlow):
+@final
+class AreaSubentryFlowHandler(PreviewFlowMixin, ConfigSubentryFlow, BaseOccupancyFlow):
     """Add or reconfigure one area as a config subentry.
 
     This is the native path: Home Assistant renders every area on the
@@ -27,24 +27,12 @@ class AreaSubentryFlowHandler(ConfigSubentryFlow, BaseOccupancyFlow):
     def __init__(self) -> None:
         """Initialize the subentry flow."""
         super().__init__()
-        self._area_being_edited: str | None = None
-        self._area_to_remove: str | None = None
-        self._area_config_draft: dict[str, Any] = {}
-        self._area_edit_section: str | None = None
-        self._sensor_group_being_edited: str | None = None
+        self._reset_wizard_state()
 
-    @staticmethod
-    async def async_setup_preview(hass: HomeAssistant) -> None:
-        """Register the preview websocket command on first use.
+    def _preview_entry_id(self) -> str:
+        return self._get_entry().entry_id
 
-        Home Assistant calls this once per flow *class* that shows a form
-        with a preview, so the subentry flow needs its own copy: without it
-        the forms below advertise a preview the frontend then cannot
-        subscribe to, and the preview panel reads "Unknown command" unless
-        the options flow happened to register it earlier in the same run.
-        """
-        await preview.async_setup_preview(hass)
-
+    @override
     def _get_wizard_areas(self) -> list[dict[str, Any]]:
         """Every configured area, for duplicate and adjacency checks."""
         return [data for _, data in iter_area_subentries(self._get_entry())]
@@ -59,8 +47,8 @@ class AreaSubentryFlowHandler(ConfigSubentryFlow, BaseOccupancyFlow):
         editing = self._area_being_edited
         section = self._area_edit_section
         sensor_group = self._sensor_group_being_edited
-        # Neighbours are written here; this area's own row is written by the
-        # create/update call below, which is what ends the flow.
+        # Writes the neighbours, and this area's row if it has one. A new area
+        # is added by the create call below, which is what ends the flow.
         self._persist_area_subentry(entry, config, editing, create_missing=False)
         area_id = str(config.get(CONF_AREA_ID) or "")
         title = self._area_title(area_id)
@@ -91,46 +79,14 @@ class AreaSubentryFlowHandler(ConfigSubentryFlow, BaseOccupancyFlow):
             )
         return self.async_create_entry(title=title, data=config, unique_id=area_id)
 
-    def _preview_component(self) -> str | None:
-        """Show the live estimate on this flow's forms too.
-
-        Reconfiguring an existing area is the main edit path now, so it gets
-        the same preview the options flow has. A brand-new area has nothing
-        loaded to preview, and the handler reports that itself.
-        """
-        return preview.PREVIEW_COMPONENT
-
-    def _publish_preview_context(self) -> None:
-        """Hand the draft to the preview handler under this flow's id."""
-        flow_id = getattr(self, "flow_id", None)
-        if not flow_id or not self.hass:
-            return
-        preview.register_preview_context(
-            self.hass,
-            flow_id,
-            self._get_entry().entry_id,
-            self._area_config_draft.get(CONF_AREA_ID) or self._area_being_edited,
-            self._area_config_draft,
-        )
-
-    @callback
-    def async_remove(self) -> None:
-        """Drop the preview context when the flow ends."""
-        flow_id = getattr(self, "flow_id", None)
-        if flow_id and self.hass:
-            preview.unregister_preview_context(self.hass, flow_id)
-
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
         """Add an area: the full linear wizard."""
         self._area_being_edited = None
-        self._init_area_wizard()
         # The shared wizard steps are typed with the config flow's result,
         # but under this flow they return its own.
-        return cast(
-            "SubentryFlowResult", cast("object", await self.async_step_area_basics())
-        )
+        return cast("SubentryFlowResult", cast("object", await self._start_wizard()))
 
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None
@@ -174,7 +130,4 @@ class AreaSubentryFlowHandler(ConfigSubentryFlow, BaseOccupancyFlow):
     ) -> SubentryFlowResult:
         """Walk every wizard page in order."""
         self._prepare_area_action_edit()
-        self._init_area_wizard()
-        return cast(
-            "SubentryFlowResult", cast("object", await self.async_step_area_basics())
-        )
+        return cast("SubentryFlowResult", cast("object", await self._start_wizard()))

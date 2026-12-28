@@ -76,7 +76,9 @@ async def test_no_attribute_row_per_tick(
     freezer.move_to("2026-12-22 14:00:05+00:00")
     # Every entity, the disabled-by-default ones included.
     monkeypatch.setattr(
-        AreaOccupancySensorBase, "set_enabled_default", lambda self, enabled: None
+        AreaOccupancySensorBase,
+        "entity_registry_enabled_default",
+        property(lambda self: True),
     )
     floor = fr.async_get(hass).async_create("Ground")
     subentries: list[ConfigSubentryData] = []
