@@ -32,12 +32,14 @@ from ..floor_plan import store
 from ..floor_plan.building import (
     MAX_ROOM_POINTS,
     OSM_OUTLINE_KEY,
+    RECT_LIMIT_CM,
     apply_rects,
     areas_taken_off,
     clean_outline,
     find_room,
     for_page,
     more_to_lose,
+    rect_is_valid,
     rects_of,
     remove_room,
     resketch_floor,
@@ -96,58 +98,6 @@ from ..utils import loaded_coordinator
 
 if TYPE_CHECKING:
     from ..coordinator import AreaOccupancyCoordinator
-
-# The page's rectangles are in centimetres, as they would be measured: up to
-# 200 m, generous, but a bound on what a client can store.
-_PLAN_LIMIT_CM: Final = 20000
-
-
-def _saved_rooms(data: Any) -> dict[str, list[int]]:
-    """The stored room rectangles, keeping only well-formed ones.
-
-    Each is ``[x, y, width, depth]`` in centimetres, from the plan's top
-    left (width and depth at least 1). Anything else, including the tile
-    cells an earlier version kept under ``positions``, is dropped, so that
-    plan is laid out afresh.
-    """
-    raw: object = (
-        cast("dict[str, object]", data).get("rooms") if isinstance(data, dict) else None
-    )
-    if not isinstance(raw, dict):
-        return {}
-    rooms: dict[str, list[int]] = {}
-    for area_id, rect in cast("dict[object, object]", raw).items():
-        if not isinstance(area_id, str) or not isinstance(rect, list):
-            continue
-        values = cast("list[object]", rect)
-        # bool is an int to Python, never a measurement.
-        ints = [
-            v
-            for v in values
-            if isinstance(v, int)
-            and not isinstance(v, bool)
-            and 0 <= v <= _PLAN_LIMIT_CM
-        ]
-        if len(values) == len(ints) == 4 and ints[2] >= 1 and ints[3] >= 1:
-            rooms[area_id] = ints
-    return rooms
-
-
-def _saved_measured(data: Any, rooms: dict[str, list[int]]) -> list[str]:
-    """The rooms whose size was measured (typed in), not estimated.
-
-    Only rooms with a stored rectangle: a measurement is of one.
-    """
-    raw: object = (
-        cast("dict[str, object]", data).get("measured")
-        if isinstance(data, dict)
-        else None
-    )
-    if not isinstance(raw, list):
-        return []
-    return sorted(
-        {v for v in cast("list[object]", raw) if isinstance(v, str) and v in rooms}
-    )
 
 
 def floor_plan(
@@ -423,11 +373,9 @@ async def ws_floor_plan(
         )
         connection.send_result(msg["id"], result)
         return
-    rects, marked = rects_of(building)
     # Only rectangles the editor can hold: an imported room far from the
     # origin waits for the polygon editor (#931).
-    rooms = _saved_rooms({"rooms": rects})
-    measured = _saved_measured({"measured": marked}, rooms)
+    rooms, measured = rects_of(building)
     result = floor_plan(hass, coordinator, rooms, measured)
     result["building"] = _named_by_ha(hass, for_page(building))
     if areas_taken_off(building, {a["area_id"] for a in result["areas"]}):
@@ -483,8 +431,9 @@ _SKETCH_DOOR: Final = vol.Schema(
 )
 _SKETCH_DOORS: Final = vol.All([_SKETCH_DOOR], vol.Length(max=1000))
 
+# The page's rectangles are in centimetres, as they would be measured.
 _RECT_CM = vol.All(
-    [vol.All(int, vol.Range(min=0, max=_PLAN_LIMIT_CM))], vol.Length(min=4, max=4)
+    [vol.All(int, vol.Range(min=0, max=RECT_LIMIT_CM))], vol.Length(min=4, max=4)
 )
 _FLOOR_PLAN_SAVE_SCHEMA: VolDictType = {
     vol.Required("type"): f"{DOMAIN}/floor_plan/save",
@@ -522,7 +471,7 @@ async def ws_floor_plan_save(
         # Another tool's plan is the source: it is edited there, never here.
         connection.send_error(msg["id"], "read_only", refusal)
         return
-    rooms = _saved_rooms({"rooms": msg["rooms"]})
+    rooms = {a: r for a, r in msg["rooms"].items() if rect_is_valid(r)}
     if len(rooms) != len(msg["rooms"]):
         # A rectangle the plan can't keep (zero size, say) fails the whole
         # save rather than quietly dropping that room's place.
@@ -531,7 +480,7 @@ async def ws_floor_plan_save(
             msg["id"], "invalid_format", f"Not a room rectangle: {', '.join(bad)}"
         )
         return
-    measured = _saved_measured({"measured": msg["measured"]}, rooms)
+    measured = sorted(set(msg["measured"]) & set(rooms))
     # The editor shows AOD's areas only: rooms of other areas (from an
     # import) are not its to remove.
     shown = {a.config.area_id for a in coordinator.areas.values() if a.config.area_id}
