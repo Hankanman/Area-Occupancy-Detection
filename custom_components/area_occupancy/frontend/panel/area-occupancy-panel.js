@@ -80,7 +80,7 @@ import "./floor-plan.js";
 import { GUIDE_BUTTON, guideWanted, receiverNote } from "./placement-edit.js";
 import { lost, unsaved } from "./floor-plan-trace.js";
 import { coverageOn, sighted, toggleCoverage } from "./floor-plan-coverage.js";
-import { DEVICES_SLOT, holdFocus, onPlanDevice, planState, syncDevices } from "./device-tray.js";
+import { DEVICES_SLOT, holdFocus, onPlanDevice, planState, syncDevices } from "./plan-devices.js";
 import { mountOutline } from "./floor-plan-osm.js";
 import { partedDoors } from "./opening-edit.js";
 import { drawnBy, isDrawn } from "./plan-geometry.js";

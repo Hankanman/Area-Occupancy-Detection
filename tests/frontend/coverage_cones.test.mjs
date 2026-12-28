@@ -14,7 +14,7 @@ const cones = await import(`${panel}/floor-plan-coverage.js`);
 const { placementsLayer: layer, focusedDevice } = await import(`${panel}/floor-plan-placements.js`);
 const { liveLayer } = await import(`${panel}/floor-plan-live.js`);
 const { DRAWN_LAYERS } = await import(`${panel}/floor-plan-drawn.js`);
-const { onPlanDevice } = await import(`${panel}/device-tray.js`);
+const { onPlanDevice } = await import(`${panel}/plan-devices.js`);
 const { drafts, findPlacement } = await import(`${panel}/floor-plan-shared.js`);
 
 const floor = () => ({ id: "g", rooms: [{ id: "r", points: [[0, 0], [4, 0], [4, 4], [0, 4]] }], openings: [] });
