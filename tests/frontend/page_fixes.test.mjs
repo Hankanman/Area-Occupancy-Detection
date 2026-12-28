@@ -240,3 +240,18 @@ test("the time priors card says why the connection dropped", async () => {
   await card._fetch();
   assert.equal(why, "Connection lost");
 });
+
+test("no stylesheet closes a block it never opened", () => {
+  // A stray brace joins the next rule's selector, which drops that rule.
+  const source = readFileSync(new URL(`${frontend}panel/styles.js`, import.meta.url), "utf8");
+  const css = [...source.matchAll(/(?:Css|css) = `([\s\S]*?)`;/g)].map((m) => m[1].replace(/\/\*[\s\S]*?\*\/|\$\{[^}]*\}/g, ""));
+  assert.ok(css.length >= panelStyles.length - 1);
+  for (const text of css) {
+    let depth = 0;
+    for (const c of text) {
+      if (c === "{") depth += 1;
+      else if (c === "}") assert.ok(--depth >= 0, text.slice(0, 40));
+    }
+    assert.equal(depth, 0, text.slice(0, 40));
+  }
+});

@@ -51,7 +51,7 @@ export function signalParts(data, under, ctx) {
   const best = data?.signals[0];
   const age = data?.age ?? null;
   if (!best) {
-    const rest = age === null ? "Not heard now" : age <= LATELY ? `Heard ${ago(age)}` : `Not heard since ${ago(age)}`;
+    const rest = age === null ? "Not heard now" : age <= LATELY ? `Heard ${ago(age)}` : `Last heard ${ago(age)}`;
     return { level: "", word: "", dbm: "", rest };
   }
   const word = best.rssi >= STRONG ? "Strong" : best.rssi >= FAIR ? "Fair" : "Weak";

@@ -492,6 +492,8 @@ class BermudaGuide extends HTMLElement {
       this.refresh();
     });
     this._sayNaming();
+    // Put back on the page: what leaving it dropped is drawn afresh.
+    if (this._data) this._render();
   }
 
   _sayNaming() {
@@ -615,6 +617,8 @@ class BermudaGuide extends HTMLElement {
     this._busy = true;
     try {
       const data = await this._call({ type: SETUP });
+      // Closed meanwhile: drawing the walk test now would start a timer nothing stops.
+      if (this.isConnected === false) return;
       const dirty = this._dirty();
       this._data = data;
       this._current ??= firstUnfinished(data.steps);

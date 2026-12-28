@@ -234,3 +234,15 @@ test("the page passes its states on to the open guide", () => {
   const source = readFileSync(new URL(`${panel}/area-occupancy-panel.js`, import.meta.url), "utf8");
   assert.match(source, /if \(this\._sheet\?\.localName === "aod-bermuda-guide"\) this\._sheet\.hass = hass;/);
 });
+
+test("a reading that lands after the guide is closed starts no walk", async (t) => {
+  const { guide } = await walking(t);
+  let reply;
+  guide._hass = { ...hassWith(sensor("hall")), callWS: () => new Promise((resolve) => (reply = resolve)) };
+  const reading = guide.refresh();
+  Object.defineProperty(guide, "isConnected", { value: false });
+  guide.disconnectedCallback();
+  reply(structuredClone(DATA));
+  await reading;
+  assert.equal(guide._ticking, undefined);
+});
