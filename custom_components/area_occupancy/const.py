@@ -210,8 +210,7 @@ SLEEP_PRESENCE_HALF_LIFE: Final = (
 # Default weights. These are authoritative: config Weights always pass
 # them as config_weight, so the "weight" values in DEFAULT_TYPES
 # (data/entity_type.py) are fallback-only and effectively shadowed.
-# Media intentionally differs there (0.85) — do not "align" either value
-# without a deliberate, tested decision.
+# The two agree, media included (#1227).
 DEFAULT_WEIGHT_MOTION: Final = 1.0  # Full weight for ground truth sensors
 DEFAULT_WEIGHT_MEDIA: Final = 0.7
 DEFAULT_WEIGHT_APPLIANCE: Final = 0.4

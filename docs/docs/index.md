@@ -61,7 +61,7 @@ The integration supports multiple sensor types with different default weights:
 
 - **Motion Sensors** (1.00): Highest reliability, ground truth for occupancy detection
 - **Sleep** (0.90): Very high reliability for overnight occupancy
-- **Media Devices** (0.85): High reliability indicator of active use
+- **Media Devices** (0.70): High reliability indicator of active use
 - **Cover Sensors** (0.50): Moderate reliability for blinds, shades, shutters, garage doors
 - **Appliances** (0.40): Moderate reliability
 - **Door Sensors** (0.30): Lower reliability, but useful for entry/exit
