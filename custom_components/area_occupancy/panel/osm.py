@@ -29,8 +29,7 @@ from ..floor_plan.osm_outline import (
     set_outline_from,
 )
 from ..floor_plan.store import plan_change, save_plan
-from ..websocket import loaded_or_refuse
-from .floor_plan import own_plan
+from ..websocket import loaded_or_refuse, own_plan
 
 
 def _known(

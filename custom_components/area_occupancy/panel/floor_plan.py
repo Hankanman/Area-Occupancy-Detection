@@ -79,7 +79,6 @@ from ..floor_plan.registry import (
 from ..floor_plan.store import (
     async_load_plans,
     drawn_plan,
-    external_refusal,
     load_building,
     plan_change,
     plan_context,
@@ -96,7 +95,7 @@ from ..integrations.bermuda.devices import (
 )
 from ..integrations.external_plan import has_own_name
 from ..utils import loaded_coordinator
-from ..websocket import loaded_or_refuse
+from ..websocket import loaded_or_refuse, own_plan
 
 if TYPE_CHECKING:
     from ..coordinator import AreaOccupancyCoordinator
@@ -436,22 +435,6 @@ _FLOOR_PLAN_SAVE_SCHEMA: VolDictType = {
     # that still fit.
     vol.Optional("doors"): _SKETCH_DOORS,
 }
-
-
-async def own_plan(
-    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
-) -> AreaOccupancyCoordinator | None:
-    """The coordinator when AOD's own plan is the one drawn, so can be edited.
-
-    None after sending the error: AOD isn't loaded, or another tool draws the plan.
-    """
-    coordinator = loaded_or_refuse(hass, connection, msg)
-    if coordinator is None:
-        return None
-    if refusal := await external_refusal(hass):
-        connection.send_error(msg["id"], "read_only", refusal)
-        return None
-    return coordinator
 
 
 @websocket_command(_FLOOR_PLAN_SAVE_SCHEMA)
