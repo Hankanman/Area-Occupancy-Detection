@@ -29,6 +29,7 @@ from homeassistant.util.hass_dict import HassKey
 
 from ..const import CONF_CARRIED_DEVICES, DOMAIN
 from ..floor_plan.registry import Registry, placements_view
+from ..floor_plan.store import async_load_plans
 from ..integrations.bermuda.devices import (
     CarriedDevice,
     bermuda_receivers,
@@ -39,7 +40,6 @@ from ..integrations.bermuda.devices import (
 )
 from ..radio.position import HOLD, Estimate, Reading, estimate
 from ..utils import loaded_coordinator
-from .floor_plan import async_load_plans
 
 _LOGGER = logging.getLogger(__name__)
 

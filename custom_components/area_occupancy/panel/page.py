@@ -96,6 +96,7 @@ from ..data.entity_type import BINARY_INPUT_TYPES, NUMERIC_INPUT_TYPES, Analysis
 from ..data.purpose import get_default_decay_half_life
 from ..diagnostics import area_snapshot
 from ..floor_plan.api import ws_floor_plan_get
+from ..floor_plan.store import plan_revision
 from ..integrations.bermuda.devices import BERMUDA_PLATFORM
 from ..integrations.bermuda.distance_repair import distance_problem
 from ..learning.analysis import warnable_peak_prior
@@ -115,7 +116,7 @@ from ..utils import clamp_probability, evidence_value, loaded_coordinator, logit
 from .bermuda import ws_bermuda_setup
 from .bermuda_devices import ws_bermuda_devices
 from .discover import ws_area_create, ws_discover
-from .floor_plan import FLOOR_PLAN_COMMANDS, plan_revision
+from .floor_plan import FLOOR_PLAN_COMMANDS
 from .floor_plan_image import IMAGE_COMMANDS, FloorPlanImageView
 from .house import ws_house, ws_house_save
 from .osm import OSM_COMMANDS

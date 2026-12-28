@@ -9,12 +9,8 @@ reads and writes rectangles, turned to and from the building here.
 
 from __future__ import annotations
 
-import asyncio
-from contextlib import asynccontextmanager
-import json
 import math
-from pathlib import Path
-from typing import TYPE_CHECKING, Any, Final, cast, override
+from typing import TYPE_CHECKING, Any, Final, cast
 
 import probatio as vol
 
@@ -22,44 +18,32 @@ from homeassistant.components import websocket_api
 
 # Typed upstream with probatio's ``All`` left generic (see panel/page.py).
 from homeassistant.components.websocket_api import websocket_command  # pyright: ignore[reportUnknownVariableType]
-from homeassistant.core import CoreState, HomeAssistant
+from homeassistant.core import HomeAssistant
 from homeassistant.helpers import (
     area_registry as ar,
     config_validation as cv,
     device_registry as dr,
     floor_registry as fr,
 )
-from homeassistant.helpers.dispatcher import async_dispatcher_send
-from homeassistant.helpers.storage import STORAGE_DIR, Store
 from homeassistant.helpers.typing import VolDictType
 
-from ..const import (
-    ALL_AREAS_IDENTIFIER,
-    CONF_CARRIED_DEVICES,
-    DOMAIN,
-    FLOOR_PLAN_STORE_KEY,
-    FLOOR_PLAN_STORE_VERSION,
-    SIGNAL_PLAN_SAVED,
-)
+from ..const import ALL_AREAS_IDENTIFIER, CONF_CARRIED_DEVICES, DOMAIN
+from ..floor_plan import store
 from ..floor_plan.building import (
     MAX_ROOM_POINTS,
     OSM_OUTLINE_KEY,
-    PlanContext,
     apply_rects,
     areas_taken_off,
-    clean_building,
     clean_outline,
     find_room,
     for_page,
-    migrate_v1,
     more_to_lose,
-    named_floor,
     rects_of,
     remove_room,
     resketch_floor,
     set_outline,
 )
-from ..floor_plan.image import pictures_by_floor, with_pictures
+from ..floor_plan.image import with_pictures
 from ..floor_plan.links import (
     DISMISSED_KEY,
     SUGGESTION_KEY,
@@ -91,6 +75,13 @@ from ..floor_plan.registry import (
     resolve_target,
     unplaced_devices,
 )
+from ..floor_plan.store import (
+    external_refusal,
+    floor_plan_lock,
+    floor_plan_store,
+    load_building,
+    plan_context,
+)
 from ..floor_plan.storeys import floor_suggestions, move_to_own_floor
 from ..integrations.bermuda.devices import (
     bermuda_receivers,
@@ -99,216 +90,15 @@ from ..integrations.bermuda.devices import (
     placed_receivers,
     wanted_receivers,
 )
-from ..integrations.external_plan import (
-    TOOLS,
-    ExternalPlan,
-    PlanRead,
-    PlanReason,
-    Tool,
-    has_own_name,
-    parse_plan,
-)
+from ..integrations.external_plan import has_own_name
 from ..utils import loaded_coordinator
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator
-
     from ..coordinator import AreaOccupancyCoordinator
 
-_FLOOR_PLAN_DATA: Final = f"{DOMAIN}_floor_plan_store"
-_FLOOR_PLAN_REVISION: Final = f"{DOMAIN}_floor_plan_revision"
 # The page's rectangles are in centimetres, as they would be measured: up to
 # 200 m, generous, but a bound on what a client can store.
 _PLAN_LIMIT_CM: Final = 20000
-
-
-def _plan_context(hass: HomeAssistant) -> PlanContext:
-    """The registries' areas and floors, to place a room on its floor."""
-    areas = {
-        area.id: (area.name, area.floor_id)
-        for area in ar.async_get(hass).areas.values()
-    }
-    floors = {
-        floor.floor_id: (floor.name, floor.level)
-        for floor in fr.async_get(hass).async_list_floors()
-    }
-    return PlanContext(areas, floors, hass.config.location_name or "Home")
-
-
-class _FloorPlanStore(Store[dict[str, Any]]):
-    """The plan's Store, which moves a version 1 plan to the building format."""
-
-    @override
-    async def _async_migrate_func(
-        self, old_major_version: int, old_minor_version: int, old_data: Any
-    ) -> dict[str, Any]:
-        if old_major_version == 1:
-            return migrate_v1(old_data, _plan_context(self.hass))
-        return clean_building(old_data)
-
-    @override
-    async def async_save(self, data: dict[str, Any]) -> None:
-        await super().async_save(data)
-        self.hass.data[_FLOOR_PLAN_REVISION] = plan_revision(self.hass) + 1
-        async_dispatcher_send(self.hass, SIGNAL_PLAN_SAVED)
-
-
-def plan_revision(hass: HomeAssistant) -> int:
-    """How often the plan has been saved since Home Assistant started."""
-    revision: int = hass.data.get(_FLOOR_PLAN_REVISION, 0)
-    return revision
-
-
-def _floor_plan_store(hass: HomeAssistant) -> Store[dict[str, Any]]:
-    store: Store[dict[str, Any]] | None = hass.data.get(_FLOOR_PLAN_DATA)
-    if store is None:
-        store = _FloorPlanStore(hass, FLOOR_PLAN_STORE_VERSION, FLOOR_PLAN_STORE_KEY)
-        hass.data[_FLOOR_PLAN_DATA] = store
-    return store
-
-
-async def _load_building(hass: HomeAssistant) -> dict[str, Any]:
-    return clean_building(await _floor_plan_store(hass).async_load())
-
-
-_FLOOR_PLAN_LOCK: Final = f"{DOMAIN}_floor_plan_lock"
-
-
-def _floor_plan_lock(hass: HomeAssistant) -> asyncio.Lock:
-    """One change to AOD's plan Store at a time.
-
-    Each loads the whole plan, changes its part and saves the whole, so two
-    at once would lose one.
-    """
-    lock: asyncio.Lock | None = hass.data.get(_FLOOR_PLAN_LOCK)
-    if lock is None:
-        lock = asyncio.Lock()
-        hass.data[_FLOOR_PLAN_LOCK] = lock
-    return lock
-
-
-@asynccontextmanager
-async def plan_change(hass: HomeAssistant) -> AsyncGenerator[dict[str, Any]]:
-    """AOD's plan, held from other changes until the block ends."""
-    async with _floor_plan_lock(hass):
-        yield await _load_building(hass)
-
-
-async def save_plan(hass: HomeAssistant, building: dict[str, Any]) -> None:
-    """Keep AOD's plan (inside ``plan_change``)."""
-    await _floor_plan_store(hass).async_save(building)
-
-
-async def save_pictures(hass: HomeAssistant, building: dict[str, Any]) -> bool:
-    """Keep AOD's plan (inside ``plan_change``); False if disk didn't get it.
-
-    HA's Store logs a write that fails and returns as if it hadn't, so the
-    pictures are read back before any file is let go.
-    """
-    # Asked before saving: a stopping HA holds a save for its last write, and
-    # a change refused here mustn't be written then. No await in between.
-    if hass.state is CoreState.stopping:
-        return False
-    store = _floor_plan_store(hass)
-    await store.async_save(building)
-    return pictures_by_floor(await store.async_load() or {}) == pictures_by_floor(
-        building
-    )
-
-
-def picture_floor(
-    hass: HomeAssistant, building: dict[str, Any], floor_id: str
-) -> dict[str, Any] | None:
-    """The floor a picture goes under: one with no room yet is added."""
-    return named_floor(building, floor_id, _plan_context(hass))
-
-
-# Another tool's plan (NeonPlan 3D's #965, NextFloor's #1019), while it is
-# set up and has one, is the plan's source: read straight from its Store
-# file, never through HA's Store (which would try to migrate it) and never
-# written. Cached on the file's modification time, so an edit there shows on
-# the page's next fetch.
-_EXTERNAL_CACHE: Final = f"{DOMAIN}_external_plan_cache"
-_MALFORMED: Final = object()
-
-
-def _mtime(path: Path) -> float | None:
-    """The file's modification time, or None without one (executor)."""
-    try:
-        return path.stat().st_mtime
-    except OSError:
-        return None
-
-
-def _read_plan_file(path: Path) -> tuple[float | None, object]:
-    """The file's modification time and its parsed JSON (executor).
-
-    No file is ``(None, None)``; a file that isn't JSON, or is JSON ``null``,
-    is ``_MALFORMED``.
-    """
-    try:
-        mtime = path.stat().st_mtime
-        raw: object = json.loads(path.read_bytes())
-    except FileNotFoundError:
-        return None, None
-    except OSError, ValueError, RecursionError:
-        return None, _MALFORMED
-    return mtime, _MALFORMED if raw is None else raw
-
-
-async def _tool_plan(hass: HomeAssistant, tool: Tool) -> PlanRead:
-    path = Path(hass.config.path(STORAGE_DIR, tool.store_key))
-    cache: dict[str, tuple[float, PlanRead]] = hass.data.setdefault(_EXTERNAL_CACHE, {})
-    cached = cache.get(tool.source)
-    mtime = await hass.async_add_executor_job(_mtime, path)
-    if cached is not None and mtime is not None and cached[0] == mtime:
-        return cached[1]
-    mtime, raw = await hass.async_add_executor_job(_read_plan_file, path)
-    read = (
-        PlanRead(None, reason="malformed")
-        if raw is _MALFORMED
-        else parse_plan(raw, tool)
-    )
-    if mtime is not None:
-        cache[tool.source] = (mtime, read)
-    else:
-        _ = cache.pop(tool.source, None)
-    return read
-
-
-async def external_plan(hass: HomeAssistant) -> ExternalPlan:
-    """The plan of the first set-up tool that has one.
-
-    A removed tool leaves its file behind (#1033), so it only counts with a
-    config entry the user hasn't disabled. One failing or retrying counts,
-    and entries are known before anything is set up, so a plan doesn't
-    vanish over a hiccup or flicker while Home Assistant starts.
-    """
-    problems: dict[str, PlanReason] = {}
-    for tool in TOOLS:
-        if not hass.config_entries.async_entries(
-            tool.domain, include_ignore=False, include_disabled=False
-        ):
-            continue
-        read = await _tool_plan(hass, tool)
-        if read.building is not None:
-            return ExternalPlan(tool, read.building, read.revision, problems)
-        if read.reason not in (None, "missing"):
-            problems[tool.source] = read.reason
-    return ExternalPlan(problems=problems)
-
-
-async def async_load_plans(
-    hass: HomeAssistant,
-) -> tuple[dict[str, Any], ExternalPlan]:
-    """AOD's own plan and another tool's, for the public document (#939)."""
-    return await _load_building(hass), await external_plan(hass)
-
-
-async def external_refusal(hass: HomeAssistant) -> str | None:
-    """Why AOD's plan can't be edited, when another tool's is drawn."""
-    tool = (await external_plan(hass)).tool
-    return None if tool is None else f"The floor plan comes from {tool.name}"
 
 
 def _saved_rooms(data: Any) -> dict[str, list[int]]:
@@ -619,8 +409,8 @@ async def ws_floor_plan(
     if coordinator is None:
         connection.send_error(msg["id"], "not_loaded", "Area Occupancy is not loaded")
         return
-    external = await external_plan(hass)
-    building = await _load_building(hass)
+    external = await store.external_plan(hass)
+    building = await load_building(hass)
     # Dismissed suggestions are AOD's, kept in its own plan Store even
     # while another tool's plan is the one drawn.
     skip = dismissed(building)
@@ -672,7 +462,7 @@ async def ws_floor_plan(
     if connection.user.is_admin:
         result["other_areas"] = _other_areas(hass, coordinator, building)
         result["neighbour_suggestions"] += floor_suggestions(
-            building, _plan_context(hass), skip
+            building, plan_context(hass), skip
         )
         with_pictures(result["building"], building)
         # With no room there's only the sketch, which holds no devices.
@@ -763,9 +553,9 @@ async def ws_floor_plan_save(
     # The editor shows AOD's areas only: rooms of other areas (from an
     # import) are not its to remove.
     shown = {a.config.area_id for a in coordinator.areas.values() if a.config.area_id}
-    async with _floor_plan_lock(hass):
-        building = await _load_building(hass)
-        context = _plan_context(hass)
+    async with floor_plan_lock(hass):
+        building = await load_building(hass)
+        context = plan_context(hass)
         # The sketch goes by Home Assistant's floors, so the plan does too,
         # except for a room someone chose to leave where it is.
         for offer in floor_suggestions(building, context, dismissed(building)):
@@ -785,7 +575,7 @@ async def ws_floor_plan_save(
         if msg["forget_removed"]:
             _ = building.pop("removed_areas", None)
         building = assume_doors(building, msg.get("doors", []))
-        await _floor_plan_store(hass).async_save(building)
+        await floor_plan_store(hass).async_save(building)
     connection.send_result(msg["id"], {"rooms": rooms, "measured": measured})
 
 
@@ -866,14 +656,14 @@ async def ws_floor_plan_save_outline(
             msg["id"], "invalid_format", "The corners must lie within 1 km"
         )
         return
-    async with _floor_plan_lock(hass):
-        before = await _load_building(hass)
+    async with floor_plan_lock(hass):
+        before = await load_building(hass)
         building, problem = set_outline(
             before,
             area_id,
             points,
             msg["measured"],
-            _plan_context(hass),
+            plan_context(hass),
             room_id=room_id,
             name=msg.get("name"),
             floor_id=msg.get("floor_id"),
@@ -881,7 +671,7 @@ async def ws_floor_plan_save_outline(
             add=msg["add"],
         )
         if problem is None:
-            await _floor_plan_store(hass).async_save(building)
+            await floor_plan_store(hass).async_save(building)
     if problem is not None:
         connection.send_error(msg["id"], "invalid_format", problem)
         return
@@ -924,10 +714,10 @@ async def ws_floor_plan_delete_room(
     if coordinator is None:
         return
     tracked = {a.config.area_id for a in coordinator.areas.values() if a.config.area_id}
-    async with _floor_plan_lock(hass):
-        removed = remove_room(await _load_building(hass), msg["room_id"], tracked)
+    async with floor_plan_lock(hass):
+        removed = remove_room(await load_building(hass), msg["room_id"], tracked)
         if removed is not None:
-            await _floor_plan_store(hass).async_save(removed[0])
+            await floor_plan_store(hass).async_save(removed[0])
     if removed is None:
         connection.send_error(msg["id"], "not_found", "No such room")
         return
@@ -964,12 +754,12 @@ async def ws_floor_plan_move_area(
     """
     if await _own_plan(hass, connection, msg) is None:
         return
-    async with _floor_plan_lock(hass):
+    async with floor_plan_lock(hass):
         moved = move_to_own_floor(
-            await _load_building(hass), msg["area_id"], _plan_context(hass)
+            await load_building(hass), msg["area_id"], plan_context(hass)
         )
         if moved is not None:
-            await _floor_plan_store(hass).async_save(moved[0])
+            await floor_plan_store(hass).async_save(moved[0])
     if moved is None:
         connection.send_error(
             msg["id"], "not_found", "That area has no room to move to another floor"
@@ -1018,8 +808,8 @@ async def ws_floor_plan_resketch_floor(
         outlines[room_id] = points
     tracked = {a.config.area_id for a in coordinator.areas.values() if a.config.area_id}
     code = "invalid_format"
-    async with _floor_plan_lock(hass):
-        before = await _load_building(hass)
+    async with floor_plan_lock(hass):
+        before = await load_building(hass)
         building, problem = resketch_floor(before, msg["floor_id"], outlines, tracked)
         if problem is None and more_to_lose(
             before,
@@ -1032,7 +822,7 @@ async def ws_floor_plan_resketch_floor(
             problem = "More would be lost by now: check the list again."
         if problem is None:
             building = assume_doors(building, msg["doors"])
-            await _floor_plan_store(hass).async_save(building)
+            await floor_plan_store(hass).async_save(building)
     if problem is not None:
         connection.send_error(msg["id"], code, problem)
         return
@@ -1080,12 +870,12 @@ async def ws_floor_plan_save_opening(
     """
     if await _own_plan(hass, connection, msg) is None:
         return
-    async with _floor_plan_lock(hass):
+    async with floor_plan_lock(hass):
         building, opening, problem = set_opening(
-            await _load_building(hass), msg["opening"]
+            await load_building(hass), msg["opening"]
         )
         if problem is None:
-            await _floor_plan_store(hass).async_save(building)
+            await floor_plan_store(hass).async_save(building)
     if problem is not None:
         connection.send_error(msg["id"], "invalid_format", problem)
         return
@@ -1109,10 +899,10 @@ async def ws_floor_plan_delete_opening(
     """Take a door or window off AOD's own plan (#933)."""
     if await _own_plan(hass, connection, msg) is None:
         return
-    async with _floor_plan_lock(hass):
-        building = remove_opening(await _load_building(hass), msg["opening_id"])
+    async with floor_plan_lock(hass):
+        building = remove_opening(await load_building(hass), msg["opening_id"])
         if building is not None:
-            await _floor_plan_store(hass).async_save(building)
+            await floor_plan_store(hass).async_save(building)
     if building is None:
         connection.send_error(msg["id"], "not_found", "No such door or window")
         return
@@ -1163,8 +953,8 @@ async def ws_floor_plan_save_placement(
     """Put a device or entity on the plan, or move or change one (#935)."""
     if await _own_plan(hass, connection, msg) is None:
         return
-    async with _floor_plan_lock(hass):
-        building = refreshed(hass, await _load_building(hass))
+    async with floor_plan_lock(hass):
+        building = refreshed(hass, await load_building(hass))
         given: dict[str, Any] = msg["placement"]
         found = find_placement(building, given.get("id", ""))
         before = found[1] if found else {}
@@ -1175,7 +965,7 @@ async def ws_floor_plan_save_placement(
         if problem is None:
             building, placement, problem = set_placement(building, fields)
         if problem is None:
-            await _floor_plan_store(hass).async_save(building)
+            await floor_plan_store(hass).async_save(building)
     if placement is None:
         connection.send_error(msg["id"], "invalid_format", problem or "Not saved")
         return
@@ -1201,10 +991,10 @@ async def ws_floor_plan_delete_placement(
     """Take a device off AOD's own plan (#935)."""
     if await _own_plan(hass, connection, msg) is None:
         return
-    async with _floor_plan_lock(hass):
-        building = remove_placement(await _load_building(hass), msg["placement_id"])
+    async with floor_plan_lock(hass):
+        building = remove_placement(await load_building(hass), msg["placement_id"])
         if building is not None:
-            await _floor_plan_store(hass).async_save(building)
+            await floor_plan_store(hass).async_save(building)
     if building is None:
         connection.send_error(msg["id"], "not_found", "No such device on the plan")
         return
@@ -1251,8 +1041,8 @@ async def ws_floor_plan_save_placements(
         return
     ids: list[str] = []
     refused: list[dict[str, str]] = []
-    async with _floor_plan_lock(hass):
-        building = refreshed(hass, await _load_building(hass))
+    async with floor_plan_lock(hass):
+        building = refreshed(hass, await load_building(hass))
         for given in cast("list[dict[str, Any]]", msg["placements"]):
             fields, problem = resolve_target(hass, given, {})
             placement = None
@@ -1265,7 +1055,7 @@ async def ws_floor_plan_save_placements(
             else:
                 ids.append(placement["id"])
         if ids:
-            await _floor_plan_store(hass).async_save(building)
+            await floor_plan_store(hass).async_save(building)
     connection.send_result(msg["id"], {"ids": ids, "refused": refused})
 
 
@@ -1289,10 +1079,10 @@ async def ws_floor_plan_remove_guesses(
     """
     if await _own_plan(hass, connection, msg) is None:
         return
-    async with _floor_plan_lock(hass):
-        building, removed = remove_guesses(await _load_building(hass))
+    async with floor_plan_lock(hass):
+        building, removed = remove_guesses(await load_building(hass))
         if removed:
-            await _floor_plan_store(hass).async_save(building)
+            await floor_plan_store(hass).async_save(building)
     connection.send_result(msg["id"], {"placement_ids": removed})
 
 
@@ -1312,7 +1102,7 @@ async def ws_floor_plan_list_unplaced(
     """The devices that could go on AOD's own plan and aren't on it (#935)."""
     if await _own_plan(hass, connection, msg) is None:
         return
-    building = await _load_building(hass)
+    building = await load_building(hass)
     connection.send_result(msg["id"], {"devices": unplaced_devices(hass, building)})
 
 
@@ -1344,15 +1134,15 @@ async def ws_floor_plan_dismiss(
         if coordinator is not None
         else None
     )
-    async with _floor_plan_lock(hass):
+    async with floor_plan_lock(hass):
         try:
-            building = with_dismissed(await _load_building(hass), msg["key"], known)
+            building = with_dismissed(await load_building(hass), msg["key"], known)
         except DismissedFull:
             connection.send_error(
                 msg["id"], "full", "Too many dismissed suggestions to keep another"
             )
             return
-        await _floor_plan_store(hass).async_save(building)
+        await floor_plan_store(hass).async_save(building)
     connection.send_result(msg["id"], {"dismissed": building[DISMISSED_KEY]})
 
 

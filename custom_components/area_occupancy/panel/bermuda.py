@@ -25,6 +25,7 @@ from homeassistant.loader import async_get_custom_components
 
 from ..const import CARRIED_SETTLE_SECONDS, CONF_CARRIED_DEVICES, DOMAIN
 from ..floor_plan.registry import Registry, placements_view
+from ..floor_plan.store import async_load_plans
 from ..integrations.bermuda.devices import (
     BERMUDA_PLATFORM,
     bermuda_receivers,
@@ -38,7 +39,7 @@ from ..integrations.bermuda.devices import (
 from ..integrations.bermuda.setup_steps import bermuda_steps
 from ..radio.position import MIN_RECEIVERS
 from ..utils import loaded_coordinator
-from .floor_plan import async_load_plans, receiver_problem
+from .floor_plan import receiver_problem
 from .house import carried_rows
 
 if TYPE_CHECKING:

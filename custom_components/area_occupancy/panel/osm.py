@@ -28,8 +28,8 @@ from ..floor_plan.osm_outline import (
     remove_outline_from,
     set_outline_from,
 )
+from ..floor_plan.store import external_refusal, plan_change, save_plan
 from ..utils import loaded_coordinator
-from .floor_plan import external_refusal, plan_change, save_plan
 
 
 def _known(

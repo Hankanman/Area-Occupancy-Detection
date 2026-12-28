@@ -24,11 +24,11 @@ from custom_components.area_occupancy.const import (
 )
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.data.entity_type import AnalysisStatus, InputType
+from custom_components.area_occupancy.floor_plan.store import floor_plan_store
 from custom_components.area_occupancy.health.monitor import HealthIssue, HealthIssueType
 from custom_components.area_occupancy.integrations.external_plan import NEONPLAN
 from custom_components.area_occupancy.learning.metrics import AccuracyTally
 from custom_components.area_occupancy.panel.floor_plan import (
-    _floor_plan_store,
     _saved_measured,
     _saved_rooms,
     floor_plan,
@@ -238,7 +238,7 @@ async def test_overview_subscription_sends_now_and_on_refresh(
 
     # A saved floor plan is told at once (#937).
     assert second["event"]["plan_revision"] == 0
-    await _floor_plan_store(hass).async_save({"floors": []})
+    await floor_plan_store(hass).async_save({"floors": []})
     third = await client.receive_json(timeout=5)
     assert third["event"]["plan_revision"] == 1
 
