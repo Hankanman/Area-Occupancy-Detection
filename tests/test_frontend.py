@@ -156,7 +156,7 @@ MONDAY_FIRST = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 # Both weekly heatmaps label their rows from the same kind of DAYS initialiser.
 HEATMAP_SOURCES = [
     pytest.param(Path(FRONTEND_DIR) / TIME_PRIORS_CARD_FILENAME, id="time-priors-card"),
-    pytest.param(Path(FRONTEND_DIR) / "panel" / "area-occupancy-panel.js", id="panel"),
+    pytest.param(Path(FRONTEND_DIR) / "panel" / "page-area.js", id="panel"),
 ]
 
 
