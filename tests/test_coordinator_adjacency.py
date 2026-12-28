@@ -81,54 +81,53 @@ class TestTrajectoryBookkeeping:
             area_name
         ]
 
-    @pytest.mark.parametrize(
-        ("says", "stuck", "departs"),
-        [
-            # Someone was there for it.
-            (True, False, True),
-            # On by itself: nobody was there to leave (#1205).
-            (None, False, False),
-            # Being called stuck, which reads off, isn't leaving either; it
-            # going off still is.
-            (False, True, True),
-        ],
-    )
+    @pytest.mark.parametrize("stuck", [False, True])
+    @pytest.mark.parametrize("someone", [False, True])
     async def test_a_player_going_off_is_a_departure_only_if_it_counted(
-        self,
-        coordinator: AreaOccupancyCoordinator,
-        says: bool | None,
-        stuck: bool,
-        departs: bool,
+        self, coordinator: AreaOccupancyCoordinator, someone: bool, stuck: bool
     ) -> None:
-        """A TV on a timer raised the rooms next door as it went off."""
+        """A TV on a timer counted as someone leaving as it went off (#1205).
+
+        Being called stuck while it is on isn't leaving either, and doesn't
+        make one that was on by itself count.
+        """
         area_name = coordinator.get_area_names()[0]
-        player = next(
-            e
-            for e in coordinator.get_area(area_name).entities.entities.values()
-            if e.type.input_type is InputType.MEDIA
+        entities = coordinator.get_area(area_name).entities.entities.values()
+        motion, player = (
+            next(e for e in entities if e.type.input_type is kind)
+            for kind in (InputType.MOTION, InputType.MEDIA)
         )
         tracker = coordinator.transitions.tracker
+        on: set[str] = set()
+        called_stuck: set[str] = set()
 
-        async def update(on: bool, reading: bool | None) -> None:
+        async def update() -> None:
             with (
                 patch.object(
-                    type(player), "evidence", property(lambda e: e is player and on)
+                    type(player), "evidence", property(lambda e: e.entity_id in on)
                 ),
                 patch.object(
-                    coordinator.room_trackers,
-                    "media_readings",
-                    return_value={player.entity_id: reading},
+                    type(player),
+                    "is_stuck",
+                    property(lambda e: e.entity_id in called_stuck),
                 ),
             ):
                 await coordinator.update()
 
-        await update(on=True, reading=True if stuck else says)
-        player.stuck_since = dt_util.utcnow() if stuck else None
-        await update(on=True, reading=says)
+        on.add(player.entity_id)
+        if someone:
+            on.add(motion.entity_id)
+        await update()
+        on.discard(motion.entity_id)
+        await update()
+        if stuck:
+            called_stuck.add(player.entity_id)
+        await update()
         assert tracker.snapshot() == []
 
-        await update(on=False, reading=False)
-        assert [name for name, _ in tracker.snapshot()] == [area_name] * departs
+        on.clear()
+        await update()
+        assert [name for name, _ in tracker.snapshot()] == [area_name] * someone
 
     async def test_probability_drop_is_not_a_departure(
         self, coordinator: AreaOccupancyCoordinator
