@@ -10,7 +10,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any, cast
 
-from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
+from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.util import dt as dt_util
 
 from ..activity.detection import (
@@ -20,16 +20,14 @@ from ..activity.detection import (
     detect_activity,
 )
 from ..activity.learning import ActivityModel
-from ..const import (
-    DEVICE_MANUFACTURER,
-    DEVICE_MODEL,
-    DEVICE_SW_VERSION,
-    DOMAIN,
-    MIN_PROBABILITY,
-)
+from ..const import MIN_PROBABILITY
+from ..data.config import AreaConfig
+from ..data.entity import EntityFactory, EntityManager
 from ..data.entity_type import InputType
-from ..health.monitor import HealthMonitor, delete_pipeline_repairs
+from ..data.purpose import Purpose
+from ..health.monitor import HealthMonitor
 from ..learning.analysis import start_prior_analysis
+from ..learning.prior import Prior
 from ..time_utils import in_sleep_window
 from ..tracker.door_hold import DoorHold
 from ..tracker.room_tracker import RoomTracker
@@ -44,20 +42,13 @@ from ..utils import (
     sigmoid,
     tracker_presence_probability,
 )
+from .all_areas import area_device_info
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
     from ..coordinator import AreaOccupancyCoordinator
-    from ..data.config import AreaConfig
-    from ..data.entity import Entity, EntityFactory, EntityManager
-    from ..data.purpose import Purpose
-    from ..learning.prior import Prior
-else:
-    from ..data.config import AreaConfig
-    from ..data.entity import EntityFactory, EntityManager
-    from ..data.purpose import Purpose
-    from ..learning.prior import Prior
+    from ..data.entity import Entity
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -201,10 +192,9 @@ class Area:
     def health_monitor(self) -> HealthMonitor:
         """Get or create the HealthMonitor for this area."""
         if self._health_monitor is None:
-            area_id = self.config.area_id or self.area_name
             self._health_monitor = HealthMonitor(
                 self.area_name,
-                area_id,
+                self.statistics_key,
                 self.coordinator.hass,
                 sensor_repairs=self.coordinator.sensor_health_repairs,
             )
@@ -214,36 +204,32 @@ class Area:
 
     @property
     def statistics_key(self) -> str:
-        """The key of the area's long-term statistics: its id, which survives a rename."""
+        """The area's id, else its name: it survives a rename.
+
+        Keys its long-term statistics, device and health findings.
+        """
         return self.config.area_id or self.area_name
 
     async def run_prior_analysis(self) -> None:
         """Run prior analysis for this area."""
         await start_prior_analysis(self.coordinator, self.area_name, self.prior)
 
-    async def async_cleanup(self, *, removed: bool = True) -> None:
-        """Clean up the area's resources.
+    async def async_cleanup(self) -> None:
+        """Clean up the area's resources on an unload or shutdown.
 
-        This should be called when the area is being removed or the
-        integration is shutting down. Pass ``removed=False`` on an unload or
-        shutdown so the area's pipeline repairs, and their age, survive the
-        reload (#683).
+        The area's pipeline repairs, and their age, survive the reload (#683);
+        a deleted area's are removed in ``__init__``.
         """
         # Clear prior cache first to release cached data
         if self._prior is not None:
             self._prior.clear_cache()
         # Clean up health monitor repair issues to prevent orphans
         if self._health_monitor is not None:
-            self._health_monitor.cleanup(delete_repairs=removed)
+            self._health_monitor.cleanup(delete_repairs=False)
         else:
             # Options updates can replace an Area before its lazy monitor is
             # accessed. Withdraw any findings its previous instance reported.
-            area_key = self.config.area_id or self.area_name
-            self.coordinator.sensor_health_repairs.remove_area(area_key)
-            if removed:
-                # Repairs kept from an earlier unload (#683) have no monitor
-                # in memory to delete them.
-                delete_pipeline_repairs(self.coordinator.hass, area_key)
+            self.coordinator.sensor_health_repairs.remove_area(self.statistics_key)
         await self.entities.cleanup()
         self.purpose.cleanup()
 
@@ -253,17 +239,7 @@ class Area:
         Returns:
             DeviceInfo for this area
         """
-        # Use area_id for device identifier (stable even if area is renamed)
-        # Fallback to area_name if area_id is not available
-        device_identifier = self.config.area_id or self.area_name
-        return DeviceInfo(
-            identifiers={(DOMAIN, device_identifier)},
-            name=self.config.name,
-            manufacturer=DEVICE_MANUFACTURER,
-            model=DEVICE_MODEL,
-            sw_version=DEVICE_SW_VERSION,
-            entry_type=DeviceEntryType.SERVICE,
-        )
+        return area_device_info(self.statistics_key, self.config.name)
 
     def _base_probability(self, prior: float | None = None) -> float:
         """Calculate sensor-only occupancy probability (no activity boost).
@@ -549,15 +525,26 @@ class Area:
         Returns:
             True if occupied, False otherwise
         """
-        probability = self.probability()
-        if self.room_tracker() is None:
-            return probability >= self.config.threshold
-        coordinator = self.coordinator
-        if probability >= coordinator.room_trackers.on_threshold(self.area_name, self):
+        return self._reads_occupied(
+            self.probability(),
+            held=self.coordinator.room_trackers.occupied_latch(self.area_name),
+        )
+
+    def _reads_occupied(self, probability: float, *, held: bool) -> bool:
+        """Whether ``probability`` reads occupied, for a caller ``held`` on or not.
+
+        On at the switch-on level. ``held`` only matters on the room tracker,
+        which stays on until the clear level.
+        """
+        trackers = self.coordinator.room_trackers
+        # bool(): the tracker's probability is a numpy float (#871).
+        if bool(probability >= trackers.on_threshold(self.area_name, self)):
             return True
-        return coordinator.room_trackers.occupied_latch(
-            self.area_name
-        ) and probability >= (coordinator.room_trackers.clear_threshold(self.area_name))
+        return (
+            held
+            and self.room_tracker() is not None
+            and bool(probability >= trackers.clear_threshold(self.area_name))
+        )
 
     def button_press_counts(self) -> bool:
         """Whether a button press is evidence right now.
@@ -673,14 +660,8 @@ class Area:
         Args:
             held: Whether the caller is already on.
         """
-        probability = self.presence_probability(without_sleep=True)
-        if self.room_tracker() is None:
-            return probability >= self.config.threshold
-        coordinator = self.coordinator
-        if probability >= coordinator.room_trackers.on_threshold(self.area_name, self):
-            return True
-        return held and probability >= coordinator.room_trackers.clear_threshold(
-            self.area_name
+        return self._reads_occupied(
+            self.presence_probability(without_sleep=True), held=held
         )
 
     def threshold(self) -> float:
