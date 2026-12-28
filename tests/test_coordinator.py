@@ -1874,6 +1874,23 @@ class TestCoordinatorOrphanedAreaCleanup:
             finally:
                 coordinator.config_entry.subentries = original_subentries
 
+    async def test_cleanup_orphaned_areas_ignores_a_new_area_of_the_same_name(
+        self, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        """Deleted and made again: only the old area's sensors are cleared."""
+        area_name = coordinator.get_area_names()[0]
+        coordinator.learned_state.areas["deleted_ha_area_id"] = {
+            "name": area_name,
+            "entity_ids": ["binary_sensor.old_door"],
+        }
+
+        with patch.object(coordinator.sensor_statistics, "remove") as sensor_remove:
+            await coordinator._cleanup_orphaned_areas(["deleted_ha_area_id"])
+
+        sensor_remove.assert_called_once_with(
+            area_name, "deleted_ha_area_id", ["binary_sensor.old_door"]
+        )
+
     async def test_cleanup_orphaned_areas_no_db_name(
         self,
         hass: HomeAssistant,

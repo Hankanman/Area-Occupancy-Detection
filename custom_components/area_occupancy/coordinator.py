@@ -1298,12 +1298,9 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     )
 
             self.prior_statistics.remove(area_name or area_id, area_id)
-            orphan = self.areas.get(area_name) if area_name else None
-            self.sensor_statistics.remove(
-                area_name or area_id,
-                area_id,
-                list(orphan.entities.entities) if orphan else entity_ids,
-            )
+            # The saved sensors: an orphan is never loaded, so an area of its
+            # name in ``self.areas`` is a different one (#1208).
+            self.sensor_statistics.remove(area_name or area_id, area_id, entity_ids)
             if area_name:
                 self.transitions.shadow.forget_area(area_name)
                 self.household.context.forget_area(area_name)
