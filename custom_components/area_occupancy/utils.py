@@ -82,6 +82,12 @@ def clamp_probability(value: float) -> float:
     return max(MIN_PROBABILITY, min(MAX_PROBABILITY, value))
 
 
+def rekey[V](table: dict[str, V], old: str, new: str) -> None:
+    """Move ``table[old]`` to ``table[new]``, if there is one."""
+    if old in table:
+        table[new] = table.pop(old)
+
+
 def map_binary_state_to_semantic(state: str, active_states: list[str]) -> str:
     """Map binary sensor state ('on'/'off') to semantic state ('open'/'closed') if needed.
 

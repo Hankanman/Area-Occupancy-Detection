@@ -14,7 +14,7 @@ from __future__ import annotations
 from collections.abc import Generator
 import contextlib
 from dataclasses import asdict, fields
-from datetime import datetime, timedelta
+from datetime import datetime
 import logging
 import math
 from typing import TYPE_CHECKING, Any
@@ -22,19 +22,13 @@ from typing import TYPE_CHECKING, Any
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
-from .const import (
-    ACCURACY_SUMMARY_DAYS,
-    CONF_VERSION,
-    CONF_VERSION_MINOR,
-    DEVICE_SW_VERSION,
-)
+from .const import CONF_VERSION, CONF_VERSION_MINOR, DEVICE_SW_VERSION
 from .data.entity_type import InputType
 from .learning.metrics import (
     ACCURACY_MIN_CLASS_SECONDS,
     accuracy_summary,
     metrics_from_tally,
     metrics_to_diagnostics,
-    pool_days,
 )
 
 if TYPE_CHECKING:
@@ -200,10 +194,7 @@ def _accuracy_days(
         }
         for day, tally in list(days.items())[-14:]
     ]
-    recent, pooled = pool_days(
-        days,
-        (dt_util.now().date() - timedelta(days=ACCURACY_SUMMARY_DAYS - 1)).isoformat(),
-    )
+    recent, pooled = coordinator.accuracy.recent(area_name)
     return {
         "history": history,
         "last_30_days": {
@@ -326,11 +317,9 @@ def area_snapshot(
         }
         fusion = coordinator.fusion.learner_for(area_name)
         if fusion is not None:
-            fusion_defaults = {
-                entity_id: entity.configured_weight
-                for entity_id, entity in area.entities.entities.items()
-            }
-            current["fusion"] = fusion.snapshot(fusion_defaults, dt_util.utcnow())
+            current["fusion"] = fusion.snapshot(
+                coordinator.fusion.defaults(area), dt_util.utcnow()
+            )
         snapshot["current"] = current
 
     with _section(snapshot, area_name, "prior", "read prior snapshot"):

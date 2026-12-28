@@ -44,7 +44,7 @@ response shape live here.
 
 ### Public functions
 
-#### `forecast_prior(global_prior, slot_time_prior, *, prior_factor) -> float`
+#### `forecast_prior(global_prior, slot_time_prior, *, weeks=0) -> float`
 
 The forecast for a single slot. Combines the area-wide learned prior with the
 slot's learned time prior and clamps to `[MIN_PRIOR, MAX_PRIOR]` — mirroring the
@@ -77,16 +77,16 @@ far enough ahead that the evidence weight vanishes.
 One real area's weekly forecast, as four parallel per-slot maps keyed
 `"day,slot"` (`day` 0=Monday…6=Sunday, `slot` = `hour * 60 // slot_minutes`).
 
-#### `build_aggregate_time_priors(members, slot_minutes, area_id, name, *, prior_factor, empirical=None) -> dict | None`
+#### `build_aggregate_time_priors(members, slot_minutes, area_id, name, *, empirical=None) -> dict | None`
 
 The same shape for an aggregate zone (the *All Areas* device, per-floor devices).
 A zone answers "will **anyone** be in here", which no average of its rooms can:
 a room busy at 07:00 and another busy at 19:00 average to a zone that is never
-busy. So the zone has priors of its own (#557). At the end of each analysis's
-prior step, `compute_zone_priors` takes the **union** of the member rooms'
-occupied intervals, which is the zone's own occupied history, and runs exactly
-the room arithmetic on it (`compute_slot_priors`): a global prior over the
-observation window, and a prior plus week count per slot.
+busy. So the zone has priors of its own (#557). Each zone keeps its own hourly
+statistics: occupied while any member room is, and observed while every member
+is. At the end of each analysis's prior step they get exactly the room
+arithmetic: a global prior over the observation window, and a prior plus week
+count per slot.
 
 - **Habit (`slots_baseline`):** `forecast_prior(zone global, zone slot)`,
   combined like a room's.
@@ -149,7 +149,7 @@ to, so `DEFAULT_TIME_PRIOR` (0.5) is still used in that one case.
 ```text
 combined = sigmoid((1 - w) · logit(global_prior) + w · logit(time_prior))
 w = 0.4      # utils.py:combine_priors, time_weight
-forecast = clamp(combined · PRIOR_FACTOR, MIN_PRIOR, MAX_PRIOR)
+forecast = clamp(combined, MIN_PRIOR, MAX_PRIOR)
 ```
 
 ### Dynamic range

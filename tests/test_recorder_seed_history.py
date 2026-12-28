@@ -21,7 +21,6 @@ import pytest
 
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.data.entity_type import InputType
-from custom_components.area_occupancy.learning.occupancy_statistics import utc
 from custom_components.area_occupancy.learning.recorder_seed import (
     PriorSeed,
     RecorderSeed,
@@ -35,6 +34,7 @@ from homeassistant.components.recorder import Recorder
 from homeassistant.core import HomeAssistant
 
 from .test_recorder_seed import make_house, record
+from .times import utc
 
 
 @pytest.fixture

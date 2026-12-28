@@ -31,6 +31,7 @@ from homeassistant.util import dt as dt_util
 
 from ..const import DOMAIN, TAGS_STORE_KEY, TAGS_STORE_VERSION
 from ..data.purpose import AreaPurpose
+from ..learning.intervals import subtract_intervals
 
 # Per area; past this the oldest tags are dropped, accepted suggestions first.
 MAX_TAGS_PER_AREA: Final = 1000
@@ -361,14 +362,11 @@ def _make_room(
     if not shared:
         return kept, [tag], tag
     # The new tag keeps the time it doesn't share; the first piece keeps its id.
-    pieces: list[Tag] = []
-    cursor = tag.start
-    for lo, hi in sorted(shared):
-        if lo - cursor >= _MIN_PIECE:
-            pieces.append(_piece(tag, cursor, lo, now))
-        cursor = max(cursor, hi)
-    if tag_end - cursor >= _MIN_PIECE:
-        pieces.append(_piece(tag, cursor, tag_end, now))
+    pieces = [
+        _piece(tag, lo, hi, now)
+        for lo, hi in subtract_intervals([(tag.start, tag_end)], sorted(shared))
+        if hi - lo >= _MIN_PIECE
+    ]
     if pieces:
         pieces[0].tag_id = tag.tag_id
         pieces[0].created = tag.created

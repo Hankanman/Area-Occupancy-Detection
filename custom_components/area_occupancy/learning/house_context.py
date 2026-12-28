@@ -57,10 +57,10 @@ from ..const import (
     DOMAIN,
     MAX_TICK_GAP_SECONDS,
 )
-from ..time_utils import to_utc
+from ..time_utils import to_utc, utc_from_iso
 from ..utils import clamp_probability, logit
 from . import statistics_store
-from .occupancy_statistics import HOUR, clock_went_back, hour_start
+from .occupancy_statistics import HOUR, clock_went_back, hour_start, split_at_boundaries
 from .prior_statistics import recorder_ready
 from .statistics_store import HourBook, Series
 
@@ -155,10 +155,8 @@ def _seconds(raw: object) -> float:
 
 def _when(raw: object) -> datetime | None:
     """A stored ISO time, or ``None``."""
-    if not isinstance(raw, str):
-        return None
     try:
-        return to_utc(datetime.fromisoformat(raw))
+        return utc_from_iso(raw)
     except ValueError:
         return None
 
@@ -362,15 +360,10 @@ class HouseHours:
             # The clock stepped back: keep the newest sample's rates.
             return completed
         if last is not None and (now - last).total_seconds() <= MAX_TICK_GAP_SECONDS:
-            current = last
-            while current < now:
-                bucket = hour_start(current)
-                step_end = min(now, bucket + HOUR)
+            for bucket, seconds in split_at_boundaries(last, now, HOUR):
                 self._roll(bucket, completed)
-                seconds = (step_end - current).total_seconds()
                 for kind, rate in self.last_rates.items():
                     self.totals[kind] = self.totals.get(kind, 0.0) + rate * seconds
-                current = step_end
         self._roll(hour_start(now), completed)
         self.last_tick = now
         self.last_rates = {kind: float(rates.get(kind, 0.0)) for kind in HOUSE_KINDS}

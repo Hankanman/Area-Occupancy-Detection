@@ -21,10 +21,7 @@ from custom_components.area_occupancy.const import (
     SUBENTRY_TYPE_AREA,
 )
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
-from custom_components.area_occupancy.learning.occupancy_statistics import (
-    HourTotals,
-    utc,
-)
+from custom_components.area_occupancy.learning.occupancy_statistics import HourTotals
 from custom_components.area_occupancy.learning.old_database import (
     delete_files,
     old_database_files,
@@ -39,6 +36,8 @@ from custom_components.area_occupancy.learning.statistics_store import (
 from homeassistant.components.recorder import Recorder
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import area_registry as ar
+
+from .times import utc
 
 MESSAGE = "This version can't read what Area Occupancy Detection learned"
 

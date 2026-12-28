@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections import deque
 from collections.abc import Mapping
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any, cast, override
 
 from homeassistant.helpers.storage import Store
@@ -19,11 +19,12 @@ from ..const import (
     ACCURACY_HISTORY_DAYS,
     ACCURACY_STORE_KEY_PREFIX,
     ACCURACY_STORE_VERSION,
+    ACCURACY_SUMMARY_DAYS,
     ACCURACY_TICK_BUFFER_MAXLEN,
     MAX_TICK_GAP_SECONDS,
 )
 from ..time_utils import to_utc
-from .metrics import AccuracyMetrics, AccuracyTally, TickSample
+from .metrics import AccuracyMetrics, AccuracyTally, TickSample, pool_days
 from .occupancy_statistics import clock_went_back
 
 if TYPE_CHECKING:
@@ -182,3 +183,8 @@ class AreaAccuracy:
     def days_for(self, area_name: str) -> dict[str, AccuracyTally]:
         """Return an area's daily accuracy tallies, keyed by local date."""
         return dict(sorted(self._days.get(area_name, {}).items()))
+
+    def recent(self, area_name: str) -> tuple[list[str], AccuracyTally]:
+        """The last month's days with a tally, and their seconds pooled."""
+        first = dt_util.now().date() - timedelta(days=ACCURACY_SUMMARY_DAYS - 1)
+        return pool_days(self.days_for(area_name), first.isoformat())

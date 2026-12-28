@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, TypedDict
 
 from homeassistant.util import dt as dt_util
 
-from ..time_utils import to_local, to_utc
+from ..time_utils import local_hour_start, to_local, to_utc
 from .forecast import FORECAST_RESPONSE_PRECISION
 from .prior import DEFAULT_SLOT_MINUTES
 
@@ -30,15 +30,6 @@ class ForecastEntry(TypedDict):
     probability: float | None
 
 
-def floor_hour(value: datetime) -> datetime:
-    """Return the start, in UTC, of the local clock hour holding ``value``.
-
-    Floored on the local clock, so zones offset by 30 or 45 minutes line up
-    with the learned slots.
-    """
-    return to_utc(to_local(value).replace(minute=0, second=0, microsecond=0))
-
-
 def _following(hour: datetime) -> datetime:
     """Return the start, in UTC, of the entry after the one starting at ``hour``.
 
@@ -46,13 +37,13 @@ def _following(hour: datetime) -> datetime:
     30 minutes (Lord Howe) a plain hour would stay on :30 and read the wrong
     slot from then on.
     """
-    step = floor_hour(hour + SLOT)
+    step = local_hour_start(hour + SLOT)
     return step if step > hour else hour + SLOT
 
 
 def next_hour(now: datetime | None = None) -> datetime:
     """Return the start, in UTC, of the hour after the one holding ``now``."""
-    return floor_hour(now or dt_util.utcnow()) + SLOT
+    return local_hour_start(now or dt_util.utcnow()) + SLOT
 
 
 def hourly_forecast(
@@ -73,7 +64,7 @@ def hourly_forecast(
     """
     points = prior.all_time_prior_points()
     # Step in UTC: adding an hour to a local time is wall-clock arithmetic.
-    hour = floor_hour(start)
+    hour = local_hour_start(start)
     stop = to_utc(end)
     entries: list[ForecastEntry] = []
     while hour < stop:

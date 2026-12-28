@@ -41,9 +41,14 @@ from homeassistant.util import dt as dt_util
 T0 = datetime(2026, 9, 26, 12, 0, 0, tzinfo=UTC)
 
 
-def _tick(seconds: float, features: dict[str, float], fixed: float) -> FusionTick:
+def _tick(
+    seconds: float, features: dict[str, float], fixed: float, truth: bool = False
+) -> FusionTick:
     return FusionTick(
-        timestamp=T0 + timedelta(seconds=seconds), fixed_logit=fixed, features=features
+        timestamp=T0 + timedelta(seconds=seconds),
+        fixed_logit=fixed,
+        features=features,
+        truth=truth,
     )
 
 
@@ -59,10 +64,9 @@ class TestGradientStep:
         w1 = 0.5 - 0.05*grad = 0.545063
         """
         learner = FusionLearner()
-        ticks = [_tick(0, {"binary_sensor.door": 1.9}, logit(0.3))]
-        occupied = [(T0 - timedelta(seconds=1), T0 + timedelta(seconds=1))]
+        ticks = [_tick(0, {"binary_sensor.door": 1.9}, logit(0.3), truth=True)]
 
-        consumed = learner.update(ticks, occupied, {"binary_sensor.door": 0.5})
+        consumed = learner.update(ticks, {"binary_sensor.door": 0.5})
 
         assert consumed == 1
         assert learner.state.samples == 1
@@ -78,7 +82,7 @@ class TestGradientStep:
         learner = FusionLearner()
         ticks = [_tick(0, {"binary_sensor.door": 1.9}, logit(0.3))]
 
-        learner.update(ticks, [], {"binary_sensor.door": 0.5})
+        learner.update(ticks, {"binary_sensor.door": 0.5})
 
         assert learner.state.weights["binary_sensor.door"] == pytest.approx(
             0.450063, abs=1e-5
@@ -93,9 +97,8 @@ class TestGradientStep:
         bug) it would have climbed to 0.545063 as above.
         """
         learner = FusionLearner()
-        occupied = [(T0 - timedelta(seconds=1), T0 + timedelta(seconds=1))]
 
-        learner.update([_tick(0, {"s.a": 1.9}, 4.0)], occupied, {"s.a": 0.5})
+        learner.update([_tick(0, {"s.a": 1.9}, 4.0, truth=True)], {"s.a": 0.5})
 
         assert learner.state.weights["s.a"] == pytest.approx(0.500668, abs=1e-5)
 
@@ -111,14 +114,10 @@ class TestGradientStep:
         learner = FusionLearner(FusionState(weights={"s.a": 0.01, "s.b": 0.0}))
         empty_tick = [_tick(0, {"s.a": 100.0}, logit(0.9))]
         # A second later: the learner skips ticks it has already trained on.
-        occupied_tick = [_tick(1, {"s.b": 100.0}, logit(0.05))]
+        occupied_tick = [_tick(1, {"s.b": 100.0}, logit(0.05), truth=True)]
 
-        learner.update(empty_tick, [], {"s.a": 0.01})
-        learner.update(
-            occupied_tick,
-            [(T0, T0 + timedelta(seconds=2))],
-            {"s.b": 0.0},
-        )
+        learner.update(empty_tick, {"s.a": 0.01})
+        learner.update(occupied_tick, {"s.b": 0.0})
 
         assert learner.state.weights["s.a"] == 0.0
         assert learner.state.weights["s.b"] == MAX_WEIGHT
@@ -126,7 +125,7 @@ class TestGradientStep:
     def test_cold_start_identity(self) -> None:
         """With no ticks consumed, nothing is learned."""
         learner = FusionLearner()
-        consumed = learner.update([], [], {"s.a": 0.5})
+        consumed = learner.update([], {"s.a": 0.5})
         assert consumed == 0
         assert learner.state.weights == {}
         assert learner.state.samples == 0
@@ -135,15 +134,15 @@ class TestGradientStep:
     def test_absent_entities_are_not_touched(self) -> None:
         """An entity with zero evidence (absent from features) keeps its weight."""
         learner = FusionLearner(FusionState(weights={"s.absent": 0.7}))
-        learner.update([_tick(0, {"s.present": 1.0}, 0.0)], [], {"s.present": 0.4})
+        learner.update([_tick(0, {"s.present": 1.0}, 0.0)], {"s.present": 0.4})
         assert learner.state.weights["s.absent"] == 0.7
 
     def test_l2_pulls_toward_default(self) -> None:
         """A weight far above default drifts down when the error is tiny."""
         learner = FusionLearner(FusionState(weights={"s.a": 0.9}))
-        occupied = [(T0 - timedelta(seconds=1), T0 + timedelta(seconds=1))]
         before = learner.state.weights["s.a"]
-        learner.update([_tick(0, {"s.a": 10.0}, logit(0.5))], occupied, {"s.a": 0.2})
+        ticks = [_tick(0, {"s.a": 10.0}, logit(0.5), truth=True)]
+        learner.update(ticks, {"s.a": 0.2})
         assert learner.state.weights["s.a"] < before
 
 
@@ -182,9 +181,9 @@ class TestTrainedThrough:
             _tick(60, {"s.a": 1.9}, logit(0.3)),
         ]
 
-        assert learner.update(ticks, [], {"s.a": 0.5}) == 2
+        assert learner.update(ticks, {"s.a": 0.5}) == 2
         weight = learner.state.weights["s.a"]
-        assert learner.update(ticks, [], {"s.a": 0.5}) == 0
+        assert learner.update(ticks, {"s.a": 0.5}) == 0
 
         assert learner.state.weights["s.a"] == weight
         assert learner.state.samples == 2
@@ -192,11 +191,10 @@ class TestTrainedThrough:
 
     def test_only_newer_ticks_are_consumed(self) -> None:
         learner = FusionLearner()
-        learner.update([_tick(0, {"s.a": 1.0}, 0.0)], [], {"s.a": 0.5})
+        learner.update([_tick(0, {"s.a": 1.0}, 0.0)], {"s.a": 0.5})
 
         consumed = learner.update(
             [_tick(0, {"s.a": 1.0}, 0.0), _tick(30, {"s.a": 1.0}, 0.0)],
-            [],
             {"s.a": 0.5},
         )
 
@@ -402,6 +400,7 @@ class TestUncappedLogit:
         ):
             await coordinator.async_refresh()
             tick = coordinator.fusion.ticks_for(area_name)[-1]
+            probability = area.probability()
             learnable = sum(
                 area.entities.entities[e].effective_weight * x
                 for e, x in tick.features.items()
@@ -412,7 +411,7 @@ class TestUncappedLogit:
                 coordinator.get_cached_correlations(area_name),
                 area.config.threshold,
             )
-        assert tick.probability == pytest.approx(0.99)
+        assert probability == pytest.approx(0.99)
         assert live > logit(0.99)
         assert tick.fixed_logit + learnable == pytest.approx(live)
 
@@ -561,7 +560,7 @@ class TestSyncEntities:
         ]
         learner = FusionLearner()
 
-        learner.update(ticks, [], {"a": 0.5, "b": 0.5})
+        learner.update(ticks, {"a": 0.5, "b": 0.5})
 
         assert learner.state.samples == 4
         assert learner.state.entity_samples == {"a": 4, "b": 2}
@@ -602,7 +601,7 @@ class TestScore:
         """
         learner = _past_min()
         scored = learner.score(
-            [_scored_tick(0), _scored_tick(10)], [], {"binary_sensor.door": 1.0}, 0.6
+            [_scored_tick(0), _scored_tick(10)], {"binary_sensor.door": 1.0}, 0.6
         )
         assert scored == 2
         calibration = learner.calibration()
@@ -622,7 +621,6 @@ class TestScore:
         learner = _past_min(samples=0)
         learner.score(
             [_scored_tick(0, truth=False), _scored_tick(10, truth=False)],
-            [],
             {"binary_sensor.door": 1.0},
             0.6,
         )
@@ -632,35 +630,22 @@ class TestScore:
     def test_below_min_samples_scores_nothing(self) -> None:
         learner = _past_min()
         learner.state.samples = FUSION_MIN_SAMPLES - 1
-        assert learner.score([_scored_tick(0), _scored_tick(10)], [], {}, 0.6) == 0
+        assert learner.score([_scored_tick(0), _scored_tick(10)], {}, 0.6) == 0
         assert learner.calibration() is None
 
     def test_trained_ticks_are_not_scored(self) -> None:
         learner = _past_min()
         learner.state.trained_through = T0 + timedelta(seconds=10)
         ticks = [_scored_tick(s) for s in (0, 10, 20, 30)]
-        assert learner.score(ticks, [], {}, 0.6) == 2
+        assert learner.score(ticks, {}, 0.6) == 2
 
     def test_gaps_are_capped(self) -> None:
         """A restart gap counts MAX_TICK_GAP_SECONDS (60 s), not hours."""
         learner = _past_min()
         learner.score(
-            [_scored_tick(0), _scored_tick(7200), _scored_tick(7210)], [], {}, 0.6
+            [_scored_tick(0), _scored_tick(7200), _scored_tick(7210)], {}, 0.6
         )
         assert learner.calibration()["configured"]["seconds"] == 80.0
-
-    def test_truth_falls_back_to_intervals(self) -> None:
-        learner = _past_min()
-        ticks = [
-            FusionTick(
-                timestamp=T0 + timedelta(seconds=s),
-                fixed_logit=logit(0.9),
-                features={},
-            )
-            for s in (0, 10)
-        ]
-        learner.score(ticks, [(T0, T0 + timedelta(minutes=1))], {}, 0.5)
-        assert learner.calibration()["configured"]["agreement"] == 1.0
 
     def test_days_pool_exactly_and_prune(self) -> None:
         """Pooled figures are sums across days; 45 days kept, 30 pooled."""
@@ -673,7 +658,6 @@ class TestScore:
                     _scored_tick(start, truth=truth),
                     _scored_tick(start + 10, truth=truth),
                 ],
-                [],
                 {"binary_sensor.door": 1.0},
                 0.6,
             )
@@ -686,7 +670,7 @@ class TestScore:
 
     def test_scores_round_trip(self) -> None:
         learner = _past_min()
-        learner.score([_scored_tick(0), _scored_tick(10)], [], {}, 0.6)
+        learner.score([_scored_tick(0), _scored_tick(10)], {}, 0.6)
         restored = FusionLearner(FusionState.from_dict(learner.state.to_dict()))
         assert restored.calibration() == learner.calibration()
 

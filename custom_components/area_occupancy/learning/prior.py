@@ -1,7 +1,8 @@
 """Area baseline prior (P(room occupied) *before* current evidence).
 
-The class learns from recent recorder history, but also falls back to a
-defensive default when data are sparse or sensors are being re-configured.
+The class learns from long-term statistics, seeded once from the recorder, and
+falls back to a defensive default when data are sparse or sensors are being
+re-configured.
 """
 
 from __future__ import annotations
@@ -47,11 +48,6 @@ class _Unset(Enum):
 
 _CALCULATION_DATE_UNSET: Final = _Unset.UNSET
 
-# Prior calculation constants
-PRIOR_FACTOR = 1.0
-DEFAULT_PRIOR = 0.5
-SIGNIFICANT_CHANGE_THRESHOLD = 0.1
-
 # Time slot constants
 DEFAULT_SLOT_MINUTES = 60
 
@@ -84,11 +80,8 @@ class Prior:
                 )
             self.config = area.config
         self.sensor_ids = self.config.sensors.motion
-        self.media_sensor_ids = self.config.sensors.media
-        self.appliance_sensor_ids = self.config.sensors.appliance
         self.hass = coordinator.hass
         self.global_prior: float | None = None
-        self._last_updated: datetime | None = None
         # Timestamp of the most recent *successful* global-prior calculation
         # (set by ``set_global_prior``), as opposed to an analysis cycle that
         # skipped the update entirely because no ground-truth data exists
@@ -115,7 +108,7 @@ class Prior:
         """Return the current prior value or minimum if not calculated.
 
         The prior is calculated by combining global_prior and time_prior,
-        applying PRIOR_FACTOR boost, and clamping to [MIN_PRIOR, MAX_PRIOR].
+        clamping to [MIN_PRIOR, MAX_PRIOR].
 
         Floors (purpose.min_prior, config.min_prior_override) can raise the
         learned prior. The result, learned prior included, is capped strictly
@@ -164,13 +157,8 @@ class Prior:
             # analysis cycle computes a real global prior.
             learned = min(DEFAULT_AREA_PRIOR, floor_cap)
         else:
-            if self.time_prior is None:
-                prior = self.global_prior  # type: ignore[unreachable]
-            else:
-                prior = combine_priors(self.global_prior, self.time_prior)
-
-            adjusted_prior = prior * PRIOR_FACTOR
-            learned = max(MIN_PRIOR, min(MAX_PRIOR, adjusted_prior, floor_cap))
+            prior = combine_priors(self.global_prior, self.time_prior)
+            learned = max(MIN_PRIOR, min(MAX_PRIOR, prior, floor_cap))
 
         purpose_floor = 0.0
         area = self.coordinator.areas.get(self.area_name)
@@ -333,9 +321,7 @@ class Prior:
             )
             if self._cached_time_prior_points is not None:
                 weeks = self._cached_time_prior_points.get((day_of_week, time_slot), 0)
-        return forecast_prior(
-            self.global_prior, slot_time_prior, prior_factor=PRIOR_FACTOR, weeks=weeks
-        )
+        return forecast_prior(self.global_prior, slot_time_prior, weeks=weeks)
 
     def set_global_prior(
         self,
@@ -368,7 +354,6 @@ class Prior:
         # The time-prior cache is left alone: the analysis publishes new
         # slots right after, and the current ones stay in use until then.
         now = dt_util.utcnow()
-        self._last_updated = now
         self.last_calculation_at = (
             now if calculation_date is _CALCULATION_DATE_UNSET else calculation_date
         )
@@ -381,9 +366,8 @@ class Prior:
         """
         _LOGGER.debug("Clearing all caches for area: %s", self.area_name)
         self._invalidate_time_prior_cache()
-        # Also clear global_prior and last_updated to release references
+        # Also clear global_prior to release references
         self.global_prior = None
-        self._last_updated = None
         self.last_calculation_at = None
 
     def _invalidate_time_prior_cache(self) -> None:

@@ -19,7 +19,7 @@ from custom_components.area_occupancy.const import (
 )
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.data.purpose import AreaPurpose, Purpose
-from custom_components.area_occupancy.learning.prior import PRIOR_FACTOR, Prior
+from custom_components.area_occupancy.learning.prior import Prior
 from custom_components.area_occupancy.utils import combine_priors
 from homeassistant.util import dt as dt_util
 
@@ -32,8 +32,6 @@ def test_initialization(coordinator: AreaOccupancyCoordinator):
     prior = Prior(coordinator, area_name=area_name)
     # Check that sensor_ids matches the area config
     assert prior.sensor_ids == area.config.sensors.motion
-    assert prior.media_sensor_ids == area.config.sensors.media
-    assert prior.appliance_sensor_ids == area.config.sensors.appliance
     assert prior.hass == coordinator.hass
     assert not hasattr(prior, "db")
     assert prior.source == "none"
@@ -41,7 +39,6 @@ def test_initialization(coordinator: AreaOccupancyCoordinator):
     assert prior.area_name == area_name
     assert prior.coordinator == coordinator
     assert prior.global_prior is None
-    assert prior._last_updated is None
     assert prior._cached_time_priors is None
 
 
@@ -52,12 +49,12 @@ def test_initialization(coordinator: AreaOccupancyCoordinator):
         (0.005, MIN_PRIOR, "below min after factor"),
         (
             0.9,
-            min(max(0.9 * PRIOR_FACTOR, MIN_PRIOR), MAX_PRIOR),
+            min(max(0.9, MIN_PRIOR), MAX_PRIOR),
             "in range after factor (0.9 * 1.05 = 0.945)",
         ),
         (
             0.5,
-            min(max(0.5 * PRIOR_FACTOR, MIN_PRIOR), MAX_PRIOR),
+            min(max(0.5, MIN_PRIOR), MAX_PRIOR),
             "in range after factor",
         ),
         (-0.1, MIN_PRIOR, "negative value"),
@@ -83,10 +80,9 @@ def test_value_property_clamping(
     # covered by its own tests.
     prior.config.threshold = 1.0
     prior.global_prior = global_prior
-    # Mock time_prior property to return None to avoid database calls
-    # This simulates the case where time_prior is not available
+    # A slot nothing has been learned for reads as the global prior.
     with patch.object(
-        Prior, "time_prior", new_callable=PropertyMock, return_value=None
+        Prior, "time_prior", new_callable=PropertyMock, return_value=prior.global_prior
     ):
         assert prior.value == expected_value, f"Failed for {description}"
 
@@ -105,7 +101,7 @@ def test_value_property_clamping(
             0.5,
             0.6,
             0.55,
-            max(MIN_PRIOR, min(MAX_PRIOR, 0.55 * PRIOR_FACTOR)),
+            max(MIN_PRIOR, min(MAX_PRIOR, 0.55)),
             True,
             "normal combination",
         ),
@@ -129,7 +125,7 @@ def test_value_property_clamping(
             0.5,
             0.5,
             0.5,  # Identical priors return the same value
-            max(MIN_PRIOR, min(MAX_PRIOR, 0.5 * PRIOR_FACTOR)),
+            max(MIN_PRIOR, min(MAX_PRIOR, 0.5)),
             True,
             "identical priors",
         ),
@@ -200,7 +196,7 @@ def test_value_property_with_time_prior_combination(
             MIN_PROBABILITY,
             None,
             MIN_PRIOR,
-            "Prior clamped to MIN_PROBABILITY before PRIOR_FACTOR",
+            "Prior clamped to MIN_PROBABILITY before the bounds",
         ),
         (
             1.5,
@@ -208,15 +204,15 @@ def test_value_property_with_time_prior_combination(
             MAX_PROBABILITY,
             None,
             MAX_PRIOR,
-            "Prior clamped to MAX_PROBABILITY before PRIOR_FACTOR",
+            "Prior clamped to MAX_PROBABILITY before the bounds",
         ),
         (
             0.5,
             None,
             None,
             None,
-            max(MIN_PRIOR, min(MAX_PRIOR, 0.5 * PRIOR_FACTOR)),
-            "Prior within bounds, PRIOR_FACTOR applied normally",
+            max(MIN_PRIOR, min(MAX_PRIOR, 0.5)),
+            "Prior within bounds, used as it is",
         ),
         (
             0.5,
@@ -237,7 +233,7 @@ def test_value_property_complex_clamping(
     expected_result: float,
     description: str,
 ):
-    """Test complex clamping logic when prior is clamped before PRIOR_FACTOR."""
+    """Test complex clamping logic when prior is clamped before the bounds."""
     area_name = coordinator.get_area_names()[0]
     prior = Prior(coordinator, area_name=area_name)
     # Room above every prior tested: the cap below the threshold is
@@ -260,7 +256,10 @@ def test_value_property_complex_clamping(
     if use_time_prior_patch:
         patches.append(
             patch.object(
-                Prior, "time_prior", new_callable=PropertyMock, return_value=None
+                Prior,
+                "time_prior",
+                new_callable=PropertyMock,
+                return_value=prior.global_prior,
             )
         )
     if clamp_return_value is not None:
@@ -305,14 +304,14 @@ def test_value_property_complex_clamping(
     [
         # Test 1: global_prior below threshold, no time_prior
         (0.2, None, 0.3, 0.3, "global_prior below threshold, no time_prior"),
-        # Test 2: global_prior below threshold after PRIOR_FACTOR
-        (0.25, None, 0.3, 0.3, "global_prior below threshold after PRIOR_FACTOR"),
+        # Test 2: global_prior below threshold after combination
+        (0.25, None, 0.3, 0.3, "global_prior below threshold after combination"),
         # Test 3: combined prior below threshold
         (0.25, 0.1, 0.3, 0.3, "combined prior below threshold"),
         # Test 4: min_override disabled (0.0)
         (0.05, None, 0.0, 0.05, "min_override disabled"),
-        # Test 5: combined prior + PRIOR_FACTOR exceeds min_override
-        (0.5, 0.6, 0.4, None, "combined prior + PRIOR_FACTOR exceeds min_override"),
+        # Test 5: combined prior exceeds min_override
+        (0.5, 0.6, 0.4, None, "combined prior exceeds min_override"),
         # Test 6: min_override when global_prior is None
         (None, None, 0.3, 0.3, "min_override when global_prior is None"),
     ],
@@ -341,9 +340,12 @@ def test_min_prior_override_scenarios(
 
     # Set up time_prior
     if time_prior_value is None:
-        # Mock time_prior property to return None
+        # Nothing learned for the slot: it reads as the global prior.
         with patch.object(
-            Prior, "time_prior", new_callable=PropertyMock, return_value=None
+            Prior,
+            "time_prior",
+            new_callable=PropertyMock,
+            return_value=prior.global_prior,
         ):
             result = prior.value
             assert result == expected_result, (
@@ -359,10 +361,9 @@ def test_min_prior_override_scenarios(
 
         if expected_result is None:
             # Test 5: Calculate expected result
-            # Combine priors, apply PRIOR_FACTOR, then apply min_override
+            # Combine priors, then apply min_override
             combined = combine_priors(global_prior, time_prior_value)
-            adjusted = combined * PRIOR_FACTOR
-            clamped = max(MIN_PRIOR, min(MAX_PRIOR, adjusted))
+            clamped = max(MIN_PRIOR, min(MAX_PRIOR, combined))
             expected_result = max(clamped, min_override)
 
         assert result == expected_result, (
@@ -387,7 +388,6 @@ def test_set_global_prior(coordinator: AreaOccupancyCoordinator):
 
         prior.set_global_prior(0.75)
         assert prior.global_prior == 0.75
-        assert prior._last_updated == now
         assert prior.last_calculation_at == now
         # The previous time-prior snapshot stays in use until the analysis
         # publishes new slots.
@@ -598,7 +598,6 @@ def test_clear_cache(coordinator: AreaOccupancyCoordinator):
 
     # Set up some cached data
     prior.global_prior = 0.5
-    prior._last_updated = dt_util.utcnow()
     prior._cached_time_priors = {(0, 0): 0.3}
 
     # Clear cache
@@ -606,7 +605,6 @@ def test_clear_cache(coordinator: AreaOccupancyCoordinator):
 
     # Verify all caches are cleared
     assert prior.global_prior is None
-    assert prior._last_updated is None
     assert prior._cached_time_priors is None
 
 
@@ -621,7 +619,7 @@ def test_passageway_purpose_min_prior(coordinator: AreaOccupancyCoordinator):
 
     # With social purpose (default), the prior should stay low
     with patch.object(
-        Prior, "time_prior", new_callable=PropertyMock, return_value=None
+        Prior, "time_prior", new_callable=PropertyMock, return_value=prior.global_prior
     ):
         result_social = prior.value
     assert result_social < 0.1
@@ -629,7 +627,7 @@ def test_passageway_purpose_min_prior(coordinator: AreaOccupancyCoordinator):
     # Switch area purpose to passageway
     area.config.purpose = AreaPurpose.PASSAGEWAY
     with patch.object(
-        Prior, "time_prior", new_callable=PropertyMock, return_value=None
+        Prior, "time_prior", new_callable=PropertyMock, return_value=prior.global_prior
     ):
         result_passageway = prior.value
 
@@ -652,7 +650,7 @@ def test_purpose_min_prior_does_not_override_higher_value(
     prior.global_prior = 0.5
 
     with patch.object(
-        Prior, "time_prior", new_callable=PropertyMock, return_value=None
+        Prior, "time_prior", new_callable=PropertyMock, return_value=prior.global_prior
     ):
         result = prior.value
 
@@ -672,7 +670,7 @@ def test_min_prior_override_capped_below_threshold(
     prior.global_prior = 0.01
 
     with patch.object(
-        Prior, "time_prior", new_callable=PropertyMock, return_value=None
+        Prior, "time_prior", new_callable=PropertyMock, return_value=prior.global_prior
     ):
         result = prior.value
 
@@ -694,7 +692,7 @@ def test_purpose_min_prior_capped_below_threshold(
     prior.global_prior = 0.01
 
     with patch.object(
-        Prior, "time_prior", new_callable=PropertyMock, return_value=None
+        Prior, "time_prior", new_callable=PropertyMock, return_value=prior.global_prior
     ):
         result = prior.value
 
@@ -721,7 +719,7 @@ def test_learned_prior_above_threshold_is_capped(
     prior.global_prior = 0.8
 
     with patch.object(
-        Prior, "time_prior", new_callable=PropertyMock, return_value=None
+        Prior, "time_prior", new_callable=PropertyMock, return_value=prior.global_prior
     ):
         result = prior.value
 
@@ -745,7 +743,7 @@ def test_time_slot_cannot_push_the_prior_over_the_threshold(
     prior.global_prior = 0.522
 
     with patch.object(Prior, "time_prior", new_callable=PropertyMock, return_value=0.7):
-        assert combine_priors(0.522, 0.7) * PRIOR_FACTOR > 0.5
+        assert combine_priors(0.522, 0.7) > 0.5
         assert prior.value == pytest.approx(0.49)
 
 
@@ -760,9 +758,9 @@ def test_learned_prior_below_threshold_is_unchanged(
     area.config.min_prior_override = 0.0
     prior.global_prior = 0.3
     with patch.object(
-        Prior, "time_prior", new_callable=PropertyMock, return_value=None
+        Prior, "time_prior", new_callable=PropertyMock, return_value=prior.global_prior
     ):
-        assert prior.value == pytest.approx(max(MIN_PRIOR, 0.3 * PRIOR_FACTOR))
+        assert prior.value == pytest.approx(max(MIN_PRIOR, 0.3))
 
 
 def test_diagnostic_snapshot_contents(coordinator: AreaOccupancyCoordinator):
@@ -776,7 +774,7 @@ def test_diagnostic_snapshot_contents(coordinator: AreaOccupancyCoordinator):
     prior.global_prior = 0.2
 
     with patch.object(
-        Prior, "time_prior", new_callable=PropertyMock, return_value=None
+        Prior, "time_prior", new_callable=PropertyMock, return_value=prior.global_prior
     ):
         snapshot = prior.diagnostic_snapshot()
 
@@ -806,7 +804,7 @@ def test_diagnostic_snapshot_reports_no_floor_when_learned_dominates(
     prior.global_prior = 0.7
 
     with patch.object(
-        Prior, "time_prior", new_callable=PropertyMock, return_value=None
+        Prior, "time_prior", new_callable=PropertyMock, return_value=prior.global_prior
     ):
         snapshot = prior.diagnostic_snapshot()
 
@@ -850,7 +848,7 @@ def test_prior_for_combines_global_and_slot(
     prior.global_prior = 0.5
     prior._cached_time_priors = {(2, 10): 0.6}
 
-    expected = max(MIN_PRIOR, min(MAX_PRIOR, combine_priors(0.5, 0.6) * PRIOR_FACTOR))
+    expected = max(MIN_PRIOR, min(MAX_PRIOR, combine_priors(0.5, 0.6)))
     assert prior.prior_for(2, 10) == pytest.approx(expected)
 
 
@@ -981,11 +979,12 @@ class TestUnlearnedPrior:
         prior.config.threshold = 0.8
 
         with patch.object(
-            type(prior), "time_prior", new_callable=PropertyMock, return_value=None
+            type(prior),
+            "time_prior",
+            new_callable=PropertyMock,
+            return_value=prior.global_prior,
         ):
-            assert prior.value == pytest.approx(
-                max(MIN_PRIOR, min(MAX_PRIOR, 0.62 * PRIOR_FACTOR))
-            )
+            assert prior.value == pytest.approx(max(MIN_PRIOR, min(MAX_PRIOR, 0.62)))
 
     def test_a_floor_still_wins_over_the_default(
         self, coordinator: AreaOccupancyCoordinator

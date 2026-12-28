@@ -13,21 +13,19 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from custom_components.area_occupancy.const import MAX_PRIOR, MIN_PRIOR
-from custom_components.area_occupancy.learning.analysis import (
-    compute_slot_priors,
-    observed_coverage,
-)
+from custom_components.area_occupancy.learning.intervals import observed_coverage
 from custom_components.area_occupancy.learning.occupancy_statistics import (
     HourAccumulator,
     HourTotals,
-    half_hour_offsets,
     hour_start,
     hourly_totals,
     priors_from_hours,
     seconds_per_hour,
-    utc,
 )
 from homeassistant.util import dt as dt_util
+
+from .reference_priors import reference_slot_priors
+from .times import utc
 
 
 @pytest.fixture(autouse=True)
@@ -100,7 +98,7 @@ class TestParityWithTheDatabase:
             observed_raw, occupied_raw, period_start, now, away
         )
         db_global = max(MIN_PRIOR, min(MAX_PRIOR, _total(occupied) / _total(coverage)))
-        db_slots, db_points = compute_slot_priors(
+        db_slots, db_points = reference_slot_priors(
             occupied, period_start, now, observed=coverage
         )
 
@@ -164,23 +162,6 @@ class TestPriors:
         result = priors_from_hours(hours, start, start + timedelta(hours=40))
         assert result.observed_seconds == 30 * 3600
         assert result.global_prior == pytest.approx(0.5)
-
-
-@pytest.mark.parametrize(
-    ("zone", "expected"),
-    [
-        ("Europe/London", True),
-        ("UTC", True),
-        ("Asia/Kolkata", True),
-        ("Australia/Adelaide", True),
-        ("America/St_Johns", True),
-        ("Asia/Kathmandu", False),
-        ("Pacific/Chatham", False),
-    ],
-)
-def test_half_hour_offsets(zone: str, expected: bool) -> None:
-    dt_util.set_default_time_zone(ZoneInfo(zone))
-    assert half_hour_offsets(utc(2026, 11, 2, 12)) is expected
 
 
 class TestHourAccumulator:

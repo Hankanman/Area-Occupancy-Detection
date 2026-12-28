@@ -53,11 +53,11 @@ from .floor_devices import floor_key
 from .floor_plan.api import GET_FLOOR_PLAN_SCHEMA, async_floor_plan
 from .learning import statistics_store
 from .learning.forecast import build_aggregate_time_priors, build_area_time_priors
-from .learning.forecast_hours import floor_hour, hourly_forecast, next_hour
+from .learning.forecast_hours import hourly_forecast, next_hour
 from .learning.house_context import HOUSE_STATISTICS_KEY, house_series
-from .learning.prior import DEFAULT_SLOT_MINUTES, PRIOR_FACTOR
+from .learning.prior import DEFAULT_SLOT_MINUTES
 from .learning.training_export import Point, RawArea, RawSensor, build_export
-from .time_utils import to_local
+from .time_utils import local_hour_start, to_local
 from .tracker.recorder_backfill import async_backfill_room_tracker
 from .utils import get_coordinator
 
@@ -709,7 +709,6 @@ async def _get_time_priors(hass: HomeAssistant, call: ServiceCall) -> dict[str, 
             DEFAULT_SLOT_MINUTES,
             ALL_AREAS_IDENTIFIER,
             "All Areas",
-            prior_factor=PRIOR_FACTOR,
             empirical=all_areas_zone.empirical,
         )
         if all_areas is not None:
@@ -720,7 +719,6 @@ async def _get_time_priors(hass: HomeAssistant, call: ServiceCall) -> dict[str, 
                 DEFAULT_SLOT_MINUTES,
                 floor_key(floor_id),
                 floor_agg.floor_name,
-                prior_factor=PRIOR_FACTOR,
                 empirical=floor_agg.empirical,
             )
             if floor_data is not None:
@@ -760,7 +758,7 @@ def _forecast_range(
     start = dt_util.as_utc(given_start) if given_start else next_hour()
     if given_end is None:
         # 24 entries, however far into its first hour the start is.
-        return start, floor_hour(start) + timedelta(hours=24)
+        return start, local_hour_start(start) + timedelta(hours=24)
     end = dt_util.as_utc(given_end)
     if end <= start:
         raise invalid("end_before_start")

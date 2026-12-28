@@ -31,9 +31,8 @@ from ..data.entity_type import (
     InputType,
 )
 from ..time_utils import to_local, to_utc
-from ..utils import evidence_value, fusion_logit
+from ..utils import evidence_value, fusion_logit, rekey
 from .fusion import FusionLearner, FusionState, FusionTick
-from .likelihood_statistics import rekey
 from .occupancy_statistics import clock_went_back
 
 if TYPE_CHECKING:
@@ -112,6 +111,51 @@ class AreaFusion:
         """Return a snapshot of the area's fusion training ticks."""
         return list(self._ticks.get(area_name, ()))
 
+    def defaults(self, area: Area) -> dict[str, float]:
+        """Each sensor's configured effective weight: the learner's anchor."""
+        return {
+            entity_id: entity.configured_weight
+            for entity_id, entity in area.entities.entities.items()
+        }
+
+    def _sync(self, area: Area, learner: FusionLearner) -> None:
+        """Forget what was learned of sensors that left or changed meaning."""
+        dropped = learner.sync_entities(
+            {
+                entity_id: entity_signature(entity)
+                for entity_id, entity in area.entities.entities.items()
+            }
+        )
+        if dropped:
+            _LOGGER.debug("Fusion for area %s: forgot %s", area.area_name, dropped)
+
+    def train(self, area_name: str, since: datetime) -> None:
+        """Score, train on and apply the area's ticks from ``since`` (#501).
+
+        Scores the configured against the learned weights on the new ticks,
+        then makes one gradient pass over them.
+        """
+        area = self._coordinator.areas[area_name]
+        if (learner := self._learners.get(area_name)) is not None:
+            self._sync(area, learner)
+        ticks = [t for t in self.ticks_for(area_name) if t.timestamp >= since]
+        if ticks:
+            defaults = self.defaults(area)
+            learner = self.ensure_learner(area_name)
+            # Score first, so each tick is predicted by weights that have
+            # not trained on it yet.
+            _ = learner.score(ticks, defaults, area.config.threshold)
+            consumed = learner.update(ticks, defaults)
+            _LOGGER.debug(
+                "Fusion for area %s: consumed=%d total_samples=%d tracked_entities=%d",
+                area_name,
+                consumed,
+                learner.state.samples,
+                len(learner.state.weights),
+            )
+        engaged = self.apply(area_name)
+        _LOGGER.debug("Fusion for area %s: engaged=%s", area_name, engaged)
+
     def record(
         self,
         area_name: str,
@@ -119,7 +163,6 @@ class AreaFusion:
         now: datetime,
         *,
         truth: bool,
-        probability: float,
     ) -> None:
         """Keep one tick for the area's learner to train on.
 
@@ -189,7 +232,6 @@ class AreaFusion:
                 fixed_logit=live_logit - learnable,
                 features=features,
                 truth=truth,
-                probability=probability,
             )
         )
 
@@ -242,14 +284,7 @@ class AreaFusion:
             return False
         learner = self._learners.get(area_name)
         if learner is not None:
-            dropped = learner.sync_entities(
-                {
-                    entity_id: entity_signature(entity)
-                    for entity_id, entity in area.entities.entities.items()
-                }
-            )
-            if dropped:
-                _LOGGER.debug("Fusion for area %s: forgot %s", area_name, dropped)
+            self._sync(area, learner)
         engaged = learner is not None and learner.gate(now or dt_util.utcnow())["open"]
         for entity_id, entity in area.entities.entities.items():
             learned = learner.state.weights.get(entity_id) if learner else None
