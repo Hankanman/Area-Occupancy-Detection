@@ -6,7 +6,9 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import { contains, edgeDistance, polygonArea } from "../../custom_components/area_occupancy/frontend/panel/plan-geometry.js";
-import { coverage, coverages } from "../../custom_components/area_occupancy/frontend/panel/plan-sight.js";
+import { coverages } from "../../custom_components/area_occupancy/frontend/panel/plan-sight.js";
+
+const coverage = (floor, sensor, wall = 0.24) => coverages(floor, [sensor], wall)[0];
 
 const shared = JSON.parse(readFileSync(new URL("../fixtures/plan_sight.json", import.meta.url), "utf8"));
 

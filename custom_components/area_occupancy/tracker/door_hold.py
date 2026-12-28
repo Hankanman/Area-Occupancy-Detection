@@ -48,7 +48,7 @@ from typing import Any, cast
 from ..const import DEFAULT_WASP_MAX_DURATION, GROUND_TRUTH_ACTIVE_FLOOR
 from ..data.entity_type import InputType
 from ..learning.intervals import is_active_state, is_valid_state
-from ..time_utils import ensure_utc_datetime
+from ..time_utils import to_utc
 from ..utils import clamp_probability, logit
 
 # Input types that, while active, say more about someone being in the room
@@ -201,7 +201,7 @@ class DoorHoldState:
 
         def _ts(key: str) -> datetime | None:
             raw = data.get(key)
-            return ensure_utc_datetime(datetime.fromisoformat(raw)) if raw else None
+            return to_utc(datetime.fromisoformat(raw)) if raw else None
 
         try:
             doors_open = data.get("doors_open")
@@ -291,7 +291,7 @@ class DoorHold:
             motion_runs: For each motion sensor on now whose clear time is
                 known: when it came on, and that clear time in seconds.
         """
-        now = ensure_utc_datetime(now)
+        now = to_utc(now)
         state = self.state
         if not math.isfinite(motion_window):
             motion_window = 0.0
@@ -453,7 +453,7 @@ class DoorHold:
             return target
         if state.fade_from is None:
             return None
-        elapsed = max((ensure_utc_datetime(now) - state.fade_from).total_seconds(), 0)
+        elapsed = max((to_utc(now) - state.fade_from).total_seconds(), 0)
         if target <= bias:
             return None
         left: float = 0.5 ** (elapsed / _safe_half_life(fade_half_life))

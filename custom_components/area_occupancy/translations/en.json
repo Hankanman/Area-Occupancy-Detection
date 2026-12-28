@@ -1881,12 +1881,6 @@
         "invalid_threshold": {
             "message": "The threshold for {area} must be between 1 and 100."
         },
-        "migration_failed": {
-            "message": "The settings couldn't be updated to this version: {error}"
-        },
-        "migration_incomplete": {
-            "message": "The settings couldn't be updated to this version. The log says why."
-        },
         "no_areas": {
             "message": "No areas are configured."
         },

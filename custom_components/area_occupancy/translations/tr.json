@@ -1881,12 +1881,6 @@
         "invalid_threshold": {
             "message": "{area} için eşik 1 ile 100 arasında olmalıdır."
         },
-        "migration_failed": {
-            "message": "Ayarlar bu sürüme güncellenemedi: {error}"
-        },
-        "migration_incomplete": {
-            "message": "Ayarlar bu sürüme güncellenemedi. Nedeni günlükte yazıyor."
-        },
         "no_areas": {
             "message": "Hiçbir alan yapılandırılmamış."
         },

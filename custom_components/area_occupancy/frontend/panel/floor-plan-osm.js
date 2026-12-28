@@ -4,10 +4,12 @@
 // for until the user agrees.
 
 import { connectionLost, errorText } from "./errors.js";
-import { PX_PER_M, escape } from "./floor-plan-shared.js";
+import { escape } from "./html.js";
+import { PX_PER_M } from "./floor-plan-shared.js";
 import { drawnBy, pathOf } from "./plan-geometry.js";
 import { BuildingTiles, ZOOM, measure, toDegrees, toSend } from "./tile-buildings.js";
 import { MAP_STYLE, MIN_ZOOM, TileMap } from "./tile-map.js";
+import { followLink } from "./live-actions.js";
 
 const SAVE = "area_occupancy/floor_plan/osm_save";
 const REMOVE = "area_occupancy/floor_plan/osm_remove";
@@ -417,14 +419,8 @@ export class AodOsmOutline extends Base {
   }
 
   _onClick(event) {
-    const link = event.target.closest?.("a[data-navigate]");
-    if (link) {
-      // Home Assistant's own navigation, as the panel does: no reload.
-      event.preventDefault();
-      history.pushState(null, "", link.getAttribute("href"));
-      window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
-      return;
-    }
+    // Home Assistant's own navigation, as the panel does: no reload.
+    if (followLink(event)) return;
     const action = event.target.closest?.("[data-osm]")?.dataset.osm;
     if (action === "open") this._open();
     else if (action === "close") this._close();

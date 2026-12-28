@@ -664,16 +664,18 @@ class TestSensorHealthAwayMode:
         coordinator.config_entry.options = options
         hass.states.async_set(self.AWAY_ENTITY, away_state)
         hass.states.async_set(self.MOTION, "off", {"device_class": "motion"})
-        coordinator.get_area().entities.get_entity(self.MOTION).last_updated = (
-            dt_util.utcnow() - timedelta(days=10)
-        )
+        coordinator.get_area(coordinator.get_area_names()[0]).entities.get_entity(
+            self.MOTION
+        ).last_updated = dt_util.utcnow() - timedelta(days=10)
 
     async def _issue_types(self, coordinator: AreaOccupancyCoordinator) -> list:
         with patch("custom_components.area_occupancy.health.monitor.ir"):
             await _run_sensor_health_check(coordinator)
         return [
             issue.issue_type
-            for issue in coordinator.get_area().health_monitor.issues
+            for issue in coordinator.get_area(
+                coordinator.get_area_names()[0]
+            ).health_monitor.issues
             if issue.entity_id == self.MOTION
         ]
 
@@ -996,7 +998,7 @@ async def test_the_health_check_leaves_the_sleep_sensor_alone(
     coordinator: AreaOccupancyCoordinator,
 ) -> None:
     """It is AOD's own, so an idle night isn't a stuck sensor."""
-    area = coordinator.get_area()
+    area = coordinator.get_area(coordinator.get_area_names()[0])
     area.sleep_entity_id = "binary_sensor.asleep"
     with (
         patch.object(

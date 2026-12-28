@@ -1,5 +1,5 @@
-// The look of the devices' icons in the plain view (#937): live state, and
-// that they're buttons. Adopted after floor-plan-styles.js.
+// The look of the devices' icons in the plain view (#937): live state, that
+// they're buttons, carried devices and position circles. Adopted after floor-plan-styles.js.
 
 import { sheet } from "./styles.js";
 

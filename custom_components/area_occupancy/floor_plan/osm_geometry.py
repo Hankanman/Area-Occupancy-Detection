@@ -13,6 +13,8 @@ import itertools
 import math
 from typing import Final
 
+from ..geometry import segment_distance
+
 # WGS84, the datum of OpenStreetMap's coordinates.
 _A: Final = 6378137.0
 _E2: Final = 0.00669437999014
@@ -118,18 +120,6 @@ def square_north(ring: Ring) -> float | None:
     return round((-direction + 45) % 90 - 45, 2) % 360.0
 
 
-def _to_segment(
-    point: tuple[float, float], a: tuple[float, float], b: tuple[float, float]
-) -> float:
-    dx, dy = b[0] - a[0], b[1] - a[1]
-    length = dx * dx + dy * dy
-    t = 0.0
-    if length:
-        t = ((point[0] - a[0]) * dx + (point[1] - a[1]) * dy) / length
-        t = min(1.0, max(0.0, t))
-    return math.dist(point, (a[0] + t * dx, a[1] + t * dy))
-
-
 def simplify(ring: Ring, tolerance: float) -> Ring:
     """The ring without corners that don't matter.
 
@@ -147,7 +137,7 @@ def simplify(ring: Ring, tolerance: float) -> Ring:
             # Every original corner the new wall would stand for.
             for step in range(1, span):
                 point = ring[(before + step) % len(ring)]
-                worst = max(worst, _to_segment(point, ring[before], ring[after]))
+                worst = max(worst, segment_distance(point, ring[before], ring[after]))
                 if worst > tolerance:
                     break
             if worst <= tolerance and (best is None or worst < best[0]):

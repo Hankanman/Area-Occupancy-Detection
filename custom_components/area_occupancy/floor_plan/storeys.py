@@ -12,6 +12,7 @@ from collections.abc import Sequence
 import math
 from typing import Any
 
+from ..geometry import finite
 from .building import (
     PlanContext,
     clean_building,
@@ -22,7 +23,7 @@ from .building import (
 )
 from .links import dicts, floor_key
 from .openings import drop_stray_guesses
-from .placements import number, rooms_holding
+from .placements import rooms_holding
 from .shapes import overlaps
 
 # Room left beside the other rooms, and the grid it is put on, as the page
@@ -127,7 +128,7 @@ def move_to_own_floor(
                 room_id = held.get("room_id")
                 on_room = isinstance(room_id, str) and not held.get("wall")
                 return on_room and room_id in ids
-            x, z = number(held.get("x")), number(held.get("z"))
+            x, z = finite(held.get("x")), finite(held.get("z"))
             if x is not None and z is not None:
                 rooms = set(rooms_holding(outlines, x, z))
                 return bool(rooms) and rooms <= ids

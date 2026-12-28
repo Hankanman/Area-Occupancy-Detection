@@ -66,6 +66,7 @@ from custom_components.area_occupancy.const import (
     DOMAIN,
     SUBENTRY_TYPE_AREA,
 )
+from custom_components.area_occupancy.data.purpose import Purpose
 from custom_components.area_occupancy.flow.base import (
     AREA_EDIT_SPOKES,
     BaseOccupancyFlow,
@@ -80,10 +81,8 @@ from custom_components.area_occupancy.flow.choices import (
 )
 from custom_components.area_occupancy.flow.descriptions import (
     _get_area_summary_info,
-    _get_purpose_display_name,
     build_area_description_placeholders,
     create_area_selector_schema,
-    find_area_by_sanitized_id,
 )
 from custom_components.area_occupancy.flow.options import AreaOccupancyOptionsFlow
 from custom_components.area_occupancy.flow.preview import (
@@ -287,8 +286,8 @@ class TestHelperFunctions:
         ],
     )
     def test_get_purpose_display_name(self, purpose, expected):
-        """Test _get_purpose_display_name function."""
-        result = _get_purpose_display_name(purpose)
+        """Test the purpose's display name."""
+        result = Purpose.display_name(purpose)
         if expected is None:
             # Valid purpose - just check it's a non-empty string
             assert isinstance(result, str)
@@ -296,34 +295,6 @@ class TestHelperFunctions:
         else:
             # Invalid purpose - check exact fallback
             assert result == expected
-
-    @pytest.mark.parametrize(
-        ("areas", "sanitized_id", "expected_id"),
-        [
-            (
-                [{CONF_AREA_ID: "living_room", CONF_PURPOSE: "social"}],
-                "living_room",
-                "living_room",
-            ),
-            (
-                [
-                    {CONF_AREA_ID: "living_room", CONF_PURPOSE: "social"},
-                    {CONF_AREA_ID: "kitchen", CONF_PURPOSE: "work"},
-                ],
-                "bedroom",
-                None,
-            ),
-            ([], "living_room", None),
-        ],
-    )
-    def test_find_area_by_sanitized_id(self, areas, sanitized_id, expected_id):
-        """Test find_area_by_sanitized_id function."""
-        result = find_area_by_sanitized_id(areas, sanitized_id)
-        if expected_id is None:
-            assert result is None
-        else:
-            assert result is not None
-            assert result[CONF_AREA_ID] == expected_id
 
     def test_build_area_description_placeholders(self):
         """Test build_area_description_placeholders function."""
@@ -1864,15 +1835,12 @@ class TestAreaOccupancyOptionsFlow:
         # don't need a real DB. Only the orchestration in the step matters.
         fake_area = Mock()
         fake_area.config.area_id = area_id
+        fake_area.area_name = "Living Room"
         fake_coordinator = Mock()
-        fake_coordinator.areas = {"Living Room": fake_area}
+        fake_coordinator.area_by_id.return_value = fake_area
         flow.config_entry.runtime_data = fake_coordinator
 
         with (
-            patch(
-                "custom_components.area_occupancy.service._find_area_by_area_id",
-                return_value=("Living Room", fake_area),
-            ),
             patch(
                 "custom_components.area_occupancy.service.async_purge_area_data",
                 new=AsyncMock(return_value={"area_id": area_id, "entities_deleted": 7}),
@@ -1880,8 +1848,8 @@ class TestAreaOccupancyOptionsFlow:
         ):
             result = await flow.async_step_confirm_reset_learning()
 
+        fake_coordinator.area_by_id.assert_called_once_with(area_id)
         mock_purge.assert_awaited_once_with(
-            flow.hass,
             fake_coordinator,
             "Living Room",
             fake_area,
@@ -1925,14 +1893,12 @@ class TestAreaOccupancyOptionsFlow:
 
         fake_area = Mock()
         fake_area.config.area_id = area_id
+        fake_area.area_name = "Living Room"
         fake_coordinator = Mock()
+        fake_coordinator.area_by_id.return_value = fake_area
         flow.config_entry.runtime_data = fake_coordinator
 
         with (
-            patch(
-                "custom_components.area_occupancy.service._find_area_by_area_id",
-                return_value=("Living Room", fake_area),
-            ),
             patch(
                 "custom_components.area_occupancy.service.async_purge_area_data",
                 new=AsyncMock(side_effect=HomeAssistantError("simulated")),
@@ -1969,13 +1935,6 @@ class TestHelperFunctionEdgeCases:
         # If all areas are invalid, schema should still be valid but have no options
         # (This is tested by the fact that schema creation doesn't raise)
 
-    def test_find_area_by_sanitized_id_unknown_area(self):
-        """Test find_area_by_sanitized_id when area ID is 'unknown'."""
-        areas = [{CONF_AREA_ID: "unknown", CONF_PURPOSE: "social"}]
-        result = find_area_by_sanitized_id(areas, "unknown")
-        assert result is not None  # Should find it
-        assert result[CONF_AREA_ID] == "unknown"
-
     @pytest.mark.parametrize(
         ("area_being_edited", "should_have_errors", "expected_error_key"),
         [
@@ -1992,7 +1951,7 @@ class TestHelperFunctionEdgeCases:
         areas = [{CONF_AREA_ID: "test_area", CONF_PURPOSE: "social"}]
 
         errors = flow._validate_duplicate_area_id(
-            flattened_input, areas, area_being_edited, None
+            flattened_input, areas, area_being_edited
         )
         if should_have_errors:
             assert errors

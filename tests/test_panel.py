@@ -24,15 +24,12 @@ from custom_components.area_occupancy.const import (
 )
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.data.entity_type import AnalysisStatus, InputType
+from custom_components.area_occupancy.floor_plan.building import rect_is_valid
+from custom_components.area_occupancy.floor_plan.store import floor_plan_store
 from custom_components.area_occupancy.health.monitor import HealthIssue, HealthIssueType
 from custom_components.area_occupancy.integrations.external_plan import NEONPLAN
 from custom_components.area_occupancy.learning.metrics import AccuracyTally
-from custom_components.area_occupancy.panel.floor_plan import (
-    _floor_plan_store,
-    _saved_measured,
-    _saved_rooms,
-    floor_plan,
-)
+from custom_components.area_occupancy.panel.floor_plan import floor_plan
 from custom_components.area_occupancy.panel.floor_plan_image import FloorPlanImageView
 from custom_components.area_occupancy.panel.page import (
     PANEL_COMPONENT,
@@ -238,7 +235,7 @@ async def test_overview_subscription_sends_now_and_on_refresh(
 
     # A saved floor plan is told at once (#937).
     assert second["event"]["plan_revision"] == 0
-    await _floor_plan_store(hass).async_save({"floors": []})
+    await floor_plan_store(hass).async_save({"floors": []})
     third = await client.receive_json(timeout=5)
     assert third["event"]["plan_revision"] == 1
 
@@ -920,35 +917,18 @@ def test_floor_plan_keeps_neighbours_that_are_aod_areas(
     assert plan["floors"] == []
 
 
-def test_saved_rooms_drops_malformed_rectangles() -> None:
-    assert _saved_rooms(None) == {}
-    assert _saved_rooms({"rooms": "x"}) == {}
-    # The tile cells an earlier version kept are not rooms: laid out afresh.
-    assert _saved_rooms({"positions": {"a": [1, 2, 2, 1]}}) == {}
-    assert _saved_rooms(
-        {
-            "rooms": {
-                "a": [0, 0, 420, 380],
-                "b": [1, 2],
-                "c": [-1, 0, 100, 100],
-                "d": ["1", 2, 100, 100],
-                "e": [True, 0, 100, 100],
-                "f": [0, 0, 0, 100],
-                "g": [0, 0, 100, 20001],
-            }
-        }
-    ) == {"a": [0, 0, 420, 380]}
-
-
-def test_saved_measured_keeps_only_rooms_with_a_rectangle() -> None:
-    rooms = {"a": [0, 0, 420, 380], "b": [420, 0, 300, 380]}
-    assert _saved_measured(None, rooms) == []
-    assert _saved_measured({"measured": "a"}, rooms) == []
-    # Unknown rooms, non-strings and repeats are dropped; sorted.
-    assert _saved_measured({"measured": ["b", "gone", 3, "a", "b"]}, rooms) == [
-        "a",
-        "b",
-    ]
+def test_only_whole_rectangles_the_editor_can_hold_are_valid() -> None:
+    assert rect_is_valid([0, 0, 420, 380])
+    for rect in (
+        "x",
+        [1, 2],
+        [-1, 0, 100, 100],
+        ["1", 2, 100, 100],
+        [True, 0, 100, 100],
+        [0, 0, 0, 100],
+        [0, 0, 100, 20001],
+    ):
+        assert not rect_is_valid(rect), rect
 
 
 async def test_floor_plan_save_round_trip(
@@ -1565,11 +1545,11 @@ async def test_accuracy_is_scored_against_the_households_tags(
     recorder = Mock(async_add_executor_job=hass.async_add_executor_job)
     with (
         patch(
-            "custom_components.area_occupancy.panel.page.get_instance",
+            "custom_components.area_occupancy.activity.recorded.get_instance",
             return_value=recorder,
         ),
         patch(
-            "custom_components.area_occupancy.panel.page.history.state_changes_during_period",
+            "custom_components.area_occupancy.activity.recorded.history.state_changes_during_period",
             return_value=recorded,
         ),
     ):
@@ -1582,7 +1562,7 @@ async def test_accuracy_is_scored_against_the_households_tags(
     assert [r["checked_by_you"] for r in rows[1:]] == [None] * (len(areas) - 1)
 
     with patch(
-        "custom_components.area_occupancy.panel.page.get_instance",
+        "custom_components.area_occupancy.activity.recorded.get_instance",
         side_effect=RuntimeError("no recorder"),
     ):
         await client.send_json({"id": 2, "type": f"{DOMAIN}/accuracy"})
@@ -1658,11 +1638,11 @@ async def test_suggestions_from_a_compact_history(
 
     with (
         patch(
-            "custom_components.area_occupancy.panel.page.get_instance",
+            "custom_components.area_occupancy.activity.recorded.get_instance",
             return_value=recorder,
         ),
         patch(
-            "custom_components.area_occupancy.panel.page.history.get_significant_states",
+            "custom_components.area_occupancy.activity.recorded.history.get_significant_states",
             return_value=history_by_id,
         ) as read,
     ):

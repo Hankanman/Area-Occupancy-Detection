@@ -5,17 +5,20 @@
 // width, with the bar first), never above, so nothing it shows can move the
 // plan either. It outlives the card's redraws, keeping the search and filter.
 
-import { escape, redraft } from "./floor-plan-shared.js";
+import { escape, option } from "./html.js";
+import { redraft, ask } from "./floor-plan-shared.js";
 import { coverageOn } from "./floor-plan-coverage.js";
 import { scroller } from "./floor-plan-frame.js";
-import { dragging } from "./floor-plan-outline.js";
 import { drawnFloors, shownPlain } from "./plan-geometry.js";
 import { deviceSelector, planPoint } from "./floor-plan-placements.js";
 import { NARROW_SCREEN, makeSheet, useSheets } from "./phone-sheet.js";
 import { tapParts } from "./tap-choice.js";
-import { KINDS, LIMITS, MAX_AUTO, MISSING, areaRooms, autoEligible, autoPlace, describe, filterDevices, groupDevices, kindInfo, mainEntity, missingReceivers, parseNumber, planRooms, roomSpots, sensorsNote, untouchedGuess, usualHeight } from "./placement-edit.js";
+import { KINDS, LIMITS, MAX_AUTO, MISSING, areaRooms, autoEligible, autoPlace, describe, filterDevices, groupDevices, kindInfo, mainEntity, missingReceivers, planRooms, roomSpots, sensorsNote, untouchedGuess, usualHeight } from "./placement-edit.js";
 import { sheet } from "./styles.js";
 import { errorText } from "./errors.js";
+import { parseNumber, plural } from "./format.js";
+import { dragging } from "./floor-plan-editing.js";
+import { followLink, devicePage } from "./live-actions.js";
 
 const UNPLACED = "area_occupancy/floor_plan/list_unplaced";
 const SAVE = "area_occupancy/floor_plan/save_placement";
@@ -98,7 +101,6 @@ li { display: flex; align-items: stretch; }
   padding: 6px 12px; border-radius: 999px; white-space: nowrap; background: var(--card-background-color, #fff);
   border: 2px solid var(--primary-color); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3); }
 .ghost.off { border-style: dashed; opacity: 0.7; }
-/* Below the plan "Placing" stays on screen while the plan is pressed. */
 /* A short screen: more of it for the devices. */
 @media (max-height: 800px) {
   .box { padding: var(--ha-space-2, 8px); }
@@ -107,6 +109,7 @@ li { display: flex; align-items: stretch; }
   .row small { font-size: 11px; line-height: 1.2; }
   .panel.box { border: 0; padding-block: 0; }
 }
+/* Below the plan "Placing" stays on screen while the plan is pressed. */
 :host([below]) .tray { height: 70vh; min-height: 320px; }
 :host([below]) .list { flex: 1; min-height: 0; overflow-y: auto; }
 :host([below]) .place { position: fixed; inset-inline: 0; inset-block-end: 0; z-index: 30; border-inline-start: 0;
@@ -132,8 +135,6 @@ li { display: flex; align-items: stretch; }
 :host([sheets]) .dock .place { position: static; padding: 0; border: 0; box-shadow: none; }
 .dock .place label { flex: 1 1 10em; min-width: 0; }
 `);
-
-const option = (value, label, chosen) => `<option value="${escape(value)}"${value === chosen ? " selected" : ""}>${escape(label)}</option>`;
 
 /** How near the window's edge a drag scrolls the page, and by how much. */
 const EDGE = 90;
@@ -179,7 +180,7 @@ class AodDeviceTray extends HTMLElement {
     this._escape = (e) => {
       if (e.key !== "Escape" || !this.holding || e.defaultPrevented) return;
       e.preventDefault();
-      this._ask({ do: "hold", device: null });
+      ask(this, { do: "hold", device: null });
     };
   }
 
@@ -348,10 +349,6 @@ class AodDeviceTray extends HTMLElement {
     if (open) open.textContent = this.unplaced ? `Devices to place (${this.available().length})` : "Finding devices…";
   }
 
-  _ask(detail) {
-    this.dispatchEvent(new CustomEvent("plan-device", { detail, bubbles: true, composed: true }));
-  }
-
   /** Tell a screen reader, through the one live region. */
   say(text) {
     const region = this.shadowRoot.querySelector(".sr");
@@ -403,7 +400,6 @@ class AodDeviceTray extends HTMLElement {
     const shown = this.shown();
     const eligible = autoEligible(this.data.building, this.data.placements, shown).length;
     const count = (this.data.placements || []).filter(untouchedGuess).length;
-    const devices = (n) => `${n} device${n === 1 ? "" : "s"}`;
     const set = (node, text, visible) => {
       node.textContent = text;
       node.hidden = !visible;
@@ -412,8 +408,8 @@ class AodDeviceTray extends HTMLElement {
     const ask = root.querySelector(".auto .ask");
     if (!count) this.asking = false;
     const focused = [auto, guesses].find((node) => node === root.activeElement) ?? (ask?.contains(root.activeElement) ? ask : null);
-    set(auto, this.busy ? "Working…" : eligible > MAX_AUTO ? `Auto-place ${MAX_AUTO} of ${devices(eligible)}` : `Auto-place ${devices(eligible)}`, eligible || this.busy);
-    set(guesses, `Remove ${count} guess${count === 1 ? "" : "es"}`, count);
+    set(auto, this.busy ? "Working…" : eligible > MAX_AUTO ? `Auto-place ${MAX_AUTO} of ${plural(eligible, "device")}` : `Auto-place ${plural(eligible, "device")}`, eligible || this.busy);
+    set(guesses, `Remove ${plural(count, "guess", "guesses")}`, count);
     const left = shown.length - eligible;
     const hint = root.querySelector(".auto p");
     hint.hidden = !eligible;
@@ -423,7 +419,7 @@ class AodDeviceTray extends HTMLElement {
       const one = count === 1;
       ask.querySelector("span").textContent = `Remove ${count} guess${one ? "" : "es"}? ${one ? "That device comes" : "Those devices come"} off the plan and back to the list. Devices you've placed, changed or marked as right stay. This can't be undone.`;
     }
-    hint.textContent = `Into their rooms, spread out, and marked as guesses.${left ? ` ${devices(left)} shown ${left === 1 ? "has" : "have"} no room to go in, or ${left === 1 ? "is" : "are"} partly placed.` : ""}`;
+    hint.textContent = `Into their rooms, spread out, and marked as guesses.${left ? ` ${plural(left, "device")} shown ${left === 1 ? "has" : "have"} no room to go in, or ${left === 1 ? "is" : "are"} partly placed.` : ""}`;
     // Hiding the focused one would drop the focus on the page.
     if (!this.asking && focused?.hidden) {
       const other = [auto, guesses].find((node) => !node.hidden);
@@ -442,13 +438,12 @@ class AodDeviceTray extends HTMLElement {
   _autoPlace() {
     const { building, placements } = this.data;
     const shown = autoEligible(building, placements, this.shown());
-    const { places } = autoPlace(building, this._taken(), shown);
+    const { places, left } = autoPlace(building, this._taken(), shown);
     const short = Math.min(shown.length, MAX_AUTO) - places.length;
-    const left = shown.length - places.length;
     const note = !left ? "" : short ? `${left} left: some rooms have no free spot.` : `${left} left: ${MAX_AUTO} at a time.`;
     // What it did, or why not, is on the plan and under it.
     this._shut();
-    if (places.length) this._ask({ do: "auto", places, note });
+    if (places.length) ask(this, { do: "auto", places, note });
     else {
       this.refused = note || "There is nothing to auto-place.";
       this.say(this.refused);
@@ -484,7 +479,7 @@ class AodDeviceTray extends HTMLElement {
     const total = available.length;
     const title = !this.unplaced
       ? "Finding devices…"
-      : `${total} device${total === 1 ? "" : "s"} not on the plan${shown.length === total ? "" : `, ${shown.length} shown`}`;
+      : `${plural(total, "device")} not on the plan${shown.length === total ? "" : `, ${shown.length} shown`}`;
     const heading = root.querySelector(".tray h3");
     if (heading.textContent !== title) heading.textContent = title;
     const kinds = new Map();
@@ -643,7 +638,7 @@ class AodDeviceTray extends HTMLElement {
       ["floor_id", onFloor],
       ["problem", !problem ? "" : p.orphaned || p.disabled
         ? `<p class="warn">${escape(problem)}. It stays here until you remove it.</p>`
-        : `<p class="warn">${escape(problem)} <a href="/config/devices/device/${encodeURIComponent(p.device_id)}" data-navigate>Open its device page</a></p>`],
+        : `<p class="warn">${escape(problem)} <a href="${devicePage(p.device_id)}" data-navigate>Open its device page</a></p>`],
       ["guess", p.estimated ? `<p class="hint">Its position is a guess. Move it to where it is, or say it's right.</p><button type="button" name="confirm">It's right</button>` : ""],
       ["kind", `<label>Kind<select name="kind" data-device="${escape(p.id)}">${kinds}</select></label>`],
       ["y", number("y", p.y, "not said")],
@@ -672,11 +667,11 @@ class AodDeviceTray extends HTMLElement {
     if (!id) return;
     if (name === "floor_id") {
       // The same place, a floor up or down: the floors are drawn in one frame.
-      this._ask({ do: "save", placement: { id, floor_id: field.value, estimated: false } });
+      ask(this, { do: "save", placement: { id, floor_id: field.value, estimated: false } });
       return;
     }
     if (name === "kind" || name === "tap") {
-      this._ask({ do: "save", placement: { id, [name]: field.value || null } });
+      ask(this, { do: "save", placement: { id, [name]: field.value || null } });
       return;
     }
     const [min, max] = LIMITS[name];
@@ -692,12 +687,12 @@ class AodDeviceTray extends HTMLElement {
     this.refused = "";
     // Saved, so a refresh may draw over it again.
     field.value = field.defaultValue = value === null ? "" : String(value);
-    this._ask({ do: "save", placement: { id, [name]: value } });
+    ask(this, { do: "save", placement: { id, [name]: value } });
   }
 
   _onClick(event) {
     const button = event.target.closest?.("button");
-    if (!button) return this._follow(event);
+    if (!button) return followLink(event);
     if (button.classList.contains("row")) {
       // A press that dragging() followed has been answered; a key's click
       // (no detail) never has.
@@ -713,25 +708,16 @@ class AodDeviceTray extends HTMLElement {
     else if (name === "devices") this._open();
     else if (name === "dismiss") this._shut();
     else if (name === "guesses-go") this._removeGuesses();
-    else if (name === "confirm") this._ask({ do: "save", placement: { id: this.picked, estimated: false } });
-    else if (name === "cancel") this._ask({ do: "hold", device: null });
-    else if (name === "close") this._ask({ do: "close" });
-    else if (name === "remove") this._ask({ do: "delete", id: this.picked });
-    else if (name === "usual") this._ask({ do: "save", placement: { id: this.picked, y: Number(button.dataset.height) } });
+    else if (name === "confirm") ask(this, { do: "save", placement: { id: this.picked, estimated: false } });
+    else if (name === "cancel") ask(this, { do: "hold", device: null });
+    else if (name === "close") ask(this, { do: "close" });
+    else if (name === "remove") ask(this, { do: "delete", id: this.picked });
+    else if (name === "usual") ask(this, { do: "save", placement: { id: this.picked, y: Number(button.dataset.height) } });
     else if (name === "receiver") {
       this._choose(this._device(button.dataset.device));
       // Its "Place in room" is by its row, perhaps far down the list.
       this.shadowRoot.querySelector(".place")?.scrollIntoView?.({ block: "nearest" });
     } else if (name === "put") this.putInRoom(this.shadowRoot.querySelector('select[name="room"]')?.value);
-  }
-
-  /** A link in here is out of the page's reach: navigate as it does. */
-  _follow(event) {
-    const link = event.target.closest?.("a[data-navigate]");
-    if (!link) return;
-    event.preventDefault();
-    history.pushState(null, "", link.getAttribute("href"));
-    globalThis.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
   }
 
   /** The safe answer has the focus, and what asked gets it back. */
@@ -744,7 +730,7 @@ class AodDeviceTray extends HTMLElement {
   _removeGuesses() {
     this.asking = false;
     this._shut();
-    this._ask({ do: "remove-guesses" });
+    ask(this, { do: "remove-guesses" });
     this.render();
     const auto = this.shadowRoot.querySelector('.auto [name="auto"]');
     if (auto && !auto.hidden) auto.focus({ preventScroll: true });
@@ -755,7 +741,7 @@ class AodDeviceTray extends HTMLElement {
     const same = !device || this.holding?.device_id === device.device_id;
     // Out of the way, so the plan can be pressed.
     this._shut();
-    this._ask({ do: "hold", device: same ? null : device });
+    ask(this, { do: "hold", device: same ? null : device });
   }
 
   /** Place the held device in a room without pressing the plan. */
@@ -766,7 +752,7 @@ class AodDeviceTray extends HTMLElement {
     const [spot] = roomSpots(room.points, taken, 1);
     if (spot) {
       // The page chose this spot, so it's a guess.
-      this._ask({ do: "place", device: this.holding, at: { floor_id: room.floor_id, x: spot[0], z: spot[1], estimated: true } });
+      ask(this, { do: "place", device: this.holding, at: { floor_id: room.floor_id, x: spot[0], z: spot[1], estimated: true } });
       return;
     }
     this.refused = "There is no free spot left in that room. Press the plan where the device is instead.";
@@ -782,7 +768,7 @@ class AodDeviceTray extends HTMLElement {
     }
     if (event.key !== "Escape" || this.holding || !this.picked || !event.target.closest(".panel")) return;
     event.preventDefault();
-    this._ask({ do: "close" });
+    ask(this, { do: "close" });
   }
 
   /**
@@ -840,7 +826,7 @@ class AodDeviceTray extends HTMLElement {
         const at = dragged ? this.at(...point) : null;
         end();
         this.render();
-        if (at) this._ask({ do: "place", device, at: { floor_id: at.floor_id, x: at.x, z: at.z } });
+        if (at) ask(this, { do: "place", device, at: { floor_id: at.floor_id, x: at.x, z: at.z } });
         // Not moved: a choice, as a click is.
         else if (!dragged) this._choose(device);
       },
@@ -1113,19 +1099,18 @@ export function onPlanDevice(page, detail) {
     if (action === "remove-guesses" && placed(state.picked)?.estimated) state.picked = null;
     refresh(page);
     const message = action === "auto" ? { type: SAVE_MANY, placements: detail.places.map((p) => ({ ...p, estimated: true })) } : { type: REMOVE_GUESSES };
-    const devices = (n) => `${n} device${n === 1 ? "" : "s"}`;
     change(
       message,
       (reply) => {
         // What's drawn now is older than this save: wait for the next.
         run.from = state.data;
         if (action !== "auto") {
-          state.say = `${devices(reply.placement_ids.length)} removed from the plan.`;
+          state.say = `${plural(reply.placement_ids.length, "device")} removed from the plan.`;
           return;
         }
         const [first] = reply.refused;
         state.note = [detail.note, first ? `${reply.refused.length} couldn't be placed: ${first.reason}.` : ""].filter(Boolean).join(" ");
-        state.say = `${devices(reply.ids.length)} auto-placed. ${state.note}`.trim();
+        state.say = `${plural(reply.ids.length, "device")} auto-placed. ${state.note}`.trim();
       },
       () => (state.auto = null)
     );

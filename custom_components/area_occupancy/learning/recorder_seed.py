@@ -39,10 +39,9 @@ from ..const import (
 )
 from ..data.entity_type import GROUND_TRUTH_INPUT_TYPES, InputType
 from ..health.monitor import stuck_active_threshold
-from ..time_utils import ensure_utc_datetime
+from ..time_utils import to_utc
 from ..tracker.backfill import media_counts
 from ..tracker.door_hold import clear_time
-from ..tracker.readings import read_doors
 from ..tracker.recorder_backfill import Room, room_media
 from .ground_truth import extend_pulses
 from .intervals import (
@@ -132,7 +131,7 @@ def zone_hours(
     Returns:
         The completed hours, and the hour in progress.
     """
-    shared: list[Span] = [(ensure_utc_datetime(start), ensure_utc_datetime(now))]
+    shared: list[Span] = [(to_utc(start), to_utc(now))]
     for spans in member_observed:
         shared = intersect_intervals(shared, merge_intervals(list(spans)))
     union = [span for spans in member_occupied for span in spans]
@@ -451,7 +450,7 @@ class RecorderSeed:
             for entity_id in room.ids(InputType.MEDIA)
             if entity_id in states
         }
-        return media_counts(room_media(room, changes), now, read_doors)
+        return media_counts(room_media(room, changes), now)
 
     def _area(self, area_name: str, now: datetime) -> AreaHistory:
         """Read the area's occupancy sensors, once per analysis."""

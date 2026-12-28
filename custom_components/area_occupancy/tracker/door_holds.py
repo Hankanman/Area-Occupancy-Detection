@@ -165,15 +165,18 @@ class DoorHolds:
         """
         if "recorder" not in self._coordinator.hass.config.components:
             return
-        sensors = {
-            entity.entity_id: entity.active_states or [STATE_ON]
-            for area in self._coordinator.areas.values()
-            if area.config.closed_door_hold and doors_of(area)
-            for entity in area.entities.entities.values()
-            if entity.type.input_type == InputType.MOTION
-            and entity.entity_id not in door_motion_of(area)
-            and has_fixed_tail(self._coordinator.hass, entity.entity_id)
-        }
+        sensors: dict[str, list[str]] = {}
+        for area in self._coordinator.areas.values():
+            if not (area.config.closed_door_hold and doors_of(area)):
+                continue
+            door_motion = door_motion_of(area)
+            sensors |= {
+                entity.entity_id: entity.active_states or [STATE_ON]
+                for entity in area.entities.entities.values()
+                if entity.type.input_type == InputType.MOTION
+                and entity.entity_id not in door_motion
+                and has_fixed_tail(self._coordinator.hass, entity.entity_id)
+            }
         try:
             self.clear_times = await async_clear_times(
                 self._coordinator.hass, sensors, dt_util.utcnow()

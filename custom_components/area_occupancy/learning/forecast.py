@@ -12,7 +12,7 @@ import math
 from typing import TYPE_CHECKING, Any
 
 from ..const import MAX_PRIOR, MIN_PRIOR, TIME_PRIOR_PSEUDO_WEEKS
-from ..utils import clamp_probability, combine_priors, logit
+from ..utils import combine_priors, logit
 
 if TYPE_CHECKING:
     from ..area.area import Area
@@ -45,7 +45,7 @@ PERSISTENCE_TAU_MAX = 3.0
 
 def _clamp_forecast(value: float) -> float:
     """Clamp a forecast probability to ``[MIN_PRIOR, MAX_PRIOR]``."""
-    return clamp_probability(value, MIN_PRIOR, MAX_PRIOR)
+    return max(MIN_PRIOR, min(MAX_PRIOR, value))
 
 
 def _round(value: float) -> float:

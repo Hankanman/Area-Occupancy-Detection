@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 from ..const import INVALID_STATES
 from ..data.entity_type import DEFAULT_TYPES, InputType
-from ..time_utils import ensure_utc_datetime, to_utc
+from ..time_utils import to_utc
 from ..utils import map_binary_state_to_semantic
 
 if TYPE_CHECKING:
@@ -301,14 +301,14 @@ def observed_coverage(
     Returns:
         ``(coverage, occupied_in_coverage)``, both merged and clipped.
     """
-    start = ensure_utc_datetime(period_start)
-    end = ensure_utc_datetime(period_end)
+    start = to_utc(period_start)
+    end = to_utc(period_end)
 
     def clip(spans: list[Span]) -> list[Span]:
         return [
-            (max(ensure_utc_datetime(s), start), min(ensure_utc_datetime(e), end))
+            (max(to_utc(s), start), min(to_utc(e), end))
             for s, e in spans
-            if ensure_utc_datetime(e) > start and ensure_utc_datetime(s) < end
+            if to_utc(e) > start and to_utc(s) < end
         ]
 
     removed = merge_intervals(clip(list(excluded)))

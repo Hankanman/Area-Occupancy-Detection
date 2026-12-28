@@ -12,23 +12,21 @@ import { addButtons, openingBar, openingEditLayer, withDraft } from "./floor-pla
 import { assumedLegend, openingLegend, openingsLayer } from "./floor-plan-openings.js";
 import { focusedDevice, placementsLayer } from "./floor-plan-placements.js";
 import { positionsLayer, positionsLegend } from "./floor-plan-position.js";
-import { focusedHandle, keptFloors, outlineBar, outlineLayer } from "./floor-plan-outline.js";
+import { focusedHandle, outlineBar, outlineLayer } from "./floor-plan-outline.js";
 import { pictureEditLayer, pictureLayer } from "./floor-plan-picture.js";
 import { floorControls, resketchLayer } from "./floor-plan-resketch.js";
 import { addSection, roomControls, roomEditLayer } from "./floor-plan-rooms.js";
-import { PX_PER_M, escape, roomState } from "./floor-plan-shared.js";
+import { escape } from "./html.js";
+import { PX_PER_M, roomState, MARGIN, stateLegend } from "./floor-plan-shared.js";
 import { traceLayer } from "./floor-plan-trace.js";
 import { HOME_FLOOR } from "./room-edit.js";
 import { bounds, drawnBy, drawnFloors, notOnPlan, pathOf, shownPlain, wallStrokes, wallThickness } from "./plan-geometry.js";
+import { keptFloors } from "./floor-plan-editing.js";
+import { percent } from "./format.js";
 
 /** The boxes whose typing a redraw must keep. */
 const TYPED = ["length", "opening-width", "room-name", "add-name", "picture-length", "picture-rotation", "trace-name"];
 
-/**
- * Space round the rooms (metres), the same in every mode so none moves the
- * plan: room for the outside walls, a door swinging out, and a room dragged.
- */
-export const MARGIN = 1;
 /** Round it while a room is drawn (#942): the one time the plan is refitted. */
 const DRAW_MARGIN = 3;
 
@@ -167,11 +165,7 @@ export function renderDrawn(el) {
   const key = el.devices
     ? ""
     : `<div class="legend">
-        <span><i class="tile s-active" style="position:static;width:14px;height:10px;padding:0"></i>Someone moving</span>
-        <span><i class="tile s-still" style="position:static;width:14px;height:10px;padding:0"></i>Someone still, or occupied</span>
-        <span><i class="tile" style="position:static;width:14px;height:10px;padding:0"></i>Empty</span>
-        <span><i class="tile s-phantom" style="position:static;width:14px;height:10px;padding:0"></i>Motion it doesn't trust</span>
-        <span><i class="k-hold"></i>Staying occupied</span>
+        ${stateLegend}
         ${untracked ? `<span><i class="k-untracked"></i>Not tracked by Area Occupancy</span>` : ""}
         ${outdoor ? `<span><i class="k-outdoor"></i>Outdoor</span>` : ""}
         ${openingLegend(plan.building)}
@@ -248,7 +242,7 @@ function updateRooms(el) {
     const selected = isRoom && el._outlines && node.dataset.roomId === el._outlineRoom;
     const ground = node.dataset.outdoor ? ` outdoor${node.dataset.ground ? ` g-${node.dataset.ground}` : ""}` : "";
     node.setAttribute("class", `${isRoom ? "room" : "chip"}${ground} s-${state.key}${holding ? " holding" : ""}${selected ? ` selected${el._outlineBad ? " bad" : ""}` : ""}`);
-    const pct = live ? `${Math.round(Number(live.probability ?? 0) * 100)}%` : "";
+    const pct = live ? `${percent(live.probability)}%` : "";
     const detail = node.querySelector(isRoom ? ".detail" : ".pct");
     if (detail) detail.textContent = isRoom ? [state.label, pct].filter(Boolean).join(" · ") : pct;
     const named = node.dataset.name ? `${node.dataset.name}, ${node.dataset.areaName}` : node.dataset.areaName;
@@ -361,7 +355,7 @@ const belowLayer = {
  * - `focus(el)`: a selector for what should have focus now, or null.
  * - `update(el)`: the live areas (el._live) changed, or the plan was redrawn.
  * - `states(el)`: Home Assistant's states (el._hass) changed, or a redraw.
- * - `click`, `change`, `input`, `key`, `move` and `pointerdown`, each `(el, event)`: true when
+ * - `click`, `change`, `input`, `key`, `move`, `pointerdown` and `contextmenu`, each `(el, event)`: true when
  *   the event was its own, which stops the layers below (and, for a click,
  *   the room's area being opened) from seeing it.
  *

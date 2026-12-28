@@ -22,17 +22,18 @@ from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from ..const import DOMAIN
 from ..data.sensor_kind import sensor_kind
-from ..floor_plan.device_kind import (
+from ..geometry import finite
+from ..tracker.room_tracker import KIND_PRESENCE
+from ..utils import loaded_coordinator
+from .device_kind import (
     ENVIRONMENT_CLASSES,
     RADIO_KINDS,
     SENSING_DEFAULTS,
     DeviceFacts,
     suggest_kind,
 )
-from ..floor_plan.links import dicts
-from ..floor_plan.placements import number, room_at, text
-from ..tracker.room_tracker import KIND_PRESENCE
-from ..utils import loaded_coordinator
+from .links import dicts
+from .placements import room_at, text
 
 # The binary sensors data.sensor_kind tells a PIR from a presence sensor by.
 _SENSING: Final = frozenset({"motion", "occupancy", "presence"})
@@ -198,6 +199,15 @@ class Registry:
                     found.append(str(one.serial_number))
         return tuple(found)
 
+    def name_of(self, device: dr.AnyDeviceEntry) -> str | None:
+        """The device's name, cleaned of what it is known by."""
+        return public_name(device.name_by_user or device.name, *self.private(device))
+
+    def receiver_name(self, device_id: str) -> str:
+        """What a receiver is called on the page."""
+        device = self.devices.async_get(device_id)
+        return (device and self.name_of(device)) or "Bluetooth proxy"
+
     def describe(
         self, device: dr.AnyDeviceEntry, entity_id: str | None = None
     ) -> tuple[str, list[str], str | None]:
@@ -244,8 +254,7 @@ class Registry:
             zigbee_coordinator=coordinator,
             sensing=_sensing(self.hass, working),
         )
-        name = public_name(device.name_by_user or device.name, *self.private(device))
-        return suggest_kind(facts), sorted(radios), name
+        return suggest_kind(facts), sorted(radios), self.name_of(device)
 
     def link_rank(self, entity_id: str) -> int | None:
         """How telling a model's link is, lowest most, or None not to show it.
@@ -534,6 +543,48 @@ def _main_light(registry: Registry, device_id: str) -> str | None:
     return found[0] if len(found) == 1 else None
 
 
+def _located(
+    registry: Registry, floor: Mapping[str, Any]
+) -> Iterator[tuple[dict[str, Any], er.RegistryEntry | None, dict[str, Any]]]:
+    """Each placement with a position: as kept, its entity, and where it is."""
+    for item in dicts(floor.get("placements")):
+        x, z = finite(item.get("x")), finite(item.get("z"))
+        if x is None or z is None:
+            continue
+        stored = text(item.get("entity_id"))
+        entry = registry.entity(item) if stored is not None else None
+        yield (
+            item,
+            entry,
+            {
+                "floor_id": floor.get("id"),
+                "device_id": entry.device_id if entry else text(item.get("device_id")),
+                "entity_id": entry.entity_id if entry else stored,
+                "x": x,
+                "z": z,
+            },
+        )
+
+
+def _floors(
+    registry: Registry, building: Mapping[str, Any], source: str
+) -> list[dict[str, Any]]:
+    """The plan's floors, another tool's with its models' links sifted."""
+    floors = dicts(building.get("floors"))
+    return floors if source == "aod" else registry.of_models(floors)
+
+
+def placement_points(
+    registry: Registry, building: Mapping[str, Any], *, source: str
+) -> list[dict[str, Any]]:
+    """``placements_view`` with only what says where each thing is."""
+    return [
+        point
+        for floor in _floors(registry, building, source)
+        for _, _, point in _located(registry, floor)
+    ]
+
+
 def placements_view(
     hass: HomeAssistant, building: Mapping[str, Any], *, source: str = "aod"
 ) -> list[dict[str, Any]]:
@@ -550,21 +601,14 @@ def placements_view(
     registry = Registry(hass)
     view: list[dict[str, Any]] = []
     repeats: dict[str, int] = {}
-    floors = dicts(building.get("floors"))
-    if external:
-        floors = registry.of_models(floors)
-    for floor in floors:
+    for floor in _floors(registry, building, source):
         rooms = {r["id"]: r for r in dicts(floor.get("rooms"))}
         outlines = {room_id: r["points"] for room_id, r in rooms.items()}
-        for item in dicts(floor.get("placements")):
-            x, z = number(item.get("x")), number(item.get("z"))
-            if x is None or z is None:
-                continue
+        for item, entry, point in _located(registry, floor):
+            x, z = point["x"], point["z"]
             stored_entity = text(item.get("entity_id"))
             of_entity = stored_entity is not None
-            entry = registry.entity(item) if of_entity else None
-            entity_id = entry.entity_id if entry else stored_entity
-            device_id = entry.device_id if entry else text(item.get("device_id"))
+            entity_id, device_id = point["entity_id"], point["device_id"]
             device = registry.devices.async_get(device_id) if device_id else None
             state = hass.states.get(entity_id) if entity_id else None
             orphaned = entry is None and state is None if of_entity else device is None
@@ -595,8 +639,8 @@ def placements_view(
                 if stored in RADIO_KINDS:
                     radios = sorted({*radios, stored})
             fov, reach = SENSING_DEFAULTS.get(kind or "", (None, None))
-            own_fov, own_reach = number(item.get("fov")), number(item.get("reach"))
-            rotation = number(item.get("rotation"))
+            own_fov, own_reach = finite(item.get("fov")), finite(item.get("reach"))
+            rotation = finite(item.get("rotation"))
             if rotation is not None:
                 rotation = round(rotation % 360.0, 3) % 360.0
             if external and rotation == 0:
@@ -628,7 +672,7 @@ def placements_view(
                     "entity_id": entity_id,
                     "x": x,
                     "z": z,
-                    "y": number(item.get("y")),
+                    "y": finite(item.get("y")),
                     "room_id": room["id"] if room else None,
                     "area_id": room.get("area_id") if room else None,
                     "ha_area_id": ha_area,

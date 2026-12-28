@@ -16,8 +16,6 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
-from datetime import datetime, timedelta
-from functools import partial
 import logging
 import math
 from pathlib import Path
@@ -28,7 +26,6 @@ from aiohttp import web
 import probatio as vol
 
 from homeassistant.components import frontend, panel_custom, websocket_api
-from homeassistant.components.recorder import get_instance, history
 
 # Home Assistant types these two with probatio's ``All`` left generic, which
 # the checker reads as partly unknown. That gap is upstream, so it is named
@@ -37,7 +34,7 @@ from homeassistant.components.websocket_api import (
     async_register_command,  # pyright: ignore[reportUnknownVariableType]
     websocket_command,  # pyright: ignore[reportUnknownVariableType]
 )
-from homeassistant.core import HomeAssistant, State, callback
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import (
     config_validation as cv,
     device_registry as dr,
@@ -50,8 +47,12 @@ from homeassistant.loader import async_get_custom_components, async_get_integrat
 from homeassistant.util import dt as dt_util
 
 from ..activity.detection import ActivityId
-from ..activity.prompts import MAX_PROMPTS, pick_prompts
-from ..activity.suggestions import MAX_SUGGEST_WINDOW, suggest_tags
+from ..activity.recorded import (
+    async_area_prompts,
+    async_suggestions,
+    checked_by_you,
+    tagged_areas,
+)
 from ..activity.tags import (
     ACTIVITIES,
     MAX_ACTIVITIES,
@@ -59,10 +60,8 @@ from ..activity.tags import (
     OVERLAP_MODES,
     OVERLAP_REFUSE,
     TAG_SOURCES,
-    Tag,
     TagError,
     activities_for,
-    score_tags_by_source,
     tag_store,
 )
 from ..config_helpers import (
@@ -96,6 +95,7 @@ from ..data.entity_type import BINARY_INPUT_TYPES, NUMERIC_INPUT_TYPES, Analysis
 from ..data.purpose import get_default_decay_half_life
 from ..diagnostics import area_snapshot
 from ..floor_plan.api import ws_floor_plan_get
+from ..floor_plan.store import plan_revision
 from ..integrations.bermuda.devices import BERMUDA_PLATFORM
 from ..integrations.bermuda.distance_repair import distance_problem
 from ..learning.analysis import warnable_peak_prior
@@ -109,12 +109,13 @@ from ..learning.metrics import (
     threshold_cost,
 )
 from ..learning.prior import DEFAULT_SLOT_MINUTES
-from ..tracker.room_tracker import ENGAGE_DAYS, STEP_SECONDS, STUCK_SHARE
+from ..tracker.room_tracker import ENGAGE_DAYS, STUCK_SHARE
 from ..utils import clamp_probability, evidence_value, loaded_coordinator, logit
+from ..websocket import loaded_or_refuse
 from .bermuda import ws_bermuda_setup
 from .bermuda_devices import ws_bermuda_devices
 from .discover import ws_area_create, ws_discover
-from .floor_plan import FLOOR_PLAN_COMMANDS, plan_revision
+from .floor_plan import FLOOR_PLAN_COMMANDS
 from .floor_plan_image import IMAGE_COMMANDS, FloorPlanImageView
 from .house import ws_house, ws_house_save
 from .osm import OSM_COMMANDS
@@ -342,7 +343,7 @@ def _tracker_status(area: Area) -> dict[str, Any] | None:
         "in_use": in_use,
         "engaged": state.engaged,
         "reason": state.reason,
-        "history_days": round(state.history.observed_steps * STEP_SECONDS / 86400, 2),
+        "history_days": round(state.history.observed_days, 2),
         "engage_days": ENGAGE_DAYS,
         "on_threshold": round(on, 4),
         "clear_threshold": round(clear, 4),
@@ -766,9 +767,8 @@ def ws_overview(
     msg: dict[str, Any],
 ) -> None:
     """Subscribe to the overview: one now, then one on every refresh or plan save."""
-    coordinator = loaded_coordinator(hass)
+    coordinator = loaded_or_refuse(hass, connection, msg)
     if coordinator is None:
-        connection.send_error(msg["id"], "not_loaded", "Area Occupancy is not loaded")
         return
 
     current: AreaOccupancyCoordinator = coordinator
@@ -826,9 +826,8 @@ async def ws_area(
     msg: dict[str, Any],
 ) -> None:
     """One area in detail, for the area tab."""
-    coordinator = loaded_coordinator(hass)
+    coordinator = loaded_or_refuse(hass, connection, msg)
     if coordinator is None:
-        connection.send_error(msg["id"], "not_loaded", "Area Occupancy is not loaded")
         return
     area = coordinator.areas.get(msg["area_name"])
     if area is None:
@@ -863,9 +862,8 @@ def ws_home(
     msg: dict[str, Any],
 ) -> None:
     """The whole home's entities and its areas', for the overview's timeline."""
-    coordinator = loaded_coordinator(hass)
+    coordinator = loaded_or_refuse(hass, connection, msg)
     if coordinator is None:
-        connection.send_error(msg["id"], "not_loaded", "Area Occupancy is not loaded")
         return
     connection.send_result(msg["id"], home(hass, coordinator))
 
@@ -881,9 +879,8 @@ async def ws_accuracy(
     msg: dict[str, Any],
 ) -> None:
     """Every area's accuracy, for the accuracy tab."""
-    coordinator = loaded_coordinator(hass)
+    coordinator = loaded_or_refuse(hass, connection, msg)
     if coordinator is None:
-        connection.send_error(msg["id"], "not_loaded", "Area Occupancy is not loaded")
         return
     result = accuracy(coordinator)
     by_name = {a["area_name"]: a for a in result["areas"]}
@@ -900,44 +897,6 @@ async def ws_accuracy(
     connection.send_result(msg["id"], result)
 
 
-async def checked_by_you(hass: HomeAssistant, area: Area) -> dict[str, Any] | None:
-    """The area's last month scored against its tags (#773), or None.
-
-    AOD's own occupied state, read back from the recorder, against what the
-    household tagged. Beside the sensor-scored figures, which can't see what
-    the sensors miss.
-    """
-    area_id = area.config.area_id
-    entity_id = area.occupancy_entity_id
-    if not area_id or area_id == ALL_AREAS_IDENTIFIER or entity_id is None:
-        return None
-    now = dt_util.utcnow()
-    tags = await tag_store(hass).async_list(
-        area_id, start=now - timedelta(days=ACCURACY_SUMMARY_DAYS)
-    )
-    if not tags:
-        return None
-    start = min(t.start for t in tags)
-    changes = await get_instance(hass).async_add_executor_job(
-        partial(
-            history.state_changes_during_period,
-            hass,
-            start,
-            now,
-            entity_id,
-            include_start_time_state=True,
-        )
-    )
-    states = [
-        (
-            dt_util.as_utc(s.last_changed),
-            True if s.state == "on" else False if s.state == "off" else None,
-        )
-        for s in changes.get(entity_id, [])
-    ]
-    return score_tags_by_source(tags, states, now)
-
-
 _HEALTH_SCHEMA: VolDictType = {vol.Required("type"): f"{DOMAIN}/health"}
 
 
@@ -949,9 +908,8 @@ def ws_health(
     msg: dict[str, Any],
 ) -> None:
     """Every area's health, for the health tab."""
-    coordinator = loaded_coordinator(hass)
+    coordinator = loaded_or_refuse(hass, connection, msg)
     if coordinator is None:
-        connection.send_error(msg["id"], "not_loaded", "Area Occupancy is not loaded")
         return
     connection.send_result(msg["id"], health(hass, coordinator))
 
@@ -965,18 +923,13 @@ def _tag_area(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
 ) -> Area | None:
     """The AOD area the message names, or None after sending the error."""
-    coordinator = loaded_coordinator(hass)
+    coordinator = loaded_or_refuse(hass, connection, msg)
     if coordinator is None:
-        connection.send_error(msg["id"], "not_loaded", "Area Occupancy is not loaded")
         return None
-    area = next(
-        (
-            a
-            for a in coordinator.areas.values()
-            if a.config.area_id == msg["area_id"]
-            and msg["area_id"] != ALL_AREAS_IDENTIFIER
-        ),
-        None,
+    area = (
+        coordinator.area_by_id(msg["area_id"])
+        if msg["area_id"] != ALL_AREAS_IDENTIFIER
+        else None
     )
     if area is None:
         connection.send_error(
@@ -1011,7 +964,9 @@ async def ws_tags(
     )
     suggestions: list[dict[str, Any]] = []
     if msg.get("suggest") and msg.get("start") and msg.get("end"):
-        suggestions = await _suggestions(hass, area, msg["start"], msg["end"], tags)
+        suggestions = await async_suggestions(
+            hass, area, msg["start"], msg["end"], tags
+        )
     connection.send_result(
         msg["id"],
         {
@@ -1020,88 +975,6 @@ async def ws_tags(
             "suggestions": suggestions,
         },
     )
-
-
-async def _suggestions(
-    hass: HomeAssistant, area: Area, start: datetime, end: datetime, tags: list[Tag]
-) -> list[dict[str, Any]]:
-    """Suggested tags (#788) from the area's recorded state and activity."""
-    occ_id = area.occupancy_entity_id
-    if occ_id is None:
-        return []
-    registry = er.async_get(hass)
-    occ_entry = registry.async_get(occ_id)
-    by_key: dict[str, str] = {}
-    if occ_entry is not None and occ_entry.device_id:
-        by_key = {
-            e.translation_key: e.entity_id
-            for e in er.async_entries_for_device(registry, occ_entry.device_id)
-            if e.translation_key in ("detected_activity", "activity_confidence")
-        }
-    ids = [occ_id, *by_key.values()]
-    start, end = dt_util.as_utc(start), min(dt_util.as_utc(end), dt_util.utcnow())
-    # The timeline shows at most a day: a wider ask is cut to the latest part.
-    start = max(start, end - MAX_SUGGEST_WINDOW)
-    if end <= start:
-        return []
-    history_by_id = await get_instance(hass).async_add_executor_job(
-        partial(
-            history.get_significant_states,
-            hass,
-            start,
-            end,
-            ids,
-            include_start_time_state=True,
-            significant_changes_only=False,
-            minimal_response=True,
-            no_attributes=True,
-        )
-    )
-
-    def series(entity_id: str | None, parse: Callable[[str], Any]) -> list[Any]:
-        if entity_id is None:
-            return []
-        return [
-            (dt_util.as_utc(s.last_changed), parse(s.state))
-            for s in history_by_id.get(entity_id, [])
-            if isinstance(s, State)
-        ] + [
-            (dt_util.parse_datetime(s["last_changed"]), parse(s["state"]))
-            for s in history_by_id.get(entity_id, [])
-            if isinstance(s, dict)
-        ]
-
-    def as_float(value: str) -> float | None:
-        try:
-            return float(value)
-        except ValueError:
-            return None
-
-    occupied = sorted(
-        series(occ_id, lambda v: True if v == "on" else False if v == "off" else None),
-        key=lambda p: p[0],
-    )
-    activity = sorted(
-        series(by_key.get("detected_activity"), lambda v: v), key=lambda p: p[0]
-    )
-    confidence = sorted(
-        series(by_key.get("activity_confidence"), as_float), key=lambda p: p[0]
-    )
-    built = await hass.async_add_executor_job(
-        partial(
-            suggest_tags,
-            occupied,
-            activity,
-            start,
-            end,
-            tags=tags,
-            confidence=confidence or None,
-        )
-    )
-    return [s.as_dict() for s in built]
-
-
-_PROMPTS_WINDOW: Final = timedelta(hours=24)
 
 
 @websocket_command(
@@ -1126,35 +999,6 @@ async def ws_prompts(
     )
 
 
-async def async_area_prompts(
-    hass: HomeAssistant, area: Area, limit: int | None = MAX_PROMPTS
-) -> list[dict[str, Any]]:
-    """The moments in the area's last day most worth asking about, best first.
-
-    Tagged stretches are already cut out. Shared by the Area tab's list, the
-    overview's count and the ``get_prompts`` action (#788).
-    """
-    area_id = area.config.area_id
-    if not area_id:
-        return []
-    end = dt_util.utcnow()
-    start = end - _PROMPTS_WINDOW
-    tags = await tag_store(hass).async_list(area_id, start, end)
-    return pick_prompts(await _suggestions(hass, area, start, end, tags), limit)
-
-
-def tagged_areas(hass: HomeAssistant) -> list[Area]:
-    """Every configured area that can be tagged (not the All Areas aggregate)."""
-    coordinator = loaded_coordinator(hass)
-    if coordinator is None:
-        return []
-    return [
-        a
-        for a in coordinator.areas.values()
-        if a.config.area_id and a.config.area_id != ALL_AREAS_IDENTIFIER
-    ]
-
-
 @websocket_command({vol.Required("type"): f"{DOMAIN}/prompts/summary"})
 @websocket_api.async_response
 async def ws_prompts_summary(
@@ -1163,8 +1007,7 @@ async def ws_prompts_summary(
     msg: dict[str, Any],
 ) -> None:
     """How many moments each area has to check, for the overview (#788)."""
-    if loaded_coordinator(hass) is None:
-        connection.send_error(msg["id"], "not_loaded", "Area Occupancy is not loaded")
+    if loaded_or_refuse(hass, connection, msg) is None:
         return
     areas = tagged_areas(hass)
     # Every eligible moment counts, not just the five the list shows.

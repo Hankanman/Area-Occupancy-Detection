@@ -1,13 +1,11 @@
 // What the floor plan's modules (floor-plan*.js) share: the drawing scale,
-// escaping, a room's box on the sketch, and what a room shows.
+// a room's box on the sketch, and what a room shows.
 
-export const escape = (text) =>
-  String(text ?? "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
+/**
+ * Space round the rooms (metres), the same in every mode so none moves the
+ * plan: room for the outside walls, a door swinging out, and a room dragged.
+ */
+export const MARGIN = 1;
 
 // Drawing scale: pixels to a metre. A WC (about 1 x 1.8 m) still has room
 // for its name and bar.
@@ -88,3 +86,10 @@ export const findPlacement = (el, id) => {
 
 /** Ask the page for a change to a device. */
 export const ask = (el, detail) => el.dispatchEvent(new CustomEvent("plan-device", { detail, bubbles: true, composed: true }));
+
+/** The key to what a room shows, under the sketch and the drawn plan alike. */
+export const stateLegend = `<span><i class="tile s-active" style="position:static;width:14px;height:10px;padding:0"></i>Someone moving</span>
+        <span><i class="tile s-still" style="position:static;width:14px;height:10px;padding:0"></i>Someone still, or occupied</span>
+        <span><i class="tile" style="position:static;width:14px;height:10px;padding:0"></i>Empty</span>
+        <span><i class="tile s-phantom" style="position:static;width:14px;height:10px;padding:0"></i>Motion it doesn't trust</span>
+        <span><i class="k-hold"></i>Staying occupied</span>`;

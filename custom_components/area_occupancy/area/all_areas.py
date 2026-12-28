@@ -21,6 +21,7 @@ from ..const import (
     DOMAIN,
     MIN_PROBABILITY,
 )
+from ..floor_devices import floor_key
 
 if TYPE_CHECKING:
     from ..area.area import Area
@@ -251,7 +252,7 @@ class FloorAreas:
     def device_info(self) -> DeviceInfo:
         """Return device info for this floor's device."""
         return DeviceInfo(
-            identifiers={(DOMAIN, f"floor_{self.floor_id}")},
+            identifiers={(DOMAIN, floor_key(self.floor_id))},
             name=self.floor_name,
             manufacturer=DEVICE_MANUFACTURER,
             model=DEVICE_MODEL,

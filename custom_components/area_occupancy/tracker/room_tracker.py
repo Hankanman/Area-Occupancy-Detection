@@ -75,8 +75,8 @@ from typing import Any, cast
 
 import numpy as np
 
-from ..const import DECAY_INTERVAL
-from ..time_utils import ensure_utc_datetime, to_local
+from ..const import DECAY_INTERVAL, ROOM_TRACKER_CLEAR_DEFAULT
+from ..time_utils import to_local, to_utc
 from ..utils import rekey
 
 #: One step of the tracker: the coordinator's tick.
@@ -99,6 +99,13 @@ GROUP_PASSAGEWAY = "passageway"
 #: Short visits with long still spells (a shower, a bath).
 GROUP_BATHROOM = "bathroom"
 GROUP_OTHER = "other"
+
+
+def purpose_group(purpose: str | None) -> str:
+    """The group of an area purpose: three have their own, the rest "other"."""
+    own = (GROUP_SLEEPING, GROUP_PASSAGEWAY, GROUP_BATHROOM)
+    return next((group for group in own if group == purpose), GROUP_OTHER)
+
 
 # --- The signal ------------------------------------------------------------
 
@@ -226,7 +233,7 @@ def is_night(now: datetime, sleep_start: str | None, sleep_end: str | None) -> b
     start, end = parse_time(sleep_start), parse_time(sleep_end)
     if start is None or end is None or start == end:
         return False
-    current = to_local(ensure_utc_datetime(now)).time()
+    current = to_local(to_utc(now)).time()
     if start < end:
         return start <= current < end
     return current >= start or current < end
@@ -800,8 +807,8 @@ def fit(
 
     Returns:
         ``(fitted params, smoothed belief (T, STATES))``. The smoothed
-        belief sees the whole history (forward and backward), which is what
-        the learned threshold learns against.
+        belief sees the whole history (forward and backward); it is what
+        :func:`learn_levels` scores against, which nothing runs yet (#499).
     """
     result = params.copy()
     anchor = (prior or params).copy()
@@ -1099,7 +1106,7 @@ def on_step_grid(at: datetime) -> datetime:
     it puts every tick in the middle of its step, whatever the handler's
     latency, and no tick is ever rounded into the next step.
     """
-    at = ensure_utc_datetime(at)
+    at = to_utc(at)
     # Half up, as ``History.slot_of`` rounds, not ``round``'s half-to-even.
     seconds = math.floor(at.timestamp() / STEP_SECONDS + 0.5) * STEP_SECONDS
     return datetime.fromtimestamp(seconds, tz=at.tzinfo)
@@ -1107,7 +1114,7 @@ def on_step_grid(at: datetime) -> datetime:
 
 def step_grid_from(at: datetime) -> datetime:
     """The first point of the shared 10 s clock at or after ``at``."""
-    at = ensure_utc_datetime(at)
+    at = to_utc(at)
     seconds = math.ceil(at.timestamp() / STEP_SECONDS) * STEP_SECONDS
     return datetime.fromtimestamp(seconds, tz=at.tzinfo)
 
@@ -1147,6 +1154,11 @@ class History:
     def observed_steps(self) -> int:
         """Steps actually seen (breaks left out)."""
         return sum(count for record, count in self.runs if record != _BREAK)
+
+    @property
+    def observed_days(self) -> float:
+        """Days actually seen: time Home Assistant was off doesn't count."""
+        return self.observed_steps * STEP_SECONDS / 86400
 
     def last_look(self, channels: int) -> tuple[datetime, list[bool]] | None:
         """The latest step that was seen: when, and which channels it read."""
@@ -1196,14 +1208,14 @@ class History:
                         previous_record,
                         previous_count - 1,
                     )
-                if (
-                    self.readability_runs
-                    and self.readability_runs[-1][0] == readability
-                ):
-                    previous_record, previous_count = self.readability_runs[-1]
-                    self.readability_runs[-1] = (previous_record, previous_count + 1)
-                else:
-                    self.readability_runs.append((readability, 1))
+                self._push_readability(readability, 1)
+
+    def _push_readability(self, mask: int | None, count: int) -> None:
+        """Add ``count`` steps of ``mask`` to the readability runs."""
+        if self.readability_runs and self.readability_runs[-1][0] == mask:
+            self.readability_runs[-1] = (mask, self.readability_runs[-1][1] + count)
+        else:
+            self.readability_runs.append((mask, count))
 
     def append(
         self,
@@ -1226,11 +1238,7 @@ class History:
         if readability is not None or self.readability_runs:
             if not self.readability_runs and length:
                 self.readability_runs = [(None, length)]
-            if self.readability_runs and self.readability_runs[-1][0] == readability:
-                previous_record, previous_count = self.readability_runs[-1]
-                self.readability_runs[-1] = (previous_record, previous_count + count)
-            else:
-                self.readability_runs.append((readability, count))
+            self._push_readability(readability, count)
         self._length = length + count
         excess = self._length - _HISTORY_STEPS
         trim = excess
@@ -1424,9 +1432,7 @@ class TrackerState:
             group=str(data.get("group", GROUP_OTHER)),
             history=History.from_dict(data.get("history") or {}),
             params=TrackerParams.from_dict(params, len(channels)) if params else None,
-            fitted_at=ensure_utc_datetime(datetime.fromisoformat(fitted))
-            if fitted
-            else None,
+            fitted_at=to_utc(datetime.fromisoformat(fitted)) if fitted else None,
             engaged=bool(data.get("engaged", False)),
             reason=str(data.get("reason", "collecting history")),
             empty_agreement=float(agreement) if agreement is not None else None,
@@ -1523,9 +1529,8 @@ class AdaptResult:
 
 # --- The learned threshold (#499) ----------------------------------------
 
-#: The default clear level until one is learned (matches the coordinator's
-#: ``ROOM_TRACKER_CLEAR_DEFAULT``).
-CLEAR_DEFAULT = 0.03
+#: The default clear level until one is learned.
+CLEAR_DEFAULT = ROOM_TRACKER_CLEAR_DEFAULT
 #: A room whose own values settle near or above ``CLEAR_DEFAULT`` with nobody
 #: there clears this many times above where it settles (#1124)...
 REST_MARGIN = 1.5
@@ -1726,8 +1731,7 @@ def run_adapt(
     if job.history.observed_steps == 0:
         # The forward pass needs at least one step (#882).
         return AdaptResult(None, None, False, "no history yet")
-    # Days actually seen: time Home Assistant was off doesn't count.
-    days = job.history.observed_steps * STEP_SECONDS / 86400
+    days = job.history.observed_days
     steps = job.history.steps(channels, sleep_start, sleep_end)
     pir = [i for i, kind in enumerate(job.kinds) if kind == KIND_PIR]
     stuck_days = job.stuck_days
@@ -1747,7 +1751,7 @@ def run_adapt(
         for c, flag in zip(job.channels, learned, strict=True)
     ]
     signal = signal_series(steps)
-    fitted, smoothed = fit(
+    fitted, _ = fit(
         job.start,
         steps,
         labels,
@@ -1798,7 +1802,6 @@ def run_adapt(
     learned_on: float | None = None
     learned_clear: float | None = None
     threshold_reason = "not learning yet (#499)"
-    del smoothed
 
     def result(engaged: bool, reason: str, stuck: int = 0) -> AdaptResult:
         return AdaptResult(
@@ -1889,7 +1892,6 @@ class RoomTracker:
             maxlen=SIGNAL_WINDOW_STEPS
         )
         self._doors_open: bool = False
-        self._has_doors: bool = True
         #: Seen, quiet steps in a row before the current one, and the count
         #: the current step started from (for a revise). An unseen step
         #: breaks the run: an outage isn't quiet (#777).
@@ -1919,11 +1921,6 @@ class RoomTracker:
         #: Whether this process has taken a step since it started (or since
         #: the room was reconfigured): the first one counts as an edge.
         self._started: bool = False
-
-    @property
-    def _partial_override(self) -> dict[str, bool]:
-        """The area's partial-coverage settings (#767): channel -> partial."""
-        return self.state.partial_override
 
     # -- configuration --
 
@@ -2022,7 +2019,7 @@ class RoomTracker:
         """
         learned = self.state.partial_learned
         return [
-            self._partial_override.get(c, learned.get(c, False))
+            self.state.partial_override.get(c, learned.get(c, False))
             for c in self.state.channels
         ]
 
@@ -2073,7 +2070,7 @@ class RoomTracker:
                 over the whole step (a replay, which reads the recorder), so
                 a PIR isn't carried over from the last look (#841).
         """
-        now = ensure_utc_datetime(now)
+        now = to_utc(now)
         self._night = night
         if doors_open is None:
             doors_open = self._doors_open
@@ -2131,23 +2128,13 @@ class RoomTracker:
             self._coast(missing, night)
         if not observed:
             return
-        if whole_step:
-            # A whole-step reading isn't a look: a live look after a replay
-            # mustn't carry it over.
-            self._last_look = []
-        else:
-            carried, self._last_look = self._last_look, list(on)
-            on = held_pir(on, carried, self.state.kinds)
-        known = [
-            readable or (active and kind == KIND_PIR)
-            for active, readable, kind in zip(on, known, self.state.kinds, strict=True)
-        ]
+        # A whole-step reading isn't a look: nothing is carried into it, and
+        # a live look after a replay mustn't carry it over.
+        carried, self._last_look = (
+            ([], []) if whole_step else (self._last_look, list(on))
+        )
+        on, known, motion = self._look(on, carried, known)
         self._started = True
-        motion = [
-            active
-            for active, kind in zip(on, self.state.kinds, strict=False)
-            if kind != KIND_MEDIA
-        ]
         edge = (
             resumed
             or _rising(
@@ -2157,7 +2144,6 @@ class RoomTracker:
                 motion, self._quiet_run, has_doors, neighbour_present
             )
         )
-        self._has_doors = has_doors
         # A held-off channel means the room wasn't quiet: a later look in
         # this step mustn't count an onset from the quiet before it.
         self._quiet_before = 0 if masked else self._quiet_run
@@ -2169,21 +2155,8 @@ class RoomTracker:
         self._before = (list(self._belief), self._doors_open, dict(self._neighbours))
         self._step_on = list(on)
         self._edge = edge
-        self._doors_open = doors_open
-        self._neighbours = _last_readable_neighbours(
-            self._neighbours, neighbour_present
-        )
-        neighbour_values = list(neighbour_present.values())
-        neighbour_known = _neighbours_known(neighbour_values)
-        history.append(
-            _record(
-                on,
-                edge,
-                any(value is True for value in neighbour_values),
-            ),
-            now,
-            readability=_readability_record(known, neighbour_known),
-        )
+        record, readability = self._note(doors_open, neighbour_present, on, edge, known)
+        history.append(record, now, readability=readability)
         self._window.append((on, edge, known))
         self._step(on, night, known)
 
@@ -2240,15 +2213,54 @@ class RoomTracker:
             and any(present is True for present in neighbour_present.values())
         )
 
+    def _look(
+        self, on: list[bool], earlier: list[bool], known: list[bool]
+    ) -> tuple[list[bool], list[bool], list[bool]]:
+        """A look as its step counts it: channels on, readable, and motion on.
+
+        A PIR on ``earlier`` in the step stays on (#841), and a lit one is
+        readable however it reads now.
+        """
+        on = held_pir(on, earlier, self.state.kinds)
+        known = [
+            readable or (active and kind == KIND_PIR)
+            for active, readable, kind in zip(on, known, self.state.kinds, strict=True)
+        ]
+        motion = [
+            active
+            for active, kind in zip(on, self.state.kinds, strict=False)
+            if kind != KIND_MEDIA
+        ]
+        return on, known, motion
+
+    def _note(
+        self,
+        doors_open: bool,
+        neighbour_present: dict[str, bool | None],
+        on: list[bool],
+        edge: bool,
+        known: list[bool],
+    ) -> tuple[int, int | None]:
+        """Remember the doors and neighbours as read, and pack the step."""
+        self._doors_open = doors_open
+        self._neighbours = _last_readable_neighbours(
+            self._neighbours, neighbour_present
+        )
+        values = list(neighbour_present.values())
+        return (
+            _record(on, edge, any(value is True for value in values)),
+            _readability_record(known, _neighbours_known(values)),
+        )
+
     def _revise(
         self,
         on: list[bool],
         doors_open: bool,
         neighbour_present: dict[str, bool | None],
         night: bool,
-        has_doors: bool = True,
-        masked: bool = False,
-        known: list[bool] | None = None,
+        has_doors: bool,
+        masked: bool,
+        known: list[bool],
     ) -> None:
         """Redo the step in progress with a later look.
 
@@ -2259,20 +2271,9 @@ class RoomTracker:
         """
         if self._before is None:
             return
-        if known is None:
-            known = [True] * len(on)
         self._last_look = list(on)
-        on = held_pir(on, self._step_on, self.state.kinds)
-        known = [
-            readable or (active and kind == KIND_PIR)
-            for active, readable, kind in zip(on, known, self.state.kinds, strict=True)
-        ]
+        on, known, motion = self._look(on, self._step_on, known)
         self._step_on = list(on)
-        motion = [
-            active
-            for active, kind in zip(on, self.state.kinds, strict=False)
-            if kind != KIND_MEDIA
-        ]
         belief, doors_before, neighbours_before = self._before
         neighbour_baseline = {
             name: reading if reading is not None else self._neighbours.get(name)
@@ -2292,26 +2293,15 @@ class RoomTracker:
             # a later look in the step mustn't count the held-off player
             # reading on again as one.
             self._quiet_before = 0
-        self._has_doors = has_doors
         self._quiet_run = (
             0
             if any(motion) or masked or not self._motion_read(known)
             else self._quiet_before + 1
         )
-        self._doors_open = doors_open
-        self._neighbours = _last_readable_neighbours(
-            self._neighbours, neighbour_present
+        record, readability = self._note(
+            doors_open, neighbour_present, on, self._edge, known
         )
-        neighbour_values = list(neighbour_present.values())
-        neighbour_known = _neighbours_known(neighbour_values)
-        self.state.history.replace_last(
-            _record(
-                on,
-                self._edge,
-                any(value is True for value in neighbour_values),
-            ),
-            readability=_readability_record(known, neighbour_known),
-        )
+        self.state.history.replace_last(record, readability=readability)
         self._window[-1] = (on, self._edge, known)
         self._belief = list(belief)
         self._step(on, night, known)
@@ -2448,7 +2438,7 @@ class RoomTracker:
             stuck_days=state.stuck_days,
             generation=self._generation,
             partial_learned=dict(state.partial_learned),
-            partial_override=dict(self._partial_override),
+            partial_override=dict(state.partial_override),
         )
 
     def job_is_current(self, job: AdaptJob) -> bool:
@@ -2464,7 +2454,7 @@ class RoomTracker:
         state = self.state
         if result.params is not None:
             state.params = result.params
-        state.fitted_at = ensure_utc_datetime(now)
+        state.fitted_at = to_utc(now)
         state.empty_agreement = result.empty_agreement
         state.engaged = result.engaged
         state.reason = result.reason
@@ -2474,34 +2464,6 @@ class RoomTracker:
         state.threshold_reason = result.threshold_reason
         if result.partial_learned is not None:
             state.partial_learned = dict(result.partial_learned)
-
-    def adapt(
-        self, now: datetime, sleep_start: str | None, sleep_end: str | None
-    ) -> dict[str, Any]:
-        """Snapshot, fit and apply in one go (tests and offline use).
-
-        Returns:
-            A summary for diagnostics.
-        """
-        job = self.snapshot()
-        self.apply_adapt(job, run_adapt(job, sleep_start, sleep_end), now)
-        return self.summary()
-
-    def smoothed_probability(
-        self, sleep_start: str | None, sleep_end: str | None
-    ) -> tuple[Steps, np.ndarray]:
-        """The hindsight P(occupied) over the history, for the learned threshold."""
-        steps = self.state.history.steps(
-            len(self.state.channels), sleep_start, sleep_end
-        )
-        keys = _keys(signal_series(steps), steps)
-        params = self.params
-        em = _emission_matrix(params, steps, self.partial, self.state.kinds)
-        alpha = forward(params, em, keys)
-        beta = _backward(params, em, keys)
-        smoothed = alpha * beta
-        smoothed /= smoothed.sum(axis=1, keepdims=True)
-        return steps, occupied_probability(smoothed)
 
     def summary(self) -> dict[str, Any]:
         """For diagnostics."""
@@ -2513,13 +2475,11 @@ class RoomTracker:
             "channels": dict(zip(state.channels, state.kinds, strict=False)),
             # Channels covering only part of the room, and why (#767).
             "partial": {
-                c: "setting" if c in self._partial_override else "learned"
+                c: "setting" if c in state.partial_override else "learned"
                 for c, flag in zip(state.channels, self.partial, strict=True)
                 if flag
             },
-            "history_days": round(
-                state.history.observed_steps * STEP_SECONDS / 86400, 2
-            ),
+            "history_days": round(state.history.observed_days, 2),
             "fitted_at": state.fitted_at.isoformat() if state.fitted_at else None,
             "empty_agreement": None
             if state.empty_agreement is None

@@ -10,12 +10,15 @@
 // closing slid one), sent}. `sent` is the plan it was sent from; "lost" while
 // a dropped connection leaves it unknown whether it was saved, "unsure" after.
 
-import { keptFloors, metres, nextSave, houseOf } from "./floor-plan-outline.js";
-import { PX_PER_M, escape } from "./floor-plan-shared.js";
+import { houseOf } from "./floor-plan-outline.js";
+import { escape, option } from "./html.js";
+import { PX_PER_M } from "./floor-plan-shared.js";
 import { goToFloor, isShown, showFloor } from "./floor-plan-floors.js";
 import { ALIGN, FINE, GRID, houseLines, overlaps, snapTo, wallLines } from "./outline-edit.js";
-import { bounds, contains, drawnBy, edgeDistance, notOnPlan } from "./plan-geometry.js";
+import { bounds, contains, drawnBy, edgeDistance, notOnPlan, isLevel, isUpright, mm, ARROWS } from "./plan-geometry.js";
 import { planFloor } from "./room-edit.js";
+import { keptFloors, metres, nextSave } from "./floor-plan-editing.js";
+import { plural } from "./format.js";
 
 /** A press this close to a corner (screen pixels) is that corner. */
 const CLOSE_PX = 14;
@@ -34,7 +37,6 @@ const ON_WALL = 0.05;
 /** What's on the plan that no key or press reaches while a room is drawn. */
 const UNDER = ".room, .o-wall, .o-corner, .o-reach, .o-opening";
 
-const mm = (v) => Math.round(v * 1000) / 1000 + 0;
 const equal = (a, b) => Math.abs(a[0] - b[0]) < 1e-6 && Math.abs(a[1] - b[1]) < 1e-6;
 
 /**
@@ -64,11 +66,8 @@ export const wallTo = (points, to) => {
   return last && to ? `${Math.hypot(to[0] - last[0], to[1] - last[1]).toFixed(2)} m` : "";
 };
 
-const level = (a, b) => Math.abs(a[1] - b[1]) < 1e-6;
-const upright = (a, b) => Math.abs(a[0] - b[0]) < 1e-6;
-
 /** Whether the wall that closes the outline is at an angle. */
-export const slanted = (points) => points.length > 2 && !level(points[0], points[points.length - 1]) && !upright(points[0], points[points.length - 1]);
+export const slanted = (points) => points.length > 2 && !isLevel(points[0], points[points.length - 1]) && !isUpright(points[0], points[points.length - 1]);
 
 const side = (p, q, r) => Math.sign(Math.round(((q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])) * 1e6));
 const between = (p, a, b) => side(a, b, p) === 0 && [0, 1].every((i) => p[i] >= Math.min(a[i], b[i]) - 1e-9 && p[i] <= Math.max(a[i], b[i]) + 1e-9);
@@ -100,7 +99,7 @@ export function crosses(points) {
 export function squared(points, free = false, others = []) {
   if (free || !slanted(points)) return points;
   const [first, before, last] = [points[0], points[points.length - 2], points[points.length - 1]];
-  const axis = level(before, last) ? 0 : upright(before, last) ? 1 : null;
+  const axis = isLevel(before, last) ? 0 : isUpright(before, last) ? 1 : null;
   if (axis === null || Math.abs(last[axis] - first[axis]) > SLIDE) return points;
   // Put there to meet that room: moving it would leave a gap.
   const lines = wallLines(others);
@@ -294,7 +293,7 @@ function takeBack(el) {
     trace.points = trace.points.slice(0, -1);
     if (trace.cursor) trace.cursor = trace.points[trace.points.length - 1] ?? trace.cursor;
   }
-  redraw(el, SURFACE, `${trace.points.length} corner${trace.points.length === 1 ? "" : "s"}.`);
+  redraw(el, SURFACE, `${plural(trace.points.length, "corner")}.`);
 }
 
 /** Send the outline, named. The drawing stays until the server has taken it. */
@@ -388,8 +387,6 @@ function onClick(el, event) {
   else if (action === "add") add(el);
   return true;
 }
-
-const ARROWS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
 
 function onKey(el, event) {
   const trace = el._trace;
@@ -500,8 +497,6 @@ function drawing(el, { floor, px, origin }) {
     </g>`;
 }
 
-const option = (value, label, chosen) => `<option value="${escape(value)}"${value === chosen ? " selected" : ""}>${escape(label)}</option>`;
-
 /** The bar under the floor being drawn on. */
 function panel(el, floor) {
   const trace = on(el, floor.id);
@@ -520,7 +515,7 @@ function panel(el, floor) {
     const { off, redraw: again } = choicesFor(el._plan, floor.id);
     const picked = again.find((r) => `room:${r.id}` === trace.what);
     const outside = picked ? leftOutside(el._plan.placements, planFloor(el._plan.building, floor.id)?.id, planFloor(el._plan.building, floor.id)?.rooms.find((r) => r.id === picked.id).points, trace.points) : 0;
-    const devices = outside ? ` ${outside} device${outside === 1 ? "" : "s"} will be outside it, and no longer count${outside === 1 ? "s" : ""} as in this room.` : "";
+    const devices = outside ? ` ${plural(outside, "device")} will be outside it, and no longer count${outside === 1 ? "s" : ""} as in this room.` : "";
     const group = (label, options) => (options ? `<optgroup label="${label}">${options}</optgroup>` : "");
     body = `<div class="what">What is this room?</div>
       <label>Area<select name="trace-what">

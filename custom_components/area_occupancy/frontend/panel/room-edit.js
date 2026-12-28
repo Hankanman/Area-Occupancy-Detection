@@ -1,6 +1,7 @@
 // Putting rooms on the plan and taking them off (#932): pure functions over
 // the floor_plan command's result. No DOM, so it is tested under node.
 
+import { plural } from "./format.js";
 import { OUTDOOR_PURPOSES } from "./floor-layout.js";
 import { newRoom } from "./outline-edit.js";
 
@@ -79,8 +80,6 @@ export function addNamed(plan, name, floorId) {
   return { name: clean, floor_id: floorId, points: spotOn(plan.building, planFloor(plan.building, floorId)), measured: false, add: true };
 }
 
-const count = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-
 /** The doors and windows that go when a room does, as words; "" for none. */
 export function goesWith(floor, roomId) {
   const mine = (floor?.openings || []).filter((o) => o.room_id === roomId);
@@ -90,9 +89,9 @@ export function goesWith(floor, roomId) {
   const open = mine.filter((o) => o.type !== "window" && o.type !== "garage" && o.style === "passage").length;
   const doors = mine.length - windows - garage - open;
   const parts = [];
-  if (doors) parts.push(count(doors, "door"));
-  if (open) parts.push(count(open, "opening"));
-  if (garage) parts.push(count(garage, "garage door"));
-  if (windows) parts.push(count(windows, "window"));
+  if (doors) parts.push(plural(doors, "door"));
+  if (open) parts.push(plural(open, "opening"));
+  if (garage) parts.push(plural(garage, "garage door"));
+  if (windows) parts.push(plural(windows, "window"));
   return parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}` : parts[0] || "";
 }

@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any, cast
 from homeassistant.helpers import area_registry as ar, entity_registry as er
 
 from ..const import ALL_AREAS_IDENTIFIER, DOMAIN
+from ..floor_devices import floor_key
 
 if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry
@@ -110,7 +111,7 @@ def _answers_for(hass: HomeAssistant, entry: er.RegistryEntry, area_id: str) -> 
     area = ar.async_get(hass).async_get_area(area_id)
     devices = [area_id, ALL_AREAS_IDENTIFIER]
     if area is not None and area.floor_id:
-        devices.append(f"floor_{area.floor_id}")
+        devices.append(floor_key(area.floor_id))
     return any(
         entry.unique_id == f"{entry.config_entry_id}_{device}{answer}"
         for device in devices

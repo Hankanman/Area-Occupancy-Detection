@@ -1,6 +1,7 @@
 /** People, sleep sensors, the sleep window, away mode and carried devices (#712), admins only. */
 import { GUIDE_BUTTON } from "./placement-edit.js";
-import { escape, sheetStyle } from "./setup.js";
+import { escape, option } from "./html.js";
+import { AodSheet, sheetStyle } from "./sheet-element.js";
 
 const NEW_PERSON = {
   person_entity: "",
@@ -45,31 +46,10 @@ export const carriedHtml = (devices = [], ticked = [], areas = [], name = (id) =
 export const tickCarried = (ticked, id, on) => [...ticked.filter((other) => other !== id), ...(on ? [id] : [])];
 
 /** A sheet over the page with what applies to the whole home. */
-class HouseSetup extends HTMLElement {
+class HouseSetup extends AodSheet {
   constructor() {
-    super();
-    this.attachShadow({ mode: "open" });
-    this.shadowRoot.adoptedStyleSheets = [sheetStyle];
-    this.shadowRoot.innerHTML = `
-      <div class="backdrop" data-close></div>
-      <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="house-title" tabindex="-1">
-        <h2 id="house-title">People and house settings</h2>
-        <div class="body"><ha-spinner></ha-spinner></div>
-        <p class="error" role="alert" hidden></p>
-        <div class="actions">
-          <ha-button appearance="plain" data-close>Cancel</ha-button>
-          <ha-button data-save disabled>Save</ha-button>
-        </div>
-      </div>`;
-    this.shadowRoot.addEventListener("click", (e) => this._onClick(e));
-    this.shadowRoot.addEventListener("change", (e) => this._onChange(e));
-    this.addEventListener("keydown", (e) => {
-      if (e.key === "Escape") this._emit("setup-close");
-    });
-  }
-
-  focusDialog() {
-    this.shadowRoot.querySelector(".sheet").focus();
+    super([sheetStyle]);
+    this._shell("house-title", "People and house settings", "<ha-button data-save disabled>Save</ha-button>");
   }
 
   /** Show `setup` (from the house command), naming entities via `hass`. */
@@ -88,17 +68,8 @@ class HouseSetup extends HTMLElement {
   }
 
   fail(message) {
-    this._busy = false;
-    const body = this.shadowRoot.querySelector(".body");
-    body.inert = false;
-    if (!this._before) body.textContent = "";
-    const error = this.shadowRoot.querySelector(".error");
-    error.textContent = message;
-    error.hidden = false;
-  }
-
-  _name(entityId) {
-    return this._hass.states[entityId]?.attributes?.friendly_name || entityId;
+    super.fail(message);
+    if (!this._before) this.shadowRoot.querySelector(".body").textContent = "";
   }
 
   /** `<option>`s for entity ids, keeping a saved one that is missing now. */
@@ -109,7 +80,7 @@ class HouseSetup extends HTMLElement {
         all
           .map((id) => [id, this._name(id)])
           .sort((a, b) => a[1].localeCompare(b[1]))
-          .map(([id, text]) => `<option value="${escape(id)}"${id === chosen ? " selected" : ""}>${escape(text)}</option>`)
+          .map(([id, text]) => option(id, text, chosen))
       )
       .join("");
   }
@@ -129,7 +100,7 @@ class HouseSetup extends HTMLElement {
       .join("");
     const rest = candidates.sleep_sensors.filter((id) => !person.sleep_sensors.includes(id));
     const rooms = areas
-      .map((a) => `<option value="${escape(a.value)}"${a.value === person.sleep_area_id ? " selected" : ""}>${escape(a.label)}</option>`)
+      .map((a) => option(a.value, a.label, person.sleep_area_id))
       .join("");
     return `<section class="person">
       ${this._select("Person", at("person_entity"), this._options(candidates.person_entity, person.person_entity, "Choose…"))}
@@ -226,9 +197,6 @@ class HouseSetup extends HTMLElement {
     return undefined;
   }
 
-  _emit(type, detail) {
-    this.dispatchEvent(new CustomEvent(type, { detail, bubbles: true, composed: true }));
-  }
 }
 
 if (!customElements.get("aod-house-setup")) {

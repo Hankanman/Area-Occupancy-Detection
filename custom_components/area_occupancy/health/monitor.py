@@ -3,7 +3,7 @@
 Two families of checks are run per area:
 
 - **Sensor health** — per-entity anomalies (stuck active/inactive,
-  unavailable, never-triggered).
+  unavailable, long idle, feedback loop).
 - **Pipeline health** — per-area calculation anomalies (priors haven't
   trained, last analysis cycle was slow, correlation analysis is failing
   for too many sensors).
@@ -63,7 +63,7 @@ _STUCK_CHECK_TYPES: set[InputType] = BINARY_INPUT_TYPES | {
 }
 
 # Input types excluded from all health checks
-_EXCLUDED_TYPES: set[InputType] = {
+EXCLUDED_TYPES: set[InputType] = {
     InputType.SLEEP,
     # AOD's own sensor: unavailable without Bermuda is not a fault to repair.
     InputType.CARRIED_DEVICES,
@@ -182,6 +182,10 @@ _PIPELINE_ISSUE_TYPES: frozenset[HealthIssueType] = frozenset(
         HealthIssueType.CORRELATION_FAILURES,
         HealthIssueType.PRIOR_ABOVE_THRESHOLD,
     }
+)
+
+_SENSOR_ISSUE_TYPES: tuple[HealthIssueType, ...] = tuple(
+    t for t in HealthIssueType if t not in _PIPELINE_ISSUE_TYPES
 )
 
 
@@ -397,8 +401,7 @@ class SensorHealthRepairs:
         orphaned_ids = {
             _issue_id(area_id, entity_id, issue_type)
             for entity_id in removed_entities - remaining_entities
-            for issue_type in HealthIssueType
-            if issue_type not in _PIPELINE_ISSUE_TYPES
+            for issue_type in _SENSOR_ISSUE_TYPES
         }
         for issue_id in self._active_issue_ids.copy():
             if (
@@ -437,9 +440,7 @@ class SensorHealthRepairs:
             for issue in issues or []
             if issue.entity_id == new
         ]
-        for issue_type in HealthIssueType:
-            if issue_type in _PIPELINE_ISSUE_TYPES:
-                continue
+        for issue_type in _SENSOR_ISSUE_TYPES:
             old_id = _issue_id("", old, issue_type)
             new_id = _issue_id("", new, issue_type)
             # Left by another sensor that once had this id: not this one's.
@@ -575,9 +576,7 @@ class SensorHealthRepairs:
     def _retire_other_types(self, entity_id: str, current_id: str) -> None:
         """Replace older problem types without forgetting their Ignore choices."""
         other_ids = {
-            _issue_id("", entity_id, issue_type)
-            for issue_type in HealthIssueType
-            if issue_type not in _PIPELINE_ISSUE_TYPES
+            _issue_id("", entity_id, issue_type) for issue_type in _SENSOR_ISSUE_TYPES
         } - {current_id}
         for issue_id in self._active_issue_ids & other_ids:
             self._retire_repair(issue_id, issue_id)
@@ -595,9 +594,7 @@ class SensorHealthRepairs:
         for area_id, entity_ids in self._entities.items():
             if entity_id not in entity_ids:
                 continue
-            for issue_type in HealthIssueType:
-                if issue_type in _PIPELINE_ISSUE_TYPES:
-                    continue
+            for issue_type in _SENSOR_ISSUE_TYPES:
                 legacy_id = f"sensor_health_{area_id}_{entity_id.replace('.', '_')}_{issue_type}"
                 if legacy_id in self._active_issue_ids:
                     self._retire_repair(legacy_id, _issue_id("", entity_id, issue_type))
@@ -607,9 +604,10 @@ class HealthMonitor:
     """Monitors sensor health for a single area.
 
     Runs during the hourly analysis pipeline, checking each entity for:
-    - Stuck active/inactive states (binary sensors only)
+    - Stuck active/inactive states (types with a threshold)
     - Prolonged unavailability
-    - Sensors that have never triggered
+    - Long idleness, for types with no stuck-inactive threshold
+    - Feedback loops: a sensor that follows AOD's own answer
 
     Between those checks it follows each sensor's state changes
     (``entity_changed``), so a repair goes as soon as the sensor recovers.
@@ -729,15 +727,6 @@ class HealthMonitor:
         return self._checked_count
 
     @property
-    def has_critical_issues(self) -> bool:
-        """Whether any critical issues exist (stuck active or unavailable)."""
-        return any(
-            issue.issue_type
-            in (HealthIssueType.STUCK_ACTIVE, HealthIssueType.UNAVAILABLE)
-            for issue in self._issues
-        )
-
-    @property
     def last_check(self) -> datetime | None:
         """Timestamp of last health check."""
         return self._last_check
@@ -789,7 +778,7 @@ class HealthMonitor:
             entity.entity_id
             for entity in entities.values()
             if entity.entity_id not in excluded
-            and entity.type.input_type not in _EXCLUDED_TYPES
+            and entity.type.input_type not in EXCLUDED_TYPES
         }
         self._entity_ids = checkable_ids
         self._unavailable_since = {
@@ -806,7 +795,7 @@ class HealthMonitor:
         for entity in entities.values():
             if entity.entity_id in excluded:
                 continue
-            if entity.type.input_type in _EXCLUDED_TYPES:
+            if entity.type.input_type in EXCLUDED_TYPES:
                 continue
 
             checked += 1
@@ -851,7 +840,7 @@ class HealthMonitor:
         Returns:
             True if a repair was resolved.
         """
-        if entity.type.input_type in _EXCLUDED_TYPES:
+        if entity.type.input_type in EXCLUDED_TYPES:
             return False
         # Re-check the sensor as the last hourly check did, with its reading
         # of who is home: sampling presence here would move the return time.
@@ -935,15 +924,7 @@ class HealthMonitor:
         """
         self._sensor_repairs.remove_area(self._area_id)
         if delete_repairs:
-            for issue_id in self._active_issue_ids:
-                ir.async_delete_issue(self._hass, DOMAIN, issue_id)
-
-        if delete_repairs and self._active_issue_ids:
-            _LOGGER.debug(
-                "Cleaned up %d health repair issue(s) for area '%s'",
-                len(self._active_issue_ids),
-                self._area_name,
-            )
+            self._delete_repairs("Cleaned up %d health repair issue(s) for area '%s'")
         self._active_issue_ids.clear()
         self._issues.clear()
         self._unavailable_since.clear()
@@ -963,16 +944,18 @@ class HealthMonitor:
         a toggle-off.
         """
         self._sensor_repairs.remove_area(self._area_id)
+        self._delete_repairs(
+            "Cleared %d repair issue(s) for area '%s' (health monitoring disabled)"
+        )
+        self._active_issue_ids.clear()
+        self._issues.clear()
+
+    def _delete_repairs(self, message: str) -> None:
+        """Delete this area's repairs, logging how many with ``message``."""
         for issue_id in self._active_issue_ids:
             ir.async_delete_issue(self._hass, DOMAIN, issue_id)
         if self._active_issue_ids:
-            _LOGGER.debug(
-                "Cleared %d repair issue(s) for area '%s' (health monitoring disabled)",
-                len(self._active_issue_ids),
-                self._area_name,
-            )
-        self._active_issue_ids.clear()
-        self._issues.clear()
+            _LOGGER.debug(message, len(self._active_issue_ids), self._area_name)
 
     def check_pipeline_health(
         self,
@@ -1018,28 +1001,20 @@ class HealthMonitor:
         }
         self._pipeline_checked = True
 
-        issue = self._check_insufficient_priors(
-            area_age_hours, has_global_prior, last_prior_calculation_hours_ago, now
+        found = (
+            self._check_insufficient_priors(
+                area_age_hours, has_global_prior, last_prior_calculation_hours_ago, now
+            ),
+            self._check_slow_analysis(last_analysis_duration_ms, now),
+            self._check_correlation_failures(
+                correlation_failure_count,
+                correlatable_entity_count,
+                area_age_hours,
+                now,
+            ),
+            self._check_prior_above_threshold(peak_prior, threshold, now),
         )
-        if issue:
-            new_issues.append(issue)
-
-        issue = self._check_slow_analysis(last_analysis_duration_ms, now)
-        if issue:
-            new_issues.append(issue)
-
-        issue = self._check_correlation_failures(
-            correlation_failure_count,
-            correlatable_entity_count,
-            area_age_hours,
-            now,
-        )
-        if issue:
-            new_issues.append(issue)
-
-        issue = self._check_prior_above_threshold(peak_prior, threshold, now)
-        if issue:
-            new_issues.append(issue)
+        new_issues += [issue for issue in found if issue]
 
         # An issue that is still there keeps the time it was first seen, so
         # diagnostics show how long it has lasted rather than restarting the
@@ -1200,15 +1175,12 @@ class HealthMonitor:
             return None
         return count == 0
 
-    def _inactive_since(self, entity: Entity) -> datetime | None:
+    def _inactive_since(self, entity: Entity, since: datetime) -> datetime:
         """When an inactive entity's idleness counts from.
 
-        Its last change, the last return home, or its return from an outage,
-        whichever is latest.
+        ``since`` (its last change), the last return home, or its return from
+        an outage, whichever is latest.
         """
-        since = entity.last_updated
-        if since is None:
-            return None
         for later in (
             self._home_returned_at,
             self._back_online_at.get(entity.entity_id),
@@ -1239,7 +1211,6 @@ class HealthMonitor:
         if entity.last_updated is None:
             return None
 
-        duration = now - entity.last_updated
         evidence = entity.evidence
 
         # Check stuck active, timed from when the sensor entered its current
@@ -1267,15 +1238,15 @@ class HealthMonitor:
         # Check stuck inactive
         if evidence is False and check_inactive:
             threshold = STUCK_INACTIVE_THRESHOLDS.get(entity.type.input_type)
-            idle_since = self._inactive_since(entity)
-            duration = now - idle_since if idle_since is not None else duration
+            idle_since = self._inactive_since(entity, entity.last_updated)
+            duration = now - idle_since
             if threshold and duration >= threshold:
                 hours = duration.total_seconds() / 3600
                 return HealthIssue(
                     entity_id=entity.entity_id,
                     issue_type=HealthIssueType.STUCK_INACTIVE,
                     input_type=entity.type.input_type,
-                    since=idle_since or entity.last_updated,
+                    since=idle_since,
                     duration_hours=round(hours, 1),
                     details=(
                         f"{entity.type.input_type.value} sensor hasn't changed "
@@ -1404,7 +1375,7 @@ class HealthMonitor:
             return None
 
         # last_updated only advances on evidence transitions.
-        since = self._inactive_since(entity) or entity.last_updated
+        since = self._inactive_since(entity, entity.last_updated)
         time_since_update = now - since
         if time_since_update < NEVER_TRIGGERED_THRESHOLD:
             return None

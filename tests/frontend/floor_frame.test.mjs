@@ -35,7 +35,8 @@ globalThis.HTMLElement = class {
 globalThis.customElements = { get: () => undefined, define: (name, cls) => name === "aod-floor-plan" && (Plan = cls) };
 await import(`${PANEL}/floor-plan.js`);
 const { layoutLabels, layoutTiles } = await import(`${PANEL}/floor-plan-labels.js`);
-const { renderDrawn, MARGIN } = await import(`${PANEL}/floor-plan-drawn.js`);
+const { renderDrawn } = await import(`${PANEL}/floor-plan-drawn.js`);
+const { MARGIN } = await import(`${PANEL}/floor-plan-shared.js`);
 const { uncover } = await import(`${PANEL}/floor-plan-frame.js`);
 const { showFloor } = await import(`${PANEL}/floor-plan-floors.js`);
 

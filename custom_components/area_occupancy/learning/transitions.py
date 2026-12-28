@@ -22,7 +22,7 @@ from ..const import (
     ADJACENCY_TRANSITION_WINDOW_S,
     MAX_TICK_GAP_SECONDS,
 )
-from ..time_utils import ensure_utc_datetime, to_local, utc_from_iso
+from ..time_utils import to_local, to_utc, utc_from_iso
 from .occupancy_statistics import clock_went_back
 
 #: Starts the key of an area that isn't configured. No area name has it, so
@@ -283,7 +283,7 @@ class TransitionShadow:
         Both cover the time up to now, so whichever holds more is kept: live
         counts can go back further than the recorder does.
         """
-        now = ensure_utc_datetime(now)
+        now = to_utc(now)
         self._decay(now)
         if _total(counts) >= _total(self.state.counts):
             self.state.counts = {
@@ -341,7 +341,7 @@ class TransitionShadow:
             labels: area name -> live ground-truth label (full snapshot).
             adjacency: area name -> its configured adjacent areas.
         """
-        now = ensure_utc_datetime(now)
+        now = to_utc(now)
         state = self.state
         if self._decays:
             self._decay(now)

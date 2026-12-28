@@ -20,19 +20,21 @@ export function bounds(points) {
   return { minX, minZ, maxX, maxZ };
 }
 
+/** A length or place in metres, to the millimetre: the plan's one rounding. */
+export const mm = (v) => Math.round(v * 1000) / 1000 + 0;
+
+/** Which way each arrow key goes, as [x, z] down the plan. */
+export const ARROWS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+
+/** Whether the wall from `a` to `b` runs along the plan's x, or down it. */
+export const isLevel = (a, b) => Math.abs(a[1] - b[1]) < 1e-6;
+export const isUpright = (a, b) => Math.abs(a[0] - b[0]) < 1e-6;
+
 /** The area enclosed (m²), whichever way round the corners run. */
-export function polygonArea(points) {
-  let twice = 0;
-  for (let i = 0; i < points.length; i += 1) {
-    const [x1, z1] = points[i];
-    const [x2, z2] = points[(i + 1) % points.length];
-    twice += x1 * z2 - x2 * z1;
-  }
-  return Math.abs(twice) / 2;
-}
+export const polygonArea = (points) => Math.abs(signedArea(points));
 
 /** The outline's signed area: positive when it runs clockwise on screen (z down). */
-function signedArea(points) {
+export function signedArea(points) {
   let twice = 0;
   for (let i = 0; i < points.length; i += 1) {
     const [x1, z1] = points[i];
@@ -323,11 +325,6 @@ export function placeOpenings(floor, wall) {
     });
   }
   return out;
-}
-
-/** One box round every floor's rooms, so the floors share a scale and line up. */
-export function planBounds(floors) {
-  return bounds(floors.flatMap((f) => f.rooms.flatMap((r) => r.points)));
 }
 
 /** AOD's areas with no room on the plan, in the reply's order. */

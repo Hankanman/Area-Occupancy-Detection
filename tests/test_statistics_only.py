@@ -183,7 +183,7 @@ async def test_a_purge_forgets_the_live_likelihoods_too(
     coordinator.set_correlations(area_name, {sensor: 0.93})
 
     with patch.object(coordinator, "async_request_refresh", AsyncMock()):
-        await async_purge_area_data(coordinator.hass, coordinator, area_name, area)
+        await async_purge_area_data(coordinator, area_name, area)
 
     fresh = area.entities.get_entity(sensor)
     assert fresh.prob_given_true == pytest.approx(default)
@@ -568,7 +568,7 @@ async def test_a_purge_forgets_the_other_stores_too(
     await coordinator.async_save_stores()
 
     with patch.object(coordinator, "async_request_refresh", AsyncMock()):
-        await async_purge_area_data(coordinator.hass, coordinator, name, area)
+        await async_purge_area_data(coordinator, name, area)
 
     assert coordinator.household.away_prior_for(name) is None
     assert coordinator.fusion.learner_for(name) is None

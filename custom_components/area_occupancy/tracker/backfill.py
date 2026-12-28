@@ -8,9 +8,11 @@ replaying them through the same :meth:`RoomTracker.observe` the coordinator
 calls on each tick.
 
 The replay sees raw states only: a sensor AOD flagged as stuck on counted as
-off live, but reads as active here. Unreadable sensors stay unknown and
-unreadable media players read as off, both as live. A player counts by the
-live rule (``media_support``, #1106).
+off live, but reads as active here. Nor is the away hold-off applied: a media
+player left playing while the household was away read off live (#831), but
+counts here. Unreadable sensors stay unknown and unreadable media players read
+as off, both as live. A player counts by the live rule (``media_support``,
+#1106).
 
 :func:`replay` is pure (no Home Assistant) and runs in an executor;
 ``recorder_backfill`` reads the recorder and turns each state into the
@@ -20,14 +22,15 @@ values it needs (:class:`Series`) before handing them over.
 from __future__ import annotations
 
 from bisect import bisect_right
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from itertools import pairwise
 from typing import Generic, TypeVar
 
 from ..data.media_support import PAUSED_SECONDS, MediaSupport, PlayerLook, WayIn
-from ..time_utils import ensure_utc_datetime
+from ..time_utils import to_utc
+from .readings import read_doors
 from .room_tracker import (
     DROPPED_SECONDS,
     KIND_PIR,
@@ -61,7 +64,7 @@ class Series(Generic[T]):
     ) -> Series[T]:
         """Build from ``(when, value)`` pairs in any order."""
         ordered = sorted(
-            ((ensure_utc_datetime(at), value) for at, value in changes),
+            ((to_utc(at), value) for at, value in changes),
             key=lambda pair: pair[0],
         )
         return cls(
@@ -140,11 +143,8 @@ class RoomMedia:
 class _MediaReplay:
     """Walks a room's media through the rule the live ticks apply."""
 
-    def __init__(
-        self, media: RoomMedia, doors_open: Callable[[Iterable[str]], bool | None]
-    ) -> None:
+    def __init__(self, media: RoomMedia) -> None:
         self._media: RoomMedia = media
-        self._doors_open: Callable[[Iterable[str]], bool | None] = doors_open
         self._motion: dict[str, _Cursor[bool | None]] = {
             entity_id: _Cursor(series) for entity_id, series in media.motion.items()
         }
@@ -186,7 +186,7 @@ class _MediaReplay:
         if self._doors:
             states = [cursor.advance(at) or "unknown" for cursor in self._doors]
             way_in = WayIn(
-                doors_open=self._doors_open(states),
+                doors_open=read_doors(states),
                 limit=self._media.limit,
                 door_motion=self._media.door_motion,
             )
@@ -199,9 +199,7 @@ _INSTANT = timedelta(microseconds=1)
 
 
 def media_counts(
-    media: RoomMedia,
-    end: datetime,
-    doors_open: Callable[[Iterable[str]], bool | None],
+    media: RoomMedia, end: datetime
 ) -> dict[str, list[tuple[datetime, datetime]]]:
     """When each of a room's players counted as someone there (#1201).
 
@@ -212,12 +210,11 @@ def media_counts(
     Args:
         media: The room's players and the sensors that must back them.
         end: Where the history ends.
-        doors_open: How the doors' states read (:func:`.readings.read_doors`).
 
     Returns:
         Per player, its stretches, sorted and not overlapping.
     """
-    end = ensure_utc_datetime(end)
+    end = to_utc(end)
     counted: dict[str, list[tuple[datetime, datetime]]] = {
         entity_id: [] for entity_id in media.players
     }
@@ -234,7 +231,7 @@ def media_counts(
         | {at + timedelta(seconds=PAUSED_SECONDS) + _INSTANT for at in played}
         if at < end
     )
-    replayed = _MediaReplay(media, doors_open)
+    replayed = _MediaReplay(media)
     for at, until in pairwise([*looks, end]):
         for entity_id, says in replayed.look(at, timedelta(0)).items():
             if not says:
@@ -283,7 +280,6 @@ def replay(
     start: datetime,
     end: datetime,
     *,
-    doors_open: Callable[[Iterable[str]], bool | None],
     sleep_start: str | None,
     sleep_end: str | None,
 ) -> RoomTracker:
@@ -298,8 +294,6 @@ def replay(
         inputs: The room's channels and the entities' histories.
         start: The first step.
         end: The last step is at or before this.
-        doors_open: Turns the doors' states into open, closed or unreadable
-            (the coordinator's rule, passed in to keep this module free of it).
         sleep_start: The sleep window's start, for night.
         sleep_end: The sleep window's end.
     """
@@ -307,7 +301,7 @@ def replay(
     # of its step as a live tick does (#879). Rounded up: a look before the
     # window would find the sensors unread.
     start = step_grid_from(start)
-    end = ensure_utc_datetime(end)
+    end = to_utc(end)
     tracker = RoomTracker()
     tracker.configure(
         list(inputs.channels),
@@ -326,10 +320,9 @@ def replay(
         for name, series_list in inputs.neighbours.items()
     }
     motion = [_Cursor(series) for series in inputs.motion]
-    media = _MediaReplay(inputs.media, doors_open)
+    media = _MediaReplay(inputs.media)
     neighbour_media = {
-        name: _MediaReplay(room, doors_open)
-        for name, room in inputs.neighbour_media.items()
+        name: _MediaReplay(room) for name, room in inputs.neighbour_media.items()
     }
     step = timedelta(seconds=STEP_SECONDS)
 
@@ -365,7 +358,7 @@ def replay(
                 values[entity_id] = says
         door_states = [cursor.advance(now) for cursor in doors]
         open_now = (
-            doors_open(
+            read_doors(
                 state if state is not None else "unknown" for state in door_states
             )
             if doors

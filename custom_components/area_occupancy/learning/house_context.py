@@ -57,7 +57,7 @@ from ..const import (
     DOMAIN,
     MAX_TICK_GAP_SECONDS,
 )
-from ..time_utils import ensure_utc_datetime, utc_from_iso
+from ..time_utils import to_utc, utc_from_iso
 from ..utils import clamp_probability, logit
 from . import statistics_store
 from .occupancy_statistics import HOUR, clock_went_back, hour_start, split_at_boundaries
@@ -189,7 +189,7 @@ class ContextCounts:
             observed: Whether the area is observed (occupied, or a motion
                 sensor reporting), as the prior counts it.
         """
-        now = ensure_utc_datetime(now)
+        now = to_utc(now)
         last = self.last_tick
         if last is not None and 0 < (last - now).total_seconds() <= (
             MAX_TICK_GAP_SECONDS
@@ -349,7 +349,7 @@ class HouseHours:
         self, now: datetime, rates: Mapping[str, float]
     ) -> dict[datetime, dict[str, float]]:
         """Record one tick; returns any hours it completed, by start."""
-        now = ensure_utc_datetime(now)
+        now = to_utc(now)
         completed: dict[datetime, dict[str, float]] = {}
         if clock_went_back(now, self.last_tick, self.hour, MAX_TICK_GAP_SECONDS):
             if self.hour is not None and self.totals.get(COUNTED, 0.0) > 0:
@@ -476,7 +476,7 @@ class HouseContext:
                 area's.
             now: The time of the load (defaults to now).
         """
-        now = ensure_utc_datetime(now or datetime.now(UTC))
+        now = to_utc(now or datetime.now(UTC))
         stored = await self._store.async_load() or {}
         name_by_key = {key: name for name, key in area_keys.items()}
         areas = stored.get("areas")
@@ -567,7 +567,7 @@ class HouseContext:
                 moving about), ``away`` (it reads away) or ``unknown``.
             stat_key: The house series' statistics key.
         """
-        now = ensure_utc_datetime(now)
+        now = to_utc(now)
         for name, label in labels.items():
             if label:
                 self._last_occupied[name] = now

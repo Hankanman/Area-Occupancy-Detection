@@ -28,8 +28,8 @@ from ..floor_plan.osm_outline import (
     remove_outline_from,
     set_outline_from,
 )
-from ..utils import loaded_coordinator
-from .floor_plan import external_refusal, plan_change, save_plan
+from ..floor_plan.store import plan_change, save_plan
+from ..websocket import loaded_or_refuse, own_plan
 
 
 def _known(
@@ -43,31 +43,6 @@ def _known(
         connection.send_error(
             msg["id"], "invalid_format", f"Unknown key: {', '.join(unknown)}"
         )
-        return False
-    return True
-
-
-def _loaded(
-    hass: HomeAssistant,
-    connection: websocket_api.ActiveConnection,
-    msg: dict[str, Any],
-) -> bool:
-    if loaded_coordinator(hass) is None:
-        connection.send_error(msg["id"], "not_loaded", "Area Occupancy is not loaded")
-        return False
-    return True
-
-
-async def _own_plan(
-    hass: HomeAssistant,
-    connection: websocket_api.ActiveConnection,
-    msg: dict[str, Any],
-) -> bool:
-    """Whether AOD's own plan is the one drawn, so can take an outline."""
-    if not _loaded(hass, connection, msg):
-        return False
-    if refusal := await external_refusal(hass):
-        connection.send_error(msg["id"], "read_only", refusal)
         return False
     return True
 
@@ -99,7 +74,7 @@ async def ws_osm_save(
     """Keep a building as the plan's outline."""
     if not _known(connection, msg, _SAVE_SCHEMA):
         return
-    if not await _own_plan(hass, connection, msg):
+    if await own_plan(hass, connection, msg) is None:
         return
     found = await hass.async_add_executor_job(
         outline_from_corners,
@@ -148,7 +123,7 @@ async def ws_osm_move(
     """Line the outline up with the rooms: shift it, turn it by quarters."""
     if not _known(connection, msg, _MOVE_SCHEMA):
         return
-    if not await _own_plan(hass, connection, msg):
+    if await own_plan(hass, connection, msg) is None:
         return
     try:
         async with plan_change(hass) as plan:
@@ -189,7 +164,7 @@ async def ws_osm_remove(
     if not _known(connection, msg, _REMOVE_SCHEMA):
         return
     # Even while another tool's plan is drawn: this only takes our own data away.
-    if not _loaded(hass, connection, msg):
+    if loaded_or_refuse(hass, connection, msg) is None:
         return
     async with plan_change(hass) as plan:
         building = remove_outline_from(plan)

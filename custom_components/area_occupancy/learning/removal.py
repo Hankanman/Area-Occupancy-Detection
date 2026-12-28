@@ -29,7 +29,8 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from ..config_helpers import iter_area_subentries
-from ..const import CONF_AREA_ID, DOMAIN
+from ..const import ALL_AREAS_IDENTIFIER, CONF_AREA_ID, DOMAIN
+from ..floor_devices import floor_key
 from .house_context import HOUSE_STATISTICS_KEY, house_statistic_ids
 from .prior_statistics import recorder_ready, zone_statistics_keys
 from .sensor_statistics import statistic_ids as sensor_statistic_ids
@@ -91,12 +92,12 @@ def wanted_statistic_ids(
     if not areas:
         return set()
     registry = ar.async_get(hass)
-    zones = {"all_areas"}
+    zones = {ALL_AREAS_IDENTIFIER}
     for area_id in areas:
         if (area := registry.async_get_area(area_id)) is None:
             return None
         if area.floor_id:
-            zones.add(f"floor_{area.floor_id}")
+            zones.add(floor_key(area.floor_id))
     wanted = set(house_statistic_ids(HOUSE_STATISTICS_KEY))
     for area_id, data in areas.items():
         wanted.update(prior_statistic_ids(area_id))

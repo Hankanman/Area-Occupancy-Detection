@@ -16,11 +16,7 @@ from custom_components.area_occupancy.learning.intervals import (
     merge_intervals,
     observed_coverage,
 )
-from custom_components.area_occupancy.time_utils import (
-    ensure_utc_datetime,
-    to_local,
-    to_utc,
-)
+from custom_components.area_occupancy.time_utils import to_local, to_utc
 
 
 def _total_seconds(spans: list[tuple[datetime, datetime]]) -> float:
@@ -153,15 +149,15 @@ def reference_zone_priors(
         The zone priors, or None when the window (or its observed part) is
         shorter than the prior warm-up span.
     """
-    period_start = ensure_utc_datetime(period_start)
-    period_end = ensure_utc_datetime(period_end)
+    period_start = to_utc(period_start)
+    period_end = to_utc(period_end)
     span = (period_end - period_start).total_seconds()
     if span < PRIOR_WARMUP_MIN_SPAN_HOURS * 3600:
         return None
     clamped = [
         (
-            max(ensure_utc_datetime(start), period_start),
-            min(ensure_utc_datetime(end), period_end),
+            max(to_utc(start), period_start),
+            min(to_utc(end), period_end),
         )
         for intervals in member_intervals
         for start, end in intervals
