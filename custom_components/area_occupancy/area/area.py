@@ -190,9 +190,13 @@ class Area:
 
     @property
     def purpose(self) -> Purpose:
-        """Get or create the Purpose for this area."""
-        if self._purpose is None:
-            purpose_value = getattr(self.config, "purpose", None)
+        """The area's Purpose, as its settings have it now.
+
+        A settings edit updates the config in place, without a reload, so the
+        cached one is rebuilt when the config no longer agrees (#1208).
+        """
+        purpose_value = getattr(self.config, "purpose", None)
+        if self._purpose is None or self._purpose.purpose != purpose_value:
             self._purpose = Purpose(purpose=purpose_value)
         return self._purpose
 
@@ -212,9 +216,10 @@ class Area:
                 self.area_name,
                 area_id,
                 self.coordinator.hass,
-                purpose=self.purpose.purpose,
                 sensor_repairs=self.coordinator.sensor_health_repairs,
             )
+        # Set on every access: the purpose can change without a reload.
+        self._health_monitor.set_purpose(self.purpose.purpose)
         return self._health_monitor
 
     @property
