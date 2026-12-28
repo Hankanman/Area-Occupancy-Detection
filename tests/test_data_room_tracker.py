@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import numpy as np
 import pytest
@@ -36,6 +37,18 @@ def _steps(
             None if neighbour_known is None else np.array(neighbour_known, dtype=bool)
         ),
     )
+
+
+def adapt(
+    tracker: rt.RoomTracker,
+    now: datetime,
+    sleep_start: str | None,
+    sleep_end: str | None,
+) -> dict[str, Any]:
+    """Snapshot, fit and apply in one go; returns the summary."""
+    job = tracker.snapshot()
+    tracker.apply_adapt(job, rt.run_adapt(job, sleep_start, sleep_end), now)
+    return tracker.summary()
 
 
 class Room:
@@ -612,7 +625,6 @@ class TestTracker:
             inputs,
             T0,
             T0,
-            doors_open=lambda _: False,
             sleep_start=None,
             sleep_end=None,
         )
@@ -913,7 +925,7 @@ class TestTracker:
         room = Room()
         room.walk_in()
         room.quiet(60)
-        summary = room.tracker.adapt(T0, "23:00:00", "07:00:00")
+        summary = adapt(room.tracker, T0, "23:00:00", "07:00:00")
         assert summary["engaged"] is False
         assert summary["reason"].startswith("collecting history")
         assert room.tracker.state.params is not None
@@ -1031,7 +1043,7 @@ class TestTracker:
     def test_state_round_trip(self) -> None:
         room = Room()
         room.walk_in()
-        room.tracker.adapt(T0, None, None)
+        adapt(room.tracker, T0, None, None)
         restored = rt.TrackerState.from_dict(room.tracker.state.to_dict())
         assert restored.channels == [PIR]
         assert restored.params is not None
@@ -1748,7 +1760,6 @@ class TestShortPulses:
                 ),
                 T0,
                 T0 + timedelta(seconds=123 * STEP),
-                doors_open=lambda _states: False,
                 sleep_start=None,
                 sleep_end=None,
             )
@@ -2146,3 +2157,54 @@ class TestClearsWhereItSettles:
         result = rt.run_adapt(job, None, None)
         assert result.empty_agreement == 1.0
         assert result.engaged is True
+
+
+@pytest.mark.parametrize("seed", range(20))
+def test_the_live_step_weighs_evidence_as_the_fit_does(seed: int) -> None:
+    """``_step`` and ``_emission_matrix`` weigh a step's evidence alike.
+
+    The "off counts for nothing" rules are written twice, once for one step
+    and once for a whole history, and must agree on any room: partial
+    channels (#767), a silent presence sensor beside a PIR (#798), a quiet
+    PIR (#850) or presence sensor (#945) beside a held one, unreadable
+    channels, unseen steps and the first step's missing past.
+    """
+    rng = np.random.default_rng(seed)
+    count = int(rng.integers(1, 5))
+    ids = [f"binary_sensor.channel_{i}" for i in range(count)]
+    kinds = [str(kind) for kind in rng.choice(rt.KINDS, count)]
+    tracker = rt.RoomTracker()
+    tracker.configure(
+        ids, kinds, rt.GROUP_OTHER, {c: True for c in ids if rng.random() < 0.25}
+    )
+    sleep_start, sleep_end = (
+        dt_util.as_local(T0 + timedelta(minutes=m)).strftime("%H:%M:00")
+        for m in (20, 50)
+    )
+    on = [bool(rng.random() < 0.5) for _ in ids]
+    live: list[tuple[float, ...]] = []
+    for t in range(600):
+        on = [value != (rng.random() < 0.15) for value in on]
+        now = T0 + timedelta(seconds=t * STEP)
+        tracker.observe(
+            now,
+            channel_on={
+                c: None if rng.random() < 0.08 else value
+                for c, value in zip(ids, on, strict=True)
+            },
+            doors_open=bool(rng.random() < 0.05),
+            neighbour_present={"Hall": bool(rng.random() < 0.1)},
+            night=rt.is_night(now, sleep_start, sleep_end),
+            observed=t == 0 or bool(rng.random() > 0.03),
+        )
+        live.append(tracker.belief)
+
+    steps = tracker.state.history.steps(count, sleep_start, sleep_end)
+    params = tracker.params
+    keys = rt._keys(rt.signal_series(steps), steps)  # noqa: SLF001
+    emissions = rt._emission_matrix(params, steps, tracker.partial, kinds)  # noqa: SLF001
+    # ``forward`` takes the belief before the first step's evidence.
+    first = np.array(rt.INITIAL_BELIEF) @ params.transitions[keys[0]]
+    fitted = rt.forward(params, emissions, keys, tuple(first))
+
+    np.testing.assert_allclose(live, fitted, rtol=1e-9)
