@@ -13,13 +13,8 @@ from typing import TYPE_CHECKING, Any, cast
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.util import dt as dt_util
 
-from ..activity.detection import (
-    ActivityId,
-    DetectedActivity,
-    activity_fits_purpose,
-    detect_activity,
-)
-from ..activity.learning import ActivityModel
+from ..activity.detection import ActivityId, DetectedActivity, detect_activity
+from ..activity.learning import ActivityModel, allowed_for
 from ..const import MIN_PROBABILITY
 from ..data.config import AreaConfig
 from ..data.entity import EntityFactory, EntityManager
@@ -623,11 +618,9 @@ class Area:
         Only for the sensor: the probability takes its boost from the rules
         in :meth:`_probability_from_base`, so learning never moves occupancy.
         """
-        purpose = self.purpose.purpose
-        allowed = [
-            a for a in model.ready if activity_fits_purpose(ActivityId(a), purpose)
-        ]
-        learned = model.predict(evidence, allowed)
+        learned = model.predict(
+            evidence, allowed_for(model.ready, self.purpose.purpose)
+        )
         if learned is None:
             return rule
         return DetectedActivity(

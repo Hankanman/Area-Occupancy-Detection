@@ -108,8 +108,9 @@ NON_ACTIVITY_STATES: frozenset[ActivityId] = frozenset(
 def activity_fits_purpose(activity_id: ActivityId, purpose: AreaPurpose) -> bool:
     """Whether ``activity_id`` may be detected in an area with ``purpose``.
 
-    The purposes come from the tag list (``activity.tags.ACTIVITIES``), so tags
-    and detection agree on where an activity can happen.
+    The purposes come from the tag list (``activity.tags.ACTIVITIES``) and gate
+    the learned answers. The rules have their own narrower
+    ``ActivityDefinition.purposes``.
     """
     return purpose in ACTIVITIES.get(activity_id.value, frozenset())
 
@@ -132,9 +133,6 @@ class Indicator:
     Attributes:
         input_type: Sensor type this indicator reads.
         weight: Contribution to the activity's confidence at full strength.
-        require_active: Kept for API compatibility. Binary indicators
-            currently score an entity identically either way (active → 1.0,
-            decaying → decay factor). Environmental indicators ignore it.
         environmental_condition: When set, the indicator is scored from the
             entity's numeric state against its learned Gaussian means
             instead of its binary evidence.
@@ -144,7 +142,6 @@ class Indicator:
 
     input_type: InputType
     weight: float
-    require_active: bool = True
     environmental_condition: str | None = None
     ha_device_classes: frozenset[str] | None = None
 
@@ -190,13 +187,11 @@ ACTIVITY_DEFINITIONS: tuple[ActivityDefinition, ...] = (
             Indicator(
                 InputType.HUMIDITY,
                 0.5,
-                require_active=False,
                 environmental_condition=_ELEVATED,
             ),
             Indicator(
                 InputType.TEMPERATURE,
                 0.2,
-                require_active=False,
                 environmental_condition=_ELEVATED,
             ),
             Indicator(InputType.MOTION, 0.15),
@@ -212,14 +207,12 @@ ACTIVITY_DEFINITIONS: tuple[ActivityDefinition, ...] = (
             Indicator(
                 InputType.HUMIDITY,
                 0.4,
-                require_active=False,
                 environmental_condition=_ELEVATED,
             ),
             Indicator(InputType.DOOR, 0.3),
             Indicator(
                 InputType.TEMPERATURE,
                 0.2,
-                require_active=False,
                 environmental_condition=_ELEVATED,
             ),
             Indicator(InputType.MOTION, 0.1),
@@ -236,25 +229,21 @@ ACTIVITY_DEFINITIONS: tuple[ActivityDefinition, ...] = (
             Indicator(
                 InputType.TEMPERATURE,
                 0.2,
-                require_active=False,
                 environmental_condition=_ELEVATED,
             ),
             Indicator(
                 InputType.HUMIDITY,
                 0.15,
-                require_active=False,
                 environmental_condition=_ELEVATED,
             ),
             Indicator(
                 InputType.CO2,
                 0.1,
-                require_active=False,
                 environmental_condition=_ELEVATED,
             ),
             Indicator(
                 InputType.VOC,
                 0.1,
-                require_active=False,
                 environmental_condition=_ELEVATED,
             ),
             Indicator(InputType.MOTION, 0.1),
@@ -273,14 +262,12 @@ ACTIVITY_DEFINITIONS: tuple[ActivityDefinition, ...] = (
             Indicator(
                 InputType.ILLUMINANCE,
                 0.15,
-                require_active=False,
                 environmental_condition=_SUPPRESSED,
             ),
             Indicator(InputType.MOTION, 0.1),
             Indicator(
                 InputType.SOUND_PRESSURE,
                 0.15,
-                require_active=False,
                 environmental_condition=_ELEVATED,
             ),
         ),
@@ -300,7 +287,6 @@ ACTIVITY_DEFINITIONS: tuple[ActivityDefinition, ...] = (
             Indicator(
                 InputType.SOUND_PRESSURE,
                 0.3,
-                require_active=False,
                 environmental_condition=_ELEVATED,
             ),
             Indicator(InputType.MOTION, 0.2),
@@ -319,13 +305,11 @@ ACTIVITY_DEFINITIONS: tuple[ActivityDefinition, ...] = (
             Indicator(
                 InputType.CO2,
                 0.1,
-                require_active=False,
                 environmental_condition=_ELEVATED,
             ),
             Indicator(
                 InputType.ILLUMINANCE,
                 0.1,
-                require_active=False,
                 environmental_condition=_ELEVATED,
             ),
         ),
@@ -339,19 +323,16 @@ ACTIVITY_DEFINITIONS: tuple[ActivityDefinition, ...] = (
             Indicator(
                 InputType.ILLUMINANCE,
                 0.2,
-                require_active=False,
                 environmental_condition=_SUPPRESSED,
             ),
             Indicator(
                 InputType.CO2,
                 0.15,
-                require_active=False,
                 environmental_condition=_ELEVATED,
             ),
             Indicator(
                 InputType.SOUND_PRESSURE,
                 0.15,
-                require_active=False,
                 environmental_condition=_SUPPRESSED,
             ),
         ),
@@ -365,19 +346,16 @@ ACTIVITY_DEFINITIONS: tuple[ActivityDefinition, ...] = (
             Indicator(
                 InputType.ILLUMINANCE,
                 0.25,
-                require_active=False,
                 environmental_condition=_ELEVATED,
             ),
             Indicator(
                 InputType.CO2,
                 0.2,
-                require_active=False,
                 environmental_condition=_ELEVATED,
             ),
             Indicator(
                 InputType.TEMPERATURE,
                 0.15,
-                require_active=False,
                 environmental_condition=_ELEVATED,
             ),
             Indicator(InputType.MEDIA, 0.1),
@@ -492,7 +470,7 @@ def _score_indicator(
     if indicator.environmental_condition is not None:
         return _score_environmental_indicator(indicator, entities)
 
-    return _score_binary_indicator(indicator, area, entities)
+    return _score_binary_indicator(indicator, entities)
 
 
 def _effective_device_class(indicator: Indicator, entity: Entity) -> str | None:
@@ -527,7 +505,6 @@ def _effective_device_class(indicator: Indicator, entity: Entity) -> str | None:
 
 def _score_binary_indicator(
     indicator: Indicator,
-    area: Area,
     entities: dict[str, Entity],
 ) -> tuple[float, list[str]]:
     """Score a binary (active/inactive) indicator.
@@ -553,7 +530,6 @@ def _score_binary_indicator(
             continue  # Flagged stuck active: not evidence of an activity
 
         # Active → full strength; decaying → residual decay factor.
-        # (Previously split by ``require_active`` with identical branches.)
         if entity.evidence is True:
             strength = 1.0
         elif entity.decay.is_decaying:

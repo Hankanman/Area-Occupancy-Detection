@@ -43,6 +43,7 @@ from .tags import SOURCE_ACCEPTED, SOURCE_CORRECTED, SOURCE_MANUAL, Tag, tag_sto
 
 if TYPE_CHECKING:
     from ..area.area import Area
+    from ..data.purpose import AreaPurpose
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -365,10 +366,15 @@ async def async_fit_area(hass: HomeAssistant, area: Area) -> ActivityModel | Non
     _LOGGER.debug("Activity model for %s: %s", area.area_name, model.summary())
     if not model.ready:
         return None
-    purpose = area.purpose.purpose
-    allowed = [a for a in model.ready if activity_fits_purpose(ActivityId(a), purpose)]
-    await hass.async_add_executor_job(model.prepare, allowed)
+    await hass.async_add_executor_job(
+        model.prepare, allowed_for(model.ready, area.purpose.purpose)
+    )
     return model
+
+
+def allowed_for(ready: Iterable[str], purpose: AreaPurpose) -> list[str]:
+    """The ready activities that can happen in a room of this purpose."""
+    return [a for a in ready if activity_fits_purpose(ActivityId(a), purpose)]
 
 
 def leave_one_day_out(
