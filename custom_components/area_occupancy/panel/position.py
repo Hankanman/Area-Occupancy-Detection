@@ -28,8 +28,8 @@ from homeassistant.util import dt as dt_util
 from homeassistant.util.hass_dict import HassKey
 
 from ..const import CONF_CARRIED_DEVICES, DOMAIN
-from ..floor_plan.registry import Registry, placements_view
-from ..floor_plan.store import async_load_plans
+from ..floor_plan.registry import Registry, placement_points
+from ..floor_plan.store import drawn_plan, external_plan, load_building, plan_revision
 from ..integrations.bermuda.devices import (
     CarriedDevice,
     bermuda_receivers,
@@ -55,6 +55,21 @@ class Memory:
     answered: dict[str, tuple[object, Estimate | None]] = field(default_factory=dict)
     # Device id to the room as it was, the circle shown and when it was made.
     held: dict[str, tuple[object, Estimate, float]] = field(default_factory=dict)
+    # AOD's own plan and the save it was read after.
+    own: tuple[int, dict[str, Any]] | None = None
+
+    async def drawn(self, hass: HomeAssistant) -> tuple[dict[str, Any], str]:
+        """The plan that is drawn, AOD's own read again only once it's saved.
+
+        Another tool's is already kept until its file changes.
+        """
+        external = await external_plan(hass)
+        if external.building is not None:
+            return drawn_plan({}, external)
+        revision = plan_revision(hass)
+        if self.own is None or self.own[0] != revision:
+            self.own = (revision, await load_building(hass))
+        return drawn_plan(self.own[1], external)
 
     async def circle(
         self,
@@ -166,24 +181,20 @@ async def async_positions(
     In the plan's metres. A device is left out with no room of Bermuda's, or
     too few fresh distances to receivers placed on that room's floor.
     """
-    own, external = await async_load_plans(hass)
-    if external.tool is not None and external.building is not None:
-        building, source = external.building, external.tool.source
-    else:
-        building, source = own, "aod"
+    memory = memory or Memory()
+    building, source = await memory.drawn(hass)
     registry = Registry(hass)
     receivers = {
         r.device_id for r in bermuda_receivers(hass, registry.proxies, registry.shadows)
     }
     placed: dict[str, dict[str, Any]] = {}
     for placement, receiver in placed_receivers(
-        placements_view(hass, building, source=source),
+        placement_points(registry, building, source=source),
         receivers,
         registry.shadows,
         source,
     ):
         _ = placed.setdefault(receiver, placement)
-    memory = memory or Memory()
     now = dt_util.utcnow()
 
     async def _circle(device: CarriedDevice) -> dict[str, Any] | None:

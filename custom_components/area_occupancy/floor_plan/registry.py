@@ -543,6 +543,48 @@ def _main_light(registry: Registry, device_id: str) -> str | None:
     return found[0] if len(found) == 1 else None
 
 
+def _located(
+    registry: Registry, floor: Mapping[str, Any]
+) -> Iterator[tuple[dict[str, Any], er.RegistryEntry | None, dict[str, Any]]]:
+    """Each placement with a position: as kept, its entity, and where it is."""
+    for item in dicts(floor.get("placements")):
+        x, z = finite(item.get("x")), finite(item.get("z"))
+        if x is None or z is None:
+            continue
+        stored = text(item.get("entity_id"))
+        entry = registry.entity(item) if stored is not None else None
+        yield (
+            item,
+            entry,
+            {
+                "floor_id": floor.get("id"),
+                "device_id": entry.device_id if entry else text(item.get("device_id")),
+                "entity_id": entry.entity_id if entry else stored,
+                "x": x,
+                "z": z,
+            },
+        )
+
+
+def _floors(
+    registry: Registry, building: Mapping[str, Any], source: str
+) -> list[dict[str, Any]]:
+    """The plan's floors, another tool's with its models' links sifted."""
+    floors = dicts(building.get("floors"))
+    return floors if source == "aod" else registry.of_models(floors)
+
+
+def placement_points(
+    registry: Registry, building: Mapping[str, Any], *, source: str
+) -> list[dict[str, Any]]:
+    """``placements_view`` with only what says where each thing is."""
+    return [
+        point
+        for floor in _floors(registry, building, source)
+        for _, _, point in _located(registry, floor)
+    ]
+
+
 def placements_view(
     hass: HomeAssistant, building: Mapping[str, Any], *, source: str = "aod"
 ) -> list[dict[str, Any]]:
@@ -559,21 +601,14 @@ def placements_view(
     registry = Registry(hass)
     view: list[dict[str, Any]] = []
     repeats: dict[str, int] = {}
-    floors = dicts(building.get("floors"))
-    if external:
-        floors = registry.of_models(floors)
-    for floor in floors:
+    for floor in _floors(registry, building, source):
         rooms = {r["id"]: r for r in dicts(floor.get("rooms"))}
         outlines = {room_id: r["points"] for room_id, r in rooms.items()}
-        for item in dicts(floor.get("placements")):
-            x, z = finite(item.get("x")), finite(item.get("z"))
-            if x is None or z is None:
-                continue
+        for item, entry, point in _located(registry, floor):
+            x, z = point["x"], point["z"]
             stored_entity = text(item.get("entity_id"))
             of_entity = stored_entity is not None
-            entry = registry.entity(item) if of_entity else None
-            entity_id = entry.entity_id if entry else stored_entity
-            device_id = entry.device_id if entry else text(item.get("device_id"))
+            entity_id, device_id = point["entity_id"], point["device_id"]
             device = registry.devices.async_get(device_id) if device_id else None
             state = hass.states.get(entity_id) if entity_id else None
             orphaned = entry is None and state is None if of_entity else device is None
