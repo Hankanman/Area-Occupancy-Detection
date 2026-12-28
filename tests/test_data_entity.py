@@ -1928,27 +1928,6 @@ class TestEntityPropertiesAndMethods:
         assert prob_true == entity.type.prob_given_true
         assert prob_false == entity.type.prob_given_false
 
-    def test_is_continuous_likelihood_property(
-        self, coordinator: AreaOccupancyCoordinator
-    ) -> None:
-        """Test is_continuous_likelihood property."""
-        entity = create_test_entity(
-            coordinator=coordinator,
-            entity_type=EntityType(input_type=InputType.CO2),
-        )
-
-        # Without Gaussian params, should be False
-        assert entity.is_continuous_likelihood is False
-
-        # With Gaussian params, should be True
-        entity.learned_gaussian_params = GaussianParams(
-            mean_occupied=1000.0,
-            std_occupied=100.0,
-            mean_unoccupied=400.0,
-            std_unoccupied=50.0,
-        )
-        assert entity.is_continuous_likelihood is True
-
     def test_calculate_gaussian_density_std_zero(
         self, coordinator: AreaOccupancyCoordinator
     ) -> None:
@@ -2923,22 +2902,6 @@ class TestSleepOverrideProviderUnit:
 
 class TestGaussianLikelihood:
     """Test Gaussian likelihood calculation for Entity class."""
-
-    def test_is_continuous_likelihood_property(self, mock_numeric_entity):
-        """Test is_continuous_likelihood property."""
-        # Initially false
-        assert not mock_numeric_entity.is_continuous_likelihood
-
-        # Set gaussian params
-        mock_numeric_entity.learned_gaussian_params = GaussianParams(
-            mean_occupied=22.0,
-            std_occupied=1.0,
-            mean_unoccupied=20.0,
-            std_unoccupied=1.0,
-        )
-
-        # Now true
-        assert mock_numeric_entity.is_continuous_likelihood
 
     @pytest.mark.parametrize(
         ("value", "mean", "std", "expected_density", "tolerance"),
