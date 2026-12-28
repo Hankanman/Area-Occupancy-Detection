@@ -320,7 +320,8 @@ class SensorHealthRepairs:
     def __init__(self, hass: HomeAssistant) -> None:
         """Initialize the shared publisher and recover persisted repair IDs."""
         self._hass = hass
-        self._areas: dict[str, tuple[str, list[HealthIssue]]] = {}
+        # Findings per area; None until its first sensor check.
+        self._areas: dict[str, tuple[str, list[HealthIssue] | None]] = {}
         self._entities: dict[str, set[str]] = {}
         # HA deletes a repair's Ignore choice with its registry entry. Keep
         # superseded choices separately so only one repair remains per sensor.
@@ -368,7 +369,7 @@ class SensorHealthRepairs:
 
     def register_area(self, area_id: str, area_name: str, entity_ids: set[str]) -> None:
         """Register ownership before checking, including legacy Ignore choices."""
-        self._areas.setdefault(area_id, (area_name, []))
+        _ = self._areas.setdefault(area_id, (area_name, None))
         self._entities[area_id] = entity_ids
 
     def update(
@@ -425,14 +426,15 @@ class SensorHealthRepairs:
     def rename_entity(self, old: str, new: str) -> None:
         """Move a sensor's repair and Ignore choices to its new entity id."""
         for area_id, (area_name, issues) in self._areas.items():
-            self._areas[area_id] = (area_name, _renamed_issues(issues, old, new))
+            if issues is not None:
+                self._areas[area_id] = (area_name, _renamed_issues(issues, old, new))
         for area_id, entity_ids in self._entities.items():
             if old in entity_ids:
                 self._entities[area_id] = (entity_ids - {old}) | {new}
         findings = [
             (area_name, issue)
             for area_name, issues in self._areas.values()
-            for issue in issues
+            for issue in issues or []
             if issue.entity_id == new
         ]
         for issue_type in HealthIssueType:
@@ -476,7 +478,7 @@ class SensorHealthRepairs:
         """Merge sensor findings and announce only newly detected problems."""
         by_entity: dict[str, list[tuple[str, HealthIssue]]] = {}
         for area_name, issues in self._areas.values():
-            for issue in issues:
+            for issue in issues or []:
                 if issue.entity_id is not None:
                     by_entity.setdefault(issue.entity_id, []).append((area_name, issue))
 
@@ -484,10 +486,15 @@ class SensorHealthRepairs:
             self._publish_sensor(entity_id, findings)
             for entity_id, findings in by_entity.items()
         }
+        # A stored repair may be for an area not checked yet after a restart,
+        # so nothing is resolved until every area has been.
+        all_checked = bool(self._areas) and all(
+            issues is not None for _, issues in self._areas.values()
+        )
         resolved_ids = {
             issue_id
             for issue_id in self._active_issue_ids - current_ids
-            if not _is_ignored(self._hass, issue_id)
+            if all_checked and not _is_ignored(self._hass, issue_id)
         }
         for issue_id in resolved_ids:
             ir.async_delete_issue(self._hass, DOMAIN, issue_id)
@@ -1611,9 +1618,11 @@ class HealthMonitor:
 
     def _update_repair_issues(self) -> None:
         """Publish shared sensor repairs and this area's pipeline repairs."""
-        self._sensor_repairs.update(
-            self._area_id, self._area_name, self._issues, self._entity_ids
-        )
+        # A pipeline check knows nothing of the sensors until they've had one.
+        if self._last_check is not None:
+            self._sensor_repairs.update(
+                self._area_id, self._area_name, self._issues, self._entity_ids
+            )
         if not self._pipeline_checked:
             # After a restart the first sensor check knows nothing about the
             # pipeline issues stored before it. Resolving them here deleted

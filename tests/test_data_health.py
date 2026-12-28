@@ -3253,6 +3253,39 @@ class TestSharedSensorRepairs:
         assert (repairs[0].dismissed_version is not None) is ignored
         assert repairs[0].translation_placeholders["area"] == "Hall, Kitchen"
 
+    async def test_first_check_after_a_restart_keeps_unchecked_rooms_repairs(
+        self, hass: HomeAssistant
+    ) -> None:
+        """Nothing is resolved until every registered room has been checked."""
+        stored = _issue_id("", "binary_sensor.hall_only", HealthIssueType.STUCK_ACTIVE)
+        ir.async_create_issue(
+            hass,
+            DOMAIN,
+            stored,
+            is_fixable=False,
+            severity=ir.IssueSeverity.ERROR,
+            translation_key="sensor_health_stuck_active",
+        )
+        kitchen, hall = self._monitors(hass)
+        publisher = kitchen._sensor_repairs
+        publisher.register_area("kitchen", "Kitchen", set())
+        publisher.register_area("hall", "Hall", {"binary_sensor.hall_only"})
+
+        # A pipeline check before the first sensor check says nothing either.
+        hall.check_pipeline_health(
+            area_age_hours=0,
+            has_global_prior=True,
+            last_analysis_duration_ms=None,
+            correlation_failure_count=0,
+            correlatable_entity_count=0,
+        )
+        kitchen.check_health({})
+        assert ir.async_get(hass).async_get_issue(DOMAIN, stored) is not None
+
+        # The sensor has gone since: cleared once every room has reported.
+        hall.check_health({})
+        assert ir.async_get(hass).async_get_issue(DOMAIN, stored) is None
+
     async def test_renamed_room_updates_the_existing_repair(
         self, hass: HomeAssistant
     ) -> None:

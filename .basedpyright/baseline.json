@@ -2221,14 +2221,6 @@
                 "code": "reportUnusedCallResult",
                 "range": {
                     "startColumn": 8,
-                    "endColumn": 56,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportUnusedCallResult",
-                "range": {
-                    "startColumn": 8,
                     "endColumn": 38,
                     "lineCount": 1
                 }
