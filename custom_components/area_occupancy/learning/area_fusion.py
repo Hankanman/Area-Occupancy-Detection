@@ -85,6 +85,15 @@ class AreaFusion:
             )
         )
 
+    def forget(self, area_name: str) -> None:
+        """Drop the area's learner and ticks (a learning reset, #1208).
+
+        Its live sensors go back to their configured weights at once.
+        """
+        _ = self._learners.pop(area_name, None)
+        _ = self._ticks.pop(area_name, None)
+        _ = self.apply(area_name)
+
     def learner_for(self, area_name: str) -> FusionLearner | None:
         """Return the area's fusion learner, if any ticks/state exist."""
         return self._learners.get(area_name)

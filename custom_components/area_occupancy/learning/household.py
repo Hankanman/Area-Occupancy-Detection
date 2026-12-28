@@ -225,6 +225,10 @@ class Household:
             stat_key=HOUSE_STATISTICS_KEY,
         )
 
+    def forget(self, area_name: str) -> None:
+        """Drop the area's learned away prior (a learning reset, #1208)."""
+        _ = self._away_priors.pop(area_name, None)
+
     def away_prior_for(self, area_name: str) -> AwayPrior | None:
         """The area's away-prior learner, if it has ticked."""
         return self._away_priors.get(area_name)

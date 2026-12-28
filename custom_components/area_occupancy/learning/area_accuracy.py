@@ -108,6 +108,13 @@ class AreaAccuracy:
             )
         )
 
+    def forget(self, area_name: str) -> None:
+        """Drop the area's ticks, score and history (a learning reset, #1208)."""
+        _ = self._ticks.pop(area_name, None)
+        _ = self._metrics.pop(area_name, None)
+        _ = self._days.pop(area_name, None)
+        _ = self._scored_until.pop(area_name, None)
+
     def record(self, area_name: str, sample: TickSample) -> None:
         """Keep one tick for the hourly analysis to score."""
         self._ticks.setdefault(

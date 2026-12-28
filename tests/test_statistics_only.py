@@ -17,16 +17,23 @@ from custom_components.area_occupancy.data.entity import entity_signature
 from custom_components.area_occupancy.data.entity_type import InputType
 from custom_components.area_occupancy.learning import statistics_store
 from custom_components.area_occupancy.learning.analysis import compute_zone_priors
+from custom_components.area_occupancy.learning.away import AwayPrior, AwayPriorState
 from custom_components.area_occupancy.learning.fusion import (
     FusionLearner,
     FusionState,
     FusionTick,
 )
+from custom_components.area_occupancy.learning.ground_truth import LiveLabeler
 from custom_components.area_occupancy.learning.learned_state import (
     LearnedState,
     correlation_strength,
     entity_snapshot,
     restore_entity,
+)
+from custom_components.area_occupancy.learning.metrics import (
+    AccuracyTally,
+    TickSample,
+    compute_accuracy_metrics,
 )
 from custom_components.area_occupancy.learning.occupancy_statistics import (
     HourAccumulator,
@@ -533,3 +540,48 @@ def test_the_config_is_rewritten_with_the_new_id(
     flat = str(rewritten[0])
     assert old not in flat.replace("sensor.brand_new_id", "")
     assert "sensor.brand_new_id" in flat
+
+
+async def test_a_purge_forgets_the_other_stores_too(
+    coordinator: AreaOccupancyCoordinator,
+) -> None:
+    """Away prior, fusion and accuracy go, and aren't saved back (#1208)."""
+    name = coordinator.get_area_names()[0]
+    area = coordinator.get_area(name)
+    sensor = _a_learnable_binary_sensor(area)
+    now = dt_util.utcnow()
+    coordinator.household._away_priors[name] = AwayPrior(
+        AwayPriorState(away_seconds=1000.0)
+    )
+    coordinator.fusion._learners[name] = FusionLearner(
+        FusionState(weights={sensor: 0.9}, entity_samples={sensor: 500}, samples=500)
+    )
+    coordinator.fusion._ticks[name] = deque(
+        [FusionTick(timestamp=now, fixed_logit=0.0, features={}, truth=True)]
+    )
+    coordinator.accuracy.record(name, TickSample(now, 0.5, False, False))
+    coordinator.accuracy.set_metrics(name, compute_accuracy_metrics([], []))
+    coordinator.accuracy.add_tallies(name, {"2026-12-01": AccuracyTally()}, now)
+    labeler = coordinator.ground_truth.labelers[name] = LiveLabeler()
+    coordinator._stores_loaded = True
+    await coordinator.async_save_stores()
+
+    with patch.object(coordinator, "async_request_refresh", AsyncMock()):
+        await async_purge_area_data(coordinator.hass, coordinator, name, area)
+
+    assert coordinator.household.away_prior_for(name) is None
+    assert coordinator.fusion.learner_for(name) is None
+    assert coordinator.fusion.ticks_for(name) == []
+    assert area.entities.get_entity(sensor).learned_fusion is None
+    assert coordinator.accuracy.samples_for(name) == []
+    assert coordinator.accuracy.metrics_for(name) is None
+    assert coordinator.accuracy.days_for(name) == {}
+    assert coordinator.accuracy.scored_until(name) is None
+    for store in (
+        coordinator.household._store,
+        coordinator.fusion._store,
+        coordinator.accuracy._store,
+    ):
+        assert area.statistics_key not in await store.async_load()
+    # The labeller holds how the sensors behave, not what was learned.
+    assert coordinator.ground_truth.labelers[name] is labeler
