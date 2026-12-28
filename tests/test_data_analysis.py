@@ -985,7 +985,7 @@ class TestLearnableSensors:
         self, coordinator: AreaOccupancyCoordinator
     ):
         """Test that motion sensors are excluded from correlatable entities."""
-        area = coordinator.get_area()
+        area = coordinator.get_area(coordinator.get_area_names()[0])
 
         result = learnable_sensors(area.entities.entities)
 
