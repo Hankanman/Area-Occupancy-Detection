@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 # Standard library imports
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Collection, Mapping
 import contextlib
 from datetime import UTC, datetime, timedelta
 import logging
@@ -90,7 +90,12 @@ _LOGGER = logging.getLogger(__name__)
 type AreaOccupancyConfigEntry = ConfigEntry[AreaOccupancyCoordinator]
 
 
-def _ground_truth_present(area: Area, *, include_stuck: bool = False) -> bool:
+def _ground_truth_present(
+    area: Area,
+    *,
+    include_stuck: bool = False,
+    silent: Collection[str] = (),
+) -> bool:
     """Return whether any of the area's ground-truth sensors is active.
 
     Motion, media and sleep: the evidence the learned
@@ -101,11 +106,15 @@ def _ground_truth_present(area: Area, *, include_stuck: bool = False) -> bool:
         include_stuck: Count sensors flagged stuck active. The trajectory
             tracker needs this: flagging a sensor that is still on is not
             anyone leaving, and dropping it would record a departure.
+        silent: Its media players on by themselves
+            (``RoomTrackers.silent_media``): no one is there for them, so
+            them going off isn't anyone leaving (#1205).
     """
     return any(
         entity.evidence is True
         and entity.type.input_type in GROUND_TRUTH_INPUT_TYPES
         and (include_stuck or getattr(entity, "is_stuck", False) is not True)
+        and entity.entity_id not in silent
         for entity in area.entities.entities.values()
     )
 
@@ -792,13 +801,18 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         _ = self.fusion.refresh_gates(now)
         # Record departures before this tick's boosts are computed. An area
         # is left when its ground-truth sensors go quiet, which is the event
-        # the transition learner records (that one leaves out a media player
-        # on by itself, #1201; this doesn't yet, #1205). Its probability dropping below the
+        # the transition learner records. Its probability dropping below the
         # threshold is not a departure: that happens minutes later as the
         # decay tail runs out, and in an empty house it would make every
         # fading area look like someone moving on to its neighbours.
         for area_name, area in self.areas.items():
-            present = _ground_truth_present(area, include_stuck=True)
+            # Which players are silent is as of the latest look at them.
+            _ = self.room_trackers.media_readings(area_name, area, now)
+            present = _ground_truth_present(
+                area,
+                include_stuck=True,
+                silent=self.room_trackers.silent_media(area_name),
+            )
             self.transitions.tracker.observe(
                 area_name,
                 was_present=self._ground_truth_presence.get(area_name, False),
