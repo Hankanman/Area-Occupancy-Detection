@@ -76,6 +76,7 @@ class AodFloorPlan extends HTMLElement {
     this._opening = null;
     this._openingDraft = null;
     this._kept = new Map(); // rooms changed, until the plan holding them comes
+    this._keptDoors = new Map(); // and doors and windows
     this._outlineBad = false; // dragged onto another room, right now
     this._selectAfter = null; // a new room's id: picked when it arrives
     this._removing = null; // the room asked about before it's removed
@@ -217,6 +218,7 @@ class AodFloorPlan extends HTMLElement {
       // A plan fetched again holds what was saved: draw from it.
       this._outlinePoints = null;
       this._openingDraft = this._osmDraft = null;
+      this._keptDoors?.clear();
       this._pic = { ...this._pic, draft: null };
       // What the change did that its maker may not have meant, said once.
       if (plan?.notice) {
@@ -260,6 +262,7 @@ class AodFloorPlan extends HTMLElement {
     this._outlineRoom = null;
     this._outlinePoints = this._removing = this._resketch = null;
     this._kept.clear();
+    this._keptDoors?.clear();
     this._outlineCorner = this._outlineWall = null;
     this._opening = this._openingDraft = null;
     this._pic = {};
@@ -338,6 +341,8 @@ class AodFloorPlan extends HTMLElement {
     const latest = seq === undefined || seq === this._saveSeq;
     const [moved] = [...this._kept].find(([, kept]) => kept.seq === seq) ?? [];
     if (moved !== undefined) this._kept.delete(moved);
+    const [door] = [...(this._keptDoors ?? [])].find(([, kept]) => kept.seq === seq) ?? [];
+    if (door !== undefined) this._keptDoors.delete(door);
     if (!latest && !partial && moved === undefined) return;
     this._addingTo = null;
     // A drag of the outline must not go back to a move that was refused.
@@ -395,6 +400,8 @@ class AodFloorPlan extends HTMLElement {
     const focused = this.shadowRoot.activeElement?.dataset?.opening === "";
     this._opening = opening.id;
     this._openingDraft = opening;
+    this._keptDoors?.delete("");
+    this._keptDoors?.set(opening.id, { seq, draft: opening });
     if (focused) this._focusAfter = `.o-opening[data-opening="${CSS.escape(opening.id)}"]`;
     if (this._plan) this._render();
   }
@@ -548,6 +555,8 @@ class AodFloorPlan extends HTMLElement {
   }
 
   _onKey(event) {
+    // A key that redraws the sketch mid-drag would take away what's held.
+    if (this._dragging && !this._drawn) return;
     if (floorKey(this, event)) return;
     if (this._drawn && drawnEvent(this, "key", event)) return;
     if (zoomKey(this, event)) return;

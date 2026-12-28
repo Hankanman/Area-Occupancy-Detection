@@ -162,3 +162,36 @@ test("a sketch tile too small to read on a phone drops its name too", () => {
   layoutTiles(el);
   assert.equal(name.hidden, false);
 });
+
+test("an arrange drag holds the zoom and the card until it is let go", () => {
+  const on = {};
+  const listen = (target) =>
+    Object.assign(target, {
+      addEventListener: (type, fn) => (on[type] = fn),
+      removeEventListener: (type) => delete on[type],
+    });
+  const plan = { dataset: { floor: "g", scale: "1" }, getBoundingClientRect: () => ({ left: 0, top: 0, right: 0 }) };
+  const tile = listen({
+    dataset: { areaId: "a" }, style: {}, classList: { add() {}, remove() {} }, focus() {}, setPointerCapture() {},
+    closest: (s) => (s === ".plan" ? plan : s.startsWith(".tile") ? tile : null),
+  });
+  const handle = { closest: () => plan, classList: { add() {} }, dataset: { wall: "0" } };
+  const [add, remove] = [globalThis.addEventListener, globalThis.removeEventListener];
+  listen(globalThis);
+  globalThis.getComputedStyle = () => ({ direction: "ltr" });
+  const el = {
+    _editing: true, _rects: { a: { x: 1, y: 1, w: 2, h: 2 } }, _floorOf: new Map([["a", "g"]]), _origin: { g: { x: 0, y: 0 } },
+    _walls: { g: [{ vertical: true }] }, _plan: { areas: [] }, _layouts: new Map([["g", {}]]), _render() {},
+    shadowRoot: { querySelector: () => null },
+  };
+  try {
+    for (const target of [tile, { closest: (s) => (s.startsWith(".handle") ? handle : null) }]) {
+      sketchPointerDown(el, { button: 0, pointerId: 1, clientX: 0, clientY: 0, preventDefault() {}, target });
+      assert.equal(el._dragging, true);
+      el._cancelDrag();
+      assert.equal(el._dragging, false);
+    }
+  } finally {
+    [globalThis.addEventListener, globalThis.removeEventListener] = [add, remove];
+  }
+});

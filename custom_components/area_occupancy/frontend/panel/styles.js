@@ -642,8 +642,6 @@ export const insightCss = `
   color: var(--secondary-text-color, #5e5e5e);
   white-space: normal;
 }
-}
-ha-icon.driver-icon { color: var(--state-icon-color, var(--secondary-text-color, #5e5e5e)); }
 
 /* A plain data table, in the look of HA's settings lists */
 .data-table {

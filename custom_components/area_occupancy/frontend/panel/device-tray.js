@@ -15,6 +15,7 @@ import { NARROW_SCREEN, makeSheet, useSheets } from "./phone-sheet.js";
 import { tapParts } from "./tap-choice.js";
 import { KINDS, LIMITS, MAX_AUTO, MISSING, areaRooms, autoEligible, autoPlace, describe, filterDevices, groupDevices, kindInfo, mainEntity, missingReceivers, parseNumber, planRooms, roomSpots, sensorsNote, untouchedGuess, usualHeight } from "./placement-edit.js";
 import { sheet } from "./styles.js";
+import { errorText } from "./errors.js";
 
 const UNPLACED = "area_occupancy/floor_plan/list_unplaced";
 const SAVE = "area_occupancy/floor_plan/save_placement";
@@ -431,11 +432,17 @@ class AodDeviceTray extends HTMLElement {
     }
   }
 
+  /** Where devices are, counting those on their way there, so no two are given one spot. */
+  _taken() {
+    const coming = (this.placing ?? []).map((entry) => entry.at).filter(Boolean);
+    return [...(this.data.placements || []), ...coming];
+  }
+
   /** Every spot is looked for only now, when it's asked for. */
   _autoPlace() {
     const { building, placements } = this.data;
     const shown = autoEligible(building, placements, this.shown());
-    const { places } = autoPlace(building, placements, shown);
+    const { places } = autoPlace(building, this._taken(), shown);
     const short = Math.min(shown.length, MAX_AUTO) - places.length;
     const left = shown.length - places.length;
     const note = !left ? "" : short ? `${left} left: some rooms have no free spot.` : `${left} left: ${MAX_AUTO} at a time.`;
@@ -755,7 +762,7 @@ class AodDeviceTray extends HTMLElement {
   putInRoom(roomId) {
     const room = planRooms(this.data.building).find((r) => r.id === roomId);
     if (!room || !this.holding) return;
-    const taken = (this.data.placements || []).filter((p) => p.floor_id === room.floor_id).map((p) => [p.x, p.z]);
+    const taken = this._taken().filter((p) => p.floor_id === room.floor_id).map((p) => [p.x, p.z]);
     const [spot] = roomSpots(room.points, taken, 1);
     if (spot) {
       // The page chose this spot, so it's a guess.
@@ -955,7 +962,7 @@ export function syncDevices(page) {
       })
       .catch((err) => {
         if (state.unplacedFor !== fetched) return;
-        state.note = `Couldn't list the devices: ${err?.message ?? err}`;
+        state.note = `Couldn't list the devices: ${errorText(err)}`;
         state.listed = fetched;
         syncDevices(page);
       });

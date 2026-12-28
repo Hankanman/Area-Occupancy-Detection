@@ -151,3 +151,14 @@ test("Escape lets go of the door before the room", () => {
   assert.deepEqual([el._opening, el._outlineRoom], [null, "a"]);
   assert.equal(layer.key(el, press("Escape", { ".room": {} })), false); // the room's turn
 });
+
+test("a second door changed before the first is saved leaves the first as it is", () => {
+  const second = { ...DOOR, id: "e", edge: 3 };
+  const el = element([{ ...DOOR }, second]);
+  el._opening = "d";
+  change(el, "hinge", "right");
+  el._opening = "e";
+  change(el, "hinge", "right");
+  const [floor] = withDraft(el, el._plan.building.floors);
+  assert.deepEqual(floor.openings.map((o) => [o.id, o.hinge]), [["d", "right"], ["e", "right"]]);
+});

@@ -68,6 +68,7 @@ import {
   tagsStyle,
 } from "./tags.js";
 import { connectionLost, errorText } from "./errors.js";
+import { fetchInto } from "./fetch.js";
 import { neighbourHtml, neighbourRequest, neighbourRooms, neighbourStyle } from "./neighbours.js";
 import { NeighbourHistory } from "./neighbour-history.js";
 import "./floor-plan.js";
@@ -127,6 +128,8 @@ const RANGE_STORAGE_KEY = "area-occupancy-timeline-range";
 const SERIES_STORAGE_KEY = "area-occupancy-timeline-series";
 const INSIGHTS = { accuracy: "area_occupancy/accuracy", health: "area_occupancy/health" };
 const INSIGHT_REFRESH_MS = 60000;
+// Between tries at a subscription the server refused.
+const SUBSCRIBE_RETRY_MS = 5000;
 // Short names for the health checks (health/monitor.py HealthIssueType).
 const ISSUE_LABELS = {
   stuck_active: "Stuck on",
@@ -501,17 +504,39 @@ class AreaOccupancyPanel extends HTMLElement {
     if (unsubscribe) {
       Promise.resolve(unsubscribe()).catch(() => {});
     }
-    // A backfill's wait for the connection to come back (#961).
-    const stopWaiting = this._stopWaitingForReconnect;
-    this._stopWaitingForReconnect = null;
-    if (stopWaiting) stopWaiting();
-    this._stopCheckingDrawn?.();
+    // Waits for the connection to come back (#961).
+    for (const stop of [...(this._reconnects?.values() ?? [])]) stop();
+  }
+
+  /**
+   * Run `fn` once the connection is back: one waiting per `key`, and none for
+   * a page already left (#961). A Connection takes no listener options, so
+   * it is removed by hand.
+   */
+  _onReconnect(key, fn) {
+    if (this.isConnected === false) return;
+    const connection = this._hass.connection;
+    const waiting = (this._reconnects ??= new Map());
+    waiting.get(key)?.();
+    const stop = () => {
+      connection.removeEventListener("ready", ready);
+      waiting.delete(key);
+    };
+    const ready = () => {
+      stop();
+      fn();
+    };
+    waiting.set(key, stop);
+    connection.addEventListener("ready", ready);
   }
 
   // --- Data ---
 
   async _subscribe() {
     if (!this._hass || this._unsubscribe || this._subscribing) return;
+    // Refused (the integration reloading, or failed): every state change in
+    // the home comes through here, so don't ask again at once.
+    if (Date.now() - (this._subscribeFailedAt ?? 0) < SUBSCRIBE_RETRY_MS) return;
     this._subscribing = true;
     try {
       const unsubscribe = await this._hass.connection.subscribeMessage(
@@ -526,6 +551,7 @@ class AreaOccupancyPanel extends HTMLElement {
       }
       this._unsubscribe = unsubscribe;
     } catch (err) {
+      this._subscribeFailedAt = Date.now();
       this._error = errorText(err);
       this._renderContent();
     } finally {
@@ -556,28 +582,15 @@ class AreaOccupancyPanel extends HTMLElement {
   }
 
   async _fetchInsight(name, force = false) {
-    const state = this._insights[name];
-    if (!this._hass || state.loading) return;
-    // Throttled on the last attempt, not the last success, so a failing
-    // command isn't retried on every overview update. Opening the tab
-    // (force) always tries.
-    if (!force && Date.now() - state.tried < INSIGHT_REFRESH_MS) return;
-    state.loading = true;
-    state.tried = Date.now();
-    try {
-      state.data = await this._hass.callWS({ type: INSIGHTS[name] });
-      state.error = null;
-      state.at = Date.now();
-    } catch (err) {
-      state.error = errorText(err);
-    } finally {
-      state.loading = false;
-    }
-    if (this._tab === name || (name === "accuracy" && this._tab === "overview")) this._renderContent();
-    if (state.again) {
-      state.again = false;
-      await this._fetchInsight(name, true);
-    }
+    if (!this._hass) return;
+    // Opening the tab (force) always tries.
+    await fetchInto(this._insights[name], () => this._hass.callWS({ type: INSIGHTS[name] }), {
+      force,
+      every: INSIGHT_REFRESH_MS,
+      done: () => {
+        if (this._tab === name || (name === "accuracy" && this._tab === "overview")) this._renderContent();
+      },
+    });
   }
 
   /**
@@ -588,28 +601,14 @@ class AreaOccupancyPanel extends HTMLElement {
   async _fetchPromptSummary(force = false) {
     const state = this._promptSummary;
     if (!this._hass) return;
-    if (state.loading) {
-      // One in flight may have read the old tags: fetch again once it lands.
-      if (force || state.tried === 0) state.again = true;
-      return;
-    }
-    if (!force && Date.now() - state.tried < PROMPTS_FRESH_MS) return;
-    state.loading = true;
-    state.tried = Date.now();
-    try {
-      state.data = await this._hass.callWS({ type: PROMPTS_SUMMARY });
-      state.error = null;
-    } catch (err) {
-      state.error = errorText(err);
-    } finally {
-      state.loading = false;
-    }
-    if (state.again) {
-      state.again = false;
-      this._fetchPromptSummary(true);
-      return;
-    }
-    if (this._tab === "overview") this._renderContent();
+    await fetchInto(state, () => this._hass.callWS({ type: PROMPTS_SUMMARY }), {
+      force,
+      every: PROMPTS_FRESH_MS,
+      done: () => {
+        // About to be read again: draw that one.
+        if (!state.again && this._tab === "overview") this._renderContent();
+      },
+    });
   }
 
   /** Moments to check per area name, from the summary (empty until it loads). */
@@ -631,17 +630,18 @@ class AreaOccupancyPanel extends HTMLElement {
     const requested = this._areaName;
     try {
       const detail = await this._hass.callWS({ type: AREA, area_name: requested });
-      if (requested !== this._areaName) return;
-      this._detail = detail;
-      this._detailError = null;
-      this._detailFetchedAt = Date.now();
+      if (requested === this._areaName) {
+        this._detail = detail;
+        this._detailError = null;
+        this._detailFetchedAt = Date.now();
+      }
     } catch (err) {
-      if (requested !== this._areaName) return;
-      this._detailError = errorText(err);
+      if (requested === this._areaName) this._detailError = errorText(err);
     } finally {
       this._detailLoading = false;
     }
-    if (this._detailRefetch) {
+    // Asked again meanwhile, or the reply is for a room no longer on show.
+    if (this._detailRefetch || requested !== this._areaName) {
       this._detailRefetch = false;
       this._fetchArea(true);
       return;
@@ -653,20 +653,16 @@ class AreaOccupancyPanel extends HTMLElement {
   /** The home's entities and its areas' (`area_occupancy/home`), for the overview's timeline. */
   async _fetchHome(force = false) {
     const state = this._home;
-    if (!this._hass || state.loading) return;
-    if (!force && state.data && Date.now() - state.tried < INSIGHT_REFRESH_MS) return;
-    state.loading = true;
-    state.tried = Date.now();
-    try {
-      state.data = await this._hass.callWS({ type: HOME });
-      state.error = null;
-    } catch (err) {
-      state.error = errorText(err);
-    } finally {
-      state.loading = false;
-    }
-    if (this._tab === "overview") this._renderContent();
-    this._fetchTimeline();
+    if (!this._hass) return;
+    await fetchInto(state, () => this._hass.callWS({ type: HOME }), {
+      force,
+      // With nothing to show yet, don't hold back.
+      every: state.data ? INSIGHT_REFRESH_MS : 0,
+      done: () => {
+        if (this._tab === "overview") this._renderContent();
+        this._fetchTimeline();
+      },
+    });
   }
 
   /**
@@ -890,43 +886,55 @@ class AreaOccupancyPanel extends HTMLElement {
     this._renderContent();
   }
 
+  /**
+   * Put a dialog up, one at a time, with the page behind it out of reach (so
+   * Tab stays in it). `back` puts the focus back once it closes.
+   */
+  _showModal(el, back) {
+    this._sheet = el;
+    this._sheetBack = back;
+    this.shadowRoot.append(el);
+    this._appBar.inert = true;
+  }
+
+  /** Take `el` down, if it is still the one up: a late reply's may not be. */
+  _closeModal(el, refocus = true) {
+    if (el !== this._sheet) return;
+    el.remove();
+    this._sheet = null;
+    this._appBar.inert = false;
+    if (refocus) this._sheetBack?.();
+  }
+
+  /** A refresh has redrawn the card while a dialog was up: find the button again. */
+  _refocus(selector) {
+    this._focusTarget(this._body, selector)?.focus();
+  }
+
   /** Open the settings sheet for the area on show. */
   _openSettings() {
     const detail = this._detail?.area_name === this._areaName ? this._detail : null;
-    if (!detail?.settings) return;
-    if (!this._settingsSheet) {
-      this._settingsSheet = document.createElement("aod-area-settings");
-      this._settingsSheet.addEventListener("settings-close", () => this._closeSettings());
-      this._settingsSheet.addEventListener("settings-save", (e) => this._saveSettings(e.detail));
-    }
-    this._settingsArea = detail.area_id;
-    this._settingsOpening = (this._settingsOpening ?? 0) + 1;
-    this._settingsReturnFocus = this.shadowRoot.activeElement;
-    this.shadowRoot.append(this._settingsSheet);
-    this._settingsSheet.open(detail.area_name, detail.settings);
-  }
-
-  _closeSettings() {
-    this._settingsSheet?.remove();
-    this._settingsReturnFocus?.focus?.();
-    this._settingsReturnFocus = null;
+    if (!detail?.settings || this._sheet?.isConnected) return;
+    // A fresh element each time, so a late reply can't touch a later one.
+    const sheet = document.createElement("aod-area-settings");
+    sheet.addEventListener("settings-close", () => this._closeModal(sheet));
+    sheet.addEventListener("settings-save", (e) => this._saveSettings(sheet, detail.area_id, e.detail));
+    this._showModal(sheet, () => this._refocus("[data-settings]"));
+    sheet.open(detail.area_name, detail.settings);
   }
 
   /** Save through the same validated writer automations use. */
-  async _saveSettings(changes) {
-    // Cancel and reopen while this is pending and the sheet is another one's.
-    const opening = this._settingsOpening;
-    const current = () => opening === this._settingsOpening && this._settingsSheet.isConnected;
+  async _saveSettings(sheet, areaId, changes) {
     try {
       await this._hass.callService("area_occupancy", "set_area_option", {
-        area_id: this._settingsArea,
+        area_id: areaId,
         ...changes,
       });
     } catch (err) {
-      if (current()) this._settingsSheet.fail(errorText(err));
+      if (sheet.isConnected) sheet.fail(errorText(err));
       return;
     }
-    if (current()) this._closeSettings();
+    this._closeModal(sheet);
     this._fetchArea(true);
   }
 
@@ -995,7 +1003,7 @@ class AreaOccupancyPanel extends HTMLElement {
       load: { type: HOUSE },
       save: { type: HOUSE_SAVE },
       show: (sheet, setup) => sheet.open({ ...setup, bermuda: this._bermuda }, this._hass),
-      saved: () => this._fetchHome(),
+      saved: () => this._fetchHome(true),
     });
   }
 
@@ -1006,27 +1014,19 @@ class AreaOccupancyPanel extends HTMLElement {
   _openBermuda(opener = "[data-house]", step = "") {
     if (this._sheet?.isConnected) return;
     const guide = document.createElement("aod-bermuda-guide");
-    this._sheet = guide;
-    const close = () => {
-      guide.remove();
-      this._appBar.inert = false;
-    };
     guide.addEventListener("setup-close", () => {
-      close();
+      this._closeModal(guide);
       // Its ticks may have been saved.
-      this._fetchHome();
+      this._fetchHome(true);
       this._refreshPlan();
       // Its distance sensors row is looked at again 2 s after they come on.
       if (this._tab === "health") setTimeout(() => this._tab === "health" && this._fetchInsight("health", true), 3000);
-      if (typeof opener === "string") this._focusTarget(this._body, opener)?.focus();
-      else opener.focusBermuda();
     });
     guide.addEventListener("setup-place", () => {
-      close();
+      this._closeModal(guide, false);
       this._showPlan();
     });
-    this.shadowRoot.append(guide);
-    this._appBar.inert = true;
+    this._showModal(guide, typeof opener === "string" ? () => this._refocus(opener) : () => opener.focusBermuda());
     guide.focusDialog();
     guide.open(this._hass, step);
   }
@@ -1045,7 +1045,11 @@ class AreaOccupancyPanel extends HTMLElement {
   _openAuto() {
     this._openSheet("aod-auto-setup", "[data-auto]", {
       load: { type: DISCOVER },
-      save: (plan) => this._applyAuto(plan),
+      save: (plan, wanted) =>
+        this._applyAuto(plan, wanted).catch((err) => {
+          // Cancelled on the way: the rooms already made still have to show.
+          if (wanted()) throw err;
+        }),
       show: async (sheet, found) => {
         // Purposes come with an area's own setup; any configured one lists them.
         const first = this._data?.areas?.[0];
@@ -1054,14 +1058,18 @@ class AreaOccupancyPanel extends HTMLElement {
           : { purposes: [] };
         sheet.open(found, this._hass, setup.purposes);
       },
-      saved: () => this._fetchHome(),
+      saved: () => this._fetchHome(true),
     });
   }
 
-  /** Create the ticked rooms, then add the ticked sensors to their areas. */
-  async _applyAuto({ areas, additions }) {
+  /**
+   * Create the ticked rooms, then add the ticked sensors to their areas. Stops
+   * once no longer `wanted`: cancelling the sheet cancels what isn't saved yet.
+   */
+  async _applyAuto({ areas, additions }, wanted = () => true) {
     for (const area of areas) {
-      await this._callWhenLoaded({ type: AREA_CREATE, ...area });
+      if (!wanted()) return;
+      await this._callWhenLoaded({ type: AREA_CREATE, ...area }, wanted);
     }
     const byArea = new Map();
     for (const a of additions) {
@@ -1069,14 +1077,16 @@ class AreaOccupancyPanel extends HTMLElement {
       byArea.get(a.area_id).push(a);
     }
     for (const [areaId, list] of byArea) {
-      const setup = await this._callWhenLoaded({ type: SETUP, area_id: areaId });
+      if (!wanted()) return;
+      const setup = await this._callWhenLoaded({ type: SETUP, area_id: areaId }, wanted);
       const sensors = {};
       for (const a of list) {
         const field = setup.fields.find((f) => f.key === a.field);
         sensors[a.field] ??= [...field.selected];
         if (!sensors[a.field].includes(a.entity_id)) sensors[a.field].push(a.entity_id);
       }
-      await this._callWhenLoaded({ type: SETUP_SAVE, area_id: areaId, sensors });
+      if (!wanted()) return;
+      await this._callWhenLoaded({ type: SETUP_SAVE, area_id: areaId, sensors }, wanted);
     }
   }
 
@@ -1101,18 +1111,13 @@ class AreaOccupancyPanel extends HTMLElement {
     if (this._sheet?.isConnected) return;
     // A fresh element each time, so a late reply can't touch a later one.
     const sheet = document.createElement(tag);
-    this._sheet = sheet;
-    const close = () => {
-      sheet.remove();
-      this._appBar.inert = false;
-      // A refresh has redrawn the card: find the button again.
-      this._body.querySelector(opener)?.focus();
-    };
+    const close = () => this._closeModal(sheet);
     sheet.addEventListener("setup-close", close);
     sheet.addEventListener("setup-save", async (e) => {
       try {
-        if (typeof save === "function") await save(e.detail);
-        else await this._callWhenLoaded({ ...save, ...e.detail }, () => sheet.isConnected);
+        const wanted = () => sheet.isConnected;
+        if (typeof save === "function") await save(e.detail, wanted);
+        else await this._callWhenLoaded({ ...save, ...e.detail }, wanted);
       } catch (err) {
         if (sheet.isConnected) sheet.fail(errorText(err));
         return;
@@ -1124,9 +1129,7 @@ class AreaOccupancyPanel extends HTMLElement {
       close();
       this._openBermuda(opener);
     });
-    this.shadowRoot.append(sheet);
-    // Behind a modal: nothing there takes focus or clicks.
-    this._appBar.inert = true;
+    this._showModal(sheet, () => this._refocus(opener));
     sheet.focusDialog();
     try {
       const data = await this._hass.callWS(load);
@@ -1139,17 +1142,22 @@ class AreaOccupancyPanel extends HTMLElement {
   /** Open the tag editor for a new period (`from`..`to`, ms) or an existing tag. */
   _openTagEditor(draft) {
     const detail = this._timelineSource()?.detail;
-    if (!detail?.area_id) return;
-    if (!this._tagEditor) {
-      this._tagEditor = document.createElement("aod-tag-editor");
-      this._tagEditor.addEventListener("tag-close", () => this._closeTagEditor());
-      this._tagEditor.addEventListener("tag-save", (e) => this._saveTag(e.detail));
-      this._tagEditor.addEventListener("tag-delete", (e) => this._deleteTag(e.detail.tag_id));
-    }
-    this._tagEditor.dataset.areaId = detail.area_id;
-    this._tagReturnFocus = this.shadowRoot.activeElement;
-    this.shadowRoot.append(this._tagEditor);
-    this._tagEditor.open(draft, detail.area_name, this._tags.activities, this._editorContext(detail.area_id, draft.tag_id));
+    if (!detail?.area_id || this._sheet?.isConnected) return;
+    const editor = document.createElement("aod-tag-editor");
+    this._tagEditor = editor;
+    editor.addEventListener("tag-close", () => this._closeModal(editor));
+    editor.addEventListener("tag-save", (e) => this._saveTag(editor, e.detail));
+    editor.addEventListener("tag-delete", (e) => this._deleteTag(editor, e.detail.tag_id));
+    editor.dataset.areaId = detail.area_id;
+    // Back to what opened it, however often it has been redrawn since.
+    const opener = this.shadowRoot.activeElement;
+    const selector = this._focusedControl();
+    this._showModal(editor, () => {
+      if (!selector) return opener?.isConnected && opener.focus();
+      // A deleted tag has no pill to go back to: Tag a period is next door.
+      (this._focusTarget(this._body, selector) ?? this._body.querySelector("[data-tag-new]"))?.focus();
+    });
+    editor.open(draft, detail.area_name, this._tags.activities, this._editorContext(detail.area_id, draft.tag_id));
   }
 
   /**
@@ -1207,21 +1215,14 @@ class AreaOccupancyPanel extends HTMLElement {
     return point ? { t: point.t, point } : { t, point: null };
   }
 
-  _closeTagEditor() {
-    this._tagEditor?.remove();
-    this._tagReturnFocus?.focus?.();
-    this._tagReturnFocus = null;
-  }
-
-  async _saveTag(payload) {
-    const areaId = this._tagEditor?.dataset.areaId;
+  async _saveTag(editor, payload) {
     try {
-      await this._hass.callWS({ type: TAGS_SAVE, area_id: areaId, ...payload });
+      await this._hass.callWS({ type: TAGS_SAVE, area_id: editor.dataset.areaId, ...payload });
     } catch (err) {
-      this._tagEditor?.fail(errorText(err));
+      if (editor.isConnected) editor.fail(errorText(err));
       return;
     }
-    this._closeTagEditor();
+    this._closeModal(editor);
     this._fetchTags(true);
   }
 
@@ -1257,15 +1258,14 @@ class AreaOccupancyPanel extends HTMLElement {
     }
   }
 
-  async _deleteTag(tagId) {
-    const areaId = this._tagEditor?.dataset.areaId;
+  async _deleteTag(editor, tagId) {
     try {
-      await this._hass.callWS({ type: TAGS_DELETE, area_id: areaId, tag_id: tagId });
+      await this._hass.callWS({ type: TAGS_DELETE, area_id: editor.dataset.areaId, tag_id: tagId });
     } catch (err) {
-      this._tagEditor?.fail(errorText(err));
+      if (editor.isConnected) editor.fail(errorText(err));
       return;
     }
-    this._closeTagEditor();
+    this._closeModal(editor);
     this._fetchTags(true);
   }
 
@@ -1699,6 +1699,8 @@ class AreaOccupancyPanel extends HTMLElement {
         if (target?.disabled) {
           target = target.closest(".window-nav, .range-picker")?.querySelector("button:not(:disabled)");
         }
+        // An expansion panel takes no focus itself: its header inside does.
+        if (target?.matches?.("ha-expansion-panel")) target = target.shadowRoot?.querySelector("#summary");
         target?.focus({ preventScroll: true });
       });
     }
@@ -1741,7 +1743,10 @@ class AreaOccupancyPanel extends HTMLElement {
     // The question redrawn as its count changed: back to the safe answer, or
     // with nothing left to lose, and so no question, to its button.
     if (el.closest?.(".plan-ask")) return '[data-plan-action="auto-keep"], [data-plan-action="auto"]';
-    for (const attr of ["data-series-toggle", "data-series-group", "data-tab", "data-range", "data-nav", "data-pick-date", "data-area", "data-acc-toggle", "data-set-threshold", "data-more", "data-check-area", "data-prompts-toggle", "data-neighbour-area", "data-house", "data-auto", "data-bermuda"]) {
+    // A header is focused inside the panel, and found again by its key.
+    if (el.matches?.("ha-expansion-panel[data-key]")) return `ha-expansion-panel[data-key="${CSS.escape(el.dataset.key)}"]`;
+    if (el.matches?.(".prompt")) return `.prompt[data-start="${CSS.escape(el.dataset.start)}"]`;
+    for (const attr of ["data-prompt-yes", "data-prompt-edit", "data-tag-id", "data-suggestion", "data-series-toggle", "data-series-group", "data-tab", "data-range", "data-nav", "data-pick-date", "data-area", "data-acc-toggle", "data-set-threshold", "data-more", "data-check-area", "data-prompts-toggle", "data-neighbour-area", "data-house", "data-auto", "data-bermuda"]) {
       if (el.hasAttribute(attr)) {
         const value = el.getAttribute(attr);
         return value ? `[${attr}="${CSS.escape(value)}"]` : `[${attr}]`;
@@ -3109,21 +3114,13 @@ class AreaOccupancyPanel extends HTMLElement {
     if (!drawing() || !connection) return false;
     lost(drawing());
     this._planElement()?._renderDrawn();
-    const stop = () => {
-      connection.removeEventListener("ready", onReady);
-      this._stopCheckingDrawn = null;
-    };
-    const onReady = async () => {
-      stop();
+    this._onReconnect("drawn", async () => {
       await this._fetchPlan();
       const trace = drawing();
       if (!trace) return;
       unsaved(trace);
       this._planElement()?._renderDrawn();
-    };
-    this._stopCheckingDrawn?.();
-    this._stopCheckingDrawn = stop;
-    connection.addEventListener("ready", onReady);
+    });
     return true;
   }
 
@@ -3159,14 +3156,7 @@ class AreaOccupancyPanel extends HTMLElement {
     };
     return this._changePlan(send, seq, undefined, (_, err) => {
       // The fetch that follows may find no connection: ask again when there is one.
-      if (connectionLost(err)) {
-        const { connection } = this._hass;
-        const ready = () => {
-          connection.removeEventListener("ready", ready);
-          this._fetchPlan();
-        };
-        connection.addEventListener("ready", ready);
-      }
+      if (connectionLost(err)) this._onReconnect("outline", () => this._fetchPlan());
     });
   }
 
@@ -4010,25 +4000,15 @@ class AreaOccupancyPanel extends HTMLElement {
         // the connection is back rather than now, when it would fail too.
         this._backfillState = { running: null, area: areaId, result: null, error: null, lost: true };
         this._renderContent();
-        // Its Connection takes no listener options, so remove it by hand.
-        const connection = this._hass.connection;
         // Left the page meanwhile: nothing to update when it's back (#961).
-        if (!connection || !this.isConnected) return;
-        this._stopWaitingForReconnect?.();
-        const stop = () => {
-          connection.removeEventListener("ready", onReady);
-          if (this._stopWaitingForReconnect === stop) this._stopWaitingForReconnect = null;
-        };
-        const onReady = () => {
-          stop();
+        if (!this._hass.connection || !this.isConnected) return;
+        this._onReconnect("backfill", () => {
           // Back: the card's fresh data replaces the notice.
           if (this._backfillState.area === areaId && this._backfillState.lost) {
             this._backfillState = { ...this._backfillState, lost: false };
           }
           this._fetchArea(true);
-        };
-        this._stopWaitingForReconnect = stop;
-        connection.addEventListener("ready", onReady);
+        });
         return;
       }
       this._backfillState = { running: null, area: areaId, result: null, error: errorText(err) };

@@ -518,3 +518,7 @@ test("Bermuda's own list says when a search finds nothing", async () => {
   onScreen = [];
   assert.equal(node.hidden, true);
 });
+
+test("a device out of range says when it was last heard", () => {
+  assert.equal(list.signalParts({ signals: [], age: 300 }, "", CTX).rest, "Last heard 5 minutes ago");
+});

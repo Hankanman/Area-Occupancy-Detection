@@ -731,3 +731,21 @@ test("a CO2 sensor's row has CO2's icon, not the thermometer", () => {
 test("the hidden kind headings stay inside the list", () => {
   assert.match(css, /(^|\n)\.list \{ position: relative; \}/);
 });
+
+test("a second device placed before the first is saved gets a spot of its own", () => {
+  const el = tray({ data: { ...DATA, placements: [] }, holding: LAMP, render() {} });
+  el.putInRoom("r");
+  el.placing = [{ device: LAMP, at: el.sent[0].at }];
+  el.holding = { ...LAMP, device_id: "d8" };
+  el.putInRoom("r");
+  const [one, two] = el.sent.map((d) => d.at);
+  assert.notDeepEqual([two.x, two.z], [one.x, one.z]);
+});
+
+test("a list lost with the connection says so in words", async () => {
+  const p = page();
+  p._hass.callWS = () => Promise.reject({ type: "result", error: { code: 3, message: "Connection lost" } });
+  syncDevices(p);
+  await new Promise((resolve) => setTimeout(resolve));
+  assert.equal(p._plan.note, "Couldn't list the devices: Connection lost");
+});

@@ -770,6 +770,7 @@ class TagEditor extends HTMLElement {
     if (field === "start" || field === "end") this._refreshTimes();
     else if (field === "open") {
       d.end = event.target.checked ? null : Date.now();
+      this._refocus = '[data-field="open"]';
       this._render();
     }
   }

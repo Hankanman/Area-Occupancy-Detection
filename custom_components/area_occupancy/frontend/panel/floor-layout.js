@@ -416,7 +416,7 @@ function divide(rooms, areas, W, H, ctx, seed) {
   let restartBest = null;
   const finalists = [];
   // About a third of a second for a sixteen-room home, once per page load
-  // (the layout is kept until the rooms change).
+  // (layoutHome keeps the answer until the rooms change).
   // Many short searches find a good division more surely than a few long
   // ones: a search that settles on a poor arrangement early rarely leaves it.
   const RESTARTS = 16;
@@ -595,6 +595,24 @@ function row(ids, rects, areas) {
  * @returns {Map<string, Record<string, {x, y, w, h}>>} floor_id -> rooms
  */
 export function layoutHome(given, saved = {}) {
+  const key = JSON.stringify([given, saved]);
+  let layouts = searched.get(key);
+  if (!layouts) {
+    layouts = search(given, saved);
+    searched.set(key, layouts);
+    if (searched.size > SEARCHES_KEPT) searched.delete(searched.keys().next().value);
+  }
+  // A copy: the sketch changes its own as rooms are dragged about.
+  return new Map([...layouts].map(([floor, rects]) => [floor, Object.fromEntries(Object.entries(rects).map(([id, r]) => [id, { ...r }]))]));
+}
+
+// The search takes a third of a second for a large home, and the page replaces
+// the element that asks, so its answers are kept here: enough for the sketch
+// and a re-sketch question side by side.
+const searched = new Map();
+const SEARCHES_KEPT = 8;
+
+function search(given, saved) {
   const floors = given.map((f) => ({ ...f, rooms: resolved(f.rooms) }));
   const everyone = floors.flatMap((f) => f.rooms);
   const homeIds = new Set(everyone.map((r) => r.area_id));
