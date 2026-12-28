@@ -47,7 +47,9 @@ LIKELIHOOD_WINDOW_DAYS = 30
 # Single source of truth: the pipeline health check in ``learning.analysis``
 # counts them for the correlation_failures ratio. ``no_correlation`` is left out:
 # the analysis ran and found that the sensor doesn't follow occupancy, which
-# is a result, not a failure (#843).
+# is a result, not a failure (#843). So is ``NEVER_ACTIVE``: a sensor that
+# reports but has never been on works, and has nothing to teach yet (#1202).
+NEVER_ACTIVE = "no_active_intervals"
 CORRELATION_FAILURE_ERRORS: frozenset[str] = frozenset(
     {
         "no_occupied_intervals",
@@ -56,7 +58,6 @@ CORRELATION_FAILURE_ERRORS: frozenset[str] = frozenset(
         "no_occupancy_data",
         "no_sensor_data",
         "no_state_changes",
-        "no_active_intervals",
         "no_active_during_occupied",
         "no_occupied_samples",
         "no_unoccupied_samples",
@@ -66,6 +67,8 @@ CORRELATION_FAILURE_ERRORS: frozenset[str] = frozenset(
         "zero_samples_after_filtering",
     }
 )
+# Those that leave a sensor on its default values.
+NOTHING_LEARNED_ERRORS: frozenset[str] = CORRELATION_FAILURE_ERRORS | {NEVER_ACTIVE}
 
 
 class BinaryHour(NamedTuple):
@@ -170,7 +173,7 @@ def binary_likelihood(
     if empty_seconds <= 0:
         return BinaryLikelihood(None, None, "no_unoccupied_time")
     if sensor.active_occupied + sensor.active_empty <= 0:
-        return BinaryLikelihood(None, None, "no_active_intervals")
+        return BinaryLikelihood(None, None, NEVER_ACTIVE)
     if sensor.active_occupied <= 0:
         return BinaryLikelihood(None, None, "no_active_during_occupied")
 

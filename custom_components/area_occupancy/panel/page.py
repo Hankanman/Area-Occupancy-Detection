@@ -101,6 +101,7 @@ from ..integrations.bermuda.distance_repair import distance_problem
 from ..learning.analysis import warnable_peak_prior
 from ..learning.forecast import build_area_time_priors
 from ..learning.house_context import NEIGHBOUR_BIN_LABELS, parse_cell
+from ..learning.likelihood_statistics import NOTHING_LEARNED_ERRORS
 from ..learning.metrics import (
     ACCURACY_MIN_CLASS_SECONDS,
     accuracy_summary,
@@ -725,10 +726,15 @@ def area_health(hass: HomeAssistant, area: Area) -> dict[str, Any]:
                 1 for e in entities if e.likelihood_source == "statistics"
             ),
             # Learned by either route: the statistics runtime or an analysis.
+            # The runtime also marks sensors it had nothing to learn from,
+            # which stay on their defaults (#1202).
             "learned": sum(
                 1
                 for e in entities
-                if e.likelihood_source == "statistics"
+                if (
+                    e.likelihood_source == "statistics"
+                    and e.analysis_error not in NOTHING_LEARNED_ERRORS
+                )
                 or e.analysis_error == AnalysisStatus.ANALYZED
             ),
             "not_learned": sum(

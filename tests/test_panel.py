@@ -808,6 +808,38 @@ def test_area_health_counts_a_sensor_learned_by_either_route(
     assert learning["from_statistics"] == 1
 
 
+@pytest.mark.parametrize(
+    ("analysis_error", "learned"),
+    [
+        (None, 1),
+        # The analysis ran and found it doesn't follow occupancy.
+        ("no_correlation", 1),
+        ("no_active_intervals", 0),
+        ("too_few_samples", 0),
+    ],
+)
+def test_area_health_does_not_call_a_sensor_on_its_defaults_learned(
+    hass: HomeAssistant,
+    coordinator: AreaOccupancyCoordinator,
+    analysis_error: str | None,
+    learned: int,
+) -> None:
+    """The statistics mark every sensor they looked at, learned or not (#1202)."""
+    area = coordinator.areas[coordinator.get_area_names()[0]]
+    learnable = [
+        e
+        for e in area.entities.entities.values()
+        if e.analysis_error != AnalysisStatus.MOTION_EXCLUDED
+    ]
+    for e in learnable:
+        e.likelihood_source = "none"
+        e.analysis_error = AnalysisStatus.NOT_ANALYZED
+    learnable[0].likelihood_source = "statistics"
+    learnable[0].analysis_error = analysis_error
+
+    assert area_health(hass, area)["learning"]["learned"] == learned
+
+
 async def test_accuracy_and_health_commands(
     hass: HomeAssistant,
     coordinator: AreaOccupancyCoordinator,
