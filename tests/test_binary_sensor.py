@@ -697,6 +697,113 @@ class TestSleepPresenceSensor:
         hass.states.async_set("sensor.sleep_confidence", "40")
         assert sensor._evaluate_sleep_state() is False
 
+    @pytest.mark.parametrize(
+        ("states", "expected"),
+        [
+            # Nothing to go by: the phone is off, gone or yet to report.
+            ({"sensor.phone": "unavailable"}, None),
+            ({"sensor.phone": "unknown", "binary_sensor.mat": "unavailable"}, None),
+            ({}, None),
+            # One readable sensor is enough for an answer.
+            ({"sensor.phone": "unavailable", "binary_sensor.mat": "off"}, False),
+            ({"sensor.phone": "10", "binary_sensor.mat": "unavailable"}, False),
+            ({"sensor.phone": "unavailable", "binary_sensor.mat": "on"}, True),
+            # Out: not asleep here, whatever the phone says.
+            ({"person.test": "not_home", "sensor.phone": "unavailable"}, False),
+        ],
+    )
+    def test_no_readable_sleep_sensor_is_unknown(
+        self,
+        hass: HomeAssistant,
+        coordinator: AreaOccupancyCoordinator,
+        states: dict[str, str],
+        expected: bool | None,
+    ) -> None:
+        """Off would say they're awake, which nothing does."""
+        person = PersonConfig(
+            person_entity="person.test",
+            sleep_sensors=["sensor.phone", "binary_sensor.mat"],
+            sleep_area_id="bedroom",
+        )
+        sensor = self._make_sensor(hass, coordinator, person)
+        for entity_id, state in ({"person.test": "home"} | states).items():
+            hass.states.async_set(entity_id, state)
+
+        assert sensor._evaluate_sleep_state() is expected
+
+    @pytest.mark.parametrize(
+        ("other", "expected"), [(STATE_ON, True), (STATE_OFF, None)]
+    )
+    def test_one_unreadable_person_of_two(
+        self,
+        hass: HomeAssistant,
+        coordinator: AreaOccupancyCoordinator,
+        other: str,
+        expected: bool | None,
+    ) -> None:
+        """Someone asleep decides it; someone awake doesn't speak for the other."""
+        people = [
+            PersonConfig(
+                person_entity=f"person.{name}",
+                sleep_sensors=[f"binary_sensor.{name}_in_bed"],
+                sleep_area_id="bedroom",
+            )
+            for name in ("one", "two")
+        ]
+        sensor = self._make_sensor(hass, coordinator, people[0])
+        sensor._people = people
+        hass.states.async_set("binary_sensor.one_in_bed", "unavailable")
+        hass.states.async_set("binary_sensor.two_in_bed", other)
+
+        assert sensor._evaluate_sleep_state() is expected
+
+    def test_unreadable_outside_the_window(
+        self, hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        """An empty room by day has nobody asleep in it, readable or not."""
+        person = PersonConfig(
+            person_entity="person.test",
+            sleep_sensors=["binary_sensor.in_bed"],
+            sleep_area_id="bedroom",
+        )
+        sensor = self._make_sensor(hass, coordinator, person)
+        self._asleep_outside_window(hass, sensor)
+        hass.states.async_set("binary_sensor.in_bed", "unavailable")
+        area = sensor._get_area()
+
+        coordinator.data = {}
+        sensor._attr_is_on = True
+        assert sensor._evaluate_sleep_state() is None  # not the restored "on"
+
+        coordinator.data = {coordinator.get_area_names()[0]: {}}
+        with patch.object(type(area), "occupied_without_sleep", return_value=False):
+            assert sensor._evaluate_sleep_state() is False
+        with patch.object(type(area), "occupied_without_sleep", return_value=True):
+            assert sensor._evaluate_sleep_state() is None
+
+    def test_going_unreadable_and_back_is_written(
+        self, hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        person = PersonConfig(
+            person_entity="person.test",
+            sleep_sensors=["binary_sensor.in_bed"],
+            sleep_area_id="bedroom",
+        )
+        sensor = self._make_sensor(hass, coordinator, person)
+        seen = []
+        with patch.object(sensor, "async_write_ha_state") as write:
+            for state in ("on", "unavailable", "unavailable", "off"):
+                hass.states.async_set("binary_sensor.in_bed", state)
+                write.reset_mock()
+                sensor._handle_coordinator_update()
+                seen.append((sensor.state, write.called))
+        assert seen == [
+            (STATE_ON, True),
+            (None, True),
+            (None, False),
+            (STATE_OFF, True),
+        ]
+
     def test_extra_state_attributes_unknown_presence(
         self, hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
     ) -> None:
@@ -859,14 +966,14 @@ class TestSensorsAtTheirEdges:
         for remove in sensor._on_remove or []:
             remove()
 
-    def test_an_unreadable_confidence_is_not_asleep(
+    def test_an_unreadable_confidence_says_nothing(
         self, hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
     ) -> None:
         sensor = TestSleepPresenceSensor._make_sensor(hass, coordinator, self._person())
         hass.states.async_set("person.test", "home")
         hass.states.async_set("sensor.sleep_confidence", "calibrating")
 
-        assert sensor._sleep_sensors_say_asleep() is False
+        assert sensor._sleep_sensors_say_asleep() is None
         details = sensor.extra_state_attributes["people"][0]
         assert details[ATTR_PERSON_SLEEPING] is False
         assert details[ATTR_SLEEP_SENSORS][0]["active"] is False

@@ -13,6 +13,8 @@ The system pairs two pieces of information per person:
 
 When both conditions are met — the person is **home** (per the person entity or the overriding device tracker) and **any** of their sleep sensors is active — the sleep presence sensor for the assigned area turns **on**.
 
+If a person who may be home has **no sleep sensor that can be read** (a phone that is off, say), nobody can tell whether they're asleep. The sensor then shows **unknown** instead of off, unless someone else in the area is asleep. For occupancy, unknown counts as not asleep; in a `Bedroom` area, the [fade follows your sleep hours](purpose.md#sleep-presence-sensor-takes-priority) meanwhile.
+
 **Outside the sleep window** (the sleep start and end times in the global settings), there's one more condition: the area must already read as occupied from its other presence sensors, such as motion, media, doors, appliances or a bed sensor. The sleep sensor itself and environmental sensors (temperature, humidity and so on) don't count towards this. So a nap or a lie-in in an occupied room still counts as sleeping, but a phone left untouched at midday in an empty room doesn't. The sensor turns off again once the room's other sensors stop reading occupied. Inside the window, nothing changes.
 
 !!! tip "When to use the device tracker override"
@@ -47,7 +49,7 @@ You can add multiple people, each assigned to a different (or the same) sleep ar
 For each area that has at least one person assigned, a binary sensor is created:
 
 *   **`binary_sensor.<area>_sleeping` (Sleeping)**
-    *   **State:** `on` / `off`
+    *   **State:** `on` / `off`, or `unknown` while a person's sleep sensors can't be read
     *   **Description:** Turns `on` when one or more assigned people are detected as sleeping in this area.
     *   **Device Class:** `occupancy`
     *   **Icon:** `mdi:sleep`

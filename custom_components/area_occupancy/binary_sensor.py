@@ -298,7 +298,6 @@ class SleepPresenceSensor(AreaOccupancyEntity, RestoreEntity, BinarySensorEntity
         self._attr_is_on = False
 
         # State tracking
-        self._state = STATE_OFF
         self._remove_state_listener: Callable[[], None] | None = None
 
     async def async_added_to_hass(self) -> None:
@@ -308,8 +307,8 @@ class SleepPresenceSensor(AreaOccupancyEntity, RestoreEntity, BinarySensorEntity
 
         # Restore previous state
         if (last_state := await self.async_get_last_state()) is not None:
-            self._state = last_state.state
-            self._attr_is_on = self._state == STATE_ON
+            # None for a state that says neither, such as "unknown".
+            self._attr_is_on = {STATE_ON: True, STATE_OFF: False}.get(last_state.state)
 
         # Register entity_id with the area and add to EntityManager
         if (area := self._get_area()) is not None:
@@ -349,7 +348,7 @@ class SleepPresenceSensor(AreaOccupancyEntity, RestoreEntity, BinarySensorEntity
     @callback
     def _handle_coordinator_update(self) -> None:
         """Re-evaluate on a refresh, writing only on a change."""
-        if (STATE_ON if self._evaluate_sleep_state() else STATE_OFF) != self._state:
+        if self._evaluate_sleep_state() != self._attr_is_on:
             self._evaluate_and_update()
 
     def _setup_entity_tracking(self) -> None:
@@ -403,8 +402,8 @@ class SleepPresenceSensor(AreaOccupancyEntity, RestoreEntity, BinarySensorEntity
         config = self._coordinator.integration_config
         return in_sleep_window(dt_util.utcnow(), config.sleep_start, config.sleep_end)
 
-    def _evaluate_sleep_state(self) -> bool:
-        """Evaluate whether any person is home and sleeping.
+    def _evaluate_sleep_state(self) -> bool | None:
+        """Evaluate whether any person is home and sleeping, None if unreadable.
 
         Supports both binary_sensor (on/off) and numeric sensor (threshold comparison).
         Any active sleep sensor means the person is sleeping (OR logic).
@@ -414,21 +413,25 @@ class SleepPresenceSensor(AreaOccupancyEntity, RestoreEntity, BinarySensorEntity
         isn't someone asleep in an empty room. The room's reading leaves the
         sleep sensor out, which would otherwise hold the room on and itself.
         """
-        if not self._sleep_sensors_say_asleep():
-            return False
-        if self._in_sleep_window():
-            return True
+        asleep = self._sleep_sensors_say_asleep()
+        if asleep is False or self._in_sleep_window():
+            return asleep
         if not self._coordinator.data:
             # Before the first refresh the room tracker hasn't stepped, so
             # its reading isn't the room's yet: keep the restored state.
-            return bool(self._attr_is_on)
+            return self._attr_is_on if asleep else None
         area = self._get_area()
-        return area is not None and area.occupied_without_sleep(
-            held=bool(self._attr_is_on)
-        )
+        if area is None or not area.occupied_without_sleep(held=bool(self._attr_is_on)):
+            return False
+        return asleep
 
-    def _sleep_sensors_say_asleep(self) -> bool:
-        """Whether any person at home (or of unknown presence) reads asleep."""
+    def _sleep_sensors_say_asleep(self) -> bool | None:
+        """Whether any person at home (or of unknown presence) reads asleep.
+
+        None when nobody does, but one of them has no sleep sensor that can
+        be read, so may be asleep all the same.
+        """
+        unreadable = False
         for person in self._people:
             # Skip a person only when they are definitively away. When
             # presence can't be determined (e.g. a person entity with no
@@ -437,6 +440,7 @@ class SleepPresenceSensor(AreaOccupancyEntity, RestoreEntity, BinarySensorEntity
             if self._person_home_state(person) is False:
                 continue
 
+            readable = not person.sleep_sensors
             for sensor_id in person.sleep_sensors:
                 sensor_state = self.hass.states.get(sensor_id)
                 if not sensor_state or sensor_state.state in (
@@ -451,27 +455,28 @@ class SleepPresenceSensor(AreaOccupancyEntity, RestoreEntity, BinarySensorEntity
                     # Binary sensor: "on" means sleeping
                     if sensor_state.state == STATE_ON:
                         return True
+                    readable = True
                 else:
                     # Numeric sensor: compare against threshold
                     try:
                         confidence = float(sensor_state.state)
-                        if confidence >= person.confidence_threshold:
-                            return True
                     except ValueError, TypeError:
                         continue
-        return False
+                    if confidence >= person.confidence_threshold:
+                        return True
+                    readable = True
+            unreadable = unreadable or not readable
+        return None if unreadable else False
 
     def _evaluate_and_update(self) -> None:
         """Evaluate sleep state and update if changed."""
         is_sleeping = self._evaluate_sleep_state()
-        new_state = STATE_ON if is_sleeping else STATE_OFF
 
-        if new_state != self._state:
-            self._state = new_state
-            self._attr_is_on = new_state == STATE_ON
+        if is_sleeping != self._attr_is_on:
+            self._attr_is_on = is_sleeping
             _LOGGER.debug(
                 "Sleep presence changed to %s for area %s",
-                new_state,
+                "unknown" if is_sleeping is None else is_sleeping,
                 self._area_name,
             )
         self.async_write_ha_state()

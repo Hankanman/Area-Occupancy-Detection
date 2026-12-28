@@ -2759,7 +2759,7 @@ class TestSleepOverrideFromAreaSleepSensor:
             for decay in decays:
                 _ = decay.half_life
             caplog.clear()
-            hass.states.async_set(self.SLEEP_ID, STATE_UNKNOWN)
+            hass.states.async_set(self.SLEEP_ID, STATE_UNAVAILABLE)
             for decay in decays:
                 _ = decay.half_life
             assert warnings() == 1  # warns again after recovery + new degradation
@@ -2837,7 +2837,24 @@ class TestSleepOverrideProviderUnit:
             assert provider() is True
             assert not caplog.records
 
+            hass.states.async_set(self.ENTITY, STATE_UNAVAILABLE)
+            caplog.clear()
+            assert provider() is None
+            assert [r.levelname for r in caplog.records] == ["WARNING"]
+
+    def test_a_sensor_that_cant_tell_isnt_warned_about(
+        self, hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """Unknown is a phone that's off, not a fault: the clock decides, quietly."""
+        coord, _ = self._coordinator(hass, self.ENTITY)
+        provider = SleepOverrideProvider(coord, "bedroom")
+        with caplog.at_level("DEBUG", logger="custom_components.area_occupancy"):
             hass.states.async_set(self.ENTITY, STATE_UNKNOWN)
+            assert provider() is None
+            assert [r.levelname for r in caplog.records] == ["DEBUG"]
+
+            # Nor does it hide a real fault that follows.
+            hass.states.async_set(self.ENTITY, STATE_UNAVAILABLE)
             caplog.clear()
             assert provider() is None
             assert [r.levelname for r in caplog.records] == ["WARNING"]

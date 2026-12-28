@@ -74,8 +74,10 @@ class SleepOverrideProvider:
     ``EntityFactory._create_sleep_override_provider``), so a warning is
     logged once per area per transition into the degraded state (a sleep
     sensor exists but is missing/unknown/unavailable); repeat calls from
-    any of the area's entities log at DEBUG so the ~10s decay tick does not spam the log. No sleep
-    sensor at all is a normal configuration and is not logged.
+    any of the area's entities log at DEBUG so the ~10s decay tick does not
+    spam the log. ``unknown`` only ever logs at DEBUG: the sensor works, but
+    the people's own sleep sensors can't be read, as when a phone is off. No
+    sleep sensor at all is a normal configuration and is not logged.
     """
 
     def __init__(self, coordinator: AreaOccupancyCoordinator, area_name: str) -> None:
@@ -100,7 +102,8 @@ class SleepOverrideProvider:
         state = self._coordinator.hass.states.get(entity_id)
         if state is None or state.state in (STATE_UNKNOWN, STATE_UNAVAILABLE, ""):
             reason = "missing" if state is None else (state.state or "empty")
-            log = _LOGGER.debug if self._was_degraded else _LOGGER.warning
+            unknown = state is not None and state.state == STATE_UNKNOWN
+            log = _LOGGER.debug if self._was_degraded or unknown else _LOGGER.warning
             log(
                 "Sleep presence sensor %s is %s; using the clock-based sleep "
                 "window for area %s",
@@ -108,7 +111,7 @@ class SleepOverrideProvider:
                 reason,
                 self._area_name,
             )
-            self._was_degraded = True
+            self._was_degraded = not unknown
             return None
 
         self._was_degraded = False

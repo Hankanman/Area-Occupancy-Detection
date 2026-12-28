@@ -24,7 +24,7 @@ An entity's unique ID is `<config entry id>_<device key>_<suffix>`, and [it won'
 | `sensor` | `occupancy_probability` | `occupancy_probability` | none | 1 to 99 % |
 | `sensor` | `detected_activity` | `detected_activity` | `enum` | An [activity](../features/activity-detection.md) ID |
 | `sensor` | `occupancy_forecast` | `occupancy_forecast` | none | % for the next hour, from habit alone |
-| `binary_sensor` | `sleeping` | `sleeping` | `occupancy` | `on` / `off` |
+| `binary_sensor` | `sleeping` | `sleeping` | `occupancy` | `on` / `off`, `unknown` if it can't tell |
 | `binary_sensor` | `wasp_in_box` | `wasp_in_box` | `occupancy` | `on` / `off` |
 | `binary_sensor` | `carried_devices` | `carried_devices` | `occupancy` | `on` / `off` |
 | `number` | `threshold` | `occupancy_threshold` | none | 1 to 100 % |
