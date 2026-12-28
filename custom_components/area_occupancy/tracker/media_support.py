@@ -21,7 +21,7 @@ A room with no motion or presence sensor has nothing else to go by, so its
 players always count.
 
 Pure (no Home Assistant), so live ticks and the replay of the recorder's
-history (``room_tracker_backfill``) apply the same rule. Nothing is saved of
+history (:mod:`.backfill`) apply the same rule. Nothing is saved of
 its own: a restart goes by what the room tracker saved (:meth:`~MediaSupport
 .resume`), so a film carries on. Otherwise a player then counts for nothing
 until the room's sensors see someone, which prefers losing its support to

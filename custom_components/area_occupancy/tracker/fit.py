@@ -95,7 +95,7 @@ def empty_labels(steps: Steps, pir: list[int], *, sleeping: bool) -> np.ndarray:
     """Hindsight labels of when the room was certainly empty.
 
     1 where empty, -1 where unknown (never "occupied": the occupied side
-    can't be told reliably from the sensors, see the module docstring).
+    can't be told reliably from the sensors, see the docstring of :mod:`.room_tracker`).
 
     Three rules, right 79-100% of the time on the harness households
     (shared bedrooms are the low end):
