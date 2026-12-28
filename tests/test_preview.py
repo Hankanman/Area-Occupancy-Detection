@@ -195,6 +195,21 @@ class TestPreviewFollowsTheLiveFigure:
 
         assert attributes["prior"] == 2.0
 
+    def test_a_raised_baseline_stops_short_of_the_forms_threshold(
+        self, coordinator: AreaOccupancyCoordinator, default_area: Any
+    ) -> None:
+        """Not of the saved one: saving the form would lower it."""
+        with (
+            patch.object(type(default_area.prior), "value", 0.1),
+            patch.object(coordinator.household.context, "factor_for", return_value=1.0),
+        ):
+            default_area.config.threshold = 0.5
+            _, saved = compute_area_preview(default_area, {})
+            _, edited = compute_area_preview(default_area, {CONF_THRESHOLD: 20})
+
+        assert saved["prior"] == pytest.approx(23.2, abs=0.1)
+        assert edited["prior"] < 20
+
 
 class TestPreviewContext:
     """Flow-side registration under hass.data."""

@@ -171,10 +171,10 @@ def compute_area_preview(
     # ``PreviewEntity`` stands in for ``Entity``: it delegates everything but
     # the weight and likelihoods, which is all the probability maths reads.
     entities = cast("dict[str, Entity]", build_preview_entities(area, candidate))
-    prior = float(area.area_prior())
+    threshold_pct = float(candidate.get(CONF_THRESHOLD, area.config.threshold * 100))
+    prior = float(area.area_prior(threshold_pct / 100.0))
     correlations = area.coordinator.get_cached_correlations(area.area_name)
 
-    threshold_pct = float(candidate.get(CONF_THRESHOLD, area.config.threshold * 100))
     presence = presence_probability(
         entities,
         prior=prior,

@@ -504,17 +504,23 @@ class Area:
         """
         return self.coordinator.get_cached_correlations(self.area_name)
 
-    def area_prior(self) -> float:
+    def area_prior(self, threshold: float | None = None) -> float:
         """The prior in force: P(area occupied) before any sensor evidence.
 
         The learned prior (``self.prior.value``) normally, and the area's
         away prior while the house is away (#584).
 
+        Args:
+            threshold: The threshold a raised prior stops short of, if not
+                the area's own (the form's, in the live preview).
+
         Returns:
             Prior probability (0.0-1.0)
         """
         return self.coordinator.household.prior_in_force(
-            self.area_name, self.prior.value, self.config.threshold
+            self.area_name,
+            self.prior.value,
+            self.config.threshold if threshold is None else threshold,
         )
 
     def decay(self) -> float:
