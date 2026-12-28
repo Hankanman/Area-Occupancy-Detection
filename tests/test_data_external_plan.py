@@ -312,3 +312,15 @@ def test_open_ground_says_what_it_is() -> None:
     assert "ground" not in rooms["o2"]
     assert "o3" not in rooms
     assert "ground" not in rooms["r_0a1b2c3d"]
+
+
+def test_open_ground_of_a_null_type_is_not_named_none() -> None:
+    square = [[10.0, 0.0], [12.0, 0.0], [12.0, 2.0], [10.0, 2.0]]
+    store = neonplan_store()
+    store["data"]["building"]["floors"][0]["outdoor"] = [
+        {"id": "o1", "type": None, "area_id": "garden", "points": square},
+    ]
+    building = parse_plan(store, NEONPLAN).building
+    assert building is not None
+    rooms = {r["id"]: r for r in for_page(building)["floors"][0]["rooms"]}
+    assert rooms["o1"]["name"] == ""

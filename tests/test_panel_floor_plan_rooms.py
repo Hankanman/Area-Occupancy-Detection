@@ -8,6 +8,9 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 
+import probatio as vol
+import pytest
+
 from custom_components.area_occupancy.const import DOMAIN
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.integrations.external_plan import NEONPLAN
@@ -416,3 +419,19 @@ async def test_an_area_moved_to_another_floor_can_take_its_room_along(
     assert (await call("/dismiss_suggestion", key=offer["key"]))["success"]
     assert (await call("/save", rooms=rooms))["success"]
     assert await floor_of(tracked) == upper
+
+
+@pytest.mark.parametrize(
+    ("command", "fields"),
+    [
+        ("save_outline", {"points": [[True, 0], *SQUARE[1:]]}),
+        ("save_opening", {"opening": {"offset": True}}),
+        ("save_opening", {"opening": {"width": True}}),
+    ],
+)
+def test_a_length_is_never_a_yes_or_no(command: str, fields: dict[str, Any]) -> None:
+    schema = getattr(panel_floor_plan, f"ws_floor_plan_{command}")._ws_schema  # noqa: SLF001
+    message = {"id": 1, "type": f"{DOMAIN}/floor_plan/{command}"}
+
+    with pytest.raises(vol.Invalid):
+        schema(message | fields)
