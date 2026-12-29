@@ -48,7 +48,8 @@ test("the area's card says what decides and that its sensors are the usual calcu
   const html = panel("on")._areaCard(area);
   assert.match(html, /Whole-home model</);
   assert.match(html, /On 50% · clear 5%/);
-  assert.match(html, /Holding</);
+  assert.match(html, /Clearing</);
+  assert.match(panel("on")._areaCard({ ...area, probability: 0.2 }), /until the probability falls below 5%[^>]*>.*Holding</s);
   assert.match(html, /usual calculation counts/);
   const usual = panel("off")._areaCard({ ...area, method: "decay", whole_home: null });
   assert.doesNotMatch(usual, /hole-home|usual calculation/);
@@ -60,6 +61,17 @@ test("the overview says how the model stands, and nothing while it is off", () =
   assert.match(panel("on")._wholeHomeNotice(), /decided by the experimental/);
   assert.match(panel("starting")._wholeHomeNotice(), /Until then the usual calculation/);
   assert.match(panel("failed")._wholeHomeNotice(), /alert-type="warning"/);
+});
+
+test("the month's agreement is said to be the usual calculation's", () => {
+  const summary = (whole_home) => {
+    const p = panel(whole_home);
+    p._insights = { accuracy: { data: { areas: [{ last_month: { days: 3, agreement: 0.9 } }] } }, health: {} };
+    p._toCheckLine = () => "";
+    return p._homeSummary([area]);
+  };
+  assert.match(summary("on"), /this month \(usual calculation\)/);
+  assert.doesNotMatch(summary("off"), /usual calculation/);
 });
 
 test("the switch is saved only when it changes", () => {

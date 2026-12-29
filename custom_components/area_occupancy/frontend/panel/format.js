@@ -141,6 +141,15 @@ export const levels = (area) => {
 /** Whether an occupied area is only still so: under its switch-on level. */
 export const holding = (area) => Boolean(decider(area)?.holding);
 
+/** What to call that, and why; null if it isn't so. */
+export const holdingText = (area) => {
+  if (!holding(area)) return null;
+  const { clear_threshold: clear } = decider(area);
+  return area.method === "whole_home" && Number(area.probability) < Number(clear)
+    ? ["Clearing", "The whole-home model thinks everyone has left; the room clears two minutes after that"]
+    : ["Holding", `Below the switch-on level but above the clear level: the room stays occupied until the probability falls below ${percent(clear)}%`];
+};
+
 /** Whether a room's tracker is still waiting for its week of history. */
 export const collecting = (tracker) => String(tracker.reason).startsWith("collecting");
 

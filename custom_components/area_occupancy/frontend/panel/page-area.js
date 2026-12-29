@@ -11,7 +11,7 @@ import {
   percent,
   plural,
   typeLabel,
-  holding,
+  holdingText,
   levels,
   collecting,
   historyText,
@@ -217,8 +217,9 @@ export const areaMethods = {
               // (#824 review).
               `<ha-label class="status" dense title="${escape(tracker.reason || "The room tracker isn't in use")}; a sensor's evidence fades over a set time after it stops instead (decay)"><ha-icon slot="icon" icon="mdi:alert-circle-outline"></ha-icon>Room tracker not in use</ha-label>`
             : `<ha-label class="status" dense title="A sensor's evidence fades over a set time after it stops (decay)"><ha-icon slot="icon" icon="mdi:chart-bell-curve-cumulative"></ha-icon>Fades after activity</ha-label>`;
-    const keeps = holding(area)
-      ? `<ha-label class="status" dense title="Below the switch-on level but above the clear level: the room stays occupied until the probability falls below ${percent(clear)}%"><ha-icon slot="icon" icon="mdi:pause-circle-outline"></ha-icon>Holding</ha-label>`
+    const still = holdingText(area);
+    const keeps = still
+      ? `<ha-label class="status" dense title="${still[1]}"><ha-icon slot="icon" icon="mdi:pause-circle-outline"></ha-icon>${still[0]}</ha-label>`
       : "";
     const scale =
       clear !== null

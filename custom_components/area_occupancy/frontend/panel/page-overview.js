@@ -3,7 +3,7 @@
 // element; area-occupancy-panel.js puts them on its class.
 
 import { alertHtml, escape, loadingHtml } from "./html.js";
-import { percent, plural, typeLabel, holding, levels, collecting, historyText } from "./format.js";
+import { percent, plural, typeLabel, holdingText, levels, collecting, historyText } from "./format.js";
 import { factHtml, summaryHtml } from "./overview.js";
 import { peopleHtml, peopleText } from "./people.js";
 import { activityLabel } from "./tags.js";
@@ -115,9 +115,11 @@ export const overviewMethods = {
       // which can miss someone sitting still, not a measure against the truth.
       // After a failed refresh the last figures stay, marked as such.
       const stale = insight.error ? " (may be out of date)" : "";
+      // The whole-home model isn't scored yet (#1235).
+      const usual = this._data?.whole_home === "on" ? " (usual calculation)" : "";
       accuracy = {
         value: `${low === high ? low : `${low}–${high}`}<span class="unit">%</span>`,
-        label: `agreed <span class="with">with <span class="kind">motion </span>sensors </span>this month${stale}`,
+        label: `agreed <span class="with">with <span class="kind">motion </span>sensors </span>this month${usual}${stale}`,
         title: `How often each area's occupied state agreed with its motion and sleep sensors within the last month (${scoredDays}), from the least to the most. Tags you add on an area's timeline give a truer score.${insight.error ? ` The latest refresh failed: ${insight.error}` : ""}`,
       };
     } else {
@@ -177,7 +179,7 @@ export const overviewMethods = {
     // why, where it can't squeeze the room's name.
     const held = [
       area.held ? ["Door closed", "Wasp in Box: the door closed with someone inside"] : null,
-      holding(area) ? ["Holding", "Below the switch-on level but above the clear level, so it stays occupied"] : null,
+      holdingText(area),
     ].filter(Boolean);
     // Only a named activity is news; "no specific activity" isn't.
     const doing = area.activity && area.activity.id !== "idle" ? activityLabel(area.activity.id) : "";
