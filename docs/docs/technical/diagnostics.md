@@ -56,10 +56,10 @@ The live calculation snapshot at the moment the diagnostic ran.
   - `fade_from` is set while the hold fades after its maximum duration
   - `clear_times` is each motion sensor's learned [clear time](../features/wasp-in-box.md#a-door-that-opens-again) in seconds; a sensor not listed has none yet
   - the last motion and door state it saw are included too
-- **`fusion`** (#501, live): learned per-sensor weights. `engaged` is whether the area uses them now, and `gate` says why: `collecting` (under a week of scores), `worse_agreement` or `worse_calibration` (the learned weights did worse over the last 14 days, so the configured ones apply), or `no_worse` (they apply). Once the area has `min_samples` ticks, `weights` lists each learnable sensor (not motion or sleep):
+- **`fusion`** (#501, live): learned per-sensor weights. `engaged` is whether the area uses them now. It never does while `room_tracker_in_use` is true. Otherwise `gate` says why: `collecting` (under a week of scores), `worse_agreement` or `worse_calibration` (the learned weights did worse over the last 14 days, so the configured ones apply), or `no_worse` (they apply). Once the area has `min_samples` ticks, `weights` lists each learnable sensor (not motion or sleep):
     - `configured_weight`: the configured weight × information gain (`0` when the sensor's learned likelihoods carry no information). It is where learning starts.
     - `learned_weight`: what the learner has arrived at.
-    - `blended_weight`: what applies while the gate is open: the configured weight moved towards the learned one by the sensor's `samples` (halfway at a day of evidence).
+    - `blended_weight`: what applies while `engaged` is true: the configured weight moved towards the learned one by the sensor's `samples` (halfway at a day of evidence).
     - A sensor removed from the area, or whose active states change, is forgotten.
     - `calibration`: how the two sets of weights score. Each hour, before the learner trains on the new ticks, it scores them twice against the ground truth, with everything but the weights unchanged: once with the configured weights (`configured`) and once with the blended learned ones (`learned`). Each side reports `expected_calibration_error`, `agreement`, `false_on_rate` and `false_off_rate` (as in `accuracy`, deciding at the area's threshold; a rate needs an hour of its class) over the last `days` (up to 30), plus `daily` calibration error for each. The gate pools the last 14 of these days.
 

@@ -33,6 +33,8 @@ How a learned weight reaches the live model:
   latest ``FUSION_GATE_DAYS`` of scores say they do no worse
   (:meth:`FusionLearner.gate`). It closes again by itself if they stop
   helping, for instance when a sensor's meaning drifts.
+* **Not with the room tracker.** An area whose room tracker is in use keeps
+  its configured weights (#1226, ``AreaFusion.apply``).
 * **No negative weights.** The live evidence is one-sided
   (``combined_probability`` relies on non-negative contributions), so
   weights clamp to ``[0, MAX_WEIGHT]``.
@@ -527,15 +529,21 @@ class FusionLearner:
         }
         return sorted(dropped)
 
-    def snapshot(self, defaults: dict[str, float], now: datetime) -> dict[str, Any]:
+    def snapshot(
+        self, defaults: dict[str, float], now: datetime, *, tracked: bool = False
+    ) -> dict[str, Any]:
         """Return the JSON-safe diagnostics block for this area.
+
+        ``tracked`` is whether the area's room tracker is in use: then its
+        learned weights aren't, even with the gate open.
 
         Below the sample gate only the counters are reported: a weight
         learned from an hour of data is noise.
         """
         gate = self.gate(now)
         block: dict[str, Any] = {
-            "engaged": gate["open"],
+            "engaged": gate["open"] and not tracked,
+            "room_tracker_in_use": tracked,
             "gate": gate,
             "samples": self.state.samples,
             "min_samples": FUSION_MIN_SAMPLES,
