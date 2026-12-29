@@ -124,15 +124,30 @@ export const typeLabel = (inputType) =>
     .replace(/_/g, " ")
     .replace(/^./, (c) => c.toUpperCase());
 
+/** What decides an area by two levels, if anything does: the whole-home model or its room tracker. */
+const decider = (area) => ({ whole_home: area?.whole_home, tracker: area?.tracker })[area?.method] ?? null;
+
 /**
- * The levels an area decides by: on its room tracker, switch-on and clear
- * (it holds its last state between them); on decay, the one threshold.
+ * The levels an area decides by: with two, switch-on and clear (it holds its
+ * last state between them); on decay, the one threshold.
  */
 export const levels = (area) => {
-  const tracker = area?.method === "tracker" ? area.tracker : null;
-  return tracker
-    ? { threshold: tracker.on_threshold, clear: tracker.clear_threshold }
+  const by = decider(area);
+  return by
+    ? { threshold: by.on_threshold, clear: by.clear_threshold }
     : { threshold: area?.threshold ?? null, clear: null };
+};
+
+/** Whether an occupied area is only still so: under its switch-on level. */
+export const holding = (area) => Boolean(decider(area)?.holding);
+
+/** What to call that, and why; null if it isn't so. */
+export const holdingText = (area) => {
+  if (!holding(area)) return null;
+  const { clear_threshold: clear } = decider(area);
+  return area.method === "whole_home" && Number(area.probability) < Number(clear)
+    ? ["Clearing", "The whole-home model thinks everyone has left; the room clears two minutes after that"]
+    : ["Holding", `Below the switch-on level but above the clear level: the room stays occupied until the probability falls below ${percent(clear)}%`];
 };
 
 /** Whether a room's tracker is still waiting for its week of history. */

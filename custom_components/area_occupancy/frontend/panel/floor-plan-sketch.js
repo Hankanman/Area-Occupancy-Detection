@@ -9,7 +9,7 @@ import { paint } from "./floor-plan-frame.js";
 import { layoutTiles } from "./floor-plan-labels.js";
 import { DOOR_WIDTH, MIN_ROOM_SIDE, apart, kinds, layoutHome, moveWall, resizeRoom, sharedWall, sketchDoor, swapRooms, walls, floorsOf, NO_FLOOR } from "./floor-layout.js";
 import { ARROWS } from "./plan-geometry.js";
-import { parseNumber, percent } from "./format.js";
+import { holding, levels, parseNumber, percent } from "./format.js";
 
 // Narrower than this (px), a room shows its name without the icon.
 const SLIM_PX = 120;
@@ -197,10 +197,10 @@ export function updateSketch(el) {
   for (const tile of el.shadowRoot.querySelectorAll(".tile[data-area-id]")) {
     const live = el._live.get(tile.dataset.areaId);
     const state = roomState(live);
-    tile.className = `tile k-${tile.dataset.kind || "indoor"} s-${state.key}${live?.tracker?.holding && live.method === "tracker" ? " holding" : ""}${["dragging", "drop", "selected"].filter((c) => tile.classList.contains(c)).map((c) => ` ${c}`).join("")}`;
+    tile.className = `tile k-${tile.dataset.kind || "indoor"} s-${state.key}${holding(live) ? " holding" : ""}${["dragging", "drop", "selected"].filter((c) => tile.classList.contains(c)).map((c) => ` ${c}`).join("")}`;
     const p = Number(live?.probability ?? 0);
-    const on = Number(live?.method === "tracker" ? live?.tracker?.on_threshold : live?.threshold) || 0;
-    const clear = live?.method === "tracker" ? Number(live?.tracker?.clear_threshold) : null;
+    const { threshold, clear } = levels(live);
+    const on = Number(threshold) || 0;
     tile.querySelector(".state").textContent = state.label;
     tile.querySelector(".pct").textContent = live ? `${percent(p)}%` : "";
     tile.querySelector(".fill").style.inlineSize = `${Math.min(100, Math.max(0, p * 100))}%`;

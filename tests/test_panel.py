@@ -53,6 +53,7 @@ from custom_components.area_occupancy.tracker import (
     room_tracker as rt,
     thresholds as rt_thresholds,
 )
+from custom_components.area_occupancy.whole_home.live import WholeHome
 from homeassistant.components import frontend
 from homeassistant.core import HomeAssistant, State
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -80,6 +81,7 @@ OVERVIEW_KEYS = {
     "method",
     "tracker",
     "activity",
+    "whole_home",
 }
 
 
@@ -1714,3 +1716,23 @@ async def test_area_command_sends_the_room_trackers_card(
     assert detail["stuck_days"] == 3
     assert detail["stuck_share"] == rt_fit.STUCK_SHARE
     assert detail["clear_threshold"] == rt_thresholds.CLEAR_DEFAULT
+
+
+def test_the_overview_says_when_the_whole_home_model_decides(
+    hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
+) -> None:
+    """Its levels replace the area's own, and it says how it stands (#1235)."""
+    area = coordinator.get_area(coordinator.get_area_names()[0])
+    assert area_overview(hass, area)["whole_home"] is None
+    assert overview(hass, coordinator)["whole_home"] == "off"
+    coordinator.data = {
+        area.area_name: {"probability": 0.02, "occupied": True, "whole_home": True}
+    }
+    with patch.object(WholeHome, "deciding", True):
+        shown = area_overview(hass, area)
+    assert shown["method"] == "whole_home"
+    assert shown["whole_home"] == {
+        "on_threshold": 0.5,
+        "clear_threshold": 0.05,
+        "holding": True,
+    }

@@ -22,7 +22,7 @@ import { traceLayer } from "./floor-plan-trace.js";
 import { HOME_FLOOR } from "./room-edit.js";
 import { bounds, drawnBy, drawnFloors, notOnPlan, pathOf, shownPlain, wallStrokes, wallThickness } from "./plan-geometry.js";
 import { keptFloors } from "./floor-plan-editing.js";
-import { percent } from "./format.js";
+import { holding, percent } from "./format.js";
 
 /** The boxes whose typing a redraw must keep. */
 const TYPED = ["length", "opening-width", "room-name", "add-name", "picture-length", "picture-rotation", "trace-name"];
@@ -238,10 +238,10 @@ function updateRooms(el) {
     const live = el._live.get(node.dataset.areaId);
     const state = roomState(live);
     const isRoom = node.classList.contains("room");
-    const holding = live?.method === "tracker" && live?.tracker?.holding;
+    const held = holding(live);
     const selected = isRoom && el._outlines && node.dataset.roomId === el._outlineRoom;
     const ground = node.dataset.outdoor ? ` outdoor${node.dataset.ground ? ` g-${node.dataset.ground}` : ""}` : "";
-    node.setAttribute("class", `${isRoom ? "room" : "chip"}${ground} s-${state.key}${holding ? " holding" : ""}${selected ? ` selected${el._outlineBad ? " bad" : ""}` : ""}`);
+    node.setAttribute("class", `${isRoom ? "room" : "chip"}${ground} s-${state.key}${held ? " holding" : ""}${selected ? ` selected${el._outlineBad ? " bad" : ""}` : ""}`);
     const pct = live ? `${percent(live.probability)}%` : "";
     const detail = node.querySelector(isRoom ? ".detail" : ".pct");
     if (detail) detail.textContent = isRoom ? [state.label, pct].filter(Boolean).join(" · ") : pct;

@@ -135,6 +135,7 @@ export const insightMethods = {
       <section class="section">
         <h1 class="visually-hidden">Accuracy</h1>
         ${this._staleNotice("accuracy")}
+        ${this._data?.whole_home === "on" ? alertHtml("info", "These are the usual calculation's scores", "The whole-home model decides your rooms at the moment, and isn't scored yet. Thresholds don't affect it.") : ""}
         ${this._thresholdNotice()}
         ${accuracyHtml(this._insights.accuracy.data, this._open, (id, value) => this._thresholdButton(id, value))}
       </section>`;
@@ -208,6 +209,7 @@ export const insightMethods = {
     const t = area?.tracker;
     if (!t) return "Not started";
     if (area.method === "tracker") return "Learned, in use";
+    if (area.method === "whole_home" && t.engaged) return "Learned; the whole-home model decides for now";
     if (t.engaged) return "Learned (fading after activity is off, so not in use)";
     if (collecting(t)) return `Learning, ${historyText(t)}`;
     return t.reason || "Not in use";

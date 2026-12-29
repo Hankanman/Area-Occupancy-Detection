@@ -37,7 +37,7 @@ class AreaSettings extends AodSheet {
   }
 
   /** Open for `areaName` with its stored `settings` (from the area detail). */
-  open(areaName, settings) {
+  open(areaName, settings, wholeHome = false) {
     this._settings = settings;
     this._busy = false;
     const { limits } = settings;
@@ -48,7 +48,7 @@ class AreaSettings extends AodSheet {
         <label class="field"><span>Occupancy threshold (%)</span>
           <input type="number" name="threshold" min="${Number(limits.threshold[0])}" max="${Number(limits.threshold[1])}"
             step="any" required value="${Number(settings.threshold)}">
-          <small class="hint">The room is occupied at or above this probability.</small></label>
+          <small class="hint">The room is occupied at or above this probability.${wholeHome ? " Not used while the whole-home model is on." : ""}</small></label>
         <label class="field check"><input type="checkbox" name="decay_enabled"${settings.decay_enabled ? " checked" : ""}>
           <span>Fade out after activity stops<small class="hint">Decay: the probability falls gradually.</small></span></label>
         <label class="field"><span>Half-life (seconds)</span>
