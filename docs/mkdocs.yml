@@ -119,6 +119,7 @@ nav:
       - Activity Detection: features/activity-detection.md
       - Bathrooms and Showers: features/bathrooms.md
       - Room Tracker: features/room-tracker.md
+      - Whole-Home Model (Experimental): features/whole-home-model.md
       - Decay: features/decay.md
       - Entities: features/entities.md
       - Occupancy Forecast: features/forecast.md
