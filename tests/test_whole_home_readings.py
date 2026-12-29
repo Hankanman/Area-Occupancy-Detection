@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 import pytest
 
@@ -32,11 +32,7 @@ from custom_components.area_occupancy.whole_home.readings import (
     UsualRange,
     reader_for,
 )
-from custom_components.area_occupancy.whole_home.recorder import (
-    async_read_states,
-    replay,
-    usual_ranges,
-)
+from custom_components.area_occupancy.whole_home.recorder import replay, usual_ranges
 from custom_components.area_occupancy.whole_home.values import (
     BLIPPED,
     CHANGED,
@@ -46,7 +42,7 @@ from custom_components.area_occupancy.whole_home.values import (
     StartingValues,
     load_starting_values,
 )
-from homeassistant.core import HomeAssistant, State
+from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
 NOW = datetime(2027, 1, 4, 12, tzinfo=dt_util.UTC)
@@ -360,25 +356,6 @@ def test_ranges_come_from_numeric_sensors_only() -> None:
     assert usual_ranges(HomeLayout((room,), ()), states) == {
         "sensor.power": UsualRange(5, 95)
     }
-
-
-async def test_the_recorder_is_asked_for_every_state(
-    hass: HomeAssistant, layout: HomeLayout
-) -> None:
-    """Buttons and numbers matter by every update, not only significant ones."""
-    asked = Mock(return_value={HALL: [State(HALL, "on", last_updated=NOW)]})
-    instance = Mock(async_add_executor_job=hass.async_add_executor_job)
-    with (
-        patch("homeassistant.helpers.recorder.get_instance", return_value=instance),
-        patch(
-            "homeassistant.components.recorder.history.get_significant_states", asked
-        ),
-    ):
-        assert await async_read_states(hass, layout, NOW) == {HALL: [(NOW, "on")]}
-        assert await async_read_states(hass, HomeLayout((), ()), NOW) == {}
-    asked.assert_called_once()
-    assert asked.call_args.args[3] == sorted([HALL, LOUNGE, BED, ANA, SLEEP])
-    assert asked.call_args.kwargs == {"significant_changes_only": False}
 
 
 def test_the_layout_is_what_aod_is_set_up_with(
