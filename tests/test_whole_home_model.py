@@ -44,14 +44,16 @@ def fixture_values() -> StartingValues:
 
 
 def _home(
-    values: StartingValues, people: int = 1, *, seed: int = 0, bedroom: int | None = 2
+    values: StartingValues, people: int = 1, *, seed: int = 0, bedroom: int = 2
 ) -> WholeHomeModel:
     """A hall, a living room and a bedroom, with a motion sensor in each."""
     rooms = [
         ModelRoom(purpose, (("motion", values.sensor_odds("motion", purpose)),))
         for purpose in ("passageway", "social", "sleeping")
     ]
-    return WholeHomeModel(values, rooms, [ModelPerson(bedroom)] * people, seed=seed)
+    return WholeHomeModel(
+        values, rooms, [ModelPerson(frozenset({bedroom}))] * people, seed=seed
+    )
 
 
 QUIET = [[Did(0, STEADY)]] * 3
