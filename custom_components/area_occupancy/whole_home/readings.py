@@ -129,31 +129,37 @@ class ButtonReader:
 
 @final
 class NumberReader:
-    """A numeric sensor: only a new reading says anything."""
+    """A numeric sensor: only a new reading says anything.
+
+    Each step's last reading is compared with the last one before that step,
+    so a sensor that reports every second moves as much as one that reports
+    every minute, and the recorder needn't be asked for every row.
+    """
 
     def __init__(self, usual: UsualRange | None) -> None:
         """Start with no reading."""
         self._usual = usual
-        self._last: float | None = None
-        self._did: Did | None = None
+        self._before: float | None = None
+        self._now: float | None = None
 
     def saw(self, state: str) -> None:
         """Take in a state; one that can't be read is skipped."""
         reading = number(state)
-        if reading is None or self._usual is None or reading == self._last:
-            return
-        place = self._usual.place(reading)
-        direction = _NO_MOVE
-        if self._last is not None:
-            move = place - self._usual.place(self._last)
-            direction = bisect_right((-_LEVEL_MOVE, _LEVEL_MOVE), move)
-        self._last = reading
-        self._did = Did(0, bisect_right(_LEVEL_EDGES, place) * DIRECTIONS + direction)
+        if reading is not None:
+            self._now = reading
 
     def take(self) -> Did | None:
         """The last new reading since the last call."""
-        did, self._did = self._did, None
-        return did
+        before, now = self._before, self._now
+        if self._usual is None or now is None or now == before:
+            return None
+        self._before = now
+        place = self._usual.place(now)
+        direction = _NO_MOVE
+        if before is not None:
+            move = place - self._usual.place(before)
+            direction = bisect_right((-_LEVEL_MOVE, _LEVEL_MOVE), move)
+        return Did(0, bisect_right(_LEVEL_EDGES, place) * DIRECTIONS + direction)
 
 
 def reader_for(

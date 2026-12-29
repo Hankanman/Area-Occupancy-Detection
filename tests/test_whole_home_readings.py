@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 import pytest
 
@@ -20,22 +20,19 @@ from custom_components.area_occupancy.whole_home.home import (
     LayoutPerson,
     LayoutRoom,
     LayoutSensor,
-    _asleep,
     _people,
     _sensor,
     _unseen,
+    asleep,
 )
+from custom_components.area_occupancy.whole_home.learned import Learned
 from custom_components.area_occupancy.whole_home.model import Did
 from custom_components.area_occupancy.whole_home.readings import (
     SensorReader,
     UsualRange,
     reader_for,
 )
-from custom_components.area_occupancy.whole_home.recorder import (
-    async_read_states,
-    replay,
-    usual_ranges,
-)
+from custom_components.area_occupancy.whole_home.recorder import replay, usual_ranges
 from custom_components.area_occupancy.whole_home.values import (
     BLIPPED,
     CHANGED,
@@ -45,7 +42,7 @@ from custom_components.area_occupancy.whole_home.values import (
     StartingValues,
     load_starting_values,
 )
-from homeassistant.core import HomeAssistant, State
+from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
 NOW = datetime(2027, 1, 4, 12, tzinfo=dt_util.UTC)
@@ -151,7 +148,7 @@ def test_usual_range() -> None:
 
 
 @pytest.mark.parametrize(
-    ("states", "asleep"),
+    ("states", "says"),
     [
         ({}, None),
         ({SLEEP: "unavailable"}, None),
@@ -161,10 +158,10 @@ def test_usual_range() -> None:
         ({"binary_sensor.in_bed": "off"}, False),
     ],
 )
-def test_asleep(states: dict[str, str], asleep: bool | None) -> None:
+def test_asleep(states: dict[str, str], says: bool | None) -> None:
     """Any sleep sensor that can be read may say so."""
     person = LayoutPerson(sleep=(SLEEP, "binary_sensor.in_bed"), asleep_at=75)
-    assert _asleep(person, states) is asleep
+    assert asleep(person, states) is says
 
 
 def test_who_lives_here() -> None:
@@ -214,7 +211,7 @@ def test_a_person_in_no_known_room_is_not_in_the_lounge(
     seen = []
     for unseen in ((), ("sleeping", "food_prep", "bathroom", "passageway")):
         only = HomeLayout(layout.rooms[1:2], (LayoutPerson(whereabouts=ANA),), unseen)
-        follower = HomeFollower(only, values, {}, NOW)
+        follower = HomeFollower(only, values, Learned(), NOW)
         follower.saw(LOUNGE, "off", NOW)
         follower.saw(ANA, "home", NOW)
         for minute in range(1, 61):
@@ -245,7 +242,7 @@ def _walk(follower: HomeFollower) -> None:
 
 def test_someone_walks_through(values: StartingValues, layout: HomeLayout) -> None:
     """The room they stopped in stays occupied; the bedroom never was."""
-    follower = HomeFollower(layout, values, {}, NOW)
+    follower = HomeFollower(layout, values, Learned(), NOW)
     _walk(follower)
     # Asked once, long after: the steps between still count.
     occupied = follower.advance(NOW + timedelta(minutes=16))
@@ -257,7 +254,7 @@ def test_motion_turns_a_room_on_between_steps(
     values: StartingValues, layout: HomeLayout
 ) -> None:
     """A room doesn't wait for the next step to be occupied."""
-    follower = HomeFollower(layout, values, {}, NOW)
+    follower = HomeFollower(layout, values, Learned(), NOW)
     follower.saw(BED, "off", NOW)
     follower.saw(BED, "on", NOW + timedelta(seconds=5))
     assert follower.advance(NOW + timedelta(seconds=6))["Bedroom"]
@@ -266,7 +263,7 @@ def test_motion_turns_a_room_on_between_steps(
 
 def test_a_long_gap_is_not_made_up(values: StartingValues, layout: HomeLayout) -> None:
     """After a day's sleep the model takes minutes of steps, not thousands."""
-    follower = HomeFollower(layout, values, {}, NOW)
+    follower = HomeFollower(layout, values, Learned(), NOW)
     with patch.object(follower, "_step") as step:
         follower.advance(NOW + timedelta(days=1))
     assert step.call_count == 20
@@ -297,7 +294,7 @@ def test_replay_ends_where_living_it_did(
         (90, SLEEP, "90"),
     ):
         states[entity_id].append((start + timedelta(minutes=minutes), state))
-    live = HomeFollower(layout, values, {}, start)
+    live = HomeFollower(layout, values, Learned(), start)
     changes = sorted(
         (max(at, start), at, entity_id, state)
         for entity_id, entity_states in states.items()
@@ -319,7 +316,7 @@ def test_a_clock_set_back_does_not_stop_the_model(
     values: StartingValues, layout: HomeLayout
 ) -> None:
     """It carries on from the new time, not an hour later."""
-    follower = HomeFollower(layout, values, {}, NOW)
+    follower = HomeFollower(layout, values, Learned(), NOW)
     follower.advance(NOW + timedelta(minutes=5))
     back = NOW - timedelta(hours=1)
     follower.advance(back)
@@ -359,25 +356,6 @@ def test_ranges_come_from_numeric_sensors_only() -> None:
     assert usual_ranges(HomeLayout((room,), ()), states) == {
         "sensor.power": UsualRange(5, 95)
     }
-
-
-async def test_the_recorder_is_asked_for_every_state(
-    hass: HomeAssistant, layout: HomeLayout
-) -> None:
-    """Buttons and numbers matter by every update, not only significant ones."""
-    asked = Mock(return_value={HALL: [State(HALL, "on", last_updated=NOW)]})
-    instance = Mock(async_add_executor_job=hass.async_add_executor_job)
-    with (
-        patch("homeassistant.helpers.recorder.get_instance", return_value=instance),
-        patch(
-            "homeassistant.components.recorder.history.get_significant_states", asked
-        ),
-    ):
-        assert await async_read_states(hass, layout, NOW) == {HALL: [(NOW, "on")]}
-        assert await async_read_states(hass, HomeLayout((), ()), NOW) == {}
-    asked.assert_called_once()
-    assert asked.call_args.args[3] == sorted([HALL, LOUNGE, BED, ANA, SLEEP])
-    assert asked.call_args.kwargs == {"significant_changes_only": False}
 
 
 def test_the_layout_is_what_aod_is_set_up_with(
