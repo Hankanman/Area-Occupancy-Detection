@@ -338,3 +338,18 @@ def test_days_side_by_side_are_the_days_in_a_row() -> None:
     likely /= likely.sum(axis=(1, 2), keepdims=True)
     assert _between(weights).shape == (days * 2880, 3, 3)
     assert _between(weights) == pytest.approx(likely, abs=1e-6)
+
+
+def test_a_chatty_number_says_the_same_live_and_from_the_recorder() -> None:
+    """A slow rise is a rise, however often it is reported."""
+    steps, usual = 20, UsualRange(0, 100)
+    start = NOW - steps * STEP
+    every = [(start + timedelta(seconds=n + 1), str(n / 6)) for n in range(600)]
+    kept = [every[n] for n in range(29, 600, 30)]
+    codes = [
+        _codes(reader_for("power", usual), "power", states, start, steps).tolist()
+        for states in (every, kept)
+    ]
+    assert codes[0] == codes[1]
+    up = 2
+    assert {code % 3 for code in codes[0][1:]} == {up}

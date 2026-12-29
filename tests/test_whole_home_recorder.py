@@ -58,6 +58,7 @@ async def test_reading_the_recorder(
         (-26 + 3 / 3600, "sensor.power", "7"),
         (-26 + 4 / 3600, "sensor.power", "8"),
         (-26 + 5 / 3600, "sensor.power", "9"),
+        (-26 + 6 / 3600, "sensor.power", "unavailable"),
         (-1, ANA, "home"),
     ]
     for hours, entity_id, state in said:

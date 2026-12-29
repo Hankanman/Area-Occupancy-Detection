@@ -73,14 +73,12 @@ async def async_read_states(
                 at = dt_util.utc_from_timestamp(row[COMPRESSED_STATE_LAST_UPDATED])
                 # The same few words over and over: keep one of each.
                 state = sys.intern(str(row[COMPRESSED_STATE_STATE]))
-                if (
-                    entity_id in numeric
-                    and states
-                    and (now - at) // _STEP == (now - states[-1][0]) // _STEP
-                ):
-                    states[-1] = (at, state)
-                else:
-                    states.append((at, state))
+                if entity_id in numeric:
+                    if number(state) is None:
+                        continue  # says nothing, and would hide a reading
+                    if states and (now - at) // _STEP == (now - states[-1][0]) // _STEP:
+                        _ = states.pop()
+                states.append((at, state))
 
     for days_ago in range(HISTORY_DAYS, 0, -1):
         await get_instance(hass).async_add_executor_job(read, days_ago)
