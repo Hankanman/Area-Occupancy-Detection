@@ -11,6 +11,7 @@ import {
   percent,
   plural,
   typeLabel,
+  holding,
   levels,
   collecting,
   historyText,
@@ -204,7 +205,9 @@ export const areaMethods = {
     const tracker = area.tracker;
     // How the probability is made, and the room tracker's progress if not yet.
     const method =
-      area.method === "tracker"
+      area.method === "whole_home"
+        ? `<ha-label class="status" dense title="Follows people from room to room with every sensor. Experimental; turn it off in People and house settings."><ha-icon slot="icon" icon="mdi:home-account"></ha-icon>Whole-home model</ha-label>`
+        : area.method === "tracker"
         ? `<ha-label class="status" dense title="The room tracker learns how this room is used and decides from that"><ha-icon slot="icon" icon="mdi:state-machine"></ha-icon>Room tracker</ha-label>`
         : tracker && !tracker.engaged && collecting(tracker)
           ? `<ha-label class="status" dense title="Until AOD has seen a week of this room, a sensor's evidence fades over a set time after it stops (decay). Then the room tracker, which learns how the room is used, takes over."><ha-icon slot="icon" icon="mdi:timer-sand"></ha-icon>Learning this room · ${escape(historyText(tracker))}</ha-label>`
@@ -214,7 +217,7 @@ export const areaMethods = {
               // (#824 review).
               `<ha-label class="status" dense title="${escape(tracker.reason || "The room tracker isn't in use")}; a sensor's evidence fades over a set time after it stops instead (decay)"><ha-icon slot="icon" icon="mdi:alert-circle-outline"></ha-icon>Room tracker not in use</ha-label>`
             : `<ha-label class="status" dense title="A sensor's evidence fades over a set time after it stops (decay)"><ha-icon slot="icon" icon="mdi:chart-bell-curve-cumulative"></ha-icon>Fades after activity</ha-label>`;
-    const holding = tracker?.holding
+    const keeps = holding(area)
       ? `<ha-label class="status" dense title="Below the switch-on level but above the clear level: the room stays occupied until the probability falls below ${percent(clear)}%"><ha-icon slot="icon" icon="mdi:pause-circle-outline"></ha-icon>Holding</ha-label>`
       : "";
     const scale =
@@ -244,8 +247,12 @@ export const areaMethods = {
     const all = area.drivers || [];
     const shown = all.slice(0, CARD_SENSORS);
     const more = all.length - shown.length;
+    const usual =
+      area.method === "whole_home" && all.length
+        ? `<p class="caption">What the usual calculation counts now; the whole-home model weighs sensors its own way.</p>`
+        : "";
     const drivers = all.length
-      ? `<ul class="drivers">${shown.map((d) => this._driverRow(d, area.area_name)).join("")}</ul>${
+      ? `${usual}<ul class="drivers">${shown.map((d) => this._driverRow(d, area.area_name)).join("")}</ul>${
           more > 0 ? `<p class="caption">+ ${more} more under Sensors</p>` : ""
         }`
       : `<p class="caption">Nothing is reporting presence.</p>`;
@@ -256,7 +263,7 @@ export const areaMethods = {
           <div class="summary">
             <div class="probability-value">${probability}<span class="unit">%</span></div>
             ${peopleHtml(this._hass?.states, area.carried_entity_id)}
-            <span>${held}${holding}${status}</span>
+            <span>${held}${keeps}${status}</span>
           </div>
           ${activity}
           <div class="meter${occupied ? " occupied" : ""}" role="meter"
@@ -395,7 +402,9 @@ export const areaMethods = {
       clear !== null
         ? ["Occupied", `From ${percent(threshold)}%, and stays so until below ${percent(clear)}%`]
         : ["Occupied", `From ${percent(threshold)}%`],
-      live.method === "tracker"
+      live.method === "whole_home"
+        ? ["After activity", "Clears two minutes after the whole-home model thinks everyone has left"]
+        : live.method === "tracker"
         ? ["After activity", `<span title="The room tracker">Learned from how this room is used</span>`]
         : ["After activity", fading],
       // Only while it matters: a door hold that isn't holding is noise.

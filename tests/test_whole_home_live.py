@@ -76,7 +76,7 @@ async def test_on_the_model_decides_and_today_goes_on(
 ) -> None:
     """Motion shows at once; today's maths keeps its own figures and answers."""
     entry, aod = await _home(home, ON)
-    assert aod.whole_home.deciding
+    assert aod.whole_home.status == "on"
     assert aod.data[ROOM]["whole_home"] is True
     assert not aod.data[ROOM]["occupied"]
     assert f"{STORE_KEY_PREFIX}.{entry.entry_id}" in hass_storage
@@ -150,6 +150,7 @@ async def test_a_failure_hands_back_to_today(
         await _settle(home)
         await aod.async_refresh()
     assert not aod.whole_home.deciding
+    assert aod.whole_home.status == "failed"
     assert "whole_home" not in aod.data[ROOM]
     assert aod.data[ROOM]["occupied"]
     assert caplog.text.count("The whole-home model failed") == 1

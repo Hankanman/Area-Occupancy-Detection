@@ -93,6 +93,15 @@ class WholeHome:
         """Whether the rooms are decided by the model now."""
         return self._follower is not None
 
+    @property
+    def status(self) -> str:
+        """How it stands, for the page: off, starting, on or failed."""
+        if self._follower is not None:
+            return "on"
+        if not self._coordinator.integration_config.whole_home_model:
+            return "off"
+        return "starting" if self._failed_at is None else "failed"
+
     @callback
     def start(self) -> None:
         """Get the model going, if the switch is on, once Home Assistant has started.

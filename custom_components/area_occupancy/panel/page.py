@@ -91,7 +91,7 @@ from ..const import (
     SIGNAL_PLAN_SAVED,
 )
 from ..data.entity_type import BINARY_INPUT_TYPES, NUMERIC_INPUT_TYPES, AnalysisStatus
-from ..data.purpose import get_default_decay_half_life
+from ..data.purpose import AreaPurpose, get_default_decay_half_life
 from ..diagnostics import area_snapshot
 from ..floor_plan.api import ws_floor_plan_get
 from ..floor_plan.store import plan_revision
@@ -111,6 +111,7 @@ from ..learning.prior import DEFAULT_SLOT_MINUTES
 from ..tracker.fit import ENGAGE_DAYS, STUCK_SHARE
 from ..utils import clamp_probability, evidence_value, loaded_coordinator, logit
 from ..websocket import loaded_or_refuse
+from ..whole_home.decision import levels
 from .bermuda import ws_bermuda_setup
 from .bermuda_devices import ws_bermuda_devices
 from .discover import ws_area_create, ws_discover
@@ -290,6 +291,7 @@ def area_overview(hass: HomeAssistant, area: Area) -> dict[str, Any]:
     drivers.sort(key=lambda d: (-d["evidence"], -d["weight"]))
     hold = area.coordinator.door_holds.hold_for(area.area_name)
     tracker = _tracker_status(area)
+    whole_home = _whole_home_status(area)
     detected = area.detected_activity()
     return {
         # What AOD thinks is happening (#803); None while the area is clear.
@@ -302,7 +304,15 @@ def area_overview(hass: HomeAssistant, area: Area) -> dict[str, Any]:
             }
         ),
         # How the probability is made: "tracker" (#743) or "decay".
-        "method": "tracker" if tracker and tracker["in_use"] else "decay",
+        # Either way the whole-home model may have replaced it (#1235).
+        "method": (
+            "whole_home"
+            if whole_home is not None
+            else "tracker"
+            if tracker and tracker["in_use"]
+            else "decay"
+        ),
+        "whole_home": whole_home,
         "tracker": tracker,
         "area_name": area.area_name,
         "area_id": area.config.area_id,
@@ -320,6 +330,18 @@ def area_overview(hass: HomeAssistant, area: Area) -> dict[str, Any]:
         # Its ``people_here`` attribute is read live from ``hass`` (#503).
         "carried_entity_id": area.carried_entity_id,
         "drivers": drivers,
+    }
+
+
+def _whole_home_status(area: Area) -> dict[str, Any] | None:
+    """The levels the whole-home model decides the area by, or None without it."""
+    if not area.coordinator.whole_home.deciding:
+        return None
+    on, clear = levels(passageway=area.purpose.purpose == AreaPurpose.PASSAGEWAY)
+    return {
+        "on_threshold": on,
+        "clear_threshold": clear,
+        "holding": area.tick_occupied() and area.tick_probability() < on,
     }
 
 
@@ -347,7 +369,10 @@ def _tracker_status(area: Area) -> dict[str, Any] | None:
         "on_threshold": round(on, 4),
         "clear_threshold": round(clear, 4),
         "holding": bool(
-            in_use and area.tick_occupied() and area.tick_probability() < on
+            in_use
+            and not coordinator.whole_home.deciding
+            and area.tick_occupied()
+            and area.tick_probability() < on
         ),
         # What it thinks the room is doing now: the floor plan's colours.
         # Only the belief: the full summary reads the state twice and runs
@@ -591,7 +616,10 @@ def overview(
     hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
 ) -> dict[str, Any]:
     """Every area's overview, in the order they were configured."""
-    return {"areas": [area_overview(hass, area) for area in coordinator.areas.values()]}
+    return {
+        "whole_home": coordinator.whole_home.status,
+        "areas": [area_overview(hass, area) for area in coordinator.areas.values()],
+    }
 
 
 def area_accuracy(area: Area) -> dict[str, Any]:

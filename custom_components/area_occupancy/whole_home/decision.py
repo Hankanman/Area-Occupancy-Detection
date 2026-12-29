@@ -23,6 +23,13 @@ SENSOR_HOLD: Final = timedelta(seconds=60)
 CLEAR_AFTER: Final = timedelta(seconds=120)
 
 
+def levels(*, passageway: bool) -> tuple[float, float]:
+    """The probabilities a room turns on at, and stays on from."""
+    if passageway:
+        return PASSAGEWAY_LEVEL, PASSAGEWAY_LEVEL
+    return ON_LEVEL, CLEAR_LEVEL
+
+
 @dataclass
 class RoomDecision:
     """One room's occupied or not, remembered between updates."""
@@ -44,8 +51,7 @@ class RoomDecision:
             sensor_on_at: When a motion or presence sensor here last came on,
                 in UTC.
         """
-        on_level = PASSAGEWAY_LEVEL if self.passageway else ON_LEVEL
-        clear_level = PASSAGEWAY_LEVEL if self.passageway else CLEAR_LEVEL
+        on_level, clear_level = levels(passageway=self.passageway)
         self.sensed = (
             sensor_on_at is not None
             and timedelta(0) <= now - sensor_on_at < SENSOR_HOLD

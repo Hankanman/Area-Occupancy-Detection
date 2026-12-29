@@ -48,7 +48,7 @@ export const sheetMethods = {
     sheet.addEventListener("settings-close", () => this._closeModal(sheet));
     sheet.addEventListener("settings-save", (e) => this._saveSettings(sheet, detail.area_id, e.detail));
     this._showModal(sheet, () => this._refocus("[data-settings]"));
-    sheet.open(detail.area_name, detail.settings);
+    sheet.open(detail.area_name, detail.settings, this._data?.whole_home === "on");
   },
 
   /** Save through the same validated writer automations use. */

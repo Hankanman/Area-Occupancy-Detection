@@ -3,7 +3,7 @@
 // element; area-occupancy-panel.js puts them on its class.
 
 import { alertHtml, escape, loadingHtml } from "./html.js";
-import { percent, plural, typeLabel, levels, collecting, historyText } from "./format.js";
+import { percent, plural, typeLabel, holding, levels, collecting, historyText } from "./format.js";
 import { factHtml, summaryHtml } from "./overview.js";
 import { peopleHtml, peopleText } from "./people.js";
 import { activityLabel } from "./tags.js";
@@ -57,6 +57,7 @@ export const overviewMethods = {
     // Answers first (#824): the summary, then each area at a glance, then
     // the history for whoever wants to dig.
     return `
+      ${this._wholeHomeNotice()}
       <div class="cards home-summary">${this._homeSummary(areas)}</div>
       <section class="section">
         <h2 class="visually-hidden">Areas</h2>
@@ -70,6 +71,16 @@ export const overviewMethods = {
           ? `<div class="house-settings"><ha-button appearance="plain" data-house>People and house settings</ha-button><ha-button appearance="plain" data-auto>Auto setup</ha-button>${this._bermuda ? GUIDE_BUTTON : ""}</div>`
           : ""
       }`;
+  },
+
+  /** Whether the experimental whole-home model decides the rooms (#1235). */
+  _wholeHomeNotice() {
+    const line = (text) => `<p class="caption whole-home"><ha-icon icon="mdi:home-account"></ha-icon><span>${text}</span></p>`;
+    return {
+      on: line("Rooms are decided by the experimental whole-home model."),
+      starting: line("The whole-home model is reading your home's history. Until then the usual calculation decides."),
+      failed: alertHtml("warning", "The whole-home model stopped", "The usual calculation decides your rooms. The model tries again in a day, or when Home Assistant restarts; the log says what went wrong."),
+    }[this._data?.whole_home] ?? "";
   },
 
   /**
@@ -166,7 +177,7 @@ export const overviewMethods = {
     // why, where it can't squeeze the room's name.
     const held = [
       area.held ? ["Door closed", "Wasp in Box: the door closed with someone inside"] : null,
-      area.tracker?.holding ? ["Holding", "Below the switch-on level but above the clear level, so it stays occupied"] : null,
+      holding(area) ? ["Holding", "Below the switch-on level but above the clear level, so it stays occupied"] : null,
     ].filter(Boolean);
     // Only a named activity is news; "no specific activity" isn't.
     const doing = area.activity && area.activity.id !== "idle" ? activityLabel(area.activity.id) : "";

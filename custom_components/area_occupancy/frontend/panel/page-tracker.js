@@ -37,7 +37,9 @@ export const trackerMethods = {
     }
     // Nothing to say while it decides the area, as it should.
     let status = "";
-    if (live.method !== "tracker" && t.engaged) {
+    if (live.method === "whole_home") {
+      status = `<ha-alert alert-type="info" title="Not deciding this room">The whole-home model is. The room tracker keeps learning, ready for when it's off.</ha-alert>`;
+    } else if (live.method !== "tracker" && t.engaged) {
       status = `<ha-alert alert-type="info" title="Ready, but not in use">Decay is turned off for this area.</ha-alert>`;
     } else if (live.method !== "tracker" && collecting(t)) {
       status = `<ha-alert alert-type="info" title="Learning this room: ${escape(historyText(t))}">It takes over after a week; Learn from past history can do that today.</ha-alert>`;

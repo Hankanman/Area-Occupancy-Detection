@@ -94,7 +94,7 @@ test("a tile holds the same parts occupied or clear, with no blank line", () => 
   // Held is said ahead of why, where it can't squeeze the name.
   assert.match(busy, /tile-why held"[^>]*><span class="tile-held" title="Wasp in Box[^"]*">Door closed<\/span><span class="tile-cause">From motion<\/span>/);
   assert.equal((busy.match(/<ha-label/g) || []).length, 1);
-  assert.match(p._areaTile(area({ occupied: true, tracker: { holding: true } })), /<span class="tile-held" title="Below the switch-on level[^"]*">Holding<\/span><\/div>/);
+  assert.match(p._areaTile(area({ occupied: true, method: "tracker", tracker: { holding: true } })), /<span class="tile-held" title="Below the switch-on level[^"]*">Holding<\/span><\/div>/);
   // Held words keep their width; only the reason may be cut.
   assert.match(overviewCss, /\.tile-held \{[^}]*flex: none;[^}]*nowrap/);
   assert.match(overviewCss, /\.tile-cause \{[^}]*text-overflow: ellipsis/);

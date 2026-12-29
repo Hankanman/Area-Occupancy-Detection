@@ -197,6 +197,7 @@ export const occupancyCss = `
   font-size: var(--ha-font-size-s, 12px);
   line-height: var(--ha-line-height-condensed, 1.2);
 }
+.whole-home { display: flex; align-items: center; gap: var(--ha-space-2, 8px); --mdc-icon-size: 18px; margin-block: 0 var(--ha-space-3, 12px); }
 
 /* Area summary: big number, status label, meter */
 .summary {
@@ -578,6 +579,7 @@ ${narrowFigures(":host([narrow]) ")}
   color: var(--secondary-text-color, #5e5e5e);
 }
 ha-alert + ha-alert { display: block; margin-block-start: var(--ha-space-2, 8px); }
+ha-alert + ha-card { margin-block-start: var(--ha-space-2, 8px); }
 ha-expansion-panel { display: block; margin-block-start: var(--ha-space-2, 8px); }
 ha-expansion-panel > .facts { padding-block: var(--ha-space-2, 8px); }
 
