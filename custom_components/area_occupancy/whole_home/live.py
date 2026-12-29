@@ -31,6 +31,7 @@ from homeassistant.util import dt as dt_util
 from ..const import DOMAIN
 from ..tracker.door_hold import hold_logit
 from ..utils import clamp_probability, sigmoid
+from .comparison import Comparison
 from .decision import ON_LEVEL
 from .home import HomeFollower, HomeLayout
 from .learned import Learned, LearnedStore
@@ -85,6 +86,7 @@ class WholeHome:
         self._heard: _Heard | None = None
         self._build: Task[None] | None = None
         self._failed_at: datetime | None = None
+        self._comparison = Comparison()
         self._cancel_start: CALLBACK_TYPE | None = None
         self._cancel_listener: CALLBACK_TYPE | None = None
 
@@ -101,6 +103,33 @@ class WholeHome:
         if not self._coordinator.integration_config.whole_home_model:
             return "off"
         return "starting" if self._failed_at is None else "failed"
+
+    def snapshot(self) -> dict[str, Any]:
+        """How it stands, for diagnostics."""
+        learned, layout = self._learned, self._layout
+        since = self._comparison.since
+        return {
+            "status": self.status,
+            "failed_at": self._failed_at.isoformat() if self._failed_at else None,
+            "learned_at": learned.at.isoformat() if learned and learned.at else None,
+            "learned_days": learned.days if learned else 0,
+            "people": len(layout.people) if layout else None,
+            "compared_since": since.isoformat() if since else None,
+        }
+
+    def room_snapshot(self, area_name: str) -> dict[str, Any] | None:
+        """How the model and today's maths differ in a room, for diagnostics."""
+        room = self._comparison.rooms.get(area_name)
+        if room is None:
+            return None
+        figures = (self._coordinator.data or {}).get(area_name, {})
+        deciding = bool(figures.get("whole_home"))
+        return {
+            "deciding": deciding,
+            "probability": figures.get("probability") if deciding else None,
+            "occupied": figures.get("occupied") if deciding else None,
+            **room.as_dict(),
+        }
 
     @callback
     def start(self) -> None:
@@ -161,18 +190,19 @@ class WholeHome:
             return today
         try:
             occupied = follower.advance(now)
-            return {
+            model = {
                 name: self._figures(
                     name, follower.probability(name), occupied=occupied[name]
                 )
+                for name in today
                 if name in occupied
-                else figures
-                for name, figures in today.items()
             }
+            self._comparison.add(model, today, now)
         except Exception:
             _LOGGER.exception(_FAILED)
             self._give_up()
             return today
+        return {**today, **model}
 
     def _figures(
         self, area_name: str, probability: float, *, occupied: bool
@@ -274,6 +304,8 @@ class WholeHome:
         """Let a model that has caught up decide from now on."""
         for entity_id, state, at in heard:
             _ = follower.saw(entity_id, state, at)
+        if self._follower is None:
+            self._comparison = Comparison()
         self._follower = follower
         await self._coordinator.async_refresh()
 
