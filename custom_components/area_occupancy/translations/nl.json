@@ -1081,14 +1081,16 @@
                     "sleep_end": "Eindtijd slaap",
                     "health_enabled": "Bewaking sensorgezondheid",
                     "sensor_precision": "Precisie sensorstatus (decimalen)",
-                    "away_mode_entity": "Entiteit voor afwezigheidsmodus"
+                    "away_mode_entity": "Entiteit voor afwezigheidsmodus",
+                    "whole_home_model": "Model voor het hele huis (experimenteel)"
                 },
                 "data_description": {
                     "sleep_start": "Het tijdstip waarop je slaapschema begint. Ruimtes met de functie 'Bedroom' gebruiken in deze periode hun ingestelde halfwaardetijd van het verval.",
                     "sleep_end": "Het tijdstip waarop je slaapschema eindigt. Ruimtes met de functie 'Bedroom' gedragen zich buiten de slaaptijden als ruimtes met de functie 'Media Room'.",
                     "health_enabled": "Als dit is ingeschakeld, maakt de integratie Home Assistant-reparatiemeldingen aan voor sensoren die vastzitten, inactief zijn of onbeschikbaar zijn, en voor trage of mislukte analyserondes. Schakel uit om alle reparatiemeldingen van deze integratie te onderdrukken; eerder aangemaakte meldingen worden bij de volgende analyseronde gewist.",
                     "sensor_precision": "Lagere waarden verminderen het aantal schrijfacties van diagnostische sensoren naar de recorder-database aanzienlijk. 0 wordt aanbevolen, tenzij je een resolutie van minder dan een procent nodig hebt.",
-                    "away_mode_entity": "Optioneel. Een booleaanse entiteit (input_boolean, binary_sensor of switch) die aan staat zolang het huishouden weg is, zoals een schakelaar voor vakantiemodus. Zolang die aan staat, wordt de afwezige tijd niet meegenomen in het leren en worden de meldingen voor inactieve sensoren gepauzeerd. Als je er een instelt, wordt die voor meldingen gebruikt in plaats van persoons- en apparaattracking. Laat leeg om persoonstracking alleen voor meldingen te gebruiken."
+                    "away_mode_entity": "Optioneel. Een booleaanse entiteit (input_boolean, binary_sensor of switch) die aan staat zolang het huishouden weg is, zoals een schakelaar voor vakantiemodus. Zolang die aan staat, wordt de afwezige tijd niet meegenomen in het leren en worden de meldingen voor inactieve sensoren gepauzeerd. Als je er een instelt, wordt die voor meldingen gebruikt in plaats van persoons- en apparaattracking. Laat leeg om persoonstracking alleen voor meldingen te gebruiken.",
+                    "whole_home_model": "Bepaalt wie waar is door mensen met alle sensoren van kamer naar kamer te volgen, in plaats van elke ruimte apart te beoordelen. Werkt het best als alle bewoners bij het beheer van personen zijn ingesteld. De drempel en sensorgewichten worden niet gebruikt zolang het aan staat. De gebruikelijke berekening blijft op de achtergrond draaien en leren, dus je kunt altijd terug."
                 }
             },
             "manage_people": {

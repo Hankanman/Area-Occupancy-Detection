@@ -1081,14 +1081,16 @@
                     "sleep_end": "Uyku Bitiş Saati",
                     "health_enabled": "Sensör sağlığı izleme",
                     "sensor_precision": "Sensör durum duyarlılığı (ondalık basamak)",
-                    "away_mode_entity": "Dışarıda modu varlığı"
+                    "away_mode_entity": "Dışarıda modu varlığı",
+                    "whole_home_model": "Tüm ev modeli (deneysel)"
                 },
                 "data_description": {
                     "sleep_start": "Uyku programınızın başladığı saat. 'Uyku' amacına sahip alanlar bu süre boyunca yapılandırılan azalma yarı ömrünü kullanır.",
                     "sleep_end": "Uyku programınızın bittiği saat. 'Uyku' amacına sahip alanlar, uyku saatleri dışında 'Dinlenme' alanları gibi davranır.",
                     "health_enabled": "Etkinleştirildiğinde entegrasyon; takılı kalan, etkin olmayan veya kullanılamayan sensörler ile yavaş ya da başarısız analiz döngüleri için Home Assistant onarım sorunları oluşturur. Bu entegrasyondan gelen tüm onarımları susturmak için kapatın; daha önce oluşturulan sorunlar bir sonraki analiz döngüsünde temizlenir.",
                     "sensor_precision": "Daha düşük değerler, tanılama sensörlerinden kaydedici veritabanına yapılan yazmaları önemli ölçüde azaltır. Yüzde birin altında çözünürlüğe ihtiyacınız yoksa 0 önerilir.",
-                    "away_mode_entity": "İsteğe bağlı. Ev halkı dışarıdayken açık olan bir mantıksal varlık (input_boolean, binary_sensor veya switch), örneğin tatil modu anahtarı. Açık olduğu sürece dışarıda geçirilen zaman öğrenmenin dışında bırakılır ve tepkisiz sensör uyarıları duraklatılır. Ayarlandığında uyarılar için kişi ve cihaz takibi yerine bu varlık kullanılır. Uyarılar için yalnızca kişi takibini kullanmak üzere boş bırakın."
+                    "away_mode_entity": "İsteğe bağlı. Ev halkı dışarıdayken açık olan bir mantıksal varlık (input_boolean, binary_sensor veya switch), örneğin tatil modu anahtarı. Açık olduğu sürece dışarıda geçirilen zaman öğrenmenin dışında bırakılır ve tepkisiz sensör uyarıları duraklatılır. Ayarlandığında uyarılar için kişi ve cihaz takibi yerine bu varlık kullanılır. Uyarılar için yalnızca kişi takibini kullanmak üzere boş bırakın.",
+                    "whole_home_model": "Her alanı tek başına değerlendirmek yerine, tüm sensörleri kullanarak kişileri odadan odaya izler ve kimin nerede olduğunu belirler. Evde yaşayan herkes kişi yönetiminde ayarlandığında en iyi sonucu verir. Açıkken eşik ve sensör ağırlıkları kullanılmaz. Alışılmış hesaplama arka planda çalışmaya ve öğrenmeye devam eder, bu yüzden istediğiniz zaman geri dönebilirsiniz."
                 }
             },
             "manage_people": {

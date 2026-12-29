@@ -33,6 +33,7 @@ from ..const import (
     CONF_PERSON_SLEEP_SENSORS,
     CONF_SLEEP_END,
     CONF_SLEEP_START,
+    CONF_WHOLE_HOME_MODEL,
     DEFAULT_SLEEP_CONFIDENCE_THRESHOLD,
     DEFAULT_SLEEP_END,
     DEFAULT_SLEEP_START,
@@ -75,6 +76,7 @@ def house_setup(hass: HomeAssistant) -> dict[str, Any] | None:
         CONF_SLEEP_START: options.get(CONF_SLEEP_START, DEFAULT_SLEEP_START),
         CONF_SLEEP_END: options.get(CONF_SLEEP_END, DEFAULT_SLEEP_END),
         CONF_AWAY_MODE_ENTITY: options.get(CONF_AWAY_MODE_ENTITY) or "",
+        CONF_WHOLE_HOME_MODEL: coordinator.integration_config.whole_home_model,
         CONF_PEOPLE: [_person(p) for p in options.get(CONF_PEOPLE, [])],
         CONF_CARRIED_DEVICES: carried,
         "devices": carried_rows(hass, carried, carried_device_candidates(hass)),
@@ -131,7 +133,12 @@ def save_house_setup(hass: HomeAssistant, changes: dict[str, Any]) -> str | None
     options = dict(entry.options)
     settings = {
         key: changes[key]
-        for key in (CONF_SLEEP_START, CONF_SLEEP_END, CONF_AWAY_MODE_ENTITY)
+        for key in (
+            CONF_SLEEP_START,
+            CONF_SLEEP_END,
+            CONF_AWAY_MODE_ENTITY,
+            CONF_WHOLE_HOME_MODEL,
+        )
         if key in changes
     }
     if settings:
@@ -216,6 +223,7 @@ _HOUSE_SAVE_SCHEMA: VolDictType = {
     vol.Optional(CONF_SLEEP_START): str,
     vol.Optional(CONF_SLEEP_END): str,
     vol.Optional(CONF_AWAY_MODE_ENTITY): str,
+    vol.Optional(CONF_WHOLE_HOME_MODEL): bool,
     vol.Optional(CONF_PEOPLE): [_PERSON_SCHEMA],
     vol.Optional(CONF_CARRIED_DEVICES): vol.All(
         [vol.Match(r"^\w{1,64}$")], vol.Length(max=_MAX_CARRIED_DEVICES)

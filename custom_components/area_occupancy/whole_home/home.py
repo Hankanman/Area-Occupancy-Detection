@@ -19,7 +19,7 @@ from ..const import UNREADABLE_STATES
 from ..data.entity_type import InputType
 from ..data.purpose import AreaPurpose
 from ..tracker.model import KIND_PRESENCE
-from .decision import RoomDecision
+from .decision import ON_LEVEL, RoomDecision
 from .learned import Learned
 from .model import ModelPerson, ModelRoom, PersonReading, WholeHomeModel
 from .readings import ON_STATES, OnOffReader, SensorReader, number, reader_for
@@ -205,6 +205,8 @@ class HomeLayout:
     people: tuple[LayoutPerson, ...]
     #: Purposes of rooms that aren't set up, numbered on from ``rooms``.
     unseen: tuple[str, ...] = ()
+    #: The entity that is on while everyone is away, if one is set.
+    away: str | None = None
 
     @classmethod
     def of(cls, coordinator: AreaOccupancyCoordinator) -> HomeLayout:
@@ -241,7 +243,12 @@ class HomeLayout:
             area_ids,
             [*purposes, *unseen],
         )
-        return cls(rooms, tuple(people), tuple(unseen))
+        return cls(
+            rooms,
+            tuple(people),
+            tuple(unseen),
+            coordinator.integration_config.away_mode_entity,
+        )
 
     def entity_ids(self) -> set[str]:
         """Every entity the model reads."""
@@ -250,6 +257,8 @@ class HomeLayout:
             ids.update(person.sleep)
             if person.whereabouts:
                 ids.add(person.whereabouts)
+        if self.away:
+            ids.add(self.away)
         return ids
 
 
@@ -328,11 +337,14 @@ class HomeFollower:
             seed=seed,
         )
 
-    def saw(self, entity_id: str, state: str, at: datetime) -> None:
+    def saw(self, entity_id: str, state: str, at: datetime) -> set[str]:
         """Take in a state change. Changes must come in time order.
 
         Live, :meth:`advance` is called every few seconds as well: a longer
         silence than :data:`MOST_MISSED` is taken for a suspended host.
+
+        Returns:
+            The rooms in which a motion or presence sensor came on.
         """
         # A change on the very end of a step is part of it.
         self._step_until(at, before=True)
@@ -340,16 +352,32 @@ class HomeFollower:
         was_on = [reader.on for _, reader in self._direct.get(entity_id, ())]
         for reader in self._feeds.get(entity_id, ()):
             reader.saw(state)
+        found: set[str] = set()
         for (room, reader), before in zip(
             self._direct.get(entity_id, ()), was_on, strict=True
         ):
             if reader.on and not before:
                 self._sensor_on_at[room] = at
+                found.add(self.layout.rooms[room].name)
+        return found
 
     def advance(self, now: datetime) -> dict[str, bool]:
         """Step the model up to ``now`` and say which rooms are occupied."""
         self._step_until(now)
         return self._decide(now)
+
+    def probability(self, room: str) -> float:
+        """How likely someone is in a room, as of the last :meth:`advance`.
+
+        A sensor that has just come on counts before the model's next step.
+        """
+        likely = self.probabilities.get(room, 0.0)
+        just_sensed = any(
+            decision.sensed
+            for its, decision in zip(self.layout.rooms, self._decisions, strict=True)
+            if its.name == room
+        )
+        return max(likely, ON_LEVEL) if just_sensed else likely
 
     def _decide(self, now: datetime) -> dict[str, bool]:
         """Which rooms are occupied, from the last step's probabilities."""
@@ -377,11 +405,16 @@ class HomeFollower:
     def _step(self, end: datetime) -> None:
         """Take the step that ends at ``end``."""
         people: list[PersonReading] = []
+        away = self._states.get(self.layout.away or "") == STATE_ON
         for person in self.layout.people:
             where = self._states.get(person.whereabouts or "", "")
             people.append(
                 PersonReading(
-                    home=None if where in UNREADABLE_STATES else where == STATE_HOME,
+                    home=False
+                    if away
+                    else None
+                    if where in UNREADABLE_STATES
+                    else where == STATE_HOME,
                     asleep=asleep(person, self._states),
                 )
             )

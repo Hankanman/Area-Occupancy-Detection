@@ -103,6 +103,7 @@ from ..const import (
     CONF_WEIGHT_POWER,
     CONF_WEIGHT_WIFI_CLIENTS,
     CONF_WEIGHT_WINDOW,
+    CONF_WHOLE_HOME_MODEL,
     CONF_WHOLE_ROOM_SENSORS,
     CONF_WIFI_CLIENTS_SENSORS,
     CONF_WINDOW_ACTIVE_STATE,
@@ -776,5 +777,9 @@ def create_global_settings_schema(defaults: Mapping[str, Any]) -> vol.Schema:
             ): EntitySelector(
                 EntitySelectorConfig(domain=list(AWAY_MODE_ENTITY_DOMAINS))
             ),
+            vol.Required(
+                CONF_WHOLE_HOME_MODEL,
+                default=defaults.get(CONF_WHOLE_HOME_MODEL, False),
+            ): BooleanSelector(),
         }
     )

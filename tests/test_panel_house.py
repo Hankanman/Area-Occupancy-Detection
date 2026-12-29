@@ -224,3 +224,19 @@ async def test_a_save_during_a_reload_says_to_try_again(
     client = await hass_ws_client(hass)
     await client.send_json({"id": 1, "type": f"{DOMAIN}/house/save", "people": []})
     assert (await client.receive_json())["error"]["code"] == "not_loaded"
+
+
+def test_the_whole_home_model_is_a_switch(
+    hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
+) -> None:
+    """Off unless turned on, and changed without a reload (#1235)."""
+    error, saved, reloaded = _save(hass, coordinator, {}, {"whole_home_model": True})
+    assert error is None and not reloaded
+    assert saved == {"whole_home_model": True}
+    setup = house_setup(hass)
+    assert setup is not None
+    assert setup["whole_home_model"] is False
+    coordinator.config_entry.options = saved
+    setup = house_setup(hass)
+    assert setup is not None
+    assert setup["whole_home_model"] is True

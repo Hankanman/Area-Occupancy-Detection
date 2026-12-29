@@ -182,6 +182,7 @@ class _Home:
             if person.whereabouts
         ]
         home = ~np.all(away, axis=0) if away else ~nobody
+        home &= ~self._was(self._states.get(self._layout.away or "", ()), _is_on)
         # By the local clock at the end of each step, whichever day it changes.
         clock = (
             dt_util.as_local(self._start + _STEP * (step + 1))
@@ -190,7 +191,7 @@ class _Home:
         minutes = np.array([at.hour * 60 + at.minute for at in clock])
         daytime = (minutes >= 6.5 * 60) & (minutes < 22.5 * 60)
         shared = home * 8 + daytime * 4
-        asleep_now = [self._was(slept, _is_asleep) for slept in self._slept]
+        asleep_now = [self._was(slept, _is_on) for slept in self._slept]
         moved = {
             room.name: _nearby(reads, self._steps)
             for room, reads in zip(self._layout.rooms, self.reads, strict=True)
@@ -219,7 +220,7 @@ def _is_away(state: str) -> bool:
     return state not in UNREADABLE_STATES and state != STATE_HOME
 
 
-def _is_asleep(state: str) -> bool:
+def _is_on(state: str) -> bool:
     return state == STATE_ON
 
 
@@ -343,7 +344,7 @@ def learn(
     first = min((some[0][0] for some in states.values() if some), default=now)
     days = min((now - first) // timedelta(days=1), HISTORY_DAYS)
     if days < 1:
-        return Learned(ranges=ranges)
+        return Learned(ranges=ranges, at=now)
     start = now - timedelta(days=days)
     home = _Home(layout, states, ranges, start, days * _DAY)
     sensors: dict[str, dict[str, LearnedSensor]] = {}
@@ -358,4 +359,4 @@ def learn(
             for read, now_odds in zip(reads, odds, strict=True)
             if read.kind != _OWNER
         }
-    return Learned(days, ranges, sensors)
+    return Learned(days, ranges, sensors, now)

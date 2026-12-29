@@ -18,7 +18,7 @@ export const changedHouse = (before, draft) => {
   // Ticks have no order: unticking and ticking again changes nothing.
   const value = (from, key) => (key === "carried_devices" ? [...(from[key] ?? [])].sort() : from[key]);
   return Object.fromEntries(
-    ["sleep_start", "sleep_end", "away_mode_entity", "people", "carried_devices"]
+    ["sleep_start", "sleep_end", "away_mode_entity", "whole_home_model", "people", "carried_devices"]
       .filter((key) => !same(value(before, key), value(draft, key)))
       .map((key) => [key, draft[key]])
   );
@@ -60,6 +60,7 @@ class HouseSetup extends AodSheet {
       sleep_start: setup.sleep_start,
       sleep_end: setup.sleep_end,
       away_mode_entity: setup.away_mode_entity,
+      whole_home_model: setup.whole_home_model,
       people: setup.people,
       carried_devices: setup.carried_devices,
     });
@@ -136,7 +137,10 @@ class HouseSetup extends AodSheet {
       ${
         carriedHtml(this._before.devices, draft.carried_devices, this._before.areas, (id) => this._name(id)) ||
         `<p class="hint">Bermuda, a free integration, can say which room a phone, watch or tag is in.</p>`
-      }`;
+      }
+      <h3>Experimental</h3>
+      <label class="check"><input type="checkbox" data-key="whole_home_model"${draft.whole_home_model ? " checked" : ""}>
+        <span>Whole-home model <small class="hint">Follows people from room to room with every sensor, instead of judging each room by itself. Works best with everyone who lives here added above. Thresholds and sensor weights aren't used while it's on. The usual calculation keeps learning, so you can switch back at any time.</small></span></label>`;
     body.scrollTop = scroll;
   }
 
@@ -144,7 +148,7 @@ class HouseSetup extends AodSheet {
     const el = event.target;
     const { key, person, field } = el.dataset;
     if (key) {
-      this._draft[key] = el.value;
+      this._draft[key] = el.type === "checkbox" ? el.checked : el.value;
       return;
     }
     if (el.dataset.carried) {
