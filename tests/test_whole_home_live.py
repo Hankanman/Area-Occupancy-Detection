@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import timedelta
 from typing import Any
 from unittest.mock import patch
@@ -246,6 +247,36 @@ async def test_away_mode_says_everyone_is_out(
             follower.advance(now)
     assert [person.home for person in seen[0]] != [False] * len(seen[0])
     assert {person.home for person in seen[-1]} == {False}
+
+
+async def test_a_change_taken_back_while_building(
+    home: HomeAssistant,  # noqa: F811
+) -> None:
+    """The model ends on the home as it is, not as it briefly was."""
+    entry, aod = await _home(home, ON)
+    away = {**ON, CONF_AWAY_MODE_ENTITY: "input_boolean.away"}
+    for options in (away, ON):
+        home.config_entries.async_update_entry(entry, options=options)
+        for _ in range(3):
+            await asyncio.sleep(0)
+    await _settle(home)
+    follower = aod.whole_home._follower  # noqa: SLF001
+    assert follower is not None
+    assert follower.layout.away is None
+
+
+async def test_a_changed_home_that_cannot_be_read(
+    home: HomeAssistant,  # noqa: F811
+) -> None:
+    """The old model doesn't go on without the sensors it isn't told of."""
+    entry, aod = await _home(home, ON)
+    options = {**ON, CONF_AWAY_MODE_ENTITY: "input_boolean.away"}
+    with patch.object(live, "async_read_states", side_effect=RuntimeError("broken")):
+        home.config_entries.async_update_entry(entry, options=options)
+        await _settle(home)
+    assert aod.whole_home._failed_at is not None  # noqa: SLF001
+    assert not aod.whole_home.deciding
+    assert "whole_home" not in aod.data[ROOM]
 
 
 async def test_unloading_stops_it(

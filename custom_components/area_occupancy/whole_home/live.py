@@ -79,6 +79,8 @@ class WholeHome:
         self._values: StartingValues | None = None
         self._learned: Learned | None = None
         self._follower: HomeFollower | None = None
+        # The home it listens to: the follower's, or the one being built.
+        self._layout: HomeLayout | None = None
         # State changes since a build read the recorder, for it to catch up on.
         self._heard: _Heard | None = None
         self._build: Task[None] | None = None
@@ -111,6 +113,7 @@ class WholeHome:
             self._cancel_listener()
             self._cancel_listener = None
         self._follower = None
+        self._layout = None
         self._failed_at = None
 
     @callback
@@ -118,10 +121,7 @@ class WholeHome:
         """Follow the switch, and a home that isn't what it was."""
         if not self._coordinator.integration_config.whole_home_model:
             self.stop()
-        elif (
-            self._follower is None
-            or HomeLayout.of(self._coordinator) != self._follower.layout
-        ):
+        elif self._follower is None or HomeLayout.of(self._coordinator) != self._layout:
             self.start()
 
     @callback
@@ -211,6 +211,12 @@ class WholeHome:
         heard: _Heard = []
         try:
             layout = HomeLayout.of(self._coordinator)
+            # One that wasn't told everything meanwhile can't carry on.
+            follows = (
+                self._follower is not None
+                and self._follower.layout == self._layout == layout
+            )
+            self._layout = layout
             self._listen(layout)
             self._heard = heard
             now = dt_util.utcnow()
@@ -227,7 +233,7 @@ class WholeHome:
             states = _with_current(
                 await async_read_states(self._hass, layout, now), current
             )
-            if self._follower is None or self._follower.layout != layout:
+            if not follows:
                 await self._async_engage(
                     await run(replay, layout, states, now, values, self._learned), heard
                 )
@@ -244,8 +250,12 @@ class WholeHome:
                 "The whole-home model couldn't be brought up to date; trying again"
                 " in a day"
             )
-            # One already running isn't what failed.
-            self._failed_at = dt_util.utcnow()
+            # One already running isn't what failed, unless the home changed.
+            if self._follower is None or self._follower.layout == self._layout:
+                self._failed_at = dt_util.utcnow()
+            else:
+                self._give_up()
+                self._refresh_soon()
         finally:
             # A newer build may be listening by now.
             if self._heard is heard:
@@ -305,7 +315,11 @@ class WholeHome:
             found = set(self._coordinator.areas)
         # AOD's own listener may have refreshed already, before the model knew.
         if any(not self._published_occupied(name) for name in found):
-            _ = self._hass.async_create_task(self._coordinator.async_refresh())
+            self._refresh_soon()
+
+    @callback
+    def _refresh_soon(self) -> None:
+        _ = self._hass.async_create_task(self._coordinator.async_refresh())
 
     def _published_occupied(self, area_name: str) -> bool:
         """Whether the last refresh had the room occupied."""
