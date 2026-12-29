@@ -462,6 +462,19 @@ class TestSnapshot:
         assert "shadow_mode" not in block
         assert "weights" not in block
 
+    def test_not_engaged_while_the_room_tracker_is_in_use(self) -> None:
+        """The gate can be open and the weights still not used (#1226)."""
+        learner = _gated(
+            _tally(0.5, on=False, truth=True, seconds=WEEK),
+            _tally(0.9, on=True, truth=True, seconds=WEEK),
+        )
+        assert learner.snapshot({}, T0)["engaged"] is True
+
+        block = learner.snapshot({}, T0, tracked=True)
+        assert block["gate"]["open"] is True
+        assert block["engaged"] is False
+        assert block["room_tracker_in_use"] is True
+
     def test_reports_configured_learned_and_blended(self) -> None:
         learner = FusionLearner(
             FusionState(
@@ -776,6 +789,35 @@ class TestCoordinatorWiring:
         learner.state.score_days = {}
         assert coordinator.fusion.apply(area_name) is False
         assert entity.learned_fusion is None
+
+    async def test_the_configured_weights_apply_while_the_room_tracker_does(
+        self, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        """The next tick swaps them as a tracker starts or stops (#1226)."""
+        area_name = coordinator.get_area_names()[0]
+        area = coordinator.get_area(area_name)
+        entity_id, entity = _learnable(area)
+        learner = coordinator.fusion.ensure_learner(area_name)
+        learner.state.weights = {entity_id: 0.9}
+        learner.state.entity_samples = {entity_id: FUSION_SHRINK_SAMPLES}
+        _open_gate(learner)
+        now = dt_util.utcnow()
+        fusion = coordinator.fusion
+        assert fusion.refresh_gates(now) is True
+        assert entity.learned_fusion is not None
+
+        with patch.object(type(area), "room_tracker", return_value=object()):
+            # The same day, so only the tracker starting can have done it.
+            assert fusion.refresh_gates(now) is True
+            assert entity.learned_fusion is None
+            assert entity.effective_weight == entity.configured_weight
+            assert fusion.refresh_gates(now) is False
+            assert fusion.apply(area_name) is False
+
+        # What it learned is kept, and used once the tracker isn't.
+        assert learner.state.weights == {entity_id: 0.9}
+        assert fusion.refresh_gates(now) is True
+        assert entity.learned_fusion == (0.9, FUSION_SHRINK_SAMPLES)
 
     async def test_a_changed_sensor_loses_its_weight_before_it_applies(
         self, coordinator: AreaOccupancyCoordinator

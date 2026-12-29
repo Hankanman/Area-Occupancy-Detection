@@ -2,7 +2,7 @@
 
 The learning itself is in ``fusion``. This keeps one learner per area with the
 ticks it trains on, hands the sensors their learned weights while the area's
-gate is open, and owns the Store they are saved in. The coordinator holds one
+gate is open and its room tracker isn't in use, and owns the Store they are saved in. The coordinator holds one
 and calls it at setup, on each tick and when it saves.
 """
 
@@ -55,6 +55,9 @@ class AreaFusion:
         # with the scores (each analysis) or the date (its 14-day window),
         # so a new day re-checks them before the next tick uses a weight.
         self._gate_date: date | None = None
+        # The areas whose room tracker was in use at the last check: starting
+        # or stopping one changes which weights the area uses (#1226).
+        self._tracked: frozenset[str] = frozenset()
         self._store: Store[dict[str, dict[str, Any]]] = Store(
             coordinator.hass,
             FUSION_STORE_VERSION,
@@ -236,10 +239,11 @@ class AreaFusion:
         )
 
     def refresh_gates(self, now: datetime) -> bool:
-        """Re-check every area's fusion gate on a new local day.
+        """Re-check which weights every area uses, when that may have changed.
 
         Scores leave a gate's window at midnight, so a gate can shut
-        between analyses; this runs before each tick's probabilities, in
+        between analyses, and a room tracker can start or stop being used at
+        any time (#1226); this runs before each tick's probabilities, in
         ``update()`` and on the decay timer's direct path.
 
         Returns:
@@ -247,9 +251,15 @@ class AreaFusion:
             publish the new probabilities.
         """
         today = to_local(now).date()
-        if today == self._gate_date:
+        tracked = frozenset(
+            area_name
+            for area_name, area in self._coordinator.areas.items()
+            if area.room_tracker() is not None
+        )
+        if today == self._gate_date and tracked == self._tracked:
             return False
         self._gate_date = today
+        self._tracked = tracked
         before = {
             (area_name, entity_id): entity.learned_fusion
             for area_name, area in self._coordinator.areas.items()
@@ -271,13 +281,19 @@ class AreaFusion:
         gate closed, or for a sensor not learned yet, it gets None and the
         configured weight applies. Motion and sleep are never learned.
 
+        While the area's room tracker is in use, the configured weights apply
+        whatever the gate says (#1226). The weights are fitted, and the gate
+        scored, against a label that counts the motion timeout as occupied,
+        and on the figure without the tracker, so neither says how a weight
+        does on top of it. Learning goes on, ready for when it isn't in use.
+
         First the learner forgets sensors that left the area or whose
         active states changed, and records the fingerprints of the rest, so
         a weight restored at startup or learned this hour never outlives a
         change of meaning.
 
         Returns:
-            Whether the gate is open.
+            Whether the area uses its learned weights.
         """
         area = self._coordinator.areas.get(area_name)
         if area is None:
@@ -285,7 +301,11 @@ class AreaFusion:
         learner = self._learners.get(area_name)
         if learner is not None:
             self._sync(area, learner)
-        engaged = learner is not None and learner.gate(now or dt_util.utcnow())["open"]
+        engaged = (
+            learner is not None
+            and area.room_tracker() is None
+            and learner.gate(now or dt_util.utcnow())["open"]
+        )
         for entity_id, entity in area.entities.entities.items():
             learned = learner.state.weights.get(entity_id) if learner else None
             if (

@@ -319,7 +319,9 @@ def area_snapshot(
         fusion = coordinator.fusion.learner_for(area_name)
         if fusion is not None:
             current["fusion"] = fusion.snapshot(
-                coordinator.fusion.defaults(area), dt_util.utcnow()
+                coordinator.fusion.defaults(area),
+                dt_util.utcnow(),
+                tracked=area.room_tracker() is not None,
             )
         snapshot["current"] = current
 
