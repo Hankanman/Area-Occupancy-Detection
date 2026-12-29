@@ -91,6 +91,10 @@ from .panel.page import async_register_panel, async_unregister_panel
 from .service import async_setup_services
 from .tracker.model import preload_defaults
 from .utils import loaded_coordinator
+from .whole_home.learned import (
+    STORE_KEY_PREFIX as WHOLE_HOME_STORE_KEY_PREFIX,
+    STORE_VERSION as WHOLE_HOME_STORE_VERSION,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -318,6 +322,7 @@ _ENTRY_STORES: tuple[tuple[str, int, str], ...] = (
         SENSOR_STATISTICS_STORE_KEY_PREFIX,
     ),
     ("removed areas", REMOVED_STORE_VERSION, REMOVED_STORE_KEY_PREFIX),
+    ("whole-home model", WHOLE_HOME_STORE_VERSION, WHOLE_HOME_STORE_KEY_PREFIX),
 )
 
 

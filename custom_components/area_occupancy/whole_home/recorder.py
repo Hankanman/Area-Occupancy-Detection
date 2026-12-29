@@ -8,10 +8,12 @@ readings the second.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+import dataclasses
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Final, cast
 
 from .home import MOST_MISSED, HomeFollower, HomeLayout
+from .learned import Learned
 from .readings import UsualRange, number
 from .values import NUMERIC_KINDS, StartingValues, load_starting_values
 
@@ -77,11 +79,18 @@ def replay(
     states: States,
     now: datetime,
     values: StartingValues | None = None,
+    learned: Learned | None = None,
 ) -> HomeFollower:
     """A model that has lived the last hours. Slow: call it in the executor."""
     start = now - REPLAY
+    learned = learned or Learned()
+    # The ranges the odds were learned with, and a new sensor's own.
+    ranges = {**usual_ranges(layout, states), **learned.ranges}
     follower = HomeFollower(
-        layout, values or load_starting_values(), usual_ranges(layout, states), start
+        layout,
+        values or load_starting_values(),
+        dataclasses.replace(learned, ranges=ranges),
+        start,
     )
     changes = sorted(
         (max(at, start), at, entity_id, state)

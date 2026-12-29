@@ -20,15 +20,9 @@ from ..data.entity_type import InputType
 from ..data.purpose import AreaPurpose
 from ..tracker.model import KIND_PRESENCE
 from .decision import RoomDecision
+from .learned import Learned
 from .model import ModelPerson, ModelRoom, PersonReading, WholeHomeModel
-from .readings import (
-    ON_STATES,
-    OnOffReader,
-    SensorReader,
-    UsualRange,
-    number,
-    reader_for,
-)
+from .readings import ON_STATES, OnOffReader, SensorReader, number, reader_for
 from .values import DAY_PARTS, STEP_SECONDS, StartingValues
 
 if TYPE_CHECKING:
@@ -77,6 +71,8 @@ class LayoutRoom:
     name: str
     purpose: str
     sensors: tuple[LayoutSensor, ...]
+    #: The names of the rooms next to it.
+    beside: frozenset[str] = frozenset()
 
     @property
     def passageway(self) -> bool:
@@ -213,10 +209,12 @@ class HomeLayout:
     @classmethod
     def of(cls, coordinator: AreaOccupancyCoordinator) -> HomeLayout:
         """Note the home as it is now. Runs in the event loop."""
+        beside = coordinator.transitions.adjacency_index()
         rooms = tuple(
             LayoutRoom(
                 name=name,
                 purpose=area.purpose.purpose.value,
+                beside=frozenset(beside.get(name, ())),
                 sensors=tuple(
                     _sensor(coordinator, entity)
                     for _, entity in sorted(area.entities.entities.items())
@@ -255,7 +253,7 @@ class HomeLayout:
         return ids
 
 
-def _asleep(person: LayoutPerson, states: Mapping[str, str]) -> bool | None:
+def asleep(person: LayoutPerson, states: Mapping[str, str]) -> bool | None:
     """Whether any of a person's sleep sensors says so, ``None`` if none can."""
     known = [
         states[entity_id] == STATE_ON
@@ -276,7 +274,7 @@ class HomeFollower:
         self,
         layout: HomeLayout,
         values: StartingValues,
-        ranges: Mapping[str, UsualRange],
+        learned: Learned,
         start: datetime,
         *,
         seed: int = 0,
@@ -288,7 +286,7 @@ class HomeFollower:
         self._states: dict[str, str] = {}
         self._readers: list[list[tuple[str, SensorReader]]] = [
             [
-                (entity_id, reader_for(kind, ranges.get(entity_id), on_states))
+                (entity_id, reader_for(kind, learned.ranges.get(entity_id), on_states))
                 for entity_id, kind, on_states in room.sensors
             ]
             for room in layout.rooms
@@ -313,8 +311,14 @@ class HomeFollower:
                 ModelRoom(
                     room.purpose,
                     tuple(
-                        (kind, values.sensor_odds(kind, room.purpose))
-                        for _, kind, _ in room.sensors
+                        (
+                            kind,
+                            taught
+                            if (taught := learned.odds(room.name, entity_id, kind))
+                            is not None
+                            else values.sensor_odds(kind, room.purpose),
+                        )
+                        for entity_id, kind, _ in room.sensors
                     ),
                 )
                 for room in layout.rooms
@@ -378,7 +382,7 @@ class HomeFollower:
             people.append(
                 PersonReading(
                     home=None if where in UNREADABLE_STATES else where == STATE_HOME,
-                    asleep=_asleep(person, self._states),
+                    asleep=asleep(person, self._states),
                 )
             )
         seen = self._model.step(
