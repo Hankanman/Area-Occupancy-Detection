@@ -323,6 +323,10 @@ def area_snapshot(
                 dt_util.utcnow(),
                 tracked=area.room_tracker() is not None,
             )
+        # What the experimental whole-home model says instead (#1235).
+        whole_home = coordinator.whole_home.room_snapshot(area_name)
+        if whole_home is not None:
+            current["whole_home"] = whole_home
         snapshot["current"] = current
 
     with _section(snapshot, area_name, "prior", "read prior snapshot"):
@@ -433,6 +437,8 @@ async def async_get_config_entry_diagnostics(
         # Away mode (#584): what the phones say, and whether motion has
         # overridden them.
         "household": coordinator.household.snapshot(),
+        # The experimental whole-home model (#1235).
+        "whole_home": coordinator.whole_home.snapshot(),
         # House-wide context (#690): the current context and the hourly
         # series' state.
         "house_context": coordinator.household.context.snapshot(),

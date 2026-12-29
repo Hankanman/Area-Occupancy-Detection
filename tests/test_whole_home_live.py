@@ -17,6 +17,9 @@ from custom_components.area_occupancy.const import (
     CONF_WHOLE_HOME_MODEL,
 )
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
+from custom_components.area_occupancy.diagnostics import (
+    async_get_config_entry_diagnostics,
+)
 from custom_components.area_occupancy.tracker.door_hold import DoorHold, DoorHoldState
 from custom_components.area_occupancy.whole_home import live
 from custom_components.area_occupancy.whole_home.home import HomeFollower
@@ -292,6 +295,41 @@ async def test_a_change_taken_back_that_then_cannot_be_read(
         home.config_entries.async_update_entry(entry, options=ON)
         await _settle(home)
     assert not aod.whole_home.deciding
+
+
+async def test_diagnostics_compare_it_with_today(
+    home: HomeAssistant,  # noqa: F811
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Where the two differ is told per room, also after the switch goes off."""
+    entry, aod = await _home(home, {})
+    told = await async_get_config_entry_diagnostics(home, entry)
+    assert told["whole_home"]["status"] == "off"
+    assert "whole_home" not in told["areas"][0]["current"]
+
+    home.config_entries.async_update_entry(entry, options=ON)
+    await _settle(home)
+    answer = {"probability": 0.9, "occupied": True, "whole_home": True}
+    with patch.object(aod.whole_home, "_figures", return_value=answer):
+        for _ in range(13):
+            await aod.async_refresh()
+            freezer.tick(180)
+        told = await async_get_config_entry_diagnostics(home, entry)
+    assert told["whole_home"]["status"] == "on"
+    assert told["whole_home"]["learned_at"]
+    room = told["areas"][0]["current"]["whole_home"]
+    assert room["deciding"]
+    assert room["occupied"]
+    assert room["only_model_occupied_hours"] == 0.6
+    assert told["areas"][0]["current"]["occupied"] is False
+
+    home.config_entries.async_update_entry(entry, options={})
+    await _settle(home)
+    told = await async_get_config_entry_diagnostics(home, entry)
+    room = told["areas"][0]["current"]["whole_home"]
+    assert not room["deciding"]
+    assert room["probability"] is None
+    assert room["only_model_occupied_hours"] >= 0.6
 
 
 async def test_unloading_stops_it(
