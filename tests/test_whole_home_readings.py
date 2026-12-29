@@ -9,13 +9,20 @@ import pytest
 
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.data.config import PersonConfig
+from custom_components.area_occupancy.data.entity_type import (
+    NUMERIC_INPUT_TYPES,
+    EntityType,
+    InputType,
+)
 from custom_components.area_occupancy.whole_home.home import (
     HomeFollower,
     HomeLayout,
     LayoutPerson,
     LayoutRoom,
+    LayoutSensor,
     _asleep,
     _people,
+    _sensor,
     _unseen,
 )
 from custom_components.area_occupancy.whole_home.model import Did
@@ -33,6 +40,7 @@ from custom_components.area_occupancy.whole_home.values import (
     BLIPPED,
     CHANGED,
     DIRECTIONS,
+    NUMERIC_KINDS,
     STEADY,
     StartingValues,
     load_starting_values,
@@ -59,9 +67,9 @@ def fixture_layout() -> HomeLayout:
     """A hall, a lounge and a bedroom, and Ana, who sleeps in the last."""
     return HomeLayout(
         (
-            LayoutRoom("Hall", "passageway", ((HALL, "motion"),)),
-            LayoutRoom("Lounge", "social", ((LOUNGE, "motion"),)),
-            LayoutRoom("Bedroom", "sleeping", ((BED, "motion"),)),
+            LayoutRoom("Hall", "passageway", (LayoutSensor(HALL, "motion"),)),
+            LayoutRoom("Lounge", "social", (LayoutSensor(LOUNGE, "motion"),)),
+            LayoutRoom("Bedroom", "sleeping", (LayoutSensor(BED, "motion"),)),
         ),
         (LayoutPerson(frozenset({2}), ANA, (SLEEP,), 75),),
     )
@@ -96,6 +104,19 @@ def test_what_counts_as_on(state: str, on: int) -> None:
     reader = reader_for("media")
     _took(reader, state)
     assert _took(reader) == Did(on, STEADY)
+
+
+def test_a_custom_sensor_says_what_on_is() -> None:
+    """Its own states, not the usual ones."""
+    reader = reader_for("custom_binary", on_states={"cooking"})
+    _took(reader, "cooking")
+    assert _took(reader) == Did(1, STEADY)
+    assert _took(reader, "on") == Did(1, CHANGED)
+
+
+def test_every_numeric_kind_is_read_as_a_number() -> None:
+    """The model's list and AOD's are kept in two places."""
+    assert {kind.value for kind in NUMERIC_INPUT_TYPES} == NUMERIC_KINDS
 
 
 def test_a_button_is_pressed_when_its_state_moves() -> None:
@@ -254,33 +275,69 @@ def test_a_long_gap_is_not_made_up(values: StartingValues, layout: HomeLayout) -
 def test_replay_ends_where_living_it_did(
     values: StartingValues, layout: HomeLayout
 ) -> None:
-    """The recorder's states give the answer the live ones gave."""
-    start = NOW + timedelta(minutes=16) - timedelta(hours=12)
+    """An evening in the lounge, then hours asleep without a sound."""
+    start = NOW - timedelta(hours=12)
+    before = NOW - timedelta(days=2)
     states = {
-        HALL: [(NOW - timedelta(days=2), "off")],
-        LOUNGE: [(NOW - timedelta(days=2), "off")],
-        BED: [(NOW - timedelta(days=2), "off")],
-        ANA: [(NOW - timedelta(days=3), "not_home"), (NOW, "home")],
+        HALL: [(before, "off")],
+        LOUNGE: [(before, "off")],
+        BED: [(before, "off")],
+        ANA: [(NOW - timedelta(days=3), "not_home"), (before, "home")],
+        SLEEP: [(before, "0")],
     }
-    live = HomeFollower(layout, values, {}, start)
-    for entity_id, entity_states in states.items():
-        live.saw(entity_id, entity_states[0][1], start)
-    live.saw(ANA, "home", NOW)
     for minutes, entity_id, state in (
-        (10, HALL, "on"),
-        (10.5, LOUNGE, "on"),
-        (11, HALL, "off"),
-        (12, LOUNGE, "off"),
+        (5, LOUNGE, "on"),
+        (6, LOUNGE, "off"),
+        (60, LOUNGE, "on"),
+        (61, HALL, "on"),
+        (62, BED, "on"),
+        (62, HALL, "off"),
+        (63, LOUNGE, "off"),
+        (64, BED, "off"),
+        (90, SLEEP, "90"),
     ):
-        at = NOW + timedelta(minutes=minutes)
-        states[entity_id].append((at, state))
-        live.saw(entity_id, state, at)
-    end = NOW + timedelta(minutes=16)
-    occupied = live.advance(end)
-    replayed = replay(layout, states, end, values)
+        states[entity_id].append((start + timedelta(minutes=minutes), state))
+    live = HomeFollower(layout, values, {}, start)
+    changes = sorted(
+        (max(at, start), at, entity_id, state)
+        for entity_id, entity_states in states.items()
+        for at, state in entity_states
+    )
+    for tick in range(12 * 360 + 1):
+        now = start + timedelta(seconds=10 * tick)
+        while changes and changes[0][0] <= now:
+            at, _, entity_id, state = changes.pop(0)
+            live.saw(entity_id, state, at)
+        occupied = live.advance(now)
+    replayed = replay(layout, states, NOW, values)
     assert replayed.probabilities == live.probabilities
-    assert replayed.advance(end) == occupied
-    assert occupied["Lounge"]
+    assert replayed.advance(NOW) == occupied
+    assert occupied == {"Hall": False, "Lounge": False, "Bedroom": True}
+
+
+def test_a_clock_set_back_does_not_stop_the_model(
+    values: StartingValues, layout: HomeLayout
+) -> None:
+    """It carries on from the new time, not an hour later."""
+    follower = HomeFollower(layout, values, {}, NOW)
+    follower.advance(NOW + timedelta(minutes=5))
+    back = NOW - timedelta(hours=1)
+    follower.advance(back)
+    with patch.object(follower, "_step") as step:
+        follower.advance(back + timedelta(minutes=5))
+    assert step.call_count == 10
+
+
+def test_an_appliance_that_says_what_it_does(
+    hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
+) -> None:
+    """Its configured states are on too; standby is not."""
+    area = next(iter(coordinator.areas.values()))
+    entity = next(iter(area.entities.entities.values()))
+    entity.type = EntityType(InputType.APPLIANCE, active_states=["running", "standby"])
+    on_states = _sensor(coordinator, entity).on_states
+    assert {"on", "running"} <= on_states
+    assert "standby" not in on_states
 
 
 def test_ranges_come_from_numeric_sensors_only() -> None:
@@ -288,7 +345,11 @@ def test_ranges_come_from_numeric_sensors_only() -> None:
     room = LayoutRoom(
         "Study",
         "working",
-        (("sensor.power", "power"), ("sensor.new", "power"), (BED, "motion")),
+        (
+            LayoutSensor("sensor.power", "power"),
+            LayoutSensor("sensor.new", "power"),
+            LayoutSensor(BED, "motion"),
+        ),
     )
     states = {
         "sensor.power": [(NOW, str(n)) for n in range(101)] + [(NOW, "unknown")],
@@ -330,7 +391,7 @@ def test_the_layout_is_what_aod_is_set_up_with(
     layout = HomeLayout.of(coordinator)
     assert [room.name for room in layout.rooms] == coordinator.get_area_names()
     area = next(iter(coordinator.areas.values()))
-    read = dict(layout.rooms[0].sensors)
+    read = {sensor.entity_id: sensor.kind for sensor in layout.rooms[0].sensors}
     assert read
     assert set(read) <= set(area.entities.entities)
     assert set(read.values()) & {"motion", "mmwave"}
@@ -339,4 +400,5 @@ def test_the_layout_is_what_aod_is_set_up_with(
 
     left_out = next(iter(read))
     area.entities.entities[left_out].type.weight = 0
-    assert left_out not in dict(HomeLayout.of(coordinator).rooms[0].sensors)
+    now_read = HomeLayout.of(coordinator).rooms[0].sensors
+    assert left_out not in {sensor.entity_id for sensor in now_read}

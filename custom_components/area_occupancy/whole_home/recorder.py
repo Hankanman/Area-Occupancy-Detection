@@ -11,7 +11,7 @@ from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Final, cast
 
-from .home import HomeFollower, HomeLayout
+from .home import MOST_MISSED, HomeFollower, HomeLayout
 from .readings import UsualRange, number
 from .values import NUMERIC_KINDS, StartingValues, load_starting_values
 
@@ -60,7 +60,7 @@ def usual_ranges(layout: HomeLayout, states: States) -> dict[str, UsualRange]:
     numeric = {
         entity_id
         for room in layout.rooms
-        for entity_id, kind in room.sensors
+        for entity_id, kind, _ in room.sensors
         if kind in NUMERIC_KINDS
     }
     ranges: dict[str, UsualRange] = {}
@@ -88,10 +88,23 @@ def replay(
         for entity_id, entity_states in states.items()
         for at, state in _from(entity_states, start)
     )
+    clock = start
     for at, _, entity_id, state in changes:
+        clock = _pass(follower, clock, at)
         follower.saw(entity_id, state, at)
+    _ = _pass(follower, clock, now)
     _ = follower.advance(now)
     return follower
+
+
+def _pass(follower: HomeFollower, clock: datetime, until: datetime) -> datetime:
+    """Let the time between two changes pass, however quiet it was."""
+    while clock < until:
+        # Well within the limit: the last step can end a little before the clock.
+        clock = min(clock + MOST_MISSED / 2, until)
+        if clock < until:
+            _ = follower.advance(clock)
+    return clock
 
 
 def _from(

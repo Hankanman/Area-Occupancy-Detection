@@ -7,7 +7,7 @@ code reads both. Knows nothing of Home Assistant beyond its state strings.
 from __future__ import annotations
 
 from bisect import bisect_right
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from typing import Final, Protocol, final
 
@@ -18,7 +18,7 @@ from .model import Did
 from .values import BLIPPED, CHANGED, DIRECTIONS, NUMERIC_KINDS, STEADY
 
 #: States that mean on, for any on/off sensor. A paused player is off.
-_ON_STATES: Final = frozenset(
+ON_STATES: Final = frozenset(
     {"on", "open", "opening", "closing", "playing", "unlocked"}
 )
 #: Where a reading sits in its sensor's usual range, as four boundaries.
@@ -75,8 +75,9 @@ class SensorReader(Protocol):
 class OnOffReader:
     """A sensor that is on or off."""
 
-    def __init__(self) -> None:
+    def __init__(self, on_states: Collection[str] = ON_STATES) -> None:
         """Start not knowing."""
+        self._on_states = on_states
         self._before: bool | None = None
         self._now: bool | None = None
         self._moved = False
@@ -88,7 +89,7 @@ class OnOffReader:
 
     def saw(self, state: str) -> None:
         """Take in a state."""
-        now = None if state in UNREADABLE_STATES else state in _ON_STATES
+        now = None if state in UNREADABLE_STATES else state in self._on_states
         if now != self._now:
             self._now = now
             self._moved = True
@@ -155,8 +156,12 @@ class NumberReader:
         return did
 
 
-def reader_for(kind: str, usual: UsualRange | None = None) -> SensorReader:
+def reader_for(
+    kind: str,
+    usual: UsualRange | None = None,
+    on_states: Collection[str] = ON_STATES,
+) -> SensorReader:
     """The reader for a kind of sensor."""
     if kind in NUMERIC_KINDS:
         return NumberReader(usual)
-    return ButtonReader() if kind == "button" else OnOffReader()
+    return ButtonReader() if kind == "button" else OnOffReader(on_states)

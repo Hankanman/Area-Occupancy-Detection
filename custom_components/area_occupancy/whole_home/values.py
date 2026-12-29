@@ -36,7 +36,23 @@ STEADY, CHANGED, BLIPPED = 0, 1, 2
 #: A reading's symbol is its level (5) by its direction (down, level, up).
 LEVELS, DIRECTIONS = 5, 3
 NUMERIC_KINDS: Final = frozenset(
-    {"temperature", "humidity", "illuminance", "co2", "power", "wifi_clients"}
+    {
+        "temperature",
+        "humidity",
+        "illuminance",
+        "co2",
+        "co",
+        "sound_pressure",
+        "pressure",
+        "air_quality",
+        "voc",
+        "pm25",
+        "pm10",
+        "power",
+        "environmental",
+        "wifi_clients",
+        "custom_numeric",
+    }
 )
 #: Readings drift for reasons other than people, so they count for half.
 NUMERIC_WEIGHT: Final = 0.5

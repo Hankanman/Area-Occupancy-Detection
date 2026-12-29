@@ -10,9 +10,9 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import TYPE_CHECKING, Final, final
+from typing import TYPE_CHECKING, Final, NamedTuple, final
 
-from homeassistant.const import STATE_HOME, STATE_ON
+from homeassistant.const import STATE_HOME, STATE_ON, STATE_STANDBY
 from homeassistant.util import dt as dt_util
 
 from ..const import UNREADABLE_STATES
@@ -21,19 +21,26 @@ from ..data.purpose import AreaPurpose
 from ..tracker.model import KIND_PRESENCE
 from .decision import RoomDecision
 from .model import ModelPerson, ModelRoom, PersonReading, WholeHomeModel
-from .readings import OnOffReader, SensorReader, UsualRange, number, reader_for
+from .readings import (
+    ON_STATES,
+    OnOffReader,
+    SensorReader,
+    UsualRange,
+    number,
+    reader_for,
+)
 from .values import DAY_PARTS, STEP_SECONDS, StartingValues
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
 
-    from ..area import Area
     from ..coordinator import AreaOccupancyCoordinator
     from ..data.config import PersonConfig
+    from ..data.entity import Entity
 
 _STEP: Final = timedelta(seconds=STEP_SECONDS)
 #: Steps missed for longer than this (a suspended host) aren't made up.
-_MOST_MISSED: Final = timedelta(minutes=10)
+MOST_MISSED: Final = timedelta(minutes=10)
 
 #: Kinds that see a person directly, so one coming on is enough.
 MOTION, PRESENCE = "motion", "mmwave"
@@ -55,13 +62,21 @@ _EVERY_HOME: Final = (
 )
 
 
+class LayoutSensor(NamedTuple):
+    """A sensor: its entity, the model's name for its kind, and what is on."""
+
+    entity_id: str
+    kind: str
+    on_states: frozenset[str] = ON_STATES
+
+
 @dataclass(frozen=True)
 class LayoutRoom:
-    """A room, and its sensors as entity id and kind."""
+    """A room and its sensors."""
 
     name: str
     purpose: str
-    sensors: tuple[tuple[str, str], ...]
+    sensors: tuple[LayoutSensor, ...]
 
     @property
     def passageway(self) -> bool:
@@ -83,13 +98,22 @@ class LayoutPerson:
     asleep_at: float = 0
 
 
-def _sensor_kind(coordinator: AreaOccupancyCoordinator, area: Area, entity: str) -> str:
-    """The model's name for a sensor's kind."""
-    input_type = area.entities.entities[entity].type.input_type
-    if input_type != InputType.MOTION:
-        return input_type.value
-    holds = coordinator.ground_truth.sensor_kind(entity)[0] == KIND_PRESENCE
-    return PRESENCE if holds else MOTION
+def _sensor(coordinator: AreaOccupancyCoordinator, entity: Entity) -> LayoutSensor:
+    """A sensor as the model reads it."""
+    entity_id, input_type = entity.entity_id, entity.type.input_type
+    if input_type == InputType.MOTION:
+        holds = coordinator.ground_truth.sensor_kind(entity_id)[0] == KIND_PRESENCE
+        return LayoutSensor(entity_id, PRESENCE if holds else MOTION)
+    active = frozenset(entity.type.active_states or ())
+    if input_type == InputType.CUSTOM_BINARY:
+        # Only the user knows what on means for one of these.
+        return LayoutSensor(entity_id, input_type.value, active)
+    if input_type == InputType.APPLIANCE:
+        # Some say what they are doing ("running"). Standby is waiting to be used.
+        return LayoutSensor(
+            entity_id, input_type.value, ON_STATES | (active - {STATE_STANDBY})
+        )
+    return LayoutSensor(entity_id, input_type.value)
 
 
 def _people(
@@ -194,8 +218,8 @@ class HomeLayout:
                 name=name,
                 purpose=area.purpose.purpose.value,
                 sensors=tuple(
-                    (entity_id, _sensor_kind(coordinator, area, entity_id))
-                    for entity_id, entity in sorted(area.entities.entities.items())
+                    _sensor(coordinator, entity)
+                    for _, entity in sorted(area.entities.entities.items())
                     # Weight 0 leaves a sensor out, as everywhere else.
                     if entity.weight > 0
                     and (
@@ -223,7 +247,7 @@ class HomeLayout:
 
     def entity_ids(self) -> set[str]:
         """Every entity the model reads."""
-        ids = {entity_id for room in self.rooms for entity_id, _ in room.sensors}
+        ids = {sensor.entity_id for room in self.rooms for sensor in room.sensors}
         for person in self.people:
             ids.update(person.sleep)
             if person.whereabouts:
@@ -264,8 +288,8 @@ class HomeFollower:
         self._states: dict[str, str] = {}
         self._readers: list[list[tuple[str, SensorReader]]] = [
             [
-                (entity_id, reader_for(kind, ranges.get(entity_id)))
-                for entity_id, kind in room.sensors
+                (entity_id, reader_for(kind, ranges.get(entity_id), on_states))
+                for entity_id, kind, on_states in room.sensors
             ]
             for room in layout.rooms
         ]
@@ -275,7 +299,7 @@ class HomeFollower:
         for index, (room, readers) in enumerate(
             zip(layout.rooms, self._readers, strict=True)
         ):
-            for (entity_id, kind), (_, reader) in zip(
+            for (entity_id, kind, _), (_, reader) in zip(
                 room.sensors, readers, strict=True
             ):
                 self._feeds.setdefault(entity_id, []).append(reader)
@@ -290,7 +314,7 @@ class HomeFollower:
                     room.purpose,
                     tuple(
                         (kind, values.sensor_odds(kind, room.purpose))
-                        for _, kind in room.sensors
+                        for _, kind, _ in room.sensors
                     ),
                 )
                 for room in layout.rooms
@@ -301,7 +325,11 @@ class HomeFollower:
         )
 
     def saw(self, entity_id: str, state: str, at: datetime) -> None:
-        """Take in a state change. Changes must come in time order."""
+        """Take in a state change. Changes must come in time order.
+
+        Live, :meth:`advance` is called every few seconds as well: a longer
+        silence than :data:`MOST_MISSED` is taken for a suspended host.
+        """
         # A change on the very end of a step is part of it.
         self._step_until(at, before=True)
         self._states[entity_id] = state
@@ -332,9 +360,12 @@ class HomeFollower:
 
     def _step_until(self, now: datetime, *, before: bool = False) -> None:
         """Take every step that ends by ``now``, or before it."""
-        if now - self._stepped_to > _MOST_MISSED:
+        if now - self._stepped_to > MOST_MISSED:
             # Only the last of a long gap: nothing was heard during it.
-            self._stepped_to = now - _MOST_MISSED
+            self._stepped_to = now - MOST_MISSED
+        elif now < self._stepped_to - _STEP:
+            # The clock was set back: carry on from there.
+            self._stepped_to = now
         while (end := self._stepped_to + _STEP) < now or (end == now and not before):
             self._stepped_to = end
             self._step(end)
@@ -357,7 +388,7 @@ class HomeFollower:
             DAY_PARTS[dt_util.as_local(end).hour],
         )
         self.probabilities = {
-            room.name: float(probability)
+            room.name: min(float(probability), 1.0)
             for room, probability in zip(self.layout.rooms, seen, strict=False)
         }
         # Every step counts towards a room staying occupied or clearing, asked
