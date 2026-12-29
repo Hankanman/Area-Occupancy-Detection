@@ -14,6 +14,7 @@ from typing import Any, Final, NamedTuple, final
 import numpy as np
 
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.storage import Store
 
 from ..const import DOMAIN
@@ -112,12 +113,16 @@ class LearnedStore:
 
     async def async_load(self) -> Learned | None:
         """What was saved, ``None`` if there is nothing that can be used."""
-        saved = await self._store.async_load()
-        if saved is None:
-            return None
         try:
-            return Learned.from_dict(saved)
-        except (AttributeError, KeyError, TypeError, ValueError) as err:
+            saved = await self._store.async_load()
+            return None if saved is None else Learned.from_dict(saved)
+        except (
+            AttributeError,
+            HomeAssistantError,  # saved by a later version
+            KeyError,
+            TypeError,
+            ValueError,
+        ) as err:
             _LOGGER.warning("What the whole-home model learned can't be read: %s", err)
             return None
 

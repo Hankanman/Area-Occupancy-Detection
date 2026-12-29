@@ -119,7 +119,9 @@ def replay(
     start = now - REPLAY
     learned = learned or Learned()
     # The ranges the odds were learned with, and a new sensor's own.
-    ranges = {**usual_ranges(layout, states), **learned.ranges}
+    ranges = usual_ranges(layout, states)
+    if learned.days:
+        ranges.update(learned.ranges)
     follower = HomeFollower(
         layout,
         values or load_starting_values(),

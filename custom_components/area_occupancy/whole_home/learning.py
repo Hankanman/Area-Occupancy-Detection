@@ -13,7 +13,7 @@ a hall's visits are too short to learn from (#1235).
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime, timedelta
 from typing import Final, NamedTuple, final
 
@@ -23,6 +23,7 @@ import numpy.typing as npt
 from homeassistant.const import STATE_HOME, STATE_OFF, STATE_ON, STATE_UNAVAILABLE
 from homeassistant.util import dt as dt_util
 
+from ..const import UNREADABLE_STATES
 from .home import HomeLayout, LayoutPerson, LayoutRoom, asleep
 from .learned import Learned, LearnedSensor, symbols
 from .readings import OnOffReader, SensorReader, UsualRange, reader_for
@@ -84,8 +85,12 @@ def _codes(
 
     def take() -> int:
         did = reader.take()
-        return 2 * many if did is None else did.before * many + did.symbol
+        # Before its first state it wasn't there, which a button can't tell.
+        if did is None or not seen:
+            return 2 * many
+        return did.before * many + did.symbol
 
+    seen = False
     current = -1
     for at, state in states:
         # A change on the very end of a step is part of it.
@@ -102,6 +107,7 @@ def _codes(
                 codes[current + 1 : step] = take()
             current = step
         reader.saw(state)
+        seen = True
     last = take()
     if current >= 0:
         codes[current] = last
@@ -158,28 +164,33 @@ class _Home:
         )
 
     def _was(
-        self, states: Sequence[tuple[datetime, str]], state: str
+        self, states: Sequence[tuple[datetime, str]], test: Callable[[str], bool]
     ) -> npt.NDArray[np.bool_]:
-        """At which steps an entity was in this state."""
+        """At which steps an entity's state passed a test; not before its first."""
         turns = [(at - self._start) / _STEP for at, _ in states]
         now = np.searchsorted(turns, np.arange(1, self._steps + 1), side="right")
-        return np.array([False, *(was == state for _, was in states)])[now]
+        return np.array([False, *(test(state) for _, state in states)])[now]
 
     def surroundings(self) -> list[Ints]:
         """Per room, what went on around it at each step (:data:`SURROUNDINGS`)."""
         nobody = np.zeros(self._steps, bool)
-        phones = [
-            self._was(self._states.get(person.whereabouts, ()), STATE_HOME)
+        # Someone who can't be located may be home. Those only assumed to live
+        # here can't tell us either way, so the others decide.
+        away = [
+            self._was(self._states.get(person.whereabouts, ()), _is_away)
             for person in self._layout.people
             if person.whereabouts
         ]
-        home = np.any(phones, axis=0) if phones else ~nobody
-        # Part of the day by the local clock, at the end of each step.
-        clock = [dt_util.as_local(self._start + _STEP * (i + 1)) for i in range(_DAY)]
+        home = ~np.all(away, axis=0) if away else ~nobody
+        # By the local clock at the end of each step, whichever day it changes.
+        clock = (
+            dt_util.as_local(self._start + _STEP * (step + 1))
+            for step in range(self._steps)
+        )
         minutes = np.array([at.hour * 60 + at.minute for at in clock])
-        daytime = np.resize((minutes >= 6.5 * 60) & (minutes < 22.5 * 60), self._steps)
+        daytime = (minutes >= 6.5 * 60) & (minutes < 22.5 * 60)
         shared = home * 8 + daytime * 4
-        asleep_now = [self._was(slept, STATE_ON) for slept in self._slept]
+        asleep_now = [self._was(slept, _is_asleep) for slept in self._slept]
         moved = {
             room.name: _nearby(reads, self._steps)
             for room, reads in zip(self._layout.rooms, self.reads, strict=True)
@@ -202,6 +213,14 @@ class _Home:
             )
             for index, room in enumerate(self._layout.rooms)
         ]
+
+
+def _is_away(state: str) -> bool:
+    return state not in UNREADABLE_STATES and state != STATE_HOME
+
+
+def _is_asleep(state: str) -> bool:
+    return state == STATE_ON
 
 
 def _sleep_states(person: LayoutPerson, states: States) -> list[tuple[datetime, str]]:

@@ -23,6 +23,7 @@ from custom_components.area_occupancy.whole_home.learned import (
     LearnedStore,
 )
 from custom_components.area_occupancy.whole_home.learning import (
+    _between,
     _codes,
     _Home,
     learn,
@@ -261,3 +262,79 @@ def test_ranges_are_saved_with_the_odds() -> None:
     )
     loaded = Learned.from_dict(learned.as_dict())
     assert loaded.ranges == learned.ranges
+
+
+async def test_a_store_of_a_later_version(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    """After going back to an older AOD it starts afresh."""
+    key = f"{STORE_KEY_PREFIX}.entry"
+    hass_storage[key] = {"version": 9, "minor_version": 1, "key": key, "data": {}}
+    assert await LearnedStore(hass, "entry").async_load() is None
+
+
+@pytest.mark.parametrize(
+    ("whereabouts", "may_be_home"),
+    [
+        ({ANA: "not_home"}, False),
+        ({ANA: "home"}, True),
+        ({ANA: "unknown"}, True),
+        ({}, True),
+        ({ANA: "not_home", "person.ben": "not_home"}, False),
+        ({ANA: "not_home", "person.ben": "unavailable"}, True),
+    ],
+)
+def test_someone_who_cannot_be_located_may_be_home(
+    whereabouts: dict[str, str], may_be_home: bool
+) -> None:
+    """Only a home known to be empty reads empty."""
+    people = [LayoutPerson(whereabouts=who) for who in whereabouts or (ANA,)]
+    layout = HomeLayout(
+        # And one who is only assumed to live here.
+        (LayoutRoom("Lounge", "social", ()),),
+        (*people, LayoutPerson()),
+    )
+    start = NOW - timedelta(days=1)
+    states = {who: [(start, state)] for who, state in whereabouts.items()}
+    (lounge,) = _Home(layout, states, {}, start, 2880).surroundings()
+    assert (lounge & 8 == 8 * may_be_home).all()
+
+
+async def test_daytime_follows_the_clocks(hass: HomeAssistant) -> None:
+    """The day begins at the same local time after the clocks change."""
+    await hass.config.async_set_time_zone("Europe/London")
+    start = datetime(2027, 3, 27, tzinfo=dt_util.UTC)  # they change on the 28th
+    layout = HomeLayout((LayoutRoom("Lounge", "social", ()),), ())
+    (lounge,) = _Home(layout, {}, {}, start, 3 * 2880).surroundings()
+    begins = np.flatnonzero(np.diff(lounge & 4) > 0) + 2
+    assert [start + STEP * int(step) for step in begins] == [
+        datetime(2027, 3, 27, 6, 30, tzinfo=dt_util.UTC),
+        datetime(2027, 3, 28, 5, 30, tzinfo=dt_util.UTC),
+        datetime(2027, 3, 29, 5, 30, tzinfo=dt_util.UTC),
+    ]
+
+
+def test_a_button_says_nothing_before_it_was_there() -> None:
+    """One added yesterday wasn't left unpressed the days before."""
+    codes = _codes(reader_for("button"), "button", [(NOW, "a")], NOW - 3 * STEP, 6)
+    assert codes.tolist() == [6, 6, 0, 0, 0, 0]
+
+
+def test_days_side_by_side_are_the_days_in_a_row() -> None:
+    """Reading days at once gives what one long pass over them would."""
+    chance = np.random.default_rng(1)
+    days, steps = 3, 3 * 2880
+    changes = np.array([[0.9, 0.08, 0.02], [0.1, 0.88, 0.02], [0.02, 0.08, 0.9]])
+    weights = changes * chance.uniform(0.2, 1, (steps, 3, 3))
+    before = np.full((steps, 3), 1 / 3)
+    after = np.ones((steps, 3))
+    for step in range(steps - 1):
+        before[step + 1] = before[step] @ weights[step]
+        before[step + 1] /= before[step + 1].sum()
+    for step in range(steps - 1, 0, -1):
+        after[step - 1] = weights[step] @ after[step]
+        after[step - 1] /= after[step - 1].max()
+    likely = before[:, :, None] * weights * after[:, None, :]
+    likely /= likely.sum(axis=(1, 2), keepdims=True)
+    assert _between(weights).shape == (days * 2880, 3, 3)
+    assert _between(weights) == pytest.approx(likely, abs=1e-6)
