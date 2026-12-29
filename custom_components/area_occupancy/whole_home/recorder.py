@@ -134,7 +134,7 @@ def replay(
     clock = start
     for at, _, entity_id, state in changes:
         clock = _pass(follower, clock, at)
-        follower.saw(entity_id, state, at)
+        _ = follower.saw(entity_id, state, at)
     _ = _pass(follower, clock, now)
     _ = follower.advance(now)
     return follower

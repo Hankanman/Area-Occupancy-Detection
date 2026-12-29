@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from datetime import datetime
 import logging
 from typing import Any, Final, NamedTuple, final
 
@@ -16,6 +17,7 @@ import numpy as np
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.storage import Store
+from homeassistant.util import dt as dt_util
 
 from ..const import DOMAIN
 from .readings import UsualRange
@@ -51,6 +53,8 @@ class Learned:
     sensors: Mapping[str, Mapping[str, LearnedSensor]] = field(
         default_factory=dict[str, Mapping[str, LearnedSensor]]
     )
+    #: When it was learned.
+    at: datetime | None = None
 
     def odds(self, room: str, entity_id: str, kind: str) -> Floats | None:
         """A sensor's odds, ``None`` if it has none or has changed its kind."""
@@ -61,6 +65,7 @@ class Learned:
         """For the Store."""
         return {
             "days": self.days,
+            "at": self.at.isoformat() if self.at else None,
             "ranges": {
                 entity_id: [usual.low, usual.high]
                 for entity_id, usual in self.ranges.items()
@@ -98,6 +103,7 @@ class Learned:
                 for entity_id, (low, high) in data["ranges"].items()
             },
             sensors=sensors,
+            at=dt_util.parse_datetime(data.get("at") or ""),
         )
 
 

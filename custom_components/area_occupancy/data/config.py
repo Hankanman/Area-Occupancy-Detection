@@ -72,6 +72,7 @@ from ..const import (
     CONF_THRESHOLD,
     CONF_VOC_SENSORS,
     CONF_WASP_MAX_DURATION,
+    CONF_WHOLE_HOME_MODEL,
     CONF_WHOLE_ROOM_SENSORS,
     CONF_WIFI_CLIENTS_SENSORS,
     CONF_WINDOW_ACTIVE_STATE,
@@ -210,6 +211,11 @@ class IntegrationConfig:
         if not isinstance(entity_id, str):
             return None
         return entity_id.strip() or None
+
+    @property
+    def whole_home_model(self) -> bool:
+        """Whether the experimental whole-home model decides the rooms (#1235)."""
+        return self.config_entry.options.get(CONF_WHOLE_HOME_MODEL) is True
 
     @property
     def sensor_precision(self) -> int:

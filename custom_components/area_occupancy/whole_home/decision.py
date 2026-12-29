@@ -29,6 +29,8 @@ class RoomDecision:
 
     passageway: bool = False
     occupied: bool = False
+    #: Whether a motion or presence sensor has only just come on.
+    sensed: bool = False
     _kept_at: datetime | None = None
 
     def update(
@@ -44,11 +46,11 @@ class RoomDecision:
         """
         on_level = PASSAGEWAY_LEVEL if self.passageway else ON_LEVEL
         clear_level = PASSAGEWAY_LEVEL if self.passageway else CLEAR_LEVEL
-        sensed = (
+        self.sensed = (
             sensor_on_at is not None
             and timedelta(0) <= now - sensor_on_at < SENSOR_HOLD
         )
-        if sensed or probability >= on_level:
+        if self.sensed or probability >= on_level:
             self.occupied = True
             self._kept_at = now
         elif self.occupied and probability >= clear_level:

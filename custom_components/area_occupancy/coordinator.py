@@ -58,6 +58,7 @@ from .source_entities import SourceEntities
 from .tracker.door_holds import DoorHolds
 from .tracker.room_trackers import RoomTrackers
 from .utils import format_area_names
+from .whole_home.live import WholeHome
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -187,6 +188,8 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Learned fusion (#501): while an area's gate is open its sensors
         # carry their learned weights.
         self.fusion: AreaFusion = AreaFusion(self)
+        # The experimental whole-home model (#1235); idle while switched off.
+        self.whole_home: WholeHome = WholeHome(self)
 
     def by_area_name(
         self, stored: Mapping[str, Any] | None, names_then: Mapping[str, str]
@@ -570,6 +573,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
             # Mark setup as complete before initial refresh to prevent debouncer conflicts
             self._setup_complete = True
+            self.whole_home.start()
 
             # Log initialization summary
             total_entities = sum(
@@ -609,7 +613,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         for area_name, area in self.areas.items():
             self.door_holds.observe(area_name, area, now)
 
-        return self._tick_areas(now)
+        return self.whole_home.decide(self._tick_areas(now), now)
 
     def _tick_areas(self, now: datetime) -> dict[str, Any]:
         """Work out every area's figures for this tick, and learn from it.
@@ -806,6 +810,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._stop_listener_remove = None
         self.analysis.cancel_first_run()
         self.source_entities.stop()
+        self.whole_home.stop()
         self._cancel_timers()
 
     def _cancel_timers(self) -> None:
@@ -890,6 +895,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             now = dt_util.utcnow()
             for area_name, tracker in self.room_trackers.trackers.items():
                 self.room_trackers.maybe_adapt(area_name, tracker, now)
+            self.whole_home.keep_up(now)
         except Exception:
             # One bad value mustn't stop every later save (#880).
             _LOGGER.exception("Periodic save failed; trying again next time")
@@ -943,7 +949,8 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
             # A Wasp in Box hold must expire and fade on time even where no
             # area decays (#705): nothing else refreshes a quiet closed room.
-            if decay_enabled or self.door_holds.running:
+            # The whole-home model must step on time in a quiet house too.
+            if decay_enabled or self.door_holds.running or self.whole_home.deciding:
                 await self.async_refresh()
             else:
                 # This path computes probabilities without update(), so a fusion

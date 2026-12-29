@@ -540,4 +540,5 @@ async def _async_entry_updated(
         await coordinator.source_entities.async_track_areas()
         # Neighbours may have changed; the tracker reads this snapshot.
         await coordinator.transitions.async_load_snapshot()
+        coordinator.whole_home.settings_changed()
         await coordinator.async_request_refresh()

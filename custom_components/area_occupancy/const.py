@@ -138,6 +138,8 @@ CONF_HEALTH_ENABLED: Final = "health_enabled"
 # Optional boolean entity that is on while the household is away (#485). Set,
 # it replaces person tracking and ``zone.home`` as the source for away mode.
 CONF_AWAY_MODE_ENTITY: Final = "away_mode_entity"
+# Decide rooms with the experimental whole-home model (#1235). Off unless set.
+CONF_WHOLE_HOME_MODEL: Final = "whole_home_model"
 
 # People configuration constants
 CONF_PEOPLE: Final = "people"

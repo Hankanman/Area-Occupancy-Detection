@@ -131,7 +131,7 @@ Under `custom_components/area_occupancy/`, code is grouped by what it does:
 | `data/` | The core model: sensors as evidence, decay, purposes, configuration |
 | `learning/` | Priors, likelihoods, fusion, forecasts, house context, and where they're stored |
 | `tracker/` | The room tracker and the closed-door hold |
-| `whole_home/` | The experimental whole-home model: its starting values, the model, the on/off rule, how it reads sensors (live and from the recorder) and what it learns daily. Not connected yet (#1235) |
+| `whole_home/` | The experimental whole-home model: its starting values, the model, the on/off rule, how it reads sensors (live and from the recorder) what it learns daily, and `live.py`, which runs it beside today's maths and replaces the published figures while House settings' switch is on (#1235) |
 | `activity/` | Detected activities, tags and suggestions |
 | `health/` | Sensor and pipeline health |
 | `floor_plan/` | The plan's format, rooms, doors, devices, pictures, public API |

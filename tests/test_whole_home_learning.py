@@ -159,8 +159,8 @@ def test_a_short_history_teaches_nothing(values: StartingValues) -> None:
         ]
     }
     learned = learn(HomeLayout((room,), ()), states, NOW, values)
-    assert learned == Learned(0, {"sensor.power": UsualRange(5, 95)}, {})
-    assert learn(HomeLayout((), ()), {}, NOW, values) == Learned()
+    assert learned == Learned(0, {"sensor.power": UsualRange(5, 95)}, {}, NOW)
+    assert learn(HomeLayout((), ()), {}, NOW, values) == Learned(at=NOW)
 
 
 def test_what_goes_on_around_a_room() -> None:
@@ -219,6 +219,7 @@ async def test_learned_survives_a_restart(
     loaded = await LearnedStore(hass, "entry").async_load()
     assert loaded is not None
     assert loaded.days == 2
+    assert loaded.at == NOW
     for entity_id, sensor in learned.sensors["Lounge"].items():
         odds = loaded.odds("Lounge", entity_id, sensor.kind)
         assert odds == pytest.approx(sensor.odds, rel=1e-4)

@@ -1081,14 +1081,16 @@
                     "sleep_end": "Heure de fin du sommeil",
                     "health_enabled": "Surveillance de l'état des capteurs",
                     "sensor_precision": "Précision de l'état des capteurs (décimales)",
-                    "away_mode_entity": "Entité du mode absence"
+                    "away_mode_entity": "Entité du mode absence",
+                    "whole_home_model": "Modèle de toute la maison (expérimental)"
                 },
                 "data_description": {
                     "sleep_start": "Heure de début de votre période de sommeil. Les pièces ayant l'usage « Sommeil » utilisent leur demi-vie de décroissance configurée pendant cette période.",
                     "sleep_end": "Heure de fin de votre période de sommeil. En dehors de ces heures, les pièces ayant l'usage « Sommeil » se comportent comme des pièces « Détente ».",
                     "health_enabled": "Une fois activée, l'intégration signale dans les réparations de Home Assistant les capteurs bloqués, inactifs ou indisponibles, ainsi que les cycles d'analyse lents ou en échec. Désactivez-la pour faire taire toutes les réparations de cette intégration ; celles déjà signalées seront effacées au prochain cycle d'analyse.",
                     "sensor_precision": "Des valeurs plus faibles réduisent nettement les écritures des capteurs de diagnostic dans la base de l'enregistreur. 0 est recommandé, sauf besoin d'une résolution inférieure au pour cent.",
-                    "away_mode_entity": "Facultatif. Entité booléenne (input_boolean, binary_sensor ou switch) active lorsque le foyer est absent, comme un interrupteur de mode vacances. Tant qu'elle est active, les périodes d'absence sont exclues de l'apprentissage et les alertes de capteurs inactifs sont suspendues. Si elle est renseignée, elle remplace le suivi des personnes et des appareils pour les alertes. Laissez vide pour n'utiliser le suivi des personnes que pour les alertes."
+                    "away_mode_entity": "Facultatif. Entité booléenne (input_boolean, binary_sensor ou switch) active lorsque le foyer est absent, comme un interrupteur de mode vacances. Tant qu'elle est active, les périodes d'absence sont exclues de l'apprentissage et les alertes de capteurs inactifs sont suspendues. Si elle est renseignée, elle remplace le suivi des personnes et des appareils pour les alertes. Laissez vide pour n'utiliser le suivi des personnes que pour les alertes.",
+                    "whole_home_model": "Détermine qui est où en suivant les personnes de pièce en pièce à l'aide de tous les capteurs, au lieu d'évaluer chaque zone séparément. Fonctionne mieux lorsque tous les habitants sont configurés dans la gestion des personnes. Le seuil et les poids des capteurs ne sont pas utilisés tant qu'il est activé. Le calcul habituel continue de fonctionner et d'apprendre en arrière-plan : vous pouvez revenir en arrière à tout moment."
                 }
             },
             "manage_people": {
