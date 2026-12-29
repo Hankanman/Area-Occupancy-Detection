@@ -49,6 +49,7 @@ class TestDiagnosticsExport:
         tracker = RoomTracker()
         tracker.configure(["binary_sensor.room_motion"], [KIND_PIR], GROUP_OTHER)
         tracker.state.engaged = True
+        _ = coordinator.fusion.ensure_learner(area_name)
         with (
             patch.object(area.config.decay, "enabled", decay_enabled),
             patch.object(
@@ -68,6 +69,9 @@ class TestDiagnosticsExport:
         assert block["clear_threshold"] == 0.03
         assert block["learned_threshold"]["on"] is None
         assert block["learned_threshold"]["clear"] is None
+        # Learned weights don't apply while the tracker is in use (#1226).
+        fusion = snapshot["current"]["fusion"]
+        assert fusion["room_tracker_in_use"] is decay_enabled
 
     @pytest.mark.asyncio
     async def test_returns_full_snapshot(

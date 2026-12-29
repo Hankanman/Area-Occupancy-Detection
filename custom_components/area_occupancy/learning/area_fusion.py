@@ -2,8 +2,9 @@
 
 The learning itself is in ``fusion``. This keeps one learner per area with the
 ticks it trains on, hands the sensors their learned weights while the area's
-gate is open and its room tracker isn't in use, and owns the Store they are saved in. The coordinator holds one
-and calls it at setup, on each tick and when it saves.
+gate is open and its room tracker isn't in use, and owns the Store they are
+saved in. The coordinator holds one and calls it at setup, on each tick and
+when it saves.
 """
 
 from __future__ import annotations
