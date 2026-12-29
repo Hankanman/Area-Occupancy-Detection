@@ -279,6 +279,20 @@ async def test_a_changed_home_that_cannot_be_read(
     assert "whole_home" not in aod.data[ROOM]
 
 
+async def test_a_change_taken_back_that_then_cannot_be_read(
+    home: HomeAssistant,  # noqa: F811
+) -> None:
+    """The model missed what it wasn't listening to, so it doesn't go on."""
+    entry, aod = await _home(home, ON)
+    away = {**ON, CONF_AWAY_MODE_ENTITY: "input_boolean.away"}
+    with patch.object(live, "async_read_states", side_effect=RuntimeError("broken")):
+        aod.whole_home._layout = None  # noqa: SLF001  (as after a build for `away`)
+        home.config_entries.async_update_entry(entry, options=away)
+        home.config_entries.async_update_entry(entry, options=ON)
+        await _settle(home)
+    assert not aod.whole_home.deciding
+
+
 async def test_unloading_stops_it(
     home: HomeAssistant,  # noqa: F811
 ) -> None:

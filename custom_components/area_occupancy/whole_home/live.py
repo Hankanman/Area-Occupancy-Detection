@@ -202,6 +202,7 @@ class WholeHome:
     @callback
     def _begin(self, _hass: HomeAssistant) -> None:
         """Build the model in the background."""
+        self._failed_at = None
         self._build = self._hass.async_create_background_task(
             self._async_build(), f"{DOMAIN} whole-home model"
         )
@@ -209,6 +210,7 @@ class WholeHome:
     async def _async_build(self) -> None:
         """Bring a model up to now, and learn if it's time."""
         heard: _Heard = []
+        before, follows = self._follower, False
         try:
             layout = HomeLayout.of(self._coordinator)
             # One that wasn't told everything meanwhile can't carry on.
@@ -243,15 +245,13 @@ class WholeHome:
                 self._learned = learned
                 await self._async_engage(follower, heard)
                 await self._store.async_save(learned)
-            if self._follower is not None:
-                self._failed_at = None
         except Exception:
             _LOGGER.exception(
                 "The whole-home model couldn't be brought up to date; trying again"
                 " in a day"
             )
-            # One already running isn't what failed, unless the home changed.
-            if self._follower is None or self._follower.layout == self._layout:
+            # One already running isn't what failed, unless it missed something.
+            if self._follower is None or follows or self._follower is not before:
                 self._failed_at = dt_util.utcnow()
             else:
                 self._give_up()
