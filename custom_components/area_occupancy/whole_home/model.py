@@ -33,6 +33,8 @@ from .values import (
 )
 
 GUESSES: Final = 1500
+#: People who may call, besides those who live here.
+_VISITORS: Final = 1
 #: How likely a phone or sleep sensor is to be wrong about its owner.
 _PHONE_WRONG: Final = 0.03
 _ASLEEP_WRONG: Final = 0.1
@@ -84,7 +86,6 @@ class WholeHomeModel:
         rooms: Sequence[ModelRoom],
         people: Sequence[ModelPerson],
         *,
-        visitors: int = 1,
         guesses: int = GUESSES,
         seed: int = 0,
     ) -> None:
@@ -97,7 +98,7 @@ class WholeHomeModel:
         self._elsewhere, self._out = count, count + 1
         self._awake_places = count + 2
         self._places = 2 * self._awake_places
-        everyone = [*people, *[ModelPerson()] * visitors]
+        everyone = [*people, *[ModelPerson()] * _VISITORS]
         self._movement = np.stack(
             [
                 values.movement(self._kinds(person), visitor=i >= len(people))
@@ -206,13 +207,16 @@ class WholeHomeModel:
             people: Per resident, what their own devices say.
             part: The part of the day (:data:`.values.DAY_PARTS`).
         """
+        # Read everything first: a mistake in it must not leave the guesses half
+        # moved.
         from_people = self._from_people(people)
+        from_sensors = self._from_sensors(did)
         where = self._where
         if where is None:
             where = self._place_everyone(from_people)
         states = self._move(where, part)
         happened = HAPPENED[self._states, states]
-        from_rooms = self._from_sensors(did)[np.arange(len(self._rooms)), happened]
+        from_rooms = from_sensors[np.arange(len(self._rooms)), happened]
         self._log_weights += from_rooms.sum(axis=1)
         self._log_weights += from_people[np.arange(len(from_people)), where].sum(axis=1)
         self._log_weights -= self._log_weights.max()

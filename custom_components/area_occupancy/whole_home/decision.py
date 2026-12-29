@@ -38,8 +38,9 @@ class RoomDecision:
 
         Args:
             probability: The model's.
-            now: The time.
-            sensor_on_at: When a motion or presence sensor here last came on.
+            now: The time, in UTC.
+            sensor_on_at: When a motion or presence sensor here last came on,
+                in UTC.
         """
         on_level = PASSAGEWAY_LEVEL if self.passageway else ON_LEVEL
         clear_level = PASSAGEWAY_LEVEL if self.passageway else CLEAR_LEVEL

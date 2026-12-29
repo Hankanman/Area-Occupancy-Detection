@@ -41,8 +41,8 @@ NUMERIC_KINDS: Final = frozenset(
 #: Readings drift for reasons other than people, so they count for half.
 NUMERIC_WEIGHT: Final = 0.5
 
-#: A room's surroundings: someone home (8), part of the day (4, up to 3 of
-#: them), movement next door (2), someone asleep elsewhere (1).
+#: A room's surroundings: someone home (8), daytime (4), movement next door (2),
+#: someone asleep elsewhere (1).
 SURROUNDINGS: Final = 16
 
 #: The kinds of place a person can be in; the same again for being asleep there.

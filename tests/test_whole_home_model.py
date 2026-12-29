@@ -23,6 +23,7 @@ from custom_components.area_occupancy.whole_home.model import (
 from custom_components.area_occupancy.whole_home.values import (
     CHANGED,
     DAY_PARTS,
+    DIRECTIONS,
     PLACES,
     STEADY,
     StartingValues,
@@ -162,6 +163,41 @@ def test_a_long_contradiction_stays_finite(values: StartingValues) -> None:
             _motion_in(step % 3), [PersonReading(home=False, asleep=False)] * 3, MIDDAY
         )
     assert np.isfinite(seen).all()
+
+
+def test_a_reading_is_evidence(values: StartingValues) -> None:
+    """A jump in power says the study is in use; a steady low reading doesn't."""
+    odds = values.sensor_odds("power", "working")
+    low_and_level, high_and_rising = 1, 4 * DIRECTIONS + 2
+    seen = {}
+    for symbol in (low_and_level, high_and_rising):
+        home = WholeHomeModel(
+            values,
+            [ModelRoom("working", (("power", odds),)), ModelRoom("social")],
+            [ModelPerson()],
+        )
+        for _ in range(10):
+            seen[symbol] = home.step(
+                [[Did(0, symbol)], []], [PersonReading(home=True)], MIDDAY
+            )
+    assert seen[high_and_rising][0] > seen[low_and_level][0] + 0.2
+
+
+def test_a_bad_step_changes_nothing(values: StartingValues) -> None:
+    """A step that can't be read is refused before any guess moves."""
+    home, other = _home(values, seed=2), _home(values, seed=2)
+    at_home = [PersonReading(home=True)]
+    for model in (home, other):
+        for step in range(20):
+            model.step(_motion_in(step % 3), at_home, MIDDAY)
+    with pytest.raises(ValueError):
+        home.step(QUIET[:2], at_home, MIDDAY)
+    with pytest.raises(IndexError):
+        home.step([[Did(0, 9)]] * 3, at_home, MIDDAY)
+    for step in range(20):
+        did = _motion_in(step % 3)
+        one, two = (model.step(did, at_home, MIDDAY) for model in (home, other))
+        assert (one == two).all()
 
 
 def _after(seconds: float) -> datetime:
