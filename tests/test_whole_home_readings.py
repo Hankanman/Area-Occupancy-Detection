@@ -1,0 +1,404 @@
+"""Tests for how the whole-home model reads the home, live and recorded."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+from unittest.mock import Mock, patch
+
+import pytest
+
+from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
+from custom_components.area_occupancy.data.config import PersonConfig
+from custom_components.area_occupancy.data.entity_type import (
+    NUMERIC_INPUT_TYPES,
+    EntityType,
+    InputType,
+)
+from custom_components.area_occupancy.whole_home.home import (
+    HomeFollower,
+    HomeLayout,
+    LayoutPerson,
+    LayoutRoom,
+    LayoutSensor,
+    _asleep,
+    _people,
+    _sensor,
+    _unseen,
+)
+from custom_components.area_occupancy.whole_home.model import Did
+from custom_components.area_occupancy.whole_home.readings import (
+    SensorReader,
+    UsualRange,
+    reader_for,
+)
+from custom_components.area_occupancy.whole_home.recorder import (
+    async_read_states,
+    replay,
+    usual_ranges,
+)
+from custom_components.area_occupancy.whole_home.values import (
+    BLIPPED,
+    CHANGED,
+    DIRECTIONS,
+    NUMERIC_KINDS,
+    STEADY,
+    StartingValues,
+    load_starting_values,
+)
+from homeassistant.core import HomeAssistant, State
+from homeassistant.util import dt as dt_util
+
+NOW = datetime(2027, 1, 4, 12, tzinfo=dt_util.UTC)
+HALL, LOUNGE, BED = (
+    f"binary_sensor.{room}_motion" for room in ("hall", "lounge", "bed")
+)
+ANA = "person.ana"
+SLEEP = "sensor.ana_sleep_confidence"
+
+
+@pytest.fixture(name="values", scope="module")
+def fixture_values() -> StartingValues:
+    """The shipped starting values."""
+    return load_starting_values()
+
+
+@pytest.fixture(name="layout")
+def fixture_layout() -> HomeLayout:
+    """A hall, a lounge and a bedroom, and Ana, who sleeps in the last."""
+    return HomeLayout(
+        (
+            LayoutRoom("Hall", "passageway", (LayoutSensor(HALL, "motion"),)),
+            LayoutRoom("Lounge", "social", (LayoutSensor(LOUNGE, "motion"),)),
+            LayoutRoom("Bedroom", "sleeping", (LayoutSensor(BED, "motion"),)),
+        ),
+        (LayoutPerson(frozenset({2}), ANA, (SLEEP,), 75),),
+    )
+
+
+def _took(reader: SensorReader, *states: str) -> Did | None:
+    """What a reader makes of a step in which these states came."""
+    for state in states:
+        reader.saw(state)
+    return reader.take()
+
+
+def test_an_on_off_sensor() -> None:
+    """Steady, changed, changed and back, and not known."""
+    reader = reader_for("motion")
+    assert _took(reader) is None
+    assert _took(reader, "off") is None  # it was not known before
+    assert _took(reader) == Did(0, STEADY)
+    assert _took(reader, "on") == Did(0, CHANGED)
+    assert _took(reader) == Did(1, STEADY)
+    assert _took(reader, "off", "on") == Did(1, BLIPPED)
+    assert _took(reader, "unavailable") is None
+    assert _took(reader, "on") is None
+
+
+@pytest.mark.parametrize(
+    ("state", "on"),
+    [("playing", 1), ("paused", 0), ("open", 1), ("closed", 0), ("unlocked", 1)],
+)
+def test_what_counts_as_on(state: str, on: int) -> None:
+    """Each kind of sensor has its own word for on."""
+    reader = reader_for("media")
+    _took(reader, state)
+    assert _took(reader) == Did(on, STEADY)
+
+
+def test_a_custom_sensor_says_what_on_is() -> None:
+    """Its own states, not the usual ones."""
+    reader = reader_for("custom_binary", on_states={"cooking"})
+    _took(reader, "cooking")
+    assert _took(reader) == Did(1, STEADY)
+    assert _took(reader, "on") == Did(1, CHANGED)
+
+
+def test_every_numeric_kind_is_read_as_a_number() -> None:
+    """The model's list and AOD's are kept in two places."""
+    assert {kind.value for kind in NUMERIC_INPUT_TYPES} == NUMERIC_KINDS
+
+
+def test_a_button_is_pressed_when_its_state_moves() -> None:
+    """Its first state is a press from before."""
+    reader = reader_for("button")
+    assert _took(reader, "2027-01-01T08:00:00+00:00") == Did(0, STEADY)
+    assert _took(reader, "unavailable", "2027-01-01T08:00:00+00:00") == Did(0, STEADY)
+    assert _took(reader, "2027-01-04T12:00:00+00:00") == Did(0, BLIPPED)
+    assert _took(reader) == Did(0, STEADY)
+
+
+def test_a_number_speaks_only_with_a_new_reading() -> None:
+    """Its level in the usual range, and which way it went."""
+    reader = reader_for("power", UsualRange(0, 100))
+    assert _took(reader, "5") == Did(0, 0 * DIRECTIONS + 1)
+    assert _took(reader) is None
+    assert _took(reader, "5") is None
+    assert _took(reader, "90") == Did(0, 4 * DIRECTIONS + 2)
+    assert _took(reader, "88") == Did(0, 4 * DIRECTIONS + 1)
+    assert _took(reader, "unknown", "nan", "inf") is None
+    assert _took(reader, "20") == Did(0, 1 * DIRECTIONS + 0)
+    # Without a usual range a reading can't be placed.
+    assert _took(reader_for("power"), "5") is None
+
+
+def test_usual_range() -> None:
+    """The 5th to 95th percentile, from enough readings."""
+    assert UsualRange.of([1.0] * 19) is None
+    usual = UsualRange.of([float(n) for n in range(101)])
+    assert usual == UsualRange(5, 95)
+    assert usual.place(50) == pytest.approx(0.5)
+
+
+@pytest.mark.parametrize(
+    ("states", "asleep"),
+    [
+        ({}, None),
+        ({SLEEP: "unavailable"}, None),
+        ({SLEEP: "80"}, True),
+        ({SLEEP: "20"}, False),
+        ({SLEEP: "20", "binary_sensor.in_bed": "on"}, True),
+        ({"binary_sensor.in_bed": "off"}, False),
+    ],
+)
+def test_asleep(states: dict[str, str], asleep: bool | None) -> None:
+    """Any sleep sensor that can be read may say so."""
+    person = LayoutPerson(sleep=(SLEEP, "binary_sensor.in_bed"), asleep_at=75)
+    assert _asleep(person, states) is asleep
+
+
+def test_who_lives_here() -> None:
+    """Those set up, then Home Assistant's, then one for each bedroom left."""
+    ana = PersonConfig(ANA, [SLEEP], "bed_1", device_tracker="device_tracker.ana")
+    ids = ["bed_1", "bed_2", "bed_3", "lounge"]
+    purposes = ["sleeping"] * 3 + ["social"]
+
+    def bedrooms(others: list[str]) -> list[set[int]]:
+        people = _people([ana], others, ids, purposes)
+        return [set(person.bedrooms) for person in people]
+
+    assert bedrooms([]) == [{0}, {1}, {2}]
+    # Bo may sleep anywhere, so one bedroom fewer needs someone.
+    assert bedrooms([ANA, "person.bo"]) == [{0}, {0, 1, 2}, {1}]
+    assert bedrooms(["person.bo", "person.cy", "person.di"]) == [{0}] + [{0, 1, 2}] * 3
+    assert _people([ana], [], ids, purposes)[0].whereabouts == "device_tracker.ana"
+
+
+def test_someone_whose_bedroom_is_not_set_up() -> None:
+    """They sleep in the unseen one, not in somebody else's."""
+    people = [
+        PersonConfig(ANA, [SLEEP], "bed_1"),
+        PersonConfig("person.bo", ["sensor.bo_sleep"], "loft"),
+    ]
+    found = _people(people, [], ["bed_1", "lounge"], ["sleeping", "social", "sleeping"])
+    assert [set(person.bedrooms) for person in found] == [{0}, {2}]
+
+
+def test_the_rooms_nobody_set_up() -> None:
+    """Each kind every home has, unless it is there."""
+    assert _unseen(["social"], bedroom=False) == [
+        "sleeping",
+        "food_prep",
+        "bathroom",
+        "passageway",
+    ]
+    whole = ["sleeping", "relaxing", "food_prep", "bathroom", "passageway"]
+    assert _unseen(whole, bedroom=False) == []
+    assert _unseen(whole, bedroom=True) == ["sleeping"]
+
+
+def test_a_person_in_no_known_room_is_not_in_the_lounge(
+    values: StartingValues, layout: HomeLayout
+) -> None:
+    """Someone home in a house where only the lounge is set up."""
+    seen = []
+    for unseen in ((), ("sleeping", "food_prep", "bathroom", "passageway")):
+        only = HomeLayout(layout.rooms[1:2], (LayoutPerson(whereabouts=ANA),), unseen)
+        follower = HomeFollower(only, values, {}, NOW)
+        follower.saw(LOUNGE, "off", NOW)
+        follower.saw(ANA, "home", NOW)
+        for minute in range(1, 61):
+            follower.advance(NOW + timedelta(minutes=minute))
+        assert set(follower.probabilities) == {"Lounge"}
+        seen.append(follower.probabilities["Lounge"])
+    without, with_unseen = seen
+    assert with_unseen < without / 2
+
+
+def _walk(follower: HomeFollower) -> None:
+    """Ana comes home, and goes through the hall to the lounge."""
+    for entity_id, state in (
+        (HALL, "off"),
+        (LOUNGE, "off"),
+        (BED, "off"),
+        (ANA, "home"),
+    ):
+        follower.saw(entity_id, state, NOW)
+    for minutes, entity_id, state in (
+        (10, HALL, "on"),
+        (10.5, LOUNGE, "on"),
+        (11, HALL, "off"),
+        (12, LOUNGE, "off"),
+    ):
+        follower.saw(entity_id, state, NOW + timedelta(minutes=minutes))
+
+
+def test_someone_walks_through(values: StartingValues, layout: HomeLayout) -> None:
+    """The room they stopped in stays occupied; the bedroom never was."""
+    follower = HomeFollower(layout, values, {}, NOW)
+    _walk(follower)
+    # Asked once, long after: the steps between still count.
+    occupied = follower.advance(NOW + timedelta(minutes=16))
+    assert occupied["Lounge"]
+    assert not occupied["Bedroom"]
+
+
+def test_motion_turns_a_room_on_between_steps(
+    values: StartingValues, layout: HomeLayout
+) -> None:
+    """A room doesn't wait for the next step to be occupied."""
+    follower = HomeFollower(layout, values, {}, NOW)
+    follower.saw(BED, "off", NOW)
+    follower.saw(BED, "on", NOW + timedelta(seconds=5))
+    assert follower.advance(NOW + timedelta(seconds=6))["Bedroom"]
+    assert follower.probabilities == {}
+
+
+def test_a_long_gap_is_not_made_up(values: StartingValues, layout: HomeLayout) -> None:
+    """After a day's sleep the model takes minutes of steps, not thousands."""
+    follower = HomeFollower(layout, values, {}, NOW)
+    with patch.object(follower, "_step") as step:
+        follower.advance(NOW + timedelta(days=1))
+    assert step.call_count == 20
+
+
+def test_replay_ends_where_living_it_did(
+    values: StartingValues, layout: HomeLayout
+) -> None:
+    """An evening in the lounge, then hours asleep without a sound."""
+    start = NOW - timedelta(hours=12)
+    before = NOW - timedelta(days=2)
+    states = {
+        HALL: [(before, "off")],
+        LOUNGE: [(before, "off")],
+        BED: [(before, "off")],
+        ANA: [(NOW - timedelta(days=3), "not_home"), (before, "home")],
+        SLEEP: [(before, "0")],
+    }
+    for minutes, entity_id, state in (
+        (5, LOUNGE, "on"),
+        (6, LOUNGE, "off"),
+        (60, LOUNGE, "on"),
+        (61, HALL, "on"),
+        (62, BED, "on"),
+        (62, HALL, "off"),
+        (63, LOUNGE, "off"),
+        (64, BED, "off"),
+        (90, SLEEP, "90"),
+    ):
+        states[entity_id].append((start + timedelta(minutes=minutes), state))
+    live = HomeFollower(layout, values, {}, start)
+    changes = sorted(
+        (max(at, start), at, entity_id, state)
+        for entity_id, entity_states in states.items()
+        for at, state in entity_states
+    )
+    for tick in range(12 * 360 + 1):
+        now = start + timedelta(seconds=10 * tick)
+        while changes and changes[0][0] <= now:
+            at, _, entity_id, state = changes.pop(0)
+            live.saw(entity_id, state, at)
+        occupied = live.advance(now)
+    replayed = replay(layout, states, NOW, values)
+    assert replayed.probabilities == live.probabilities
+    assert replayed.advance(NOW) == occupied
+    assert occupied == {"Hall": False, "Lounge": False, "Bedroom": True}
+
+
+def test_a_clock_set_back_does_not_stop_the_model(
+    values: StartingValues, layout: HomeLayout
+) -> None:
+    """It carries on from the new time, not an hour later."""
+    follower = HomeFollower(layout, values, {}, NOW)
+    follower.advance(NOW + timedelta(minutes=5))
+    back = NOW - timedelta(hours=1)
+    follower.advance(back)
+    with patch.object(follower, "_step") as step:
+        follower.advance(back + timedelta(minutes=5))
+    assert step.call_count == 10
+
+
+def test_an_appliance_that_says_what_it_does(
+    hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
+) -> None:
+    """Its configured states are on too; standby is not."""
+    area = next(iter(coordinator.areas.values()))
+    entity = next(iter(area.entities.entities.values()))
+    entity.type = EntityType(InputType.APPLIANCE, active_states=["running", "standby"])
+    on_states = _sensor(coordinator, entity).on_states
+    assert {"on", "running"} <= on_states
+    assert "standby" not in on_states
+
+
+def test_ranges_come_from_numeric_sensors_only() -> None:
+    """A sensor with too few readings has none."""
+    room = LayoutRoom(
+        "Study",
+        "working",
+        (
+            LayoutSensor("sensor.power", "power"),
+            LayoutSensor("sensor.new", "power"),
+            LayoutSensor(BED, "motion"),
+        ),
+    )
+    states = {
+        "sensor.power": [(NOW, str(n)) for n in range(101)] + [(NOW, "unknown")],
+        "sensor.new": [(NOW, "5")],
+        BED: [(NOW, "on")] * 50,
+    }
+    assert usual_ranges(HomeLayout((room,), ()), states) == {
+        "sensor.power": UsualRange(5, 95)
+    }
+
+
+async def test_the_recorder_is_asked_for_every_state(
+    hass: HomeAssistant, layout: HomeLayout
+) -> None:
+    """Buttons and numbers matter by every update, not only significant ones."""
+    asked = Mock(return_value={HALL: [State(HALL, "on", last_updated=NOW)]})
+    instance = Mock(async_add_executor_job=hass.async_add_executor_job)
+    with (
+        patch("homeassistant.helpers.recorder.get_instance", return_value=instance),
+        patch(
+            "homeassistant.components.recorder.history.get_significant_states", asked
+        ),
+    ):
+        assert await async_read_states(hass, layout, NOW) == {HALL: [(NOW, "on")]}
+        assert await async_read_states(hass, HomeLayout((), ()), NOW) == {}
+    asked.assert_called_once()
+    assert asked.call_args.args[3] == sorted([HALL, LOUNGE, BED, ANA, SLEEP])
+    assert asked.call_args.kwargs == {"significant_changes_only": False}
+
+
+def test_the_layout_is_what_aod_is_set_up_with(
+    hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
+) -> None:
+    """Every weighted sensor but sleep's, and the people who can be located."""
+    hass.states.async_set(
+        "person.bo", "home", {"device_trackers": ["device_tracker.b"]}
+    )
+    hass.states.async_set("person.account", "unknown", {"device_trackers": []})
+    layout = HomeLayout.of(coordinator)
+    assert [room.name for room in layout.rooms] == coordinator.get_area_names()
+    area = next(iter(coordinator.areas.values()))
+    read = {sensor.entity_id: sensor.kind for sensor in layout.rooms[0].sensors}
+    assert read
+    assert set(read) <= set(area.entities.entities)
+    assert set(read.values()) & {"motion", "mmwave"}
+    assert "person.bo" in layout.entity_ids()
+    assert "person.account" not in layout.entity_ids()
+
+    left_out = next(iter(read))
+    area.entities.entities[left_out].type.weight = 0
+    now_read = HomeLayout.of(coordinator).rooms[0].sensors
+    assert left_out not in {sensor.entity_id for sensor in now_read}

@@ -1,0 +1,396 @@
+"""The home as the whole-home model sees it: rooms, sensors and people.
+
+:class:`HomeLayout` is a snapshot of what AOD is set up with, safe to read off
+the event loop. :class:`HomeFollower` is told of every state change in time
+order, live or replayed, and steps the model every 30 seconds.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import TYPE_CHECKING, Final, NamedTuple, final
+
+from homeassistant.const import STATE_HOME, STATE_ON, STATE_STANDBY
+from homeassistant.util import dt as dt_util
+
+from ..const import UNREADABLE_STATES
+from ..data.entity_type import InputType
+from ..data.purpose import AreaPurpose
+from ..tracker.model import KIND_PRESENCE
+from .decision import RoomDecision
+from .model import ModelPerson, ModelRoom, PersonReading, WholeHomeModel
+from .readings import (
+    ON_STATES,
+    OnOffReader,
+    SensorReader,
+    UsualRange,
+    number,
+    reader_for,
+)
+from .values import DAY_PARTS, STEP_SECONDS, StartingValues
+
+if TYPE_CHECKING:
+    from homeassistant.core import HomeAssistant
+
+    from ..coordinator import AreaOccupancyCoordinator
+    from ..data.config import PersonConfig
+    from ..data.entity import Entity
+
+_STEP: Final = timedelta(seconds=STEP_SECONDS)
+#: Steps missed for longer than this (a suspended host) aren't made up.
+MOST_MISSED: Final = timedelta(minutes=10)
+
+#: Kinds that see a person directly, so one coming on is enough.
+MOTION, PRESENCE = "motion", "mmwave"
+_DIRECT: Final = frozenset({MOTION, PRESENCE})
+#: Not evidence for this model: a person's sleep sensor is read as theirs, and
+#: carried devices already follow someone from room to room.
+_NOT_READ: Final = frozenset(
+    {InputType.SLEEP, InputType.CARRIED_DEVICES, InputType.UNKNOWN, InputType.MOTION}
+)
+
+
+#: The kinds of room every home has.
+_EVERY_HOME: Final = (
+    AreaPurpose.SLEEPING,
+    AreaPurpose.SOCIAL,
+    AreaPurpose.FOOD_PREP,
+    AreaPurpose.BATHROOM,
+    AreaPurpose.PASSAGEWAY,
+)
+
+
+class LayoutSensor(NamedTuple):
+    """A sensor: its entity, the model's name for its kind, and what is on."""
+
+    entity_id: str
+    kind: str
+    on_states: frozenset[str] = ON_STATES
+
+
+@dataclass(frozen=True)
+class LayoutRoom:
+    """A room and its sensors."""
+
+    name: str
+    purpose: str
+    sensors: tuple[LayoutSensor, ...]
+
+    @property
+    def passageway(self) -> bool:
+        """Whether people pass through it rather than stay."""
+        return self.purpose == AreaPurpose.PASSAGEWAY
+
+
+@dataclass(frozen=True)
+class LayoutPerson:
+    """Someone who lives here, and the entities that say where they are."""
+
+    #: The rooms that may be their bedroom.
+    bedrooms: frozenset[int] = frozenset()
+    #: Their person entity or device tracker.
+    whereabouts: str | None = None
+    #: Their sleep sensors.
+    sleep: tuple[str, ...] = ()
+    #: The confidence at which a numeric sleep sensor means asleep.
+    asleep_at: float = 0
+
+
+def _sensor(coordinator: AreaOccupancyCoordinator, entity: Entity) -> LayoutSensor:
+    """A sensor as the model reads it."""
+    entity_id, input_type = entity.entity_id, entity.type.input_type
+    if input_type == InputType.MOTION:
+        holds = coordinator.ground_truth.sensor_kind(entity_id)[0] == KIND_PRESENCE
+        return LayoutSensor(entity_id, PRESENCE if holds else MOTION)
+    active = frozenset(entity.type.active_states or ())
+    if input_type == InputType.CUSTOM_BINARY:
+        # Only the user knows what on means for one of these.
+        return LayoutSensor(entity_id, input_type.value, active)
+    if input_type == InputType.APPLIANCE:
+        # Some say what they are doing ("running"). Standby is waiting to be used.
+        return LayoutSensor(
+            entity_id, input_type.value, ON_STATES | (active - {STATE_STANDBY})
+        )
+    return LayoutSensor(entity_id, input_type.value)
+
+
+def _people(
+    set_up: Sequence[PersonConfig],
+    others: Sequence[str],
+    area_ids: Sequence[str],
+    purposes: Sequence[str],
+) -> list[LayoutPerson]:
+    """Everyone who lives here, as far as anyone has said.
+
+    Those set up in AOD, then Home Assistant's other people, who may sleep in
+    any bedroom, then someone for each bedroom that is still one too many.
+    Without a bedroom to their name the model never expects anyone to be
+    asleep, and misses every night (#1235). Someone whose bedroom isn't set up
+    in AOD sleeps in an unseen one.
+
+    Args:
+        set_up: The people set up in AOD.
+        others: Home Assistant's person entities that can be located.
+        area_ids: Each room's area id.
+        purposes: Each room's purpose, then each unseen room's.
+    """
+    bedrooms = [
+        room for room, purpose in enumerate(purposes) if purpose == AreaPurpose.SLEEPING
+    ]
+    people = [
+        LayoutPerson(
+            bedrooms=frozenset(
+                room
+                for room, area in enumerate(area_ids)
+                if area == person.sleep_area_id
+            )
+            or frozenset(room for room in bedrooms if room >= len(area_ids)),
+            whereabouts=person.device_tracker or person.person_entity,
+            sleep=tuple(person.sleep_sensors),
+            asleep_at=person.confidence_threshold,
+        )
+        for person in set_up
+    ]
+    taken = {room for person in people for room in person.bedrooms}
+    known = {person.person_entity for person in set_up}
+    people += [
+        LayoutPerson(bedrooms=frozenset(bedrooms), whereabouts=person)
+        for person in others
+        if person not in known
+    ]
+    free = [room for room in bedrooms if room not in taken]
+    missing = max(len(bedrooms) - len(people), 0)
+    return people + [
+        LayoutPerson(bedrooms=frozenset({room})) for room in free[:missing]
+    ]
+
+
+def _located_people(hass: HomeAssistant) -> list[str]:
+    """The person entities with a device to locate them by.
+
+    One without is often an account rather than someone who lives here.
+    """
+    return sorted(
+        state.entity_id
+        for state in hass.states.async_all("person")
+        if state.attributes.get("device_trackers")
+    )
+
+
+def _unseen(purposes: Sequence[str], *, bedroom: bool) -> list[str]:
+    """The rooms the home must have that aren't set up in AOD, by purpose.
+
+    Someone at home and nowhere to be seen is in one of these. Without them
+    the model puts that person in a room it does know, and shows it occupied
+    (#1235).
+
+    Args:
+        purposes: The purposes of the rooms that are set up.
+        bedroom: Whether someone sleeps in a room that isn't set up.
+    """
+    seen = {
+        AreaPurpose.SOCIAL if purpose == AreaPurpose.RELAXING else purpose
+        for purpose in purposes
+    }
+    return [
+        purpose.value
+        for purpose in _EVERY_HOME
+        if purpose not in seen or (bedroom and purpose == AreaPurpose.SLEEPING)
+    ]
+
+
+@dataclass(frozen=True)
+class HomeLayout:
+    """What AOD is set up with, and what the home must have besides."""
+
+    rooms: tuple[LayoutRoom, ...]
+    people: tuple[LayoutPerson, ...]
+    #: Purposes of rooms that aren't set up, numbered on from ``rooms``.
+    unseen: tuple[str, ...] = ()
+
+    @classmethod
+    def of(cls, coordinator: AreaOccupancyCoordinator) -> HomeLayout:
+        """Note the home as it is now. Runs in the event loop."""
+        rooms = tuple(
+            LayoutRoom(
+                name=name,
+                purpose=area.purpose.purpose.value,
+                sensors=tuple(
+                    _sensor(coordinator, entity)
+                    for _, entity in sorted(area.entities.entities.items())
+                    # Weight 0 leaves a sensor out, as everywhere else.
+                    if entity.weight > 0
+                    and (
+                        entity.type.input_type == InputType.MOTION
+                        or entity.type.input_type not in _NOT_READ
+                    )
+                ),
+            )
+            for name, area in coordinator.areas.items()
+        )
+        set_up = coordinator.integration_config.people
+        area_ids = [area.config.area_id or "" for area in coordinator.areas.values()]
+        purposes = [room.purpose for room in rooms]
+        unseen = _unseen(
+            purposes,
+            bedroom=any(person.sleep_area_id not in area_ids for person in set_up),
+        )
+        people = _people(
+            set_up,
+            _located_people(coordinator.hass),
+            area_ids,
+            [*purposes, *unseen],
+        )
+        return cls(rooms, tuple(people), tuple(unseen))
+
+    def entity_ids(self) -> set[str]:
+        """Every entity the model reads."""
+        ids = {sensor.entity_id for room in self.rooms for sensor in room.sensors}
+        for person in self.people:
+            ids.update(person.sleep)
+            if person.whereabouts:
+                ids.add(person.whereabouts)
+        return ids
+
+
+def _asleep(person: LayoutPerson, states: Mapping[str, str]) -> bool | None:
+    """Whether any of a person's sleep sensors says so, ``None`` if none can."""
+    known = [
+        states[entity_id] == STATE_ON
+        if entity_id.startswith("binary_sensor.")
+        else (confidence := number(states[entity_id])) is not None
+        and confidence >= person.asleep_at
+        for entity_id in person.sleep
+        if states.get(entity_id, "") not in UNREADABLE_STATES
+    ]
+    return any(known) if known else None
+
+
+@final
+class HomeFollower:
+    """The model, told of the home's states as they change."""
+
+    def __init__(
+        self,
+        layout: HomeLayout,
+        values: StartingValues,
+        ranges: Mapping[str, UsualRange],
+        start: datetime,
+        *,
+        seed: int = 0,
+    ) -> None:
+        """Set up a home nothing is known of yet, stepping from ``start``."""
+        self.layout = layout
+        self.probabilities: dict[str, float] = {}
+        self._stepped_to = start
+        self._states: dict[str, str] = {}
+        self._readers: list[list[tuple[str, SensorReader]]] = [
+            [
+                (entity_id, reader_for(kind, ranges.get(entity_id), on_states))
+                for entity_id, kind, on_states in room.sensors
+            ]
+            for room in layout.rooms
+        ]
+        # Which readers each entity feeds: one can serve several rooms.
+        self._feeds: dict[str, list[SensorReader]] = {}
+        self._direct: dict[str, list[tuple[int, OnOffReader]]] = {}
+        for index, (room, readers) in enumerate(
+            zip(layout.rooms, self._readers, strict=True)
+        ):
+            for (entity_id, kind, _), (_, reader) in zip(
+                room.sensors, readers, strict=True
+            ):
+                self._feeds.setdefault(entity_id, []).append(reader)
+                if kind in _DIRECT and isinstance(reader, OnOffReader):
+                    self._direct.setdefault(entity_id, []).append((index, reader))
+        self._sensor_on_at: list[datetime | None] = [None] * len(layout.rooms)
+        self._decisions = [RoomDecision(room.passageway) for room in layout.rooms]
+        self._model = WholeHomeModel(
+            values,
+            [
+                ModelRoom(
+                    room.purpose,
+                    tuple(
+                        (kind, values.sensor_odds(kind, room.purpose))
+                        for _, kind, _ in room.sensors
+                    ),
+                )
+                for room in layout.rooms
+            ]
+            + [ModelRoom(purpose) for purpose in layout.unseen],
+            [ModelPerson(person.bedrooms) for person in layout.people],
+            seed=seed,
+        )
+
+    def saw(self, entity_id: str, state: str, at: datetime) -> None:
+        """Take in a state change. Changes must come in time order.
+
+        Live, :meth:`advance` is called every few seconds as well: a longer
+        silence than :data:`MOST_MISSED` is taken for a suspended host.
+        """
+        # A change on the very end of a step is part of it.
+        self._step_until(at, before=True)
+        self._states[entity_id] = state
+        was_on = [reader.on for _, reader in self._direct.get(entity_id, ())]
+        for reader in self._feeds.get(entity_id, ()):
+            reader.saw(state)
+        for (room, reader), before in zip(
+            self._direct.get(entity_id, ()), was_on, strict=True
+        ):
+            if reader.on and not before:
+                self._sensor_on_at[room] = at
+
+    def advance(self, now: datetime) -> dict[str, bool]:
+        """Step the model up to ``now`` and say which rooms are occupied."""
+        self._step_until(now)
+        return self._decide(now)
+
+    def _decide(self, now: datetime) -> dict[str, bool]:
+        """Which rooms are occupied, from the last step's probabilities."""
+        return {
+            room.name: decision.update(
+                self.probabilities.get(room.name, 0.0), now, sensor_on_at
+            )
+            for room, decision, sensor_on_at in zip(
+                self.layout.rooms, self._decisions, self._sensor_on_at, strict=True
+            )
+        }
+
+    def _step_until(self, now: datetime, *, before: bool = False) -> None:
+        """Take every step that ends by ``now``, or before it."""
+        if now - self._stepped_to > MOST_MISSED:
+            # Only the last of a long gap: nothing was heard during it.
+            self._stepped_to = now - MOST_MISSED
+        elif now < self._stepped_to - _STEP:
+            # The clock was set back: carry on from there.
+            self._stepped_to = now
+        while (end := self._stepped_to + _STEP) < now or (end == now and not before):
+            self._stepped_to = end
+            self._step(end)
+
+    def _step(self, end: datetime) -> None:
+        """Take the step that ends at ``end``."""
+        people: list[PersonReading] = []
+        for person in self.layout.people:
+            where = self._states.get(person.whereabouts or "", "")
+            people.append(
+                PersonReading(
+                    home=None if where in UNREADABLE_STATES else where == STATE_HOME,
+                    asleep=_asleep(person, self._states),
+                )
+            )
+        seen = self._model.step(
+            [[reader.take() for _, reader in room] for room in self._readers]
+            + [[] for _ in self.layout.unseen],
+            people,
+            DAY_PARTS[dt_util.as_local(end).hour],
+        )
+        self.probabilities = {
+            room.name: min(float(probability), 1.0)
+            for room, probability in zip(self.layout.rooms, seen, strict=False)
+        }
+        # Every step counts towards a room staying occupied or clearing, asked
+        # for or not.
+        _ = self._decide(end)

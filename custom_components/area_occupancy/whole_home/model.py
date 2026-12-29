@@ -53,9 +53,12 @@ class ModelRoom:
 
 @dataclass(frozen=True)
 class ModelPerson:
-    """Someone who lives here, and the index of the room they sleep in."""
+    """Someone who lives here, and the rooms that may be their bedroom.
 
-    bedroom: int | None = None
+    More than one when nobody has said which: what the sensors do decides.
+    """
+
+    bedrooms: frozenset[int] = frozenset()
 
 
 class Did(NamedTuple):
@@ -123,7 +126,7 @@ class WholeHomeModel:
     def _kinds(self, person: ModelPerson) -> Ints:
         """What kind of place each place is, to this person."""
         awake = [
-            place_kind(room.purpose, own_bedroom=i == person.bedroom)
+            place_kind(room.purpose, own_bedroom=i in person.bedrooms)
             for i, room in enumerate(self._rooms)
         ]
         awake += [PLACES.index("elsewhere"), PLACES.index("out")]
