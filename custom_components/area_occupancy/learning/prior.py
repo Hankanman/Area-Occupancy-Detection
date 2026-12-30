@@ -287,6 +287,18 @@ class Prior:
             return self._unlearned_grid()[1]
         return dict(self._cached_time_prior_points)
 
+    @property
+    def learned(self) -> tuple[float | None, object, object]:
+        """What :meth:`prior_for` works from, to tell when its answers may change.
+
+        Learning replaces the two grids, never edits them.
+        """
+        return (
+            self.global_prior,
+            self._cached_time_priors,
+            self._cached_time_prior_points,
+        )
+
     def prior_for(self, day_of_week: int, time_slot: int) -> float:
         """Return the learned occupancy-probability forecast for a given slot.
 
