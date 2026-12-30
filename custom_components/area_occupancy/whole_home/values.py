@@ -1,12 +1,12 @@
 """What the whole-home model starts from: how rooms, sensors and people behave.
 
-Counts from 50 invented houses that lived 60 days each, read from
+Counts from 250 invented houses that lived 60 days each, read from
 ``starting_values.json`` and turned into odds. A kind of room or sensor with
 few counts leans on what all of them do together.
 
-The houses are ha-harness's (commit 72c8aa5, ``harness invent --seed 9000
---count 50``). Of every five, one has ``--sensors plain``, two ``mild`` and two
-``rough``: presence sensors that never lose anyone taught the model that one
+The houses are ha-harness's (commit 72c8aa5, ``harness invent`` with seeds 9000
+to 9049 and 10000 to 10199). Of every five, the first has ``--sensors plain``,
+the next two ``mild`` and the last two ``rough``: presence sensors that never lose anyone taught the model that one
 going off means the room is empty (#1235). Bed, seat and computer sensors are
 counted as presence sensors, which is how AOD reads them.
 

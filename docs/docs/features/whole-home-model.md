@@ -52,10 +52,8 @@ weeks of ordinary life in each. Your home will be messier than these.
 | Times a day a room cleared with someone in it | 5 | 11 |
 
 So rooms empty sooner and more reliably, but it more often clears a room
-that someone is sitting still in. The model has improved on that since: on 24
-other simulated homes whose presence sensors often lose people, rooms cleared
-with someone in them 3 times a day instead of 19, and typically emptied about two
-minutes later. If an automation switches things off when a
+that someone is sitting still in. The figures above are from before the model was
+changed to do that less; it now typically clears a room about two minutes later. If an automation switches things off when a
 room clears, watch that one first.
 
 ## What changes while it's on

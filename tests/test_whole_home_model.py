@@ -24,6 +24,7 @@ from custom_components.area_occupancy.whole_home.values import (
     CHANGED,
     DAY_PARTS,
     DIRECTIONS,
+    NUMERIC_KINDS,
     PLACES,
     STEADY,
     StartingValues,
@@ -132,6 +133,21 @@ def test_someone_asleep_stays_in_bed(values: StartingValues) -> None:
         seen = home.step(QUIET, [PersonReading(home=True, asleep=True)], NIGHT)
     assert seen[2] > ON_LEVEL
     assert (seen[:2] < ON_LEVEL).all()
+
+
+def test_no_single_event_is_proof(values: StartingValues) -> None:
+    """What never happened in the invented houses isn't impossible in a real one."""
+    for purpose in AreaPurpose:
+        kinds = tuple(
+            (kind, odds)
+            for kind in sorted({kind for kind, _ in values.sensors} - NUMERIC_KINDS)
+            if (odds := values.sensor_odds(kind, purpose)) is not None
+        )
+        home = WholeHomeModel(values, [ModelRoom(purpose, kinds)], [ModelPerson()])
+        for (kind, _), says in zip(kinds, home._log_odds[0], strict=True):  # noqa: SLF001
+            assert says is not None
+            most = np.exp(np.ptp(says, axis=1)).max()
+            assert most < 31_000, (purpose, kind)
 
 
 def test_same_seed_same_answer(values: StartingValues) -> None:

@@ -40,6 +40,12 @@ _PHONE_WRONG: Final = 0.03
 _ASLEEP_WRONG: Final = 0.1
 #: A sleep sensor is slow to notice sleep, so "awake" says little.
 _AWAKE_WRONG: Final = 0.8
+#: How often a sensor does something for no reason the model knows. Without it,
+#: what never happened in the invented houses couldn't happen in a real one: a
+#: button pressed by someone who stays was 200 million to one against them. No
+#: on/off sensor's step can now count for more than about 30,000 to one (#1235).
+#: Much higher would drown a lamp that comes on once a day, always for someone.
+_UNEXPLAINED: Final = 0.0001
 
 
 @dataclass(frozen=True)
@@ -114,7 +120,8 @@ class WholeHomeModel:
             [
                 None
                 if odds is None
-                else np.log(odds) * (NUMERIC_WEIGHT if kind in NUMERIC_KINDS else 1)
+                else np.log((1 - _UNEXPLAINED) * odds + _UNEXPLAINED / odds.shape[-1])
+                * (NUMERIC_WEIGHT if kind in NUMERIC_KINDS else 1)
                 for kind, odds in room.sensors
             ]
             for room in self._rooms
