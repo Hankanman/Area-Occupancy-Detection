@@ -216,6 +216,17 @@ def test_a_sensor_turns_its_room_on_at_once() -> None:
     assert not room.update(0.0, _after(180), NOW)
 
 
+def test_a_sensor_that_is_on_holds_its_room() -> None:
+    """However sure the model is, and then for the usual wait."""
+    room = RoomDecision()
+    assert room.update(0.0, NOW, NOW, sensor_on=True)
+    assert room.update(0.0, _after(3600), NOW, sensor_on=True)
+    assert room.sensed
+    assert room.update(0.0, _after(3720), NOW)
+    assert not room.sensed
+    assert not room.update(0.0, _after(3721), NOW)
+
+
 def test_a_room_clears_only_after_staying_low() -> None:
     """A dip doesn't clear a room; in between the levels nothing changes."""
     room = RoomDecision()

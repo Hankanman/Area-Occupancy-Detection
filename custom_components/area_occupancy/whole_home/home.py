@@ -18,6 +18,7 @@ from homeassistant.util import dt as dt_util
 from ..const import UNREADABLE_STATES
 from ..data.entity_type import InputType
 from ..data.purpose import AreaPurpose
+from ..health.monitor import stuck_active_threshold
 from ..tracker.model import KIND_PRESENCE
 from .decision import ON_LEVEL, RoomDecision
 from .learned import Learned
@@ -313,6 +314,12 @@ class HomeFollower:
                 if kind in _DIRECT and isinstance(reader, OnOffReader):
                     self._direct.setdefault(entity_id, []).append((index, reader))
         self._sensor_on_at: list[datetime | None] = [None] * len(layout.rooms)
+        #: Since when each motion or presence sensor that is on has been on.
+        self._on_since: dict[str, datetime] = {}
+        self._longest_on = [
+            stuck_active_threshold(InputType.MOTION, AreaPurpose(room.purpose))
+            for room in layout.rooms
+        ]
         self._decisions = [RoomDecision(room.passageway) for room in layout.rooms]
         self._model = WholeHomeModel(
             values,
@@ -357,8 +364,10 @@ class HomeFollower:
             self._direct.get(entity_id, ()), was_on, strict=True
         ):
             if reader.on and not before:
-                self._sensor_on_at[room] = at
+                self._sensor_on_at[room] = self._on_since[entity_id] = at
                 found.add(self.layout.rooms[room].name)
+            elif not reader.on:
+                _ = self._on_since.pop(entity_id, None)
         return found
 
     def advance(self, now: datetime) -> dict[str, bool]:
@@ -369,26 +378,59 @@ class HomeFollower:
     def probability(self, room: str) -> float:
         """How likely someone is in a room, as of the last :meth:`advance`.
 
-        A sensor that has just come on counts before the model's next step.
+        A motion or presence sensor that is on counts whatever the model says.
         """
         likely = self.probabilities.get(room, 0.0)
-        just_sensed = any(
+        sensed = any(
             decision.sensed
             for its, decision in zip(self.layout.rooms, self._decisions, strict=True)
             if its.name == room
         )
-        return max(likely, ON_LEVEL) if just_sensed else likely
+        return max(likely, ON_LEVEL) if sensed else likely
 
     def _decide(self, now: datetime) -> dict[str, bool]:
         """Which rooms are occupied, from the last step's probabilities."""
+        held = self._held(now)
         return {
             room.name: decision.update(
-                self.probabilities.get(room.name, 0.0), now, sensor_on_at
+                self.probabilities.get(room.name, 0.0),
+                now,
+                sensor_on_at,
+                sensor_on=index in held,
             )
-            for room, decision, sensor_on_at in zip(
-                self.layout.rooms, self._decisions, self._sensor_on_at, strict=True
+            for index, (room, decision, sensor_on_at) in enumerate(
+                zip(self.layout.rooms, self._decisions, self._sensor_on_at, strict=True)
             )
         }
+
+    def _held(self, now: datetime) -> set[int]:
+        """The rooms with a motion or presence sensor on.
+
+        The model takes one sensor going off for someone leaving, even while
+        another in the room still sees them (#1235). Not one on for so long that
+        it must be stuck, nor any while everyone is out.
+        """
+        if not self._on_since or self._everyone_out():
+            return set()
+        return {
+            room
+            for entity_id, since in self._on_since.items()
+            for room, _ in self._direct[entity_id]
+            if (longest := self._longest_on[room]) is None or now - since < longest
+        }
+
+    def _everyone_out(self) -> bool:
+        """Whether nobody who can be located is home; unknown may be home."""
+        if self._states.get(self.layout.away or "") == STATE_ON:
+            return True
+        where = [
+            self._states.get(person.whereabouts, "")
+            for person in self.layout.people
+            if person.whereabouts
+        ]
+        return bool(where) and all(
+            state not in UNREADABLE_STATES and state != STATE_HOME for state in where
+        )
 
     def _step_until(self, now: datetime, *, before: bool = False) -> None:
         """Take every step that ends by ``now``, or before it."""
