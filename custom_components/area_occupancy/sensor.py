@@ -599,6 +599,9 @@ class ForecastSensor(AreaOccupancySensorBase):
     _attr_translation_key = "occupancy_forecast"
     _attr_native_unit_of_measurement = PERCENTAGE
 
+    #: The last forecast, and what it was worked out from.
+    _worked_out: tuple[object, list[ForecastEntry]] | None = None
+
     @override
     async def async_added_to_hass(self) -> None:
         """Move on at the top of each hour.
@@ -620,9 +623,12 @@ class ForecastSensor(AreaOccupancySensorBase):
         if area is None:
             return []
         start = next_hour(dt_util.utcnow())
-        return hourly_forecast(
-            area.prior, start, start + timedelta(hours=FORECAST_SENSOR_HOURS)
-        )
+        # Every refresh writes this sensor, so don't work out a day each time.
+        source = (start, dt_util.get_default_time_zone(), area.prior.learned)
+        if self._worked_out is None or self._worked_out[0] != source:
+            end = start + timedelta(hours=FORECAST_SENSOR_HOURS)
+            self._worked_out = (source, hourly_forecast(area.prior, start, end))
+        return self._worked_out[1]
 
     @property
     @override

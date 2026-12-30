@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+import gc
 from typing import Any
 
 import numpy as np
@@ -2304,3 +2305,29 @@ def test_the_live_step_weighs_evidence_as_the_fit_does(seed: int) -> None:
     fitted = rt_model.forward(params, emissions, keys, tuple(first))
 
     np.testing.assert_allclose(live, fitted, rtol=1e-9)
+
+
+def test_going_through_the_history_leaves_no_garbage_to_look_for() -> None:
+    """A new list per step made Python hold up Home Assistant to look for garbage.
+
+    A fortnight has 120,000 steps, and a full look takes about a second on a
+    small computer.
+    """
+    rng = np.random.default_rng(3)
+    params = rt_model.default_params(rt_model.GROUP_SLEEPING, [rt_model.KIND_PIR])
+    emissions, keys = rng.random((20_000, 4)), rng.integers(0, 4, 20_000)
+    looks: list[str] = []
+
+    def looked(phase: str, _info: dict[str, int]) -> None:
+        looks.append(phase)
+
+    gc.collect()
+    gc.callbacks.append(looked)
+    try:
+        alpha = rt_model.forward(params, emissions, keys)
+        beta = rt_model._backward(params, emissions, keys)  # noqa: SLF001
+    finally:
+        gc.callbacks.remove(looked)
+
+    assert alpha.shape == beta.shape == (20_000, 4)
+    assert looks == []

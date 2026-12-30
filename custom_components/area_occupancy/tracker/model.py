@@ -503,12 +503,14 @@ def forward(
     """Causal (forward) filtering: ``(T, STATES)`` belief after each step.
 
     A plain-Python inner loop: with four states, numpy's per-call overhead
-    costs more than the arithmetic.
+    costs more than the arithmetic. One long list per state, not one short
+    list per step: a fortnight is 120,000 steps, and that many new lists make
+    Python stop everything, Home Assistant included, to look for garbage.
     """
     total = emissions.shape[0]
     mats = [params.transitions[k].tolist() for k in range(4)]
-    em = emissions.tolist()
-    out = [[0.0] * STATES for _ in range(total)]
+    em = emissions.T.tolist()
+    out = [[0.0] * total for _ in range(STATES)]
     v = list(belief)
     for t in range(total):
         if t:
@@ -517,33 +519,35 @@ def forward(
                 v[0] * m[0][j] + v[1] * m[1][j] + v[2] * m[2][j] + v[3] * m[3][j]
                 for j in range(STATES)
             ]
-        e = em[t]
-        v = [v[j] * e[j] for j in range(STATES)]
+        v = [v[j] * em[j][t] for j in range(STATES)]
         z = v[0] + v[1] + v[2] + v[3]
         v = [x / z for x in v] if z > 0 else list(INITIAL_BELIEF)
-        out[t] = v
-    return np.asarray(out)
+        for j in range(STATES):
+            out[j][t] = v[j]
+    return np.stack(out, axis=1)
 
 
 def _backward(
     params: TrackerParams, emissions: np.ndarray, keys: np.ndarray
 ) -> np.ndarray:
+    # One list per state, as in :func:`forward`.
     total = emissions.shape[0]
     mats = [params.transitions[k].tolist() for k in range(4)]
-    em = emissions.tolist()
-    out = [[1.0] * STATES for _ in range(total)]
+    em = emissions.T.tolist()
+    out = [[1.0] * total for _ in range(STATES)]
     v = [1.0] * STATES
     for t in range(total - 1, 0, -1):
         m = mats[keys[t]]
-        w = [em[t][j] * v[j] for j in range(STATES)]
+        w = [em[j][t] * v[j] for j in range(STATES)]
         v = [
             m[i][0] * w[0] + m[i][1] * w[1] + m[i][2] * w[2] + m[i][3] * w[3]
             for i in range(STATES)
         ]
         z = v[0] + v[1] + v[2] + v[3]
         v = [x / z for x in v] if z > 0 else [1.0] * STATES
-        out[t - 1] = v
-    return np.asarray(out)
+        for j in range(STATES):
+            out[j][t - 1] = v[j]
+    return np.stack(out, axis=1)
 
 
 #: The least chance per step, with no entry cue, that an empty room has

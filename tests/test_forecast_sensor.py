@@ -134,6 +134,55 @@ def test_unobserved_hour_is_none(default_area: Area) -> None:
     assert second["probability"] is None
 
 
+async def test_works_the_day_out_only_when_it_can_have_changed(
+    hass: HomeAssistant,
+    coordinator: AreaOccupancyCoordinator,
+    default_area: Area,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Every refresh reads the sensor twice; a day's sums each time add up."""
+    await hass.config.async_set_time_zone("Europe/London")
+    freezer.move_to("2026-12-21T09:10:00+00:00")
+    _learn(default_area)
+    sensor = _sensor(coordinator, default_area)
+
+    def read() -> tuple[int, float | None, list[Any]]:
+        """How often the day was worked out, and what the sensor says."""
+        with patch(
+            "custom_components.area_occupancy.sensor.hourly_forecast",
+            wraps=hourly_forecast,
+        ) as worked_out:
+            value = sensor.native_value
+            entries = sensor.extra_state_attributes["forecast"]
+        start = next_hour()
+        assert entries == hourly_forecast(default_area.prior, start, start + 24 * HOUR)
+        return worked_out.call_count, value, entries
+
+    times, first, _ = read()
+    assert times == 1
+    freezer.move_to("2026-12-21T09:50:00+00:00")
+    assert read()[:2] == (0, first)
+
+    freezer.move_to("2026-12-21T10:00:00+00:00")
+    times, second, _ = read()
+    assert times == 1
+    assert second != first
+
+    default_area.prior.set_global_prior(0.6)
+    times, third, _ = read()
+    assert times == 1
+    assert third != second
+
+    _ = default_area.prior.publish_time_priors({})
+    assert read()[:2] == (1, None)
+
+    before = read()[2]
+    await hass.config.async_set_time_zone("Asia/Tokyo")
+    times, _, after = read()
+    assert times == 1
+    assert after[0]["start"] != before[0]["start"]
+
+
 def test_attribute_is_not_recorded() -> None:
     """The 24-entry list stays out of the recorder (#894)."""
     assert "forecast" in ForecastSensor._unrecorded_attributes  # noqa: SLF001
