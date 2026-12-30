@@ -45,6 +45,7 @@ _AWAKE_WRONG: Final = 0.8
 #: button pressed by someone who stays was 200 million to one against them. No
 #: on/off sensor's step can now count for more than about 30,000 to one (#1235).
 #: Much higher would drown a lamp that comes on once a day, always for someone.
+#: Learning doesn't use it: on simulated homes that was no better, or worse.
 _UNEXPLAINED: Final = 0.0001
 
 

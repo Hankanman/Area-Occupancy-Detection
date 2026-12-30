@@ -6,9 +6,10 @@ few counts leans on what all of them do together.
 
 The houses are ha-harness's (commit 72c8aa5, ``harness invent`` with seeds 9000
 to 9049 and 10000 to 10199). Of every five, the first has ``--sensors plain``,
-the next two ``mild`` and the last two ``rough``: presence sensors that never lose anyone taught the model that one
-going off means the room is empty (#1235). Bed, seat and computer sensors are
-counted as presence sensors, which is how AOD reads them.
+the next two ``mild`` and the last two ``rough``: presence sensors that never
+lose anyone taught the model that one going off means the room is empty (#1235).
+Bed, seat and computer sensors are counted as presence sensors, which is how AOD
+reads them.
 
 Imports nothing from the rest of the integration.
 """
