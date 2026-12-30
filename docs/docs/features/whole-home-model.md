@@ -17,8 +17,8 @@ It's experimental, and off unless you turn it on.
 - **Motion still turns a room on at once.** A motion or presence sensor coming
   on shows the room occupied straight away, and the room stays occupied for as
   long as one of them is on. The exceptions are a sensor that has been on so long
-  that it must be stuck (8 hours, or up to 48 in a bedroom), and a home whose
-  people are all out.
+  that it must be stuck (8 hours; 24 in an office, 32 in a relaxing room, 48 in a
+  bedroom), and a home whose people are all known to be out.
 - **A room clears two minutes after** the model thinks everyone has left it.
 
 ## Turning it on
@@ -42,7 +42,9 @@ learning, so your rooms go straight back to it.
 ## What to expect
 
 We tested it on ten simulated homes drawn from real floor plans, with three
-weeks of ordinary life in each. Your home will be messier than these.
+weeks of ordinary life in each. Your home will be messier than these. That was
+before rooms stayed occupied for as long as a sensor is on, which clears fewer
+rooms with someone in them and leaves empty ones on a little longer.
 
 | Average of ten homes | Usual calculation | Whole-home model |
 |---|---|---|

@@ -344,11 +344,19 @@ class HomeFollower:
             seed=seed,
         )
 
-    def saw(self, entity_id: str, state: str, at: datetime) -> set[str]:
+    def saw(
+        self, entity_id: str, state: str, at: datetime, since: datetime | None = None
+    ) -> set[str]:
         """Take in a state change. Changes must come in time order.
 
         Live, :meth:`advance` is called every few seconds as well: a longer
         silence than :data:`MOST_MISSED` is taken for a suspended host.
+
+        Args:
+            entity_id: The entity.
+            state: Its new state.
+            at: When the model is to hear of it.
+            since: When it really began, if that was earlier.
 
         Returns:
             The rooms in which a motion or presence sensor came on.
@@ -364,7 +372,8 @@ class HomeFollower:
             self._direct.get(entity_id, ()), was_on, strict=True
         ):
             if reader.on and not before:
-                self._sensor_on_at[room] = self._on_since[entity_id] = at
+                self._sensor_on_at[room] = at
+                self._on_since[entity_id] = since or at
                 found.add(self.layout.rooms[room].name)
             elif not reader.on:
                 _ = self._on_since.pop(entity_id, None)

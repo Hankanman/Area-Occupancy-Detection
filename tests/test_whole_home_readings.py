@@ -337,6 +337,29 @@ def test_a_stuck_sensor_lets_go(values: StartingValues, study: HomeLayout) -> No
 
 
 @pytest.mark.usefixtures("sure_nobody_is_home")
+@pytest.mark.parametrize(("hours", "held"), [(23, True), (25, False)])
+def test_starting_again_does_not_free_a_stuck_sensor(
+    values: StartingValues, study: HomeLayout, hours: int, held: bool
+) -> None:
+    """The model starts again every day, and has to know how long one was on.
+
+    A restart in between writes the same state again.
+    """
+    began = NOW - timedelta(hours=hours)
+    states = {
+        DESK: [
+            (began - timedelta(days=1), "on"),
+            (began - timedelta(hours=1), "off"),
+            (began, "on"),
+            (began + timedelta(hours=2), "on"),
+        ],
+        RADAR: [(began, "off")],
+        ANA: [(began, "home")],
+    }
+    assert _occupied(replay(study, states, NOW, values), 0) is held
+
+
+@pytest.mark.usefixtures("sure_nobody_is_home")
 @pytest.mark.parametrize(
     ("whereabouts", "away", "held"),
     [
@@ -357,6 +380,18 @@ def test_nothing_is_held_while_everyone_is_out(
     follower.saw(switch, away, NOW + timedelta(minutes=11))
     follower.saw(ANA, whereabouts, NOW + timedelta(minutes=11))
     assert _occupied(follower, 20) is held
+
+
+@pytest.mark.usefixtures("sure_nobody_is_home")
+def test_someone_without_a_phone_may_be_home(
+    values: StartingValues, study: HomeLayout
+) -> None:
+    """A child set up in AOD has a person entity, which can't say."""
+    child = LayoutPerson(whereabouts="person.bo")
+    follower = _sit_still(values, HomeLayout(study.rooms, (*study.people, child)))
+    follower.saw(ANA, "not_home", NOW + timedelta(minutes=11))
+    follower.saw("person.bo", "unknown", NOW + timedelta(minutes=11))
+    assert _occupied(follower, 20)
 
 
 @pytest.mark.usefixtures("sure_nobody_is_home")

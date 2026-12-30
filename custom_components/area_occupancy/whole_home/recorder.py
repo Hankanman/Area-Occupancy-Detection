@@ -132,9 +132,9 @@ def replay(
         for at, state in _from(entity_states, start)
     )
     clock = start
-    for at, _, entity_id, state in changes:
+    for at, since, entity_id, state in changes:
         clock = _pass(follower, clock, at)
-        _ = follower.saw(entity_id, state, at)
+        _ = follower.saw(entity_id, state, at, since)
     _ = _pass(follower, clock, now)
     _ = follower.advance(now)
     return follower
@@ -153,6 +153,17 @@ def _pass(follower: HomeFollower, clock: datetime, until: datetime) -> datetime:
 def _from(
     entity_states: Sequence[tuple[datetime, str]], start: datetime
 ) -> Sequence[tuple[datetime, str]]:
-    """An entity's states from ``start`` on, and the one it was in by then."""
+    """An entity's states from ``start`` on, and the one it was in by then.
+
+    That one with the time it began: the same state can come several times over,
+    after a restart for one.
+    """
     before = sum(1 for at, _ in entity_states if at <= start)
-    return entity_states[max(before - 1, 0) :]
+    if not before:
+        return entity_states
+    began, state = entity_states[before - 1]
+    for at, earlier in reversed(entity_states[: before - 1]):
+        if earlier != state:
+            break
+        began = at
+    return [(began, state), *entity_states[before:]]
