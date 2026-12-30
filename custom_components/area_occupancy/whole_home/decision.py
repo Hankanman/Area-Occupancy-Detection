@@ -1,8 +1,9 @@
 """When a room turns on and off on the whole-home model.
 
-On at once for a motion or presence sensor, or when the model is sure enough;
-off only after the model has had the room near empty for a while, so it
-doesn't flicker. The figures were chosen on simulated homes (#1235).
+On at once for a motion or presence sensor and for as long as it stays on, or
+when the model is sure enough; off only after the model has had the room near
+empty for a while, so it doesn't flicker. The figures were chosen on simulated
+homes (#1235).
 """
 
 from __future__ import annotations
@@ -36,12 +37,17 @@ class RoomDecision:
 
     passageway: bool = False
     occupied: bool = False
-    #: Whether a motion or presence sensor has only just come on.
+    #: Whether a motion or presence sensor is on, or has only just come on.
     sensed: bool = False
     _kept_at: datetime | None = None
 
     def update(
-        self, probability: float, now: datetime, sensor_on_at: datetime | None
+        self,
+        probability: float,
+        now: datetime,
+        sensor_on_at: datetime | None,
+        *,
+        sensor_on: bool = False,
     ) -> bool:
         """Decide.
 
@@ -50,9 +56,10 @@ class RoomDecision:
             now: The time, in UTC.
             sensor_on_at: When a motion or presence sensor here last came on,
                 in UTC.
+            sensor_on: Whether one is on now, and can be believed.
         """
         on_level, clear_level = levels(passageway=self.passageway)
-        self.sensed = (
+        self.sensed = sensor_on or (
             sensor_on_at is not None
             and timedelta(0) <= now - sensor_on_at < SENSOR_HOLD
         )

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from datetime import datetime, timedelta
 from unittest.mock import patch
 
@@ -14,6 +15,9 @@ from custom_components.area_occupancy.data.entity_type import (
     EntityType,
     InputType,
 )
+from custom_components.area_occupancy.data.purpose import AreaPurpose
+from custom_components.area_occupancy.health.monitor import stuck_active_threshold
+from custom_components.area_occupancy.whole_home.decision import ON_LEVEL
 from custom_components.area_occupancy.whole_home.home import (
     HomeFollower,
     HomeLayout,
@@ -259,6 +263,144 @@ def test_motion_turns_a_room_on_between_steps(
     follower.saw(BED, "on", NOW + timedelta(seconds=5))
     assert follower.advance(NOW + timedelta(seconds=6))["Bedroom"]
     assert follower.probabilities == {}
+
+
+DESK, RADAR = "binary_sensor.computer_in_use", "binary_sensor.study_radar"
+
+
+@pytest.fixture(name="study")
+def fixture_study(layout: HomeLayout) -> HomeLayout:
+    """The home with a study: a radar, and a computer that is on while used."""
+    sensors = (LayoutSensor(DESK, "mmwave"), LayoutSensor(RADAR, "mmwave"))
+    return HomeLayout(
+        (*layout.rooms, LayoutRoom("Study", "working", sensors)), layout.people
+    )
+
+
+@pytest.fixture(name="sure_nobody_is_home")
+def fixture_sure_nobody_is_home() -> Iterator[None]:
+    """A model that gives every room up, whatever the sensors do."""
+    with patch.object(HomeFollower, "_step"):
+        yield
+
+
+def _sit_still(values: StartingValues, study: HomeLayout) -> HomeFollower:
+    """Ana sits down at the computer, and the radar loses her after a minute."""
+    follower = HomeFollower(study, values, Learned(), NOW)
+    for entity_id in (DESK, RADAR):
+        follower.saw(entity_id, "off", NOW)
+        follower.saw(entity_id, "on", NOW + timedelta(minutes=1))
+    follower.saw(ANA, "home", NOW + timedelta(minutes=1))
+    follower.saw(RADAR, "off", NOW + timedelta(minutes=2))
+    return follower
+
+
+def _occupied(follower: HomeFollower, minutes: float) -> bool:
+    """Whether the study is, that long in."""
+    return follower.advance(NOW + timedelta(minutes=minutes))["Study"]
+
+
+@pytest.mark.usefixtures("sure_nobody_is_home")
+def test_one_sensor_going_off_does_not_clear_what_another_sees(
+    values: StartingValues, study: HomeLayout
+) -> None:
+    """The room stays occupied while the computer is in use, and clears after."""
+    follower = _sit_still(values, study)
+    assert _occupied(follower, 60)
+    assert follower.probability("Study") == ON_LEVEL
+    follower.saw(DESK, "off", NOW + timedelta(minutes=60))
+    assert _occupied(follower, 61)
+    assert follower.probability("Study") == 0
+    assert not _occupied(follower, 63)
+
+
+@pytest.mark.usefixtures("sure_nobody_is_home")
+@pytest.mark.parametrize("state", ["unavailable", "unknown"])
+def test_a_sensor_that_dropped_out_holds_nothing(
+    values: StartingValues, study: HomeLayout, state: str
+) -> None:
+    """It no longer says it's on."""
+    follower = _sit_still(values, study)
+    follower.saw(DESK, state, NOW + timedelta(minutes=10))
+    assert not _occupied(follower, 15)
+
+
+@pytest.mark.usefixtures("sure_nobody_is_home")
+def test_a_stuck_sensor_lets_go(values: StartingValues, study: HomeLayout) -> None:
+    """After as long as the health check allows one to be on."""
+    follower = _sit_still(values, study)
+    longest = stuck_active_threshold(InputType.MOTION, AreaPurpose.WORKING)
+    assert longest is not None
+    minutes = longest / timedelta(minutes=1)
+    assert _occupied(follower, minutes)
+    assert not _occupied(follower, minutes + 10)
+
+
+@pytest.mark.usefixtures("sure_nobody_is_home")
+@pytest.mark.parametrize(("hours", "held"), [(23, True), (25, False)])
+def test_starting_again_does_not_free_a_stuck_sensor(
+    values: StartingValues, study: HomeLayout, hours: int, held: bool
+) -> None:
+    """The model starts again every day, and has to know how long one was on.
+
+    A restart in between writes the same state again.
+    """
+    began = NOW - timedelta(hours=hours)
+    states = {
+        DESK: [
+            (began - timedelta(days=1), "on"),
+            (began - timedelta(hours=1), "off"),
+            (began, "on"),
+            (began + timedelta(hours=2), "on"),
+        ],
+        RADAR: [(began, "off")],
+        ANA: [(began, "home")],
+    }
+    assert _occupied(replay(study, states, NOW, values), 0) is held
+
+
+@pytest.mark.usefixtures("sure_nobody_is_home")
+@pytest.mark.parametrize(
+    ("whereabouts", "away", "held"),
+    [
+        ("home", "off", True),
+        ("unknown", "off", True),
+        ("not_home", "off", False),
+        ("Work", "off", False),
+        ("home", "on", False),
+    ],
+)
+def test_nothing_is_held_while_everyone_is_out(
+    values: StartingValues, study: HomeLayout, whereabouts: str, away: str, held: bool
+) -> None:
+    """A computer left on doesn't keep an empty home's study occupied."""
+    switch = "input_boolean.away"
+    follower = _sit_still(values, HomeLayout(study.rooms, study.people, away=switch))
+    assert _occupied(follower, 10)
+    follower.saw(switch, away, NOW + timedelta(minutes=11))
+    follower.saw(ANA, whereabouts, NOW + timedelta(minutes=11))
+    assert _occupied(follower, 20) is held
+
+
+@pytest.mark.usefixtures("sure_nobody_is_home")
+def test_someone_without_a_phone_may_be_home(
+    values: StartingValues, study: HomeLayout
+) -> None:
+    """A child set up in AOD has a person entity, which can't say."""
+    child = LayoutPerson(whereabouts="person.bo")
+    follower = _sit_still(values, HomeLayout(study.rooms, (*study.people, child)))
+    follower.saw(ANA, "not_home", NOW + timedelta(minutes=11))
+    follower.saw("person.bo", "unknown", NOW + timedelta(minutes=11))
+    assert _occupied(follower, 20)
+
+
+@pytest.mark.usefixtures("sure_nobody_is_home")
+def test_a_home_nobody_can_be_located_in_is_not_empty(
+    values: StartingValues, study: HomeLayout
+) -> None:
+    """Without phones nobody is known to be out."""
+    follower = _sit_still(values, HomeLayout(study.rooms, (LayoutPerson(),)))
+    assert _occupied(follower, 30)
 
 
 def test_a_long_gap_is_not_made_up(values: StartingValues, layout: HomeLayout) -> None:

@@ -15,7 +15,10 @@ It's experimental, and off unless you turn it on.
   rise in humidity can place someone, not just motion. The model learns from
   your own history what each sensor does when somebody is in the room.
 - **Motion still turns a room on at once.** A motion or presence sensor coming
-  on shows the room occupied straight away.
+  on shows the room occupied straight away, and the room stays occupied for as
+  long as one of them is on. The exceptions are a sensor that has been on so long
+  that it must be stuck (8 hours; 24 in an office, 32 in a media room, 48 in a
+  bedroom), and a home whose people are all known to be out.
 - **A room clears two minutes after** the model thinks everyone has left it.
 
 ## Turning it on
@@ -49,7 +52,8 @@ weeks of ordinary life in each. Your home will be messier than these.
 | Times a day a room cleared with someone in it | 5 | 11 |
 
 So rooms empty sooner and more reliably, but it more often clears a room
-that someone is sitting still in. If an automation switches things off when a
+that someone is sitting still in. The figures above are from before the model was
+changed to do that less; it now typically clears a room about two minutes later. If an automation switches things off when a
 room clears, watch that one first.
 
 ## What changes while it's on

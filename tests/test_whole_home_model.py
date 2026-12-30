@@ -24,6 +24,7 @@ from custom_components.area_occupancy.whole_home.values import (
     CHANGED,
     DAY_PARTS,
     DIRECTIONS,
+    NUMERIC_KINDS,
     PLACES,
     STEADY,
     StartingValues,
@@ -134,6 +135,21 @@ def test_someone_asleep_stays_in_bed(values: StartingValues) -> None:
     assert (seen[:2] < ON_LEVEL).all()
 
 
+def test_no_single_event_is_proof(values: StartingValues) -> None:
+    """What never happened in the invented houses isn't impossible in a real one."""
+    for purpose in AreaPurpose:
+        kinds = tuple(
+            (kind, odds)
+            for kind in sorted({kind for kind, _ in values.sensors} - NUMERIC_KINDS)
+            if (odds := values.sensor_odds(kind, purpose)) is not None
+        )
+        home = WholeHomeModel(values, [ModelRoom(purpose, kinds)], [ModelPerson()])
+        for (kind, _), says in zip(kinds, home._log_odds[0], strict=True):  # noqa: SLF001
+            assert says is not None
+            most = np.exp(np.ptp(says, axis=1)).max()
+            assert most < 31_000, (purpose, kind)
+
+
 def test_same_seed_same_answer(values: StartingValues) -> None:
     """Two runs with one seed agree exactly, so a report can be replayed."""
     first, second = _home(values, seed=4), _home(values, seed=4)
@@ -214,6 +230,17 @@ def test_a_sensor_turns_its_room_on_at_once() -> None:
     assert room.update(0.0, _after(59), NOW)
     assert room.update(0.0, _after(179), NOW)
     assert not room.update(0.0, _after(180), NOW)
+
+
+def test_a_sensor_that_is_on_holds_its_room() -> None:
+    """However sure the model is, and then for the usual wait."""
+    room = RoomDecision()
+    assert room.update(0.0, NOW, NOW, sensor_on=True)
+    assert room.update(0.0, _after(3600), NOW, sensor_on=True)
+    assert room.sensed
+    assert room.update(0.0, _after(3720), NOW)
+    assert not room.sensed
+    assert not room.update(0.0, _after(3721), NOW)
 
 
 def test_a_room_clears_only_after_staying_low() -> None:
