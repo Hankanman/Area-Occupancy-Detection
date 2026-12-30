@@ -42,9 +42,7 @@ learning, so your rooms go straight back to it.
 ## What to expect
 
 We tested it on ten simulated homes drawn from real floor plans, with three
-weeks of ordinary life in each. Your home will be messier than these. That was
-before rooms stayed occupied for as long as a sensor is on, which clears fewer
-rooms with someone in them and leaves empty ones on a little longer.
+weeks of ordinary life in each. Your home will be messier than these.
 
 | Average of ten homes | Usual calculation | Whole-home model |
 |---|---|---|
@@ -54,7 +52,10 @@ rooms with someone in them and leaves empty ones on a little longer.
 | Times a day a room cleared with someone in it | 5 | 11 |
 
 So rooms empty sooner and more reliably, but it more often clears a room
-that someone is sitting still in. If an automation switches things off when a
+that someone is sitting still in. The model has improved on that since: on 24
+other simulated homes whose presence sensors often lose people, rooms cleared
+with someone in them 3 times a day instead of 19, and typically emptied about two
+minutes later. If an automation switches things off when a
 room clears, watch that one first.
 
 ## What changes while it's on
