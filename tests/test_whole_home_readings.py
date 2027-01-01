@@ -26,6 +26,7 @@ from custom_components.area_occupancy.whole_home.home import (
     LayoutSensor,
     _people,
     _sensor,
+    _sleeps_unseen,
     _unseen,
     asleep,
 )
@@ -181,7 +182,13 @@ def test_who_lives_here() -> None:
     assert bedrooms([]) == [{0}, {1}, {2}]
     # Bo may sleep anywhere, so one bedroom fewer needs someone.
     assert bedrooms([ANA, "person.bo"]) == [{0}, {0, 1, 2}, {1}]
-    assert bedrooms(["person.bo", "person.cy", "person.di"]) == [{0}] + [{0, 1, 2}] * 3
+    # Only one can share Ana's.
+    assert bedrooms(["person.bo", "person.cy", "person.di"]) == [
+        {0},
+        {0, 1, 2},
+        {1, 2},
+        {1, 2},
+    ]
     assert _people([ana], [], ids, purposes)[0].whereabouts == "device_tracker.ana"
 
 
@@ -193,6 +200,96 @@ def test_someone_whose_bedroom_is_not_set_up() -> None:
     ]
     found = _people(people, [], ["bed_1", "lounge"], ["sleeping", "social", "sleeping"])
     assert [set(person.bedrooms) for person in found] == [{0}, {2}]
+
+
+def _sleepers(
+    homes: list[str], others: list[str], ids: list[str], purposes: list[str]
+) -> tuple[list[str], list[set[int]]]:
+    """The unseen rooms, and where each person may sleep."""
+    set_up = [
+        PersonConfig(f"person.{index}", [SLEEP], home)
+        for index, home in enumerate(homes)
+    ]
+    unseen = _unseen(purposes, bedroom=_sleeps_unseen(set_up, others, ids, purposes))
+    people = _people(set_up, others, ids, [*purposes, *unseen])
+    return unseen, [set(person.bedrooms) for person in people]
+
+
+#: A home with one bedroom set up, and a room of every other kind.
+ONE_BEDROOM = ["sleeping", "social", "food_prep", "bathroom", "passageway"]
+ONE_BEDROOM_IDS = ["bed_1", "lounge", "kitchen", "bath", "hall"]
+
+
+@pytest.mark.parametrize(
+    ("set_up", "others", "unseen", "sleep"),
+    [
+        # A couple, one of them set up: nobody needs another bedroom.
+        (["bed_1"], ["person.bo"], [], [{0}, {0}]),
+        # Four can't sleep in it: one may share, the rest are elsewhere.
+        (
+            ["bed_1"],
+            ["person.bo", "person.cy", "person.di"],
+            ["sleeping"],
+            [{0}, {0, 5}, {5}, {5}],
+        ),
+        # Both who share it are set up, so nobody else sleeps there.
+        (["bed_1", "bed_1"], ["person.cy"], ["sleeping"], [{0}, {0}, {5}]),
+        # One says they sleep in a room that isn't set up, and so may others.
+        (
+            ["bed_1", "loft"],
+            ["person.cy", "person.di"],
+            ["sleeping"],
+            [{0}, {5}, {0, 5}, {5}],
+        ),
+        # Nobody has said anything.
+        ([], ["person.bo", "person.cy"], [], [{0}, {0}]),
+    ],
+)
+def test_more_people_than_the_bedrooms_sleep(
+    set_up: list[str], others: list[str], unseen: list[str], sleep: list[set[int]]
+) -> None:
+    """Those without a bedroom aren't all put in the only one (#1250)."""
+    assert _sleepers(set_up, others, ONE_BEDROOM_IDS, ONE_BEDROOM) == (unseen, sleep)
+
+
+@pytest.mark.parametrize("seed", range(3))
+def test_an_empty_bedroom_clears_with_four_at_home(
+    values: StartingValues, seed: int
+) -> None:
+    """Someone leaves the only bedroom set up, and all four stay in (#1250)."""
+    others = ["person.bo", "person.cy", "person.di"]
+    ana = PersonConfig(ANA, ["binary_sensor.ana_asleep"], "bed_1")
+    unseen = _unseen(
+        ONE_BEDROOM,
+        bedroom=_sleeps_unseen([ana], others, ONE_BEDROOM_IDS, ONE_BEDROOM),
+    )
+    people = _people([ana], others, ONE_BEDROOM_IDS, [*ONE_BEDROOM, *unseen])
+    rooms = [
+        LayoutRoom(area, purpose, (LayoutSensor(f"binary_sensor.{area}", "motion"),))
+        for area, purpose in zip(ONE_BEDROOM_IDS, ONE_BEDROOM, strict=True)
+    ]
+    start = NOW + timedelta(hours=4)
+    follower = HomeFollower(
+        HomeLayout(tuple(rooms), tuple(people), tuple(unseen)),
+        values,
+        Learned(),
+        start,
+        seed=seed,
+    )
+    for room in rooms:
+        follower.saw(room.sensors[0].entity_id, "off", start)
+    for person in people:
+        follower.saw(person.whereabouts or "", "home", start)
+    for minutes, area, state in (
+        (20, "bed_1", "on"),
+        (33, "hall", "on"),
+        (33.5, "bed_1", "off"),
+        (34, "hall", "off"),
+    ):
+        follower.saw(f"binary_sensor.{area}", state, start + timedelta(minutes=minutes))
+    for minutes in range(40, 12 * 60, 5):
+        occupied = follower.advance(start + timedelta(minutes=minutes))
+    assert not occupied["bed_1"]
 
 
 def test_the_rooms_nobody_set_up() -> None:

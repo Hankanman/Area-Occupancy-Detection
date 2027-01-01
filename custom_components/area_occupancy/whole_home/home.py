@@ -7,6 +7,7 @@ order, live or replayed, and steps the model every 30 seconds.
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -55,6 +56,10 @@ _EVERY_HOME: Final = (
     AreaPurpose.BATHROOM,
     AreaPurpose.PASSAGEWAY,
 )
+
+
+#: A bedroom sleeps this many before someone must have another.
+_PER_BEDROOM: Final = 2
 
 
 class LayoutSensor(NamedTuple):
@@ -121,11 +126,14 @@ def _people(
 ) -> list[LayoutPerson]:
     """Everyone who lives here, as far as anyone has said.
 
-    Those set up in AOD, then Home Assistant's other people, who may sleep in
-    any bedroom, then someone for each bedroom that is still one too many.
-    Without a bedroom to their name the model never expects anyone to be
-    asleep, and misses every night (#1235). Someone whose bedroom isn't set up
-    in AOD sleeps in an unseen one.
+    Those set up in AOD, then Home Assistant's other people, then someone for
+    each bedroom that is still one too many. Without a bedroom to their name
+    the model never expects anyone to be asleep, and misses every night
+    (#1235). Someone whose bedroom isn't set up in AOD sleeps in an unseen one.
+
+    Nobody has said where the others sleep. One may share the bedroom of each
+    person who has theirs alone. The rest sleep in the bedrooms that are nobody's:
+    all of them in the only bedroom AOD knew kept it occupied all night (#1250).
 
     Args:
         set_up: The people set up in AOD.
@@ -151,11 +159,24 @@ def _people(
         for person in set_up
     ]
     taken = {room for person in people for room in person.bedrooms}
+    alone = Counter(
+        person.sleep_area_id for person in set_up if person.sleep_area_id in area_ids
+    )
+    may_share = sum(count == 1 for count in alone.values())
+    # The unseen bedroom stands for as many as there are.
+    nobodys = frozenset(
+        room for room in bedrooms if room >= len(area_ids) or room not in taken
+    )
     known = {person.person_entity for person in set_up}
+    unnamed = [person for person in others if person not in known]
     people += [
-        LayoutPerson(bedrooms=frozenset(bedrooms), whereabouts=person)
-        for person in others
-        if person not in known
+        LayoutPerson(
+            bedrooms=frozenset(bedrooms)
+            if index < may_share or not nobodys
+            else nobodys,
+            whereabouts=person,
+        )
+        for index, person in enumerate(unnamed)
     ]
     free = [room for room in bedrooms if room not in taken]
     missing = max(len(bedrooms) - len(people), 0)
@@ -173,6 +194,22 @@ def _located_people(hass: HomeAssistant) -> list[str]:
         state.entity_id
         for state in hass.states.async_all("person")
         if state.attributes.get("device_trackers")
+    )
+
+
+def _sleeps_unseen(
+    set_up: Sequence[PersonConfig],
+    others: Sequence[str],
+    area_ids: Sequence[str],
+    purposes: Sequence[str],
+) -> bool:
+    """Whether someone must sleep in a room that isn't set up in AOD.
+
+    They say so, or the bedrooms that are set up can't sleep everyone (#1250).
+    """
+    people = {person.person_entity for person in set_up} | set(others)
+    return any(person.sleep_area_id not in area_ids for person in set_up) or (
+        len(people) > _PER_BEDROOM * list(purposes).count(AreaPurpose.SLEEPING)
     )
 
 
@@ -234,16 +271,12 @@ class HomeLayout:
         set_up = coordinator.integration_config.people
         area_ids = [area.config.area_id or "" for area in coordinator.areas.values()]
         purposes = [room.purpose for room in rooms]
+        located = _located_people(coordinator.hass)
         unseen = _unseen(
             purposes,
-            bedroom=any(person.sleep_area_id not in area_ids for person in set_up),
+            bedroom=_sleeps_unseen(set_up, located, area_ids, purposes),
         )
-        people = _people(
-            set_up,
-            _located_people(coordinator.hass),
-            area_ids,
-            [*purposes, *unseen],
-        )
+        people = _people(set_up, located, area_ids, [*purposes, *unseen])
         return cls(
             rooms,
             tuple(people),
