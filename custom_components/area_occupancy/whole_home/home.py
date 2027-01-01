@@ -221,12 +221,15 @@ def _sleeps_unseen(
 ) -> bool:
     """Whether someone must sleep in a room that isn't set up in AOD.
 
-    They say so, or the bedrooms that are set up can't sleep everyone (#1250).
+    They say so, or the bedrooms that are set up can't sleep everyone and some
+    haven't said where they do (#1250).
     """
-    people = {person.person_entity for person in set_up} | set(others)
-    return any(person.sleep_area_id not in area_ids for person in set_up) or (
-        len(people) > _PER_BEDROOM * list(purposes).count(AreaPurpose.SLEEPING)
-    )
+    if any(person.sleep_area_id not in area_ids for person in set_up):
+        return True
+    known = {person.person_entity for person in set_up}
+    unnamed = set(others) - known
+    places = _PER_BEDROOM * list(purposes).count(AreaPurpose.SLEEPING)
+    return bool(unnamed) and len(known | unnamed) > places
 
 
 def _unseen(purposes: Sequence[str], *, bedroom: bool) -> list[str]:

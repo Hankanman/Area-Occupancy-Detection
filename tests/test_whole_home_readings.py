@@ -258,6 +258,8 @@ ONE_BEDROOM_IDS = ["bed_1", "lounge", "kitchen", "bath", "hall"]
             ["sleeping"],
             [{0, 5}, {0, 5}, {5}],
         ),
+        # Three who all say they share it do, and need no other.
+        (["bed_1"] * 3, [], [], [{0}, {0}, {0}]),
         # Someone who sleeps in the lounge has no bedroom to share.
         (
             ["lounge", "bed_1"],
