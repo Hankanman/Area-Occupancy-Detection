@@ -215,6 +215,15 @@ def _sleepers(
     return unseen, [set(person.bedrooms) for person in people]
 
 
+def test_nobody_joins_a_full_bedroom() -> None:
+    """Only the one with a single sleeper has a place."""
+    ids, purposes = ["bed_1", "bed_2", "lounge"], ["sleeping", "sleeping", "social"]
+    homes, others = ["bed_1", "bed_1", "bed_2"], ["person.di", "person.ed"]
+    unseen, sleep = _sleepers(homes, others, ids, purposes)
+    assert unseen[0] == "sleeping"
+    assert sleep == [{0}, {0}, {1}, {1, 3}, {3}]
+
+
 #: A home with one bedroom set up, and a room of every other kind.
 ONE_BEDROOM = ["sleeping", "social", "food_prep", "bathroom", "passageway"]
 ONE_BEDROOM_IDS = ["bed_1", "lounge", "kitchen", "bath", "hall"]
@@ -241,8 +250,21 @@ ONE_BEDROOM_IDS = ["bed_1", "lounge", "kitchen", "bath", "hall"]
             ["sleeping"],
             [{0}, {5}, {0, 5}, {5}],
         ),
-        # Nobody has said anything.
+        # Nobody has said anything: two fit, and the rest are elsewhere.
         ([], ["person.bo", "person.cy"], [], [{0}, {0}]),
+        (
+            [],
+            ["person.bo", "person.cy", "person.di"],
+            ["sleeping"],
+            [{0, 5}, {0, 5}, {5}],
+        ),
+        # Someone who sleeps in the lounge has no bedroom to share.
+        (
+            ["lounge", "bed_1"],
+            ["person.cy", "person.di"],
+            ["sleeping"],
+            [{1}, {0}, {0, 5}, {5}],
+        ),
     ],
 )
 def test_more_people_than_the_bedrooms_sleep(
@@ -253,17 +275,20 @@ def test_more_people_than_the_bedrooms_sleep(
 
 
 @pytest.mark.parametrize("seed", range(3))
+@pytest.mark.parametrize("set_up", [True, False])
 def test_an_empty_bedroom_clears_with_four_at_home(
-    values: StartingValues, seed: int
+    values: StartingValues, seed: int, set_up: bool
 ) -> None:
     """Someone leaves the only bedroom set up, and all four stay in (#1250)."""
     others = ["person.bo", "person.cy", "person.di"]
-    ana = PersonConfig(ANA, ["binary_sensor.ana_asleep"], "bed_1")
+    ana = [PersonConfig(ANA, ["binary_sensor.ana_asleep"], "bed_1")]
+    if not set_up:
+        ana, others = [], [ANA, *others]
     unseen = _unseen(
         ONE_BEDROOM,
-        bedroom=_sleeps_unseen([ana], others, ONE_BEDROOM_IDS, ONE_BEDROOM),
+        bedroom=_sleeps_unseen(ana, others, ONE_BEDROOM_IDS, ONE_BEDROOM),
     )
-    people = _people([ana], others, ONE_BEDROOM_IDS, [*ONE_BEDROOM, *unseen])
+    people = _people(ana, others, ONE_BEDROOM_IDS, [*ONE_BEDROOM, *unseen])
     rooms = [
         LayoutRoom(area, purpose, (LayoutSensor(f"binary_sensor.{area}", "motion"),))
         for area, purpose in zip(ONE_BEDROOM_IDS, ONE_BEDROOM, strict=True)
@@ -634,6 +659,17 @@ def test_the_layout_is_what_aod_is_set_up_with(
     assert set(read.values()) & {"motion", "mmwave"}
     assert "person.bo" in layout.entity_ids()
     assert "person.account" not in layout.entity_ids()
+
+    # More people than the bedrooms sleep, so there must be another (#1250).
+    beds = sum(room.purpose == "sleeping" for room in layout.rooms)
+    for extra in range(2 * beds + 1):
+        hass.states.async_set(
+            f"person.extra_{extra}", "home", {"device_trackers": ["device_tracker.e"]}
+        )
+    crowded = HomeLayout.of(coordinator)
+    assert crowded.unseen.count("sleeping") == 1
+    unseen = len(crowded.rooms) + crowded.unseen.index("sleeping")
+    assert crowded.people[-1].bedrooms == {unseen}
 
     left_out = next(iter(read))
     area.entities.entities[left_out].type.weight = 0

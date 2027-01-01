@@ -118,6 +118,31 @@ def _sensor(coordinator: AreaOccupancyCoordinator, entity: Entity) -> LayoutSens
     return LayoutSensor(entity_id, input_type.value)
 
 
+def _places(
+    count: int, set_up: Sequence[LayoutPerson], bedrooms: Sequence[int], seen: int
+) -> list[frozenset[int]]:
+    """Where people who haven't said may sleep, no more to a bedroom than fit.
+
+    All of them in the only bedroom AOD knew kept it occupied all night (#1250).
+    So one may share with each person who has a bedroom alone, a bedroom that is
+    nobody's takes its fill, and the rest sleep in the unseen one, which stands
+    for as many as there are. Which of them may share is a guess: nobody knows.
+
+    Args:
+        count: How many people.
+        set_up: Those who have said.
+        bedrooms: The rooms that are bedrooms.
+        seen: How many rooms are set up; those after them are unseen.
+    """
+    sleepers = Counter(room for person in set_up for room in person.bedrooms)
+    unseen = frozenset(room for room in bedrooms if room >= seen)
+    nobodys = frozenset(bedrooms) - unseen - set(sleepers)
+    alone = frozenset(room for room in bedrooms if room < seen and sleepers[room] == 1)
+    places = [alone | nobodys | unseen] * len(alone)
+    places += [nobodys | unseen] * (_PER_BEDROOM * len(nobodys))
+    return [*places, *[unseen] * count][:count]
+
+
 def _people(
     set_up: Sequence[PersonConfig],
     others: Sequence[str],
@@ -131,9 +156,7 @@ def _people(
     the model never expects anyone to be asleep, and misses every night
     (#1235). Someone whose bedroom isn't set up in AOD sleeps in an unseen one.
 
-    Nobody has said where the others sleep. One may share the bedroom of each
-    person who has theirs alone. The rest sleep in the bedrooms that are nobody's:
-    all of them in the only bedroom AOD knew kept it occupied all night (#1250).
+    Nobody has said where the others sleep: :func:`_places` has where they may.
 
     Args:
         set_up: The people set up in AOD.
@@ -159,24 +182,15 @@ def _people(
         for person in set_up
     ]
     taken = {room for person in people for room in person.bedrooms}
-    alone = Counter(
-        person.sleep_area_id for person in set_up if person.sleep_area_id in area_ids
-    )
-    may_share = sum(count == 1 for count in alone.values())
-    # The unseen bedroom stands for as many as there are.
-    nobodys = frozenset(
-        room for room in bedrooms if room >= len(area_ids) or room not in taken
-    )
     known = {person.person_entity for person in set_up}
     unnamed = [person for person in others if person not in known]
     people += [
-        LayoutPerson(
-            bedrooms=frozenset(bedrooms)
-            if index < may_share or not nobodys
-            else nobodys,
-            whereabouts=person,
+        LayoutPerson(bedrooms=rooms or frozenset(bedrooms), whereabouts=person)
+        for person, rooms in zip(
+            unnamed,
+            _places(len(unnamed), people, bedrooms, len(area_ids)),
+            strict=True,
         )
-        for index, person in enumerate(unnamed)
     ]
     free = [room for room in bedrooms if room not in taken]
     missing = max(len(bedrooms) - len(people), 0)
