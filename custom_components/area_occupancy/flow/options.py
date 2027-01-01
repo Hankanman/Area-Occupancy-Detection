@@ -301,10 +301,15 @@ class AreaOccupancyOptionsFlow(PreviewFlowMixin, OptionsFlow, AreaListSteps):
             threshold = person.get(
                 CONF_PERSON_CONFIDENCE_THRESHOLD, DEFAULT_SLEEP_CONFIDENCE_THRESHOLD
             )
+            # Older entries hold their one sensor under the old key.
+            has_sensor = person.get(CONF_PERSON_SLEEP_SENSORS) or person.get(
+                CONF_PERSON_SLEEP_SENSOR
+            )
+            detail = f"threshold: {threshold}%" if has_sensor else "no sleep sensor"
             options.append(
                 {
                     "value": f"person_{i}",
-                    "label": f"{person_name} → {area_name} (threshold: {threshold}%)",
+                    "label": f"{person_name} → {area_name} ({detail})",
                 }
             )
 
@@ -472,7 +477,7 @@ class AreaOccupancyOptionsFlow(PreviewFlowMixin, OptionsFlow, AreaListSteps):
                 vol.Required(CONF_PERSON_ENTITY): EntitySelector(
                     EntitySelectorConfig(domain="person")
                 ),
-                vol.Required(CONF_PERSON_SLEEP_SENSORS): EntitySelector(
+                vol.Optional(CONF_PERSON_SLEEP_SENSORS): EntitySelector(
                     EntitySelectorConfig(
                         domain=["sensor", "binary_sensor"], multiple=True
                     )

@@ -7,6 +7,8 @@ that are new or were previously only reachable through the flow.
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 import voluptuous as vol
 
@@ -320,15 +322,20 @@ class TestValidatePersonInput:
         ("missing", "error"),
         [
             (CONF_PERSON_ENTITY, "person_entity_required"),
-            (CONF_PERSON_SLEEP_SENSORS, "sleep_sensor_required"),
             (CONF_PERSON_SLEEP_AREA, "sleep_area_required"),
         ],
     )
     def test_required_fields(self, missing: str, error: str) -> None:
         data = self._person()
-        data[missing] = "" if missing != CONF_PERSON_SLEEP_SENSORS else []
+        data[missing] = ""
         with pytest.raises(vol.Invalid, match=error):
             validate_person_input(data)
+
+    @pytest.mark.parametrize("given", [{}, {CONF_PERSON_SLEEP_SENSORS: None}])
+    def test_sleep_sensors_are_optional(self, given: dict[str, Any]) -> None:
+        data = self._person()
+        del data[CONF_PERSON_SLEEP_SENSORS]
+        assert validate_person_input(data | given)[CONF_PERSON_SLEEP_SENSORS] == []
 
     def test_non_numeric_confidence(self) -> None:
         data = self._person()

@@ -81,7 +81,7 @@ def test_people_are_validated_and_untouched_ones_kept(
 
     for bad, key in (
         ([PERSON, PERSON], "person_already_configured"),
-        ([{**PERSON, "sleep_sensors": []}], "sleep_sensor_required"),
+        ([{**PERSON, "sleep_area_id": ""}], "sleep_area_required"),
     ):
         error, saved, _ = _save(hass, coordinator, {}, {"people": bad})
         assert error == key and saved is None

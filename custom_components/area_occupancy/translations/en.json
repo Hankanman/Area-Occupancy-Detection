@@ -542,7 +542,6 @@
             "custom_numeric_range_invalid": "Custom numeric active minimum must be less than the active maximum.",
             "person_entity_required": "A person entity is required.",
             "person_already_configured": "This person is already configured.",
-            "sleep_sensor_required": "At least one sleep sensor is required.",
             "sleep_area_required": "A sleep area is required.",
             "confidence_not_number": "Confidence threshold must be a number.",
             "invalid_selection": "Invalid selection. Please try again.",
@@ -1095,7 +1094,7 @@
             },
             "manage_people": {
                 "title": "Manage People",
-                "description": "Configure people for sleep presence detection. Each person needs a Home Assistant person entity and a sleep confidence sensor from the Companion App.",
+                "description": "Say who lives here and where they sleep. Each person needs a Home Assistant person entity. Sleep sensors, such as the Companion App's sleep confidence, are optional.",
                 "data": {
                     "selected_option": "Select a person"
                 },
@@ -1132,7 +1131,7 @@
                 },
                 "data_description": {
                     "person_entity": "Select the Home Assistant person entity. This provides home/not_home state.",
-                    "sleep_sensors": "Select one or more sleep detection sensors. Supports numeric sensors (e.g., sleep confidence 0-100%) and binary sensors (e.g., in-bed sensor, Sleep Focus). Any active sensor means the person is sleeping.",
+                    "sleep_sensors": "Select one or more sleep detection sensors. Supports numeric sensors (e.g., sleep confidence 0-100%) and binary sensors (e.g., in-bed sensor, Sleep Focus). Any active sensor means the person is sleeping. Leave empty if they have none.",
                     "sleep_area_id": "Select the area where this person sleeps (e.g., bedroom).",
                     "confidence_threshold": "Minimum percentage to consider the person as sleeping. Only applies to numeric sensors. Default: 75%.",
                     "device_tracker": "Home/away detection with a specific device tracker entity. When set, this is used instead of the person entity's state. Leave empty to use the person entity."
@@ -1163,7 +1162,6 @@
             "custom_numeric_range_invalid": "Custom numeric active minimum must be less than the active maximum.",
             "person_entity_required": "A person entity is required.",
             "person_already_configured": "This person is already configured.",
-            "sleep_sensor_required": "At least one sleep sensor is required.",
             "sleep_area_required": "A sleep area is required.",
             "confidence_not_number": "Confidence threshold must be a number.",
             "invalid_selection": "Invalid selection. Please try again.",

@@ -542,7 +542,6 @@
             "custom_numeric_range_invalid": "Özel sayısal etkin minimum, etkin maksimumdan küçük olmalıdır.",
             "person_entity_required": "Bir kişi varlığı gereklidir.",
             "person_already_configured": "Bu kişi zaten yapılandırılmış.",
-            "sleep_sensor_required": "En az bir uyku sensörü gereklidir.",
             "sleep_area_required": "Bir uyku alanı gereklidir.",
             "confidence_not_number": "Güven eşiği bir sayı olmalıdır.",
             "invalid_selection": "Geçersiz seçim. Lütfen tekrar deneyin.",
@@ -1095,7 +1094,7 @@
             },
             "manage_people": {
                 "title": "Kişileri Yönet",
-                "description": "Uyku bulunma algılaması için kişileri yapılandırın. Her kişi için bir Home Assistant kişi varlığı ve Companion App'ten bir uyku güven sensörü gerekir.",
+                "description": "Burada kimlerin yaşadığını ve nerede uyuduklarını belirtin. Her kişi için bir Home Assistant kişi varlığı gerekir. Companion App'in uyku güveni gibi uyku sensörleri isteğe bağlıdır.",
                 "data": {
                     "selected_option": "Bir kişi seçin"
                 },
@@ -1132,7 +1131,7 @@
                 },
                 "data_description": {
                     "person_entity": "Home Assistant kişi varlığını seçin. Bu varlık home/not_home durumunu sağlar.",
-                    "sleep_sensors": "Bir veya daha fazla uyku algılama sensörü seçin. Sayısal sensörleri (ör. %0-100 uyku güveni) ve ikili sensörleri (ör. yatak sensörü, Uyku Odağı) destekler. Herhangi bir etkin sensör kişinin uyuduğu anlamına gelir.",
+                    "sleep_sensors": "Bir veya daha fazla uyku algılama sensörü seçin. Sayısal sensörleri (ör. %0-100 uyku güveni) ve ikili sensörleri (ör. yatak sensörü, Uyku Odağı) destekler. Herhangi bir etkin sensör kişinin uyuduğu anlamına gelir. Yoksa boş bırakın.",
                     "sleep_area_id": "Bu kişinin uyuduğu alanı seçin (ör. yatak odası).",
                     "confidence_threshold": "Kişinin uyuyor sayılması için gereken minimum yüzde. Yalnızca sayısal sensörler için geçerlidir. Varsayılan: %75.",
                     "device_tracker": "Belirli bir cihaz takipçisi varlığıyla evde/dışarıda algılaması. Ayarlandığında kişi varlığının durumu yerine bu kullanılır. Kişi varlığını kullanmak için boş bırakın."
@@ -1163,7 +1162,6 @@
             "custom_numeric_range_invalid": "Özel sayısal etkin minimum, etkin maksimumdan küçük olmalıdır.",
             "person_entity_required": "Bir kişi varlığı gereklidir.",
             "person_already_configured": "Bu kişi zaten yapılandırılmış.",
-            "sleep_sensor_required": "En az bir uyku sensörü gereklidir.",
             "sleep_area_required": "Bir uyku alanı gereklidir.",
             "confidence_not_number": "Güven eşiği bir sayı olmalıdır.",
             "invalid_selection": "Geçersiz seçim. Lütfen tekrar deneyin.",

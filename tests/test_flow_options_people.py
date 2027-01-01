@@ -92,11 +92,10 @@ async def test_the_list_names_each_person_and_where_they_sleep(
 @pytest.mark.parametrize(
     ("missing", "error"),
     [
-        ({CONF_PERSON_SLEEP_SENSORS: []}, "sleep_sensor_required"),
         ({CONF_PERSON_SLEEP_AREA: ""}, "sleep_area_required"),
         ({CONF_PERSON_ENTITY: "person.alex"}, "person_already_configured"),
     ],
-    ids=["no_sensor", "no_area", "already_configured"],
+    ids=["no_area", "already_configured"],
 )
 async def test_a_refused_person_can_be_corrected_and_is_stored(
     home: HomeAssistant,  # noqa: F811
@@ -249,3 +248,25 @@ async def test_a_choice_the_form_cannot_send_is_refused(
     else:
         result = await flow.async_step_manage_people({"selected_option": "person_x"})
         assert result.get("errors") == {"base": "invalid_selection"}
+
+
+async def test_someone_without_a_sleep_sensor_can_be_added(
+    home: HomeAssistant,  # noqa: F811
+) -> None:
+    """They say where they sleep, but the room gets no Sleeping sensor."""
+    entry = await _set_up_people(home)
+    result = await _people_list(home, entry)
+    result = await submit(home, result, {"selected_option": "add_person"})
+    given = {k: v for k, v in ALEX.items() if k != CONF_PERSON_SLEEP_SENSORS}
+    result = await submit(home, result, given)
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await home.async_block_till_done(wait_background_tasks=True)
+
+    config = entry.runtime_data.integration_config
+    [person] = config.people
+    assert (person.person_entity, person.sleep_sensors) == ("person.alex", [])
+    assert config.get_people_for_area(person.sleep_area_id) == []
+    assert not [e for e in home.states.async_entity_ids() if e.endswith("_sleeping")]
+    assert _labels(await _people_list(home, entry))[0] == (
+        "Alex → Office (no sleep sensor)"
+    )

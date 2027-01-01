@@ -105,7 +105,7 @@ class HouseSetup extends AodSheet {
       .join("");
     return `<section class="person">
       ${this._select("Person", at("person_entity"), this._options(candidates.person_entity, person.person_entity, "Choose…"))}
-      <fieldset><legend>Sleep sensors</legend><div class="chips">${chips}</div>
+      <fieldset><legend>Sleep sensors (optional)</legend><div class="chips">${chips}</div>
         <select aria-label="Add a sleep sensor" ${at("sleep_sensors")}>${this._options(rest, "", "Add…")}</select></fieldset>
       ${this._select("Sleeps in", at("sleep_area_id"), `<option value="">Choose…</option>${rooms}`)}
       <fieldset><legend>Asleep at or above (%)</legend>
