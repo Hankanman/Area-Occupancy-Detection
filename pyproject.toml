@@ -55,7 +55,7 @@ dependencies = [
 [project.optional-dependencies]
 dev = [
   "ruff==0.17.8",
-  "basedpyright==1.40.2",
+  "basedpyright==1.40.3",
   "pre-commit",
   # The test harness (scripts/harness), published on PyPI. Its version is its
   # own (YEAR.MONTH.PATCH) and says nothing about Home Assistant, but each
