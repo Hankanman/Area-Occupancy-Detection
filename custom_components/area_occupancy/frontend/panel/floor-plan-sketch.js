@@ -3,7 +3,7 @@
 // element holds the state (el._layouts, el._selected, ...).
 
 import { escape } from "./html.js";
-import { GAP, PX_PER_M, box, centre, roomState, MARGIN, stateLegend } from "./floor-plan-shared.js";
+import { GAP, PX_PER_M, box, centre, roomState, MARGIN, stateLegend, updateLegend } from "./floor-plan-shared.js";
 import { floorView, floorsUpdate, focusedTab, hideElsewhere } from "./floor-plan-floors.js";
 import { paint } from "./floor-plan-frame.js";
 import { layoutTiles } from "./floor-plan-labels.js";
@@ -193,6 +193,7 @@ export function renderSketch(el) {
 
 /** Colours, labels and bars from the live data, without redrawing. */
 export function updateSketch(el) {
+  updateLegend(el);
   floorsUpdate(el);
   for (const tile of el.shadowRoot.querySelectorAll(".tile[data-area-id]")) {
     const live = el._live.get(tile.dataset.areaId);

@@ -17,7 +17,7 @@ import { pictureEditLayer, pictureLayer } from "./floor-plan-picture.js";
 import { floorControls, resketchLayer } from "./floor-plan-resketch.js";
 import { addSection, roomControls, roomEditLayer } from "./floor-plan-rooms.js";
 import { escape } from "./html.js";
-import { PX_PER_M, roomState, MARGIN, stateLegend } from "./floor-plan-shared.js";
+import { PX_PER_M, roomState, MARGIN, stateLegend, updateLegend } from "./floor-plan-shared.js";
 import { traceLayer } from "./floor-plan-trace.js";
 import { HOME_FLOOR } from "./room-edit.js";
 import { bounds, drawnBy, drawnFloors, notOnPlan, pathOf, shownPlain, wallStrokes, wallThickness } from "./plan-geometry.js";
@@ -388,6 +388,7 @@ export function drawnEvent(el, type, event) {
 
 /** The layers' colours and figures from the live data. */
 export function drawnUpdate(el) {
+  updateLegend(el);
   floorsUpdate(el);
   for (const layer of DRAWN_LAYERS) layer.update?.(el);
 }
