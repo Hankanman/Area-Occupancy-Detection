@@ -29,7 +29,7 @@ import { drawnEvent, drawnStates, drawnUpdate, renderDrawn } from "./floor-plan-
 import { focusedHandle } from "./floor-plan-outline.js";
 import { unwatchPositions } from "./floor-plan-position.js";
 import { startMoving } from "./floor-plan-osm-move.js";
-import { GAP, PX_PER_M, centre } from "./floor-plan-shared.js";
+import { GAP, PX_PER_M, centre, updateLegend } from "./floor-plan-shared.js";
 import { NARROW, floorClick, floorKey, goToFloor, showFloor } from "./floor-plan-floors.js";
 import { STACK, slotted } from "./floor-plan-frame.js";
 import { layoutLabels, layoutTiles } from "./floor-plan-labels.js";
@@ -484,6 +484,7 @@ class AodFloorPlan extends HTMLElement {
   _update() {
     if (this._drawn) drawnUpdate(this);
     else updateSketch(this);
+    updateLegend(this);
   }
 
   /** Home Assistant, for the door and window sensors' states. */

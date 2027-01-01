@@ -1735,4 +1735,10 @@ def test_the_overview_says_when_the_whole_home_model_decides(
         "on_threshold": 0.5,
         "clear_threshold": 0.05,
         "holding": True,
+        "moving": False,
     }
+    with (
+        patch.object(WholeHome, "deciding", True),
+        patch.object(WholeHome, "moving", return_value=True),
+    ):
+        assert area_overview(hass, area)["whole_home"]["moving"]

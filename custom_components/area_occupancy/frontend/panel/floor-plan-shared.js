@@ -43,7 +43,15 @@ export function roomState(live) {
     const LABELS = { active: "Moving", still: "Still", empty: "Empty", phantom: "Motion it doesn't trust" };
     return { key: top, label: t.holding ? `${LABELS[top]} · holding` : LABELS[top] };
   }
+  // The model knows who is where, not whether they move: a motion sensor says that.
+  if (live.method === "whole_home" && live.whole_home?.moving) return { key: "active", label: "Moving" };
   return live.occupied ? { key: "occupied", label: "Occupied" } : { key: "clear", label: "Clear" };
+}
+
+/** Leave distrusted motion out of the key while the whole-home model decides: it has no such state. */
+export function updateLegend(el) {
+  const entry = el.shadowRoot.querySelector('[data-key="phantom"]');
+  if (entry) entry.hidden = [...el._live.values()].some((area) => area.method === "whole_home");
 }
 
 // --- Placed devices (#936), for the layer that draws them and their cones ---
@@ -91,5 +99,5 @@ export const ask = (el, detail) => el.dispatchEvent(new CustomEvent("plan-device
 export const stateLegend = `<span><i class="tile s-active" style="position:static;width:14px;height:10px;padding:0"></i>Someone moving</span>
         <span><i class="tile s-still" style="position:static;width:14px;height:10px;padding:0"></i>Someone still, or occupied</span>
         <span><i class="tile" style="position:static;width:14px;height:10px;padding:0"></i>Empty</span>
-        <span><i class="tile s-phantom" style="position:static;width:14px;height:10px;padding:0"></i>Motion it doesn't trust</span>
+        <span data-key="phantom"><i class="tile s-phantom" style="position:static;width:14px;height:10px;padding:0"></i>Motion it doesn't trust</span>
         <span><i class="k-hold"></i>Staying occupied</span>`;

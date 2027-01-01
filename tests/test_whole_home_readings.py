@@ -314,6 +314,26 @@ def test_one_sensor_going_off_does_not_clear_what_another_sees(
     assert not _occupied(follower, 63)
 
 
+def test_only_a_motion_sensor_says_someone_moves(
+    values: StartingValues, study: HomeLayout
+) -> None:
+    """A presence sensor is on for someone sitting still as well (#1248)."""
+    follower = HomeFollower(study, values, Learned(), NOW)
+    for entity_id in (BED, RADAR):
+        follower.saw(entity_id, "off", NOW)
+        follower.saw(entity_id, "on", NOW + timedelta(seconds=5))
+    follower.advance(NOW + timedelta(seconds=6))
+    assert follower.moving("Bedroom")
+    assert not follower.moving("Study")
+    follower.saw(BED, "off", NOW + timedelta(seconds=10))
+    assert follower.advance(NOW + timedelta(seconds=11))["Bedroom"]
+    assert not follower.moving("Bedroom")
+    # Nor one that has been on for too long to believe.
+    follower.saw(BED, "on", NOW + timedelta(seconds=20))
+    follower.advance(NOW + timedelta(days=3))
+    assert not follower.moving("Bedroom")
+
+
 @pytest.mark.usefixtures("sure_nobody_is_home")
 @pytest.mark.parametrize("state", ["unavailable", "unknown"])
 def test_a_sensor_that_dropped_out_holds_nothing(

@@ -104,6 +104,10 @@ class WholeHome:
             return "off"
         return "starting" if self._failed_at is None else "failed"
 
+    def moving(self, area_name: str) -> bool:
+        """Whether a motion sensor in the room sees someone, as the model has it."""
+        return self._follower is not None and self._follower.moving(area_name)
+
     def snapshot(self) -> dict[str, Any]:
         """How it stands, for diagnostics."""
         learned, layout = self._learned, self._layout
