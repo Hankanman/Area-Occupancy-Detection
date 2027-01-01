@@ -48,7 +48,7 @@ Someone with no sleep sensor can be added too. They don't count towards the Slee
 
 ## Created Entity
 
-For each area that has at least one person assigned, a binary sensor is created:
+A binary sensor is created for each area where at least one person with a sleep sensor sleeps:
 
 *   **`binary_sensor.<area>_sleeping` (Sleeping)**
     *   **State:** `on` / `off`, or `unknown` while a person's sleep sensors can't be read
