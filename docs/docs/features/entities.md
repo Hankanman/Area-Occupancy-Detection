@@ -78,7 +78,7 @@ The IDs below are the defaults in an English-language Home Assistant: the device
 
 *   **`binary_sensor.<area_name>_sleeping` (Sleeping)**
     *   **State:** `on` / `off`, or `unknown` while a person's sleep sensors can't be read
-    *   **Description:** Turns `on` when one or more people assigned to this area are detected as sleeping. Supports multiple sleep sensors per person (both numeric and binary). Only created for areas that have people configured via the **Manage People** option. See [Sleep Presence](sleep-presence.md) for details.
+    *   **Description:** Turns `on` when one or more people assigned to this area are detected as sleeping. Supports multiple sleep sensors per person (both numeric and binary). Only created for areas where someone with a sleep sensor sleeps, as set under **Manage People**. See [Sleep Presence](sleep-presence.md) for details.
     *   **Device Class:** `occupancy`
     *   **Icon:** `mdi:sleep`
     *   **Attributes:**

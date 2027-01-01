@@ -542,7 +542,6 @@
             "custom_numeric_range_invalid": "Das aktive Minimum (benutzerdefiniert numerisch) muss kleiner als das aktive Maximum sein.",
             "person_entity_required": "Eine Personen-Entität ist erforderlich.",
             "person_already_configured": "Diese Person ist bereits konfiguriert.",
-            "sleep_sensor_required": "Mindestens ein Schlafsensor ist erforderlich.",
             "sleep_area_required": "Ein Schlafbereich ist erforderlich.",
             "confidence_not_number": "Der Konfidenzschwellenwert muss eine Zahl sein.",
             "invalid_selection": "Ungültige Auswahl. Bitte versuche es erneut.",
@@ -1095,7 +1094,7 @@
             },
             "manage_people": {
                 "title": "Personen verwalten",
-                "description": "Personen für die Schlaf-Anwesenheitserkennung konfigurieren. Jede Person braucht eine Home-Assistant-Personen-Entität und einen Schlafkonfidenz-Sensor aus der Companion-App.",
+                "description": "Gib an, wer hier wohnt und wo die Personen schlafen. Jede Person braucht eine Home-Assistant-Personen-Entität. Schlafsensoren, etwa die Schlafkonfidenz der Companion-App, sind optional.",
                 "data": {
                     "selected_option": "Person auswählen"
                 },
@@ -1132,7 +1131,7 @@
                 },
                 "data_description": {
                     "person_entity": "Wähle die Home-Assistant-Personen-Entität. Sie liefert den Zustand home/not_home.",
-                    "sleep_sensors": "Wähle einen oder mehrere Sensoren zur Schlaferkennung. Unterstützt werden numerische Sensoren (z. B. Schlafkonfidenz 0–100 %) und binäre Sensoren (z. B. Bettsensor, Schlaf-Fokus). Ist ein Sensor aktiv, schläft die Person.",
+                    "sleep_sensors": "Wähle einen oder mehrere Sensoren zur Schlaferkennung. Unterstützt werden numerische Sensoren (z. B. Schlafkonfidenz 0–100 %) und binäre Sensoren (z. B. Bettsensor, Schlaf-Fokus). Ist ein Sensor aktiv, schläft die Person. Leer lassen, wenn es keinen gibt.",
                     "sleep_area_id": "Wähle den Bereich, in dem diese Person schläft (z. B. Schlafzimmer).",
                     "confidence_threshold": "Mindestprozentsatz, ab dem die Person als schlafend gilt. Gilt nur für numerische Sensoren. Standard: 75 %.",
                     "device_tracker": "Erkennung von zu Hause/abwesend über eine bestimmte Geräte-Tracker-Entität. Wenn gesetzt, wird sie anstelle des Zustands der Personen-Entität verwendet. Leer lassen, um die Personen-Entität zu verwenden."
@@ -1163,7 +1162,6 @@
             "custom_numeric_range_invalid": "Das aktive Minimum (benutzerdefiniert numerisch) muss kleiner als das aktive Maximum sein.",
             "person_entity_required": "Eine Personen-Entität ist erforderlich.",
             "person_already_configured": "Diese Person ist bereits konfiguriert.",
-            "sleep_sensor_required": "Mindestens ein Schlafsensor ist erforderlich.",
             "sleep_area_required": "Ein Schlafbereich ist erforderlich.",
             "confidence_not_number": "Der Konfidenzschwellenwert muss eine Zahl sein.",
             "invalid_selection": "Ungültige Auswahl. Bitte versuche es erneut.",

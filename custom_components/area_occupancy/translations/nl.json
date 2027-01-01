@@ -542,7 +542,6 @@
             "custom_numeric_range_invalid": "Het actieve minimum van aangepaste numerieke sensoren moet kleiner zijn dan het actieve maximum.",
             "person_entity_required": "Een persoonsentiteit is verplicht.",
             "person_already_configured": "Deze persoon is al geconfigureerd.",
-            "sleep_sensor_required": "Er is minstens één slaapsensor nodig.",
             "sleep_area_required": "Een slaapruimte is verplicht.",
             "confidence_not_number": "De zekerheidsdrempel moet een getal zijn.",
             "invalid_selection": "Ongeldige selectie. Probeer het opnieuw.",
@@ -1095,7 +1094,7 @@
             },
             "manage_people": {
                 "title": "Personen beheren",
-                "description": "Configureer personen voor slaapdetectie. Elke persoon heeft een Home Assistant-persoonsentiteit en een sensor voor slaapzekerheid uit de Companion-app nodig.",
+                "description": "Geef aan wie hier woont en waar ze slapen. Elke persoon heeft een Home Assistant-persoonsentiteit nodig. Slaapsensoren, zoals de slaapzekerheid uit de Companion-app, zijn optioneel.",
                 "data": {
                     "selected_option": "Selecteer een persoon"
                 },
@@ -1132,7 +1131,7 @@
                 },
                 "data_description": {
                     "person_entity": "Selecteer de persoonsentiteit in Home Assistant. Die levert de status home/not_home.",
-                    "sleep_sensors": "Selecteer een of meer sensoren voor slaapdetectie. Ondersteunt numerieke sensoren (bijv. slaapzekerheid 0-100%) en binaire sensoren (bijv. een in-bedsensor, Slaapfocus). Is een van de sensoren actief, dan slaapt de persoon.",
+                    "sleep_sensors": "Selecteer een of meer sensoren voor slaapdetectie. Ondersteunt numerieke sensoren (bijv. slaapzekerheid 0-100%) en binaire sensoren (bijv. een in-bedsensor, Slaapfocus). Is een van de sensoren actief, dan slaapt de persoon. Laat leeg als er geen is.",
                     "sleep_area_id": "Selecteer de ruimte waar deze persoon slaapt (bijv. de slaapkamer).",
                     "confidence_threshold": "Minimumpercentage waarboven de persoon als slapend geldt. Geldt alleen voor numerieke sensoren. Standaard: 75%.",
                     "device_tracker": "Thuis/afwezig-detectie met een specifieke apparaattracker-entiteit. Als je er een instelt, wordt die gebruikt in plaats van de status van de persoonsentiteit. Laat leeg om de persoonsentiteit te gebruiken."
@@ -1163,7 +1162,6 @@
             "custom_numeric_range_invalid": "Het actieve minimum van aangepaste numerieke sensoren moet kleiner zijn dan het actieve maximum.",
             "person_entity_required": "Een persoonsentiteit is verplicht.",
             "person_already_configured": "Deze persoon is al geconfigureerd.",
-            "sleep_sensor_required": "Er is minstens één slaapsensor nodig.",
             "sleep_area_required": "Een slaapruimte is verplicht.",
             "confidence_not_number": "De zekerheidsdrempel moet een getal zijn.",
             "invalid_selection": "Ongeldige selectie. Probeer het opnieuw.",

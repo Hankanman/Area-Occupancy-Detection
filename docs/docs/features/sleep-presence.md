@@ -31,12 +31,14 @@ Sleep presence is configured through the **Manage People** option in the integra
 | Setting | Description |
 | --- | --- |
 | **Person Entity** | The `person.<name>` entity to track |
-| **Sleep Sensors** | One or more sleep detection sensors. Supports numeric sensors (e.g., sleep confidence 0-100%) and binary sensors (e.g., in-bed sensor, Sleep Focus). Any active sensor means the person is sleeping. |
+| **Sleep Sensors** *(optional)* | One or more sleep detection sensors. Supports numeric sensors (e.g., sleep confidence 0-100%) and binary sensors (e.g., in-bed sensor, Sleep Focus). Any active sensor means the person is sleeping. |
 | **Sleep Area** | Which area this person sleeps in |
 | **Confidence Threshold** | Minimum value (0-100) for **numeric** sleep sensors to consider the person sleeping. Does not apply to binary sensors. Default: **75** |
 | **Device Tracker** *(optional)* | A specific `device_tracker` entity to use for home/away detection instead of the person entity. When set, this tracker's state is checked instead of `person.<name>`. Leave empty to use the person entity (default). |
 
 You can add multiple people, each assigned to a different (or the same) sleep area.
+
+Someone with no sleep sensor can be added too. They don't count towards the Sleeping sensor, but the [whole-home model](whole-home-model.md) then knows where they sleep.
 
 !!! example "Supported sleep sensors"
     - **Android Companion App**: `sensor.<name>_sleep_confidence` (numeric, 0-100)
@@ -74,7 +76,7 @@ This means that when sleep is detected, the area will be held at a high occupanc
 ## Requirements
 
 - Person entities configured in Home Assistant
-- At least one sleep detection sensor per person (Companion App, in-bed sensor, Sleep Focus, etc.)
+- For the Sleeping sensor, at least one sleep detection sensor for someone who sleeps in the area (Companion App, in-bed sensor, Sleep Focus, etc.)
 - At least one area configured in the integration
 
 ## Tips

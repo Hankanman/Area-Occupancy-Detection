@@ -542,7 +542,6 @@
             "custom_numeric_range_invalid": "Le minimum actif des capteurs numériques personnalisés doit être inférieur au maximum actif.",
             "person_entity_required": "Une entité personne est requise.",
             "person_already_configured": "Cette personne est déjà configurée.",
-            "sleep_sensor_required": "Au moins un capteur de sommeil est requis.",
             "sleep_area_required": "Une pièce de sommeil est requise.",
             "confidence_not_number": "Le seuil de confiance doit être un nombre.",
             "invalid_selection": "Sélection invalide. Veuillez réessayer.",
@@ -1095,7 +1094,7 @@
             },
             "manage_people": {
                 "title": "Gérer les personnes",
-                "description": "Configurez les personnes pour la détection de présence pendant le sommeil. Chaque personne nécessite une entité personne Home Assistant et un capteur de confiance de sommeil issu de l'application Companion.",
+                "description": "Indiquez qui habite ici et où chacun dort. Chaque personne nécessite une entité personne Home Assistant. Les capteurs de sommeil, comme la confiance de sommeil de l'application Companion, sont facultatifs.",
                 "data": {
                     "selected_option": "Sélectionnez une personne"
                 },
@@ -1132,7 +1131,7 @@
                 },
                 "data_description": {
                     "person_entity": "Sélectionnez l'entité personne Home Assistant. Elle fournit l'état home/not_home.",
-                    "sleep_sensors": "Sélectionnez un ou plusieurs capteurs de détection du sommeil. Les capteurs numériques (par exemple une confiance de sommeil de 0 à 100 %) et binaires (par exemple un capteur de présence au lit, le mode de concentration Sommeil) sont pris en charge. Un seul capteur actif suffit à considérer la personne endormie.",
+                    "sleep_sensors": "Sélectionnez un ou plusieurs capteurs de détection du sommeil. Les capteurs numériques (par exemple une confiance de sommeil de 0 à 100 %) et binaires (par exemple un capteur de présence au lit, le mode de concentration Sommeil) sont pris en charge. Un seul capteur actif suffit à considérer la personne endormie. Laissez vide s'il n'y en a aucun.",
                     "sleep_area_id": "Sélectionnez la pièce où dort cette personne (par exemple une chambre).",
                     "confidence_threshold": "Pourcentage minimal pour considérer la personne endormie. S'applique uniquement aux capteurs numériques. Par défaut : 75 %.",
                     "device_tracker": "Détection présent/absent à l'aide d'une entité de suivi d'appareil spécifique. Si elle est renseignée, elle remplace l'état de l'entité personne. Laissez vide pour utiliser l'entité personne."
@@ -1163,7 +1162,6 @@
             "custom_numeric_range_invalid": "Le minimum actif des capteurs numériques personnalisés doit être inférieur au maximum actif.",
             "person_entity_required": "Une entité personne est requise.",
             "person_already_configured": "Cette personne est déjà configurée.",
-            "sleep_sensor_required": "Au moins un capteur de sommeil est requis.",
             "sleep_area_required": "Une pièce de sommeil est requise.",
             "confidence_not_number": "Le seuil de confiance doit être un nombre.",
             "invalid_selection": "Sélection invalide. Veuillez réessayer.",

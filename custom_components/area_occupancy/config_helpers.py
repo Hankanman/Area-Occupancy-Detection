@@ -431,13 +431,11 @@ def validate_person_input(user_input: dict[str, Any]) -> dict[str, Any]:
         vol.Invalid: If required fields are missing or empty
     """
     person_entity = user_input.get(CONF_PERSON_ENTITY, "")
-    sleep_sensors = user_input.get(CONF_PERSON_SLEEP_SENSORS, [])
+    sleep_sensors: list[str] = user_input.get(CONF_PERSON_SLEEP_SENSORS) or []
     sleep_area = user_input.get(CONF_PERSON_SLEEP_AREA, "")
 
     if not person_entity:
         raise vol.Invalid("person_entity_required")
-    if not sleep_sensors:
-        raise vol.Invalid("sleep_sensor_required")
     if not sleep_area:
         raise vol.Invalid("sleep_area_required")
 

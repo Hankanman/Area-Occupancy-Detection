@@ -33,7 +33,8 @@ machine. The usual calculation decides until then, and the Overview says which
 of the two it is.
 
 !!! tip "Add the people"
-    The model needs to know who sleeps where. Without that it assumes one
+    The model needs to know who sleeps where, so add everyone, with or without a
+    sleep sensor. Without that it assumes one
     person for each bedroom, which works, but not as well.
 
     It also counts Home Assistant's other people who have a device to locate

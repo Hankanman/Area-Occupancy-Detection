@@ -157,12 +157,12 @@ You can configure sleep presence detection through the **Manage People** option 
 For each person, you configure:
 
 - **Person Entity**: The `person.<name>` entity to track
-- **Sleep Sensors**: One or more sleep detection sensors (supports both numeric sensors like Companion App sleep confidence and binary sensors like in-bed sensors or iOS Sleep Focus)
+- **Sleep Sensors** *(optional)*: One or more sleep detection sensors (supports both numeric sensors like Companion App sleep confidence and binary sensors like in-bed sensors or iOS Sleep Focus)
 - **Sleep Area**: Which area this person sleeps in
 - **Confidence Threshold**: Minimum value for numeric sleep sensors to consider the person sleeping (default: 75). Does not apply to binary sensors.
 - **Device Tracker** *(optional)*: A specific device tracker for home/away detection instead of the person entity
 
-When configured, a **Sleeping** binary sensor is created for each assigned area. See [Sleep Presence](../features/sleep-presence.md) for details.
+A **Sleeping** binary sensor is created for each area where someone with a sleep sensor sleeps. See [Sleep Presence](../features/sleep-presence.md) for details.
 
 ## Next Steps
 

@@ -129,12 +129,12 @@ _LOGGER = logging.getLogger(__name__)
 
 @dataclass
 class PersonConfig:
-    """Configuration for a person's sleep tracking."""
+    """Who lives here, where they sleep and what tells when they do."""
 
     person_entity: str  # e.g. "person.seb" — provides home/not_home state
     sleep_sensors: list[
         str
-    ]  # e.g. ["sensor.phone_seb_sleep_confidence", "binary_sensor.withings_in_bed"]
+    ]  # e.g. ["sensor.phone_sleep_confidence", "binary_sensor.in_bed"]; may be empty
     sleep_area_id: str  # e.g. "bedroom" — HA area ID
     confidence_threshold: int = DEFAULT_SLEEP_CONFIDENCE_THRESHOLD
     device_tracker: str | None = None  # optional override for home/away state
@@ -256,7 +256,7 @@ class IntegrationConfig:
                 s for s in sleep_sensors if isinstance(s, str) and s.strip()
             ]
 
-            if not person_entity or not sleep_sensors or not sleep_area:
+            if not person_entity or not sleep_area:
                 _LOGGER.warning("Skipping incomplete person config: %s", person_data)
                 continue
             try:
@@ -285,8 +285,13 @@ class IntegrationConfig:
         return result
 
     def get_people_for_area(self, area_id: str) -> list[PersonConfig]:
-        """Get people configured for a specific area."""
-        return [p for p in self.people if p.sleep_area_id == area_id]
+        """The people whose sleep sensors speak for an area.
+
+        Those without one only say where they sleep, so they don't count.
+        """
+        return [
+            p for p in self.people if p.sleep_area_id == area_id and p.sleep_sensors
+        ]
 
     def __repr__(self) -> str:
         """Return a string representation of the integration config."""

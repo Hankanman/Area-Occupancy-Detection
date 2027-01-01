@@ -988,10 +988,10 @@ class TestIntegrationConfigPeople:
         assert person.sleep_sensors == ["sensor.phone_bob_sleep"]
         assert person.confidence_threshold == DEFAULT_SLEEP_CONFIDENCE_THRESHOLD
 
-    def test_people_skips_incomplete_config(
+    def test_people_without_a_sleep_sensor_are_kept(
         self, hass: HomeAssistant, mock_realistic_config_entry: Mock
     ) -> None:
-        """Test that people with no sleep sensors are skipped."""
+        """They say who sleeps where, but don't speak for the room."""
         mock_realistic_config_entry.options = {
             CONF_PEOPLE: [
                 {
@@ -1004,7 +1004,9 @@ class TestIntegrationConfigPeople:
         coordinator = AreaOccupancyCoordinator(hass, mock_realistic_config_entry)
         config = IntegrationConfig(coordinator, mock_realistic_config_entry)
 
-        assert len(config.people) == 0
+        [person] = config.people
+        assert person.sleep_sensors == []
+        assert config.get_people_for_area("bedroom") == []
 
 
 def test_people_stored_in_odd_shapes_are_read_or_dropped(
@@ -1020,12 +1022,19 @@ def test_people_stored_in_odd_shapes_are_read_or_dropped(
                 CONF_PERSON_SLEEP_SENSORS: "sensor.phone_sleep",
                 CONF_PERSON_CONFIDENCE_THRESHOLD: "high",
             },
-            {**base, CONF_PERSON_SLEEP_SENSORS: {"not": "a list"}},
+            {CONF_PERSON_ENTITY: "person.bob", CONF_PERSON_SLEEP_SENSORS: ["a.b"]},
+            {CONF_PERSON_SLEEP_AREA: "bedroom", CONF_PERSON_SLEEP_SENSORS: ["a.b"]},
+            {
+                CONF_PERSON_ENTITY: "person.carol",
+                CONF_PERSON_SLEEP_AREA: "bedroom",
+                CONF_PERSON_SLEEP_SENSORS: {"not": "a list"},
+            },
         ]
     }
     coordinator = AreaOccupancyCoordinator(hass, mock_realistic_config_entry)
 
-    [person] = IntegrationConfig(coordinator, mock_realistic_config_entry).people
+    person, carol = IntegrationConfig(coordinator, mock_realistic_config_entry).people
 
+    assert (carol.person_entity, carol.sleep_sensors) == ("person.carol", [])
     assert person.sleep_sensors == ["sensor.phone_sleep"]
     assert person.confidence_threshold == DEFAULT_SLEEP_CONFIDENCE_THRESHOLD
