@@ -335,13 +335,17 @@ def area_overview(hass: HomeAssistant, area: Area) -> dict[str, Any]:
 
 def _whole_home_status(area: Area) -> dict[str, Any] | None:
     """The levels the whole-home model decides the area by, or None without it."""
-    if not area.coordinator.whole_home.deciding:
+    whole_home = area.coordinator.whole_home
+    if not whole_home.deciding:
         return None
     on, clear = levels(passageway=area.purpose.purpose == AreaPurpose.PASSAGEWAY)
     return {
         "on_threshold": on,
         "clear_threshold": clear,
         "holding": area.tick_occupied() and area.tick_probability() < on,
+        # What the floor plan's strong colour means, which only the room
+        # tracker could say otherwise (#1248).
+        "moving": area.tick_occupied() and whole_home.moving(area.area_name),
     }
 
 

@@ -313,6 +313,13 @@ class HomeFollower:
                 self._feeds.setdefault(entity_id, []).append(reader)
                 if kind in _DIRECT and isinstance(reader, OnOffReader):
                     self._direct.setdefault(entity_id, []).append((index, reader))
+        self._motion = {
+            entity_id
+            for room in layout.rooms
+            for entity_id, kind, _ in room.sensors
+            if kind == MOTION
+        }
+        self._moving: set[str] = set()
         self._sensor_on_at: list[datetime | None] = [None] * len(layout.rooms)
         #: Since when each motion or presence sensor that is on has been on.
         self._on_since: dict[str, datetime] = {}
@@ -397,9 +404,17 @@ class HomeFollower:
         )
         return max(likely, ON_LEVEL) if sensed else likely
 
+    def moving(self, room: str) -> bool:
+        """Whether a motion sensor there saw someone, as of the last :meth:`advance`.
+
+        Not a presence sensor: one stays on for someone sitting still.
+        """
+        return room in self._moving
+
     def _decide(self, now: datetime) -> dict[str, bool]:
         """Which rooms are occupied, from the last step's probabilities."""
         held = self._held(now)
+        self._moving = {self.layout.rooms[room].name for room in held if held[room]}
         return {
             room.name: decision.update(
                 self.probabilities.get(room.name, 0.0),
@@ -412,21 +427,22 @@ class HomeFollower:
             )
         }
 
-    def _held(self, now: datetime) -> set[int]:
-        """The rooms with a motion or presence sensor on.
+    def _held(self, now: datetime) -> dict[int, bool]:
+        """The rooms with a motion or presence sensor on, and if any is for motion.
 
         The model takes one sensor going off for someone leaving, even while
         another in the room still sees them (#1235). Not one on for so long that
         it must be stuck, nor any while everyone is out.
         """
         if not self._on_since or self._everyone_out():
-            return set()
-        return {
-            room
-            for entity_id, since in self._on_since.items()
-            for room, _ in self._direct[entity_id]
-            if (longest := self._longest_on[room]) is None or now - since < longest
-        }
+            return {}
+        held: dict[int, bool] = {}
+        for entity_id, since in self._on_since.items():
+            for room, _ in self._direct[entity_id]:
+                longest = self._longest_on[room]
+                if longest is None or now - since < longest:
+                    held[room] = held.get(room, False) or entity_id in self._motion
+        return held
 
     def _everyone_out(self) -> bool:
         """Whether nobody who can be located is home; unknown may be home."""

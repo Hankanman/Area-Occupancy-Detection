@@ -248,6 +248,7 @@ svg.handles { z-index: 2; }
 }
 .legend { display: flex; flex-wrap: wrap; gap: var(--ha-space-2, 8px) var(--ha-space-4, 16px); font-size: var(--ha-font-size-s, 12px); color: var(--secondary-text-color); }
 .legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend span[hidden] { display: none; }
 .legend i { display: inline-block; width: 14px; height: 10px; border-radius: 3px; border: 1px solid var(--divider-color); }
 .legend .k-wall { width: 14px; height: 0; border: none; border-block-start: 4px solid var(--primary-text-color); opacity: 0.55; border-radius: 0; }
 .legend .k-assumed { width: 14px; height: 0; border: none; border-block-start: 2px dashed var(--secondary-text-color); border-radius: 0; }

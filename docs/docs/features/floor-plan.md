@@ -308,7 +308,7 @@ A receiver is named only when Home Assistant's Bluetooth integration has exactly
 | Strong amber | Someone moving |
 | Pale amber | Someone still, or occupied |
 | White | Empty |
-| Striped | Motion it doesn't trust |
+| Striped | Motion it doesn't trust (not with the [whole-home model](whole-home-model.md)) |
 | Dashed edge | Staying occupied: held on while the evidence is weak |
 | Grey | A room AOD doesn't track |
 | Green | Outdoors (see below for a NeonPlan or NextFloor plan) |
