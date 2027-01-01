@@ -76,7 +76,7 @@ This means that when sleep is detected, the area will be held at a high occupanc
 ## Requirements
 
 - Person entities configured in Home Assistant
-- At least one sleep detection sensor per person (Companion App, in-bed sensor, Sleep Focus, etc.)
+- For the Sleeping sensor, at least one sleep detection sensor for someone who sleeps in the area (Companion App, in-bed sensor, Sleep Focus, etc.)
 - At least one area configured in the integration
 
 ## Tips
