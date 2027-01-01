@@ -36,6 +36,11 @@ of the two it is.
     The model needs to know who sleeps where. Without that it assumes one
     person for each bedroom, which works, but not as well.
 
+    It also counts Home Assistant's other people who have a device to locate
+    them by. As nobody has said where they sleep, it guesses, allowing for two
+    people to a bedroom. Anyone left over sleeps in a room that isn't set up in
+    AOD.
+
 Turn it off the same way. The usual calculation never stopped running or
 learning, so your rooms go straight back to it.
 

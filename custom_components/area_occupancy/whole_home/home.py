@@ -7,6 +7,7 @@ order, live or replayed, and steps the model every 30 seconds.
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -55,6 +56,10 @@ _EVERY_HOME: Final = (
     AreaPurpose.BATHROOM,
     AreaPurpose.PASSAGEWAY,
 )
+
+
+#: A bedroom sleeps this many before someone must have another.
+_PER_BEDROOM: Final = 2
 
 
 class LayoutSensor(NamedTuple):
@@ -113,6 +118,33 @@ def _sensor(coordinator: AreaOccupancyCoordinator, entity: Entity) -> LayoutSens
     return LayoutSensor(entity_id, input_type.value)
 
 
+def _places(
+    count: int, set_up: Sequence[LayoutPerson], bedrooms: Sequence[int], seen: int
+) -> list[frozenset[int]]:
+    """Where people who haven't said may sleep: each gets a choice of rooms.
+
+    All of them in the only bedroom AOD knew kept it occupied all night (#1250).
+    So only as many may choose from the bedrooms set up as those have places for:
+    one beside each person who has theirs alone, and two in each that is
+    nobody's. The rest sleep in the unseen one, which stands for as many as there
+    are. Who gets a place is a guess, and several may still choose the same room:
+    what the sensors do decides.
+
+    Args:
+        count: How many people.
+        set_up: Those who have said.
+        bedrooms: The rooms that are bedrooms.
+        seen: How many rooms are set up; those after them are unseen.
+    """
+    sleepers = Counter(room for person in set_up for room in person.bedrooms)
+    unseen = frozenset(room for room in bedrooms if room >= seen)
+    nobodys = frozenset(bedrooms) - unseen - set(sleepers)
+    alone = frozenset(room for room in bedrooms if room < seen and sleepers[room] == 1)
+    places = [alone | nobodys | unseen] * len(alone)
+    places += [nobodys | unseen] * (_PER_BEDROOM * len(nobodys))
+    return [*places, *[unseen] * count][:count]
+
+
 def _people(
     set_up: Sequence[PersonConfig],
     others: Sequence[str],
@@ -121,11 +153,12 @@ def _people(
 ) -> list[LayoutPerson]:
     """Everyone who lives here, as far as anyone has said.
 
-    Those set up in AOD, then Home Assistant's other people, who may sleep in
-    any bedroom, then someone for each bedroom that is still one too many.
-    Without a bedroom to their name the model never expects anyone to be
-    asleep, and misses every night (#1235). Someone whose bedroom isn't set up
-    in AOD sleeps in an unseen one.
+    Those set up in AOD, then Home Assistant's other people, then someone for
+    each bedroom that is still one too many. Without a bedroom to their name
+    the model never expects anyone to be asleep, and misses every night
+    (#1235). Someone whose bedroom isn't set up in AOD sleeps in an unseen one.
+
+    Nobody has said where the others sleep: :func:`_places` has where they may.
 
     Args:
         set_up: The people set up in AOD.
@@ -152,10 +185,14 @@ def _people(
     ]
     taken = {room for person in people for room in person.bedrooms}
     known = {person.person_entity for person in set_up}
+    unnamed = [person for person in others if person not in known]
     people += [
-        LayoutPerson(bedrooms=frozenset(bedrooms), whereabouts=person)
-        for person in others
-        if person not in known
+        LayoutPerson(bedrooms=rooms or frozenset(bedrooms), whereabouts=person)
+        for person, rooms in zip(
+            unnamed,
+            _places(len(unnamed), people, bedrooms, len(area_ids)),
+            strict=True,
+        )
     ]
     free = [room for room in bedrooms if room not in taken]
     missing = max(len(bedrooms) - len(people), 0)
@@ -174,6 +211,25 @@ def _located_people(hass: HomeAssistant) -> list[str]:
         for state in hass.states.async_all("person")
         if state.attributes.get("device_trackers")
     )
+
+
+def _sleeps_unseen(
+    set_up: Sequence[PersonConfig],
+    others: Sequence[str],
+    area_ids: Sequence[str],
+    purposes: Sequence[str],
+) -> bool:
+    """Whether someone must sleep in a room that isn't set up in AOD.
+
+    They say so, or the bedrooms that are set up can't sleep everyone and some
+    haven't said where they do (#1250).
+    """
+    if any(person.sleep_area_id not in area_ids for person in set_up):
+        return True
+    known = {person.person_entity for person in set_up}
+    unnamed = set(others) - known
+    places = _PER_BEDROOM * list(purposes).count(AreaPurpose.SLEEPING)
+    return bool(unnamed) and len(known | unnamed) > places
 
 
 def _unseen(purposes: Sequence[str], *, bedroom: bool) -> list[str]:
@@ -234,16 +290,12 @@ class HomeLayout:
         set_up = coordinator.integration_config.people
         area_ids = [area.config.area_id or "" for area in coordinator.areas.values()]
         purposes = [room.purpose for room in rooms]
+        located = _located_people(coordinator.hass)
         unseen = _unseen(
             purposes,
-            bedroom=any(person.sleep_area_id not in area_ids for person in set_up),
+            bedroom=_sleeps_unseen(set_up, located, area_ids, purposes),
         )
-        people = _people(
-            set_up,
-            _located_people(coordinator.hass),
-            area_ids,
-            [*purposes, *unseen],
-        )
+        people = _people(set_up, located, area_ids, [*purposes, *unseen])
         return cls(
             rooms,
             tuple(people),
