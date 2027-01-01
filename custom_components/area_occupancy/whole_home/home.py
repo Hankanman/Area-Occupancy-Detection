@@ -121,12 +121,14 @@ def _sensor(coordinator: AreaOccupancyCoordinator, entity: Entity) -> LayoutSens
 def _places(
     count: int, set_up: Sequence[LayoutPerson], bedrooms: Sequence[int], seen: int
 ) -> list[frozenset[int]]:
-    """Where people who haven't said may sleep, no more to a bedroom than fit.
+    """Where people who haven't said may sleep: each gets a choice of rooms.
 
     All of them in the only bedroom AOD knew kept it occupied all night (#1250).
-    So one may share with each person who has a bedroom alone, a bedroom that is
-    nobody's takes its fill, and the rest sleep in the unseen one, which stands
-    for as many as there are. Which of them may share is a guess: nobody knows.
+    So only as many may choose from the bedrooms set up as those have places for:
+    one beside each person who has theirs alone, and two in each that is
+    nobody's. The rest sleep in the unseen one, which stands for as many as there
+    are. Who gets a place is a guess, and several may still choose the same room:
+    what the sensors do decides.
 
     Args:
         count: How many people.

@@ -660,9 +660,12 @@ def test_the_layout_is_what_aod_is_set_up_with(
     assert "person.bo" in layout.entity_ids()
     assert "person.account" not in layout.entity_ids()
 
-    # More people than the bedrooms sleep, so there must be another (#1250).
-    beds = sum(room.purpose == "sleeping" for room in layout.rooms)
-    for extra in range(2 * beds + 1):
+    # More people than the bedroom sleeps, so there must be another (#1250).
+    area.config.purpose = AreaPurpose.SLEEPING.value
+    one_bedroom = HomeLayout.of(coordinator)
+    assert [room.purpose for room in one_bedroom.rooms].count("sleeping") == 1
+    assert "sleeping" not in one_bedroom.unseen
+    for extra in range(2):
         hass.states.async_set(
             f"person.extra_{extra}", "home", {"device_trackers": ["device_tracker.e"]}
         )
